@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { copyFile, lstat, open, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { atomicJson } from './utils.js';
+import { atomicJson, bookCoverUrl } from './utils.js';
+import { coverVersion, createCoverCache } from './cover-cache.js';
 
 const formats = new Set(['EPUB', 'PDF', 'MOBI', 'AZW3', 'TXT', 'DJVU', 'FB2', 'DEMO']);
 const pageSize = 32;
@@ -107,7 +108,8 @@ async function inspectFile(file, format, demo) {
     const header = Buffer.alloc(8192);
     const { bytesRead } = await handle.read(header, 0, header.length, 0);
     if (!matchesFormat(header.subarray(0, bytesRead), format)) return { availability: 'invalid' };
-    return { availability: 'available', file: canonical, filename: path.basename(file), format, bytes: info.size };
+    return { availability: 'available', file: canonical, filename: path.basename(file), format, bytes: info.size,
+      mtime: info.mtimeMs, ctime: info.ctimeMs };
   } catch (error) {
     return { availability: ['ENOENT', 'ENOTDIR'].includes(error.code) ? 'missing' : 'unreadable' };
   } finally {
@@ -139,6 +141,7 @@ async function readIndex(file) {
 
 export async function createLocalLibrary({ dataDir, demo = false, getJobs, filePath }) {
   const indexFile = path.join(dataDir, 'local-library.json');
+  const coverCache = createCoverCache(dataDir);
   const main = await readIndex(indexFile);
   const backup = main.entries ? {} : await readIndex(indexFile + '.bak');
   let entries = main.entries || backup.entries || [];
@@ -219,6 +222,8 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
           if (canonical) files.set(pathKey(canonical), entry);
         }
         entry.jobs.push(job.id);
+        const coverSource = bookCoverUrl(book.cover, book.url);
+        if (coverSource && !entry.coverSource) entry.coverSource = coverSource;
         const key = editionKey(book.url);
         const editionFormat = bookFormat(book.format) || entry.format;
         if (key && !entry.editions.some(edition => edition.key === key && edition.format === editionFormat)) {
@@ -243,8 +248,11 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
     const current = Math.min(page, pages);
     const items = await Promise.all(matching.slice((current - 1) * pageSize, current * pageSize).map(async entry => {
       const { id, title, author, format, year, language, filename } = entry;
-      const { availability } = await inspectFile(entry.file, format, demo);
-      return { id, title, author, format, year, language, filename, availability, canRelink: !!format };
+      const file = await inspectFile(entry.file, format, demo);
+      const embedded = file.availability === 'available' && format === 'EPUB' ? file : null;
+      const source = demo ? '' : bookCoverUrl(entry.coverSource);
+      const cover = embedded || source ? { cover: `/api/library/covers/${id}?v=${coverVersion(embedded, source)}` } : {};
+      return { id, title, author, format, year, language, filename, availability: file.availability, canRelink: !!format, ...cover };
     }));
     return { items, query, format, page: current, total: matching.length, pages, warning };
   }
@@ -297,6 +305,25 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
     return file.availability === 'available' ? file : null;
   }
 
+  async function cover(id) {
+    if (demo || !idPattern.test(id)) return null;
+    await serialized;
+    const entry = entries.find(item => item.id === id);
+    if (!entry) return null;
+    const file = entry.format === 'EPUB' ? await inspectFile(entry.file, entry.format, demo) : null;
+    const embedded = file?.availability === 'available' ? file : null;
+    const source = bookCoverUrl(entry.coverSource);
+    const version = coverVersion(embedded, source);
+    const image = embedded ? await coverCache.get(id, version, embedded.file) : null;
+    return image ? { image, version } : source ? { source } : null;
+  }
+
+  async function idForJob(jobId) {
+    if (typeof jobId !== 'string' || !normalized(jobId, 128) || jobId.length > 128) return null;
+    await sync();
+    return entries.find(entry => entry.jobs.includes(jobId))?.id || null;
+  }
+
   async function relink(id, file) {
     if (!idPattern.test(id)) return false;
     return change(async () => {
@@ -315,5 +342,5 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
   }
 
   await sync();
-  return { sync, list, known, findExisting, resolve, relink };
+  return { sync, list, known, findExisting, resolve, cover, idForJob, relink };
 }

@@ -83,7 +83,7 @@ async function appearance(page, theme) {
   assert.equal(response.status(), 200);
   const state = await response.json();
   assert.equal(state.demo, true);
-  assert.deepEqual(state.appearance, { theme });
+  assert.equal(state.appearance.theme, theme);
   return state;
 }
 
@@ -212,7 +212,7 @@ try {
   await openView(page, 'settings');
   assert.match(await page.locator('nav [data-view="settings"]').textContent(), /设置\s*$/);
   assert.doesNotMatch(await page.locator('nav [data-view="settings"]').textContent(), /站点设置/);
-  for (const name of ['设置', '外观', '站点设置']) {
+  for (const name of ['设置', '账号与站点', '下载', '传书', '外观', '诊断与本地数据']) {
     await page.getByRole('heading', { name, exact: true }).waitFor();
   }
   const copy = (await page.locator('body').textContent()).replace(/\s+/g, '');

@@ -29,6 +29,8 @@ async function closePage(page, timeoutMs = 2000) {
 }
 
 export class LibraryProvider {
+  sessionProbePage = null;
+
   constructor({ getSettings, dataDir, demo, headless = false }) { Object.assign(this, { getSettings, dataDir, demo, headless }); this.context = null; this.launching = null; this.active = 0; this.recoveryPage = null; this.browserName = ''; this.sessionMessage = ''; this.pageCreation = Promise.resolve(); this.browserTransferQueue = Promise.resolve(); this.chromeTransfers = new TaskLimiter(() => Math.min(2, this.getSettings().downloadConcurrency || 1)); this.booklistRetryDelays = [1500, 3000, 6000, 10000, 15000]; this.visible = false; this.visibleBounds = null; }
 
   async runBrowserTransfer(task, signal) {
@@ -89,16 +91,22 @@ export class LibraryProvider {
     finally { await session?.detach().catch(() => {}); }
   }
 
-  async operationPage(context) {
-    if (!this.backgroundMode()) return context.newPage();
+  async operationPage(context, forceBackground = false) {
+    if (this.headless) return context.newPage();
+    if (!forceBackground && !this.backgroundMode()) {
+      const page = await context.newPage();
+      if (!this.visible) await this.showWindow(page);
+      return page;
+    }
     const create = this.pageCreation.then(async () => {
       const anchor = context.pages().find(page => !page.isClosed()) || await context.newPage();
       let session;
       try {
         session = await context.newCDPSession(anchor);
-        const created = context.waitForEvent('page');
-        const { targetId } = await session.send('Target.createTarget', { url: 'about:blank', background: true });
-        const page = await created;
+        const [page, { targetId }] = await Promise.all([
+          context.waitForEvent('page', forceBackground ? { timeout: 5000 } : undefined),
+          session.send('Target.createTarget', { url: 'about:blank', background: true }),
+        ]);
         await this.hideWindowWithSession(session, targetId);
         this.sessionMessage = `${this.browserName} 正在后台运行；搜索、书单读取和下载不会主动弹出窗口。`;
         return page;
@@ -108,19 +116,19 @@ export class LibraryProvider {
     return create;
   }
 
-  async browser(interactive = false) {
+  async browser(interactive = false, forceBackground = false) {
     if (this.launching) await this.launching;
     if (this.context && interactive && this.active && !this.visible) throw new Error('正在搜索或下载，请等待完成后打开登录浏览器');
     if (this.context) return this.context;
     this.launching = (async () => {
       const selected = await resolveBrowser(this.getSettings().browser || 'chrome');
-      const background = this.backgroundMode() && !interactive;
-      this.context = await chromium.launchPersistentContext(path.join(this.dataDir, selected.profile), { executablePath: selected.executablePath, headless: this.headless, args: background ? ['--start-minimized', '--window-position=-32000,-32000', '--window-size=1280,900', '--no-first-run', '--no-default-browser-check'] : [], acceptDownloads: true, downloadsPath: path.join(this.dataDir, 'transfers'), viewport: { width: 1280, height: 900 }, locale: 'zh-CN' });
+      const background = !this.headless && !interactive && (forceBackground || this.backgroundMode());
+      this.context = await chromium.launchPersistentContext(path.join(this.dataDir, selected.profile), { executablePath: selected.executablePath, headless: this.headless, args: background ? ['--start-minimized', '--window-position=-32000,-32000', '--window-size=1280,900', '--no-first-run', '--no-default-browser-check'] : [], acceptDownloads: true, downloadsPath: path.join(this.dataDir, 'transfers'), viewport: { width: 1280, height: 900 }, locale: 'zh-CN', ...(forceBackground ? { timeout: 10000 } : {}) });
       this.browserName = selected.name;
       this.visible = !background && !this.headless;
       this.sessionMessage = background ? `${selected.name} 正在后台运行；搜索、书单读取和下载不会主动弹出窗口。` : '浏览器已打开；请在独立窗口中登录，搜索和下载将共用此会话。';
       const context = this.context;
-      context.on('close', () => { if (this.context === context) { this.context = null; this.recoveryPage = null; this.sessionMessage = '浏览器已关闭，登录状态保存在本机。'; } });
+      context.on('close', () => { if (this.context === context) { this.context = null; this.recoveryPage = null; this.sessionProbePage = null; this.sessionMessage = '浏览器已关闭，已保存的会话可在下次打开时使用。'; } });
       if (background) await this.hideWindow(context.pages()[0]);
       return context;
     })();
@@ -130,9 +138,11 @@ export class LibraryProvider {
   async login() {
     if (this.demo) return { message: '演示模式不需要登录' };
     const context = await this.browser(true);
-    const existing = this.recoveryPage && !this.recoveryPage.isClosed() ? this.recoveryPage : context.pages().find(p => p.url().startsWith(this.getSettings().site));
+    const site = this.getSettings().site;
+    const existing = this.recoveryPage && !this.recoveryPage.isClosed() ? this.recoveryPage
+      : [this.sessionProbePage, ...context.pages()].find(page => page && !page.isClosed() && new URL(page.url()).origin === site);
     const page = existing || context.pages()[0] || await context.newPage();
-    if (!existing) await page.goto(this.getSettings().site, { waitUntil: 'domcontentloaded', timeout: 45000 });
+    if (!existing) await page.goto(site, { waitUntil: 'domcontentloaded', timeout: 45000 });
     await this.showWindow(page);
     await page.bringToFront();
     this.visible = true;
@@ -148,13 +158,48 @@ export class LibraryProvider {
 
   sessionStatus() { return { open: !!this.context, browser: this.browserName, message: this.sessionMessage }; }
 
+  async restoreSession(signal) {
+    if (this.demo || signal?.aborted || this.context || this.launching) return;
+    const { site, browser } = this.getSettings();
+    let page;
+    const abort = () => { void closePage(page); };
+    try {
+      const { profile } = await resolveBrowser(browser || 'chrome');
+      const saved = await stat(path.join(this.dataDir, profile)).catch(error => {
+        if (error.code !== 'ENOENT') throw error;
+        return null;
+      });
+      if (!saved?.isDirectory() || signal?.aborted || this.context || this.launching) return;
+      const context = await this.browser(false, true);
+      if (signal?.aborted || context !== this.context || this.getSettings().site !== site) return;
+      page = await this.operationPage(context, true);
+      signal?.addEventListener('abort', abort, { once: true });
+      if (signal?.aborted) return;
+      const response = await page.goto(site, { waitUntil: 'domcontentloaded', timeout: 12000 });
+      if (signal?.aborted || context !== this.context || new URL(page.url()).origin !== site) return;
+      const status = await this.accountPageStatus(page, site);
+      if (signal?.aborted || context !== this.context) return;
+      if (!response?.ok() && !['login-required', 'verification', 'denied'].includes(status)) return;
+      this.sessionProbePage = page;
+    } catch {
+      if (!signal?.aborted) this.sessionMessage = '暂时无法核验已保存的登录会话，可打开专用浏览器重新检查。';
+    } finally {
+      signal?.removeEventListener('abort', abort);
+      if (this.sessionProbePage !== page) await closePage(page);
+    }
+  }
+
   async diagnoseSession() {
     if (this.active || this.launching) return 'busy';
     if (!this.context) return 'not-open';
     const site = this.getSettings().site;
-    const pages = [this.recoveryPage, ...this.context.pages()];
+    const pages = [this.recoveryPage, this.sessionProbePage, ...this.context.pages()];
     const page = pages.find(candidate => candidate && !candidate.isClosed() && new URL(candidate.url()).origin === site);
     if (!page) return 'no-page';
+    return this.accountPageStatus(page, site);
+  }
+
+  async accountPageStatus(page, site) {
     const snapshot = await page.locator('body').evaluate((body) => ({
       title: document.title,
       text: (body.innerText || '').slice(0, 20000),

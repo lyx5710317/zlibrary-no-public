@@ -5,6 +5,7 @@ contextBridge.exposeInMainWorld('desktopLibrary', {
   revealDownloadedFile: jobId => ipcRenderer.invoke('desktop-library:reveal-file', jobId),
   openLibraryFile: id => ipcRenderer.invoke('desktop-library:open-library-file', id),
   revealLibraryFile: id => ipcRenderer.invoke('desktop-library:reveal-library-file', id),
+  openBooxTransferPage: () => ipcRenderer.invoke('desktop-library:open-boox-transfer'),
   relinkLibraryFile: id => ipcRenderer.invoke('desktop-library:relink-library-file', id),
   onShowCompletion(callback) {
     if (typeof callback !== 'function') return;

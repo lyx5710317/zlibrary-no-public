@@ -17,8 +17,10 @@ import { QuotaRecovery, quotaRecoverySettings } from './quota-recovery.js';
 import { checkDirectoryWritable, checkEnvironment } from './environment-diagnostics.js';
 import { BooklistCompletions } from './booklist-completions.js';
 import { createLocalLibrary } from './local-library.js';
+import { createTransfers } from './transfers.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const libraryLayouts = new Set(['cover', 'grid', 'list']);
 const settingsDependentActions = new Set([
   '/api/search', '/api/login', '/api/browser/check', '/api/diagnostics',
   '/api/quota/check', '/api/quota-recovery', '/api/quota-recovery/wait',
@@ -34,6 +36,7 @@ export async function startLibrary({
   onShutdown = () => {},
   onBooklistCompletion = () => {},
   onThemeChange = () => {},
+  transferCredentials,
 } = {}) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('PORT 必须为 0–65535');
   let closing = null;
@@ -43,24 +46,25 @@ export async function startLibrary({
   await mkdir(dataDir, { recursive: true });
   const configFile = path.join(dataDir, 'settings.json');
   const appearanceFile = path.join(dataDir, 'appearance.json');
-  let appearance = { theme: 'light' };
+  let appearance = { theme: 'light', libraryLayout: 'cover' };
   try {
     const saved = JSON.parse(await readFile(appearanceFile, 'utf8'));
-    if (saved?.theme === 'dark') appearance = { theme: 'dark' };
+    if (saved?.theme === 'dark') appearance.theme = 'dark';
+    if (libraryLayouts.has(saved?.libraryLayout)) appearance.libraryLayout = saved.libraryLayout;
   } catch (error) {
     if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) console.warn('无法读取外观设置：', error.code);
   }
   onThemeChange(appearance.theme);
   let appearanceSaves = Promise.resolve();
 
-  function saveAppearance(theme) {
-    if (theme !== 'light' && theme !== 'dark') throw new Error('请选择明亮或暗色主题');
+  function saveAppearance(update) {
     const save = appearanceSaves.then(async () => {
-      if (theme !== appearance.theme) {
-        const next = { theme };
+      const next = { ...appearance, ...update };
+      const themeChanged = next.theme !== appearance.theme;
+      if (themeChanged || next.libraryLayout !== appearance.libraryLayout) {
         await atomicJson(appearanceFile, next);
         appearance = next;
-        onThemeChange(theme);
+        if (themeChanged) onThemeChange(next.theme);
       }
       return appearance;
     });
@@ -77,10 +81,10 @@ export async function startLibrary({
     }
     return target;
   }
-  let settings = { site: 'https://zh.z-library.sk', browser: 'chrome', browserMode: 'background', downloadDirectory: defaultDirectory, downloadConcurrency: 2, ...quotaRecoverySettings() };
+  let settings = { site: 'https://zh.z-library.sk', browser: 'chrome', browserMode: 'background', restoreSessionOnStart: false, downloadDirectory: defaultDirectory, downloadConcurrency: 2, ...quotaRecoverySettings() };
   try {
     const saved = JSON.parse(await readFile(configFile, 'utf8'));
-    settings = { site: siteUrl(saved.site), browser: browserPreference(saved.browser), browserMode: browserMode(saved.browserMode), downloadDirectory: downloadDirectoryPath(saved.downloadDirectory || defaultDirectory), downloadConcurrency: downloadConcurrency(saved.downloadConcurrency), ...quotaRecoverySettings(saved) };
+    settings = { site: siteUrl(saved.site), browser: browserPreference(saved.browser), browserMode: browserMode(saved.browserMode), restoreSessionOnStart: saved.restoreSessionOnStart === true, downloadDirectory: downloadDirectoryPath(saved.downloadDirectory || defaultDirectory), downloadConcurrency: downloadConcurrency(saved.downloadConcurrency), ...quotaRecoverySettings(saved) };
   } catch (e) { if (e.code !== 'ENOENT') throw e; }
   let directory = await prepareDownloadDirectory(settings.downloadDirectory);
   const downloadNetwork = demo ? { active: false, source: 'demo', message: '演示模式无需外部下载网络。' } : await configureDownloadProxy();
@@ -132,6 +136,7 @@ export async function startLibrary({
   });
   await queue.init();
   library = await createLocalLibrary({ dataDir, demo, getJobs: () => queue.jobs, filePath: job => queue.filePath(job) });
+  const transfers = createTransfers({ dataDir, demo, library, getBrowser: () => settings.browser, credentials: transferCredentials });
   await completions.init(queue.jobs).catch(error => {
     console.error('无法读取书单提醒记录：', error.code || 'UNKNOWN');
   });
@@ -154,6 +159,28 @@ export async function startLibrary({
   const websiteBooklistFile = path.join(dataDir, 'website-booklist.json');
   let websiteBooklist = null, importController = null, importTask = null;
   try { websiteBooklist = JSON.parse(await readFile(websiteBooklistFile, 'utf8')); websiteBooklist.running = false; } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  const startupSessionController = new AbortController();
+  let startupSessionTask;
+  async function stopStartupSessionCheck() {
+    if (!startupSessionTask) return;
+    startupSessionController.abort();
+    await startupSessionTask;
+  }
+  const accountCheckBusy = () => savingSettings || startupSessionTask || provider.active || provider.launching
+    || queue.busy || matching?.running || websiteBooklist?.running;
+
+  async function accountSessionStatus() {
+    if (demo) return 'demo';
+    if (accountCheckBusy()) return 'busy';
+    const { site, browser } = settings;
+    const context = provider.context;
+    const status = await provider.diagnoseSession().catch(() => 'unconfirmed');
+    if (accountCheckBusy()) return 'busy';
+    if (!provider.context) return 'not-open';
+    if (provider.context !== context || settings.site !== site || settings.browser !== browser) return 'unconfirmed';
+    return status;
+  }
+
   let origin = `http://127.0.0.1:${port}`;
   const requests = new Set();
   const diagnostics = startRuntimeDiagnostics({ directory: path.join(dataDir, 'logs'), getStatus: () => ({ paused: queue.paused, busy: queue.busy, running: queue.controllers.size, jobs: queue.jobs.length }) });
@@ -222,9 +249,12 @@ export async function startLibrary({
       if (req.headers.origin && ![origin, `http://localhost:${port}`].includes(req.headers.origin)) return json(res, 403, { error: '禁止跨站请求' });
       if (req.headers['sec-fetch-site'] === 'cross-site') return json(res, 403, { error: '禁止跨站请求' });
       const url = new URL(req.url, origin);
+      if (req.method === 'GET' && url.pathname === '/api/browser/session') return json(res, 200, { status: await accountSessionStatus() });
       if (req.method === 'GET' && url.pathname === '/api/health') return json(res, 200, { app: APP_ID, demo, directory, workspace: root, profile, pid: process.pid });
       if (req.method === 'GET' && url.pathname === '/api/state') return json(res, 200, { demo, appearance, settings, directory, downloadNetwork, browserSession: provider.sessionStatus(), queue: queueSnapshot(), matching, websiteBooklist });
       if (req.method === 'GET' && url.pathname === '/api/library') return json(res, 200, await library.list(Object.fromEntries(url.searchParams)));
+      if (req.method === 'GET' && url.pathname === '/api/library/layout') return json(res, 200, { layout: appearance.libraryLayout });
+      if (req.method === 'GET' && url.pathname === '/api/transfers') return json(res, 200, await transfers.snapshot());
       if (req.method === 'GET' && url.pathname === '/api/events') {
         res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', 'Connection': 'keep-alive' });
         res.write(`event: queue\ndata: ${JSON.stringify(queueSnapshot())}\n\n`);
@@ -243,9 +273,25 @@ export async function startLibrary({
           if (savingSettings) return json(res, 409, { error: '正在保存站点设置，请稍后重试' });
           usesSettings = true;
           settingsDependentRequests++;
+          if (startupSessionTask) await stopStartupSessionCheck();
+          if (closing) return json(res, 503, { error: '程序正在退出' });
         }
         switch (url.pathname) {
-          case '/api/appearance': return json(res, 200, await saveAppearance(input.theme));
+          case '/api/appearance': {
+            const { theme } = input;
+            if (theme !== 'light' && theme !== 'dark') throw new Error('请选择明亮或暗色主题');
+            return json(res, 200, { theme: (await saveAppearance({ theme })).theme });
+          }
+          case '/api/library/layout': {
+            if (!libraryLayouts.has(input.layout)) throw new Error('请选择封面、网格或列表');
+            const { libraryLayout } = await saveAppearance({ libraryLayout: input.layout });
+            return json(res, 200, { layout: libraryLayout });
+          }
+          case '/api/transfers/settings': return json(res, 200, await transfers.save(input));
+          case '/api/transfers/test': return json(res, 200, await transfers.test(input));
+          case '/api/transfers/book': return json(res, 200, await transfers.preview(input));
+          case '/api/transfers/send': return json(res, 200, await transfers.send(input));
+          case '/api/transfers/confirm': return json(res, 200, await transfers.confirmImport(input.id));
           case '/api/search': {
             const query = String(input.query || '').trim();
             if (!query || query.length > 300) throw new Error('请输入 1–300 字的书名、作者或 ISBN');
@@ -294,17 +340,20 @@ export async function startLibrary({
           }
           case '/api/settings': {
             if (savingSettings || settingsDependentRequests) return json(res, 409, { error: '请等待当前操作结束后修改设置' });
-            if (queue.busy || provider.active || matching?.running || websiteBooklist?.running || provider.launching) throw new Error('请等待当前搜索、书单读取或下载结束后修改设置');
+            if (queue.busy || provider.active || matching?.running || websiteBooklist?.running || (provider.launching && !startupSessionTask)) throw new Error('请等待当前搜索、书单读取或下载结束后修改设置');
             if (queue.jobs.some(j => j.status === 'queued')) throw new Error('请先完成或取消待下载任务，再修改设置');
             savingSettings = true;
             try {
-              const site = siteUrl(input.site);
+              const site = input.site === undefined ? settings.site : siteUrl(input.site);
               const browser = browserPreference(input.browser ?? settings.browser);
               const mode = browserMode(input.browserMode ?? settings.browserMode);
               const concurrency = downloadConcurrency(input.downloadConcurrency ?? settings.downloadConcurrency);
+              const restoreSessionOnStart = input.restoreSessionOnStart ?? settings.restoreSessionOnStart;
+              if (typeof restoreSessionOnStart !== 'boolean') throw new Error('请选择是否在启动时恢复登录会话');
               const downloadDirectory = await prepareDownloadDirectory(input.downloadDirectory ?? settings.downloadDirectory);
+              await stopStartupSessionCheck();
               await provider.close();
-              const updated = { ...settings, site, browser, browserMode: mode, downloadDirectory, downloadConcurrency: concurrency };
+              const updated = { ...settings, site, browser, browserMode: mode, restoreSessionOnStart, downloadDirectory, downloadConcurrency: concurrency };
               await atomicJson(configFile, updated);
               settings = updated; directory = downloadDirectory; queue.setDirectory(directory); queue.setConcurrency(concurrency);
               quotaRecovery.configure();
@@ -373,6 +422,20 @@ export async function startLibrary({
           case '/api/booklist/stop': if (matching) matching.cancelled = true; return json(res, 200, { message: '当前搜索结束后停止匹配' });
         }
       }
+      if (req.method === 'GET' && url.pathname.startsWith('/api/library/covers/')) {
+        const cover = await library.cover(decodeURIComponent(url.pathname.slice('/api/library/covers/'.length)));
+        if (!cover) return json(res, 404, { error: '暂无书籍封面' });
+        if (cover.source) {
+          // Let Chromium load the original image under the same rules as search thumbnails.
+          res.writeHead(302, { Location: cover.source, 'Cache-Control': 'no-store' });
+          res.end();
+          return;
+        }
+        const cacheControl = url.searchParams.get('v') === cover.version ? 'private, max-age=86400' : 'no-cache';
+        res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': cover.image.length, 'Cache-Control': cacheControl });
+        res.end(cover.image);
+        return;
+      }
       if (req.method === 'GET' && url.pathname.startsWith('/api/library/files/')) {
         const entry = await library.resolve(decodeURIComponent(url.pathname.slice('/api/library/files/'.length)));
         if (!entry) return json(res, 404, { error: '本地书籍文件不存在' });
@@ -394,6 +457,7 @@ export async function startLibrary({
         '/': ['index.html', 'text/html; charset=utf-8'],
         '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
         '/library.js': ['library.js', 'text/javascript; charset=utf-8'],
+        '/transfer.js': ['transfer.js', 'text/javascript; charset=utf-8'],
         '/style.css': ['style.css', 'text/css; charset=utf-8'],
         '/favicon.svg': ['favicon.svg', 'image/svg+xml'],
         '/brand-logo.png': ['brand-logo.png', 'image/png'],
@@ -432,7 +496,15 @@ export async function startLibrary({
     throw error;
   }
   if (started.reused) diagnostics.close();
-  else quotaRecovery.start();
+  else {
+    quotaRecovery.start();
+    if (!demo && settings.restoreSessionOnStart && !accountCheckBusy() && !settingsDependentRequests) {
+      startupSessionTask = provider.restoreSession(startupSessionController.signal).catch(() => {}).finally(() => {
+        startupSessionTask = null;
+        if (!closing && !startupSessionController.signal.aborted) broadcast('account-session', {});
+      });
+    }
+  }
 
   async function shutdown(reason) {
     if (started.reused) return;
@@ -446,7 +518,7 @@ export async function startLibrary({
       for (const client of clients.keys()) client.end();
       const stopped = new Promise(resolve => server.close(() => resolve()));
       server.closeAllConnections();
-      const results = await Promise.allSettled([quotaRecovery.close(), ...requests]);
+      const results = await Promise.allSettled([quotaRecovery.close(), transfers.close(), stopStartupSessionCheck(), ...requests]);
       results.push(...await Promise.allSettled([queue.close()]));
       results.push(...await Promise.allSettled([provider.close()]));
       results.push(...await Promise.allSettled([importTask, matchingTask, stopped]));
@@ -467,6 +539,7 @@ export async function startLibrary({
   return {
     origin, reused: started.reused, get directory() { return directory; }, networkMessage: downloadNetwork.message, close, findCompletedFile,
     resolveLibraryFile: id => library.resolve(id),
+    booxTransferPage: () => transfers.booxPage(),
     async relinkLibraryFile(id, file) {
       const linked = await library.relink(id, file);
       if (linked && clients.size && !closing) broadcast('library', {});

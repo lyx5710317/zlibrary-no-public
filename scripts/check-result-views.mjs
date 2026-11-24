@@ -83,28 +83,131 @@ try {
   await page.reload();
   assert.equal(await page.locator('[data-layout="list"]').getAttribute('aria-pressed'), 'true');
   if (!live) {
-    let checks = [];
+    let accountStatus = 'not-open';
+    let browserOpen = false;
+    let serviceOnline = true;
+    let demo = false;
+    let theme = 'light';
+    let loginRequests = 0;
+    let sessionChecks = 0;
     await page.route('**/api/state', async route => {
+      if (!serviceOnline) return route.abort('connectionrefused');
       const response = await route.fetch();
-      return route.fulfill({ response, json: { ...await response.json(), demo: false } });
+      const state = await response.json();
+      return route.fulfill({
+        response,
+        json: { ...state, demo, appearance: { theme }, browserSession: { ...state.browserSession, open: browserOpen } },
+      });
     });
-    await page.route('**/api/diagnostics', route => route.fulfill({ json: { checks } }));
+    // Losing the event stream exercises the app's existing fast state polling without shutting down the server.
+    await page.route('**/api/events?*', route => route.abort('connectionrefused'));
+    await page.route('**/api/browser/session', route => {
+      assert.equal(route.request().method(), 'GET');
+      sessionChecks++;
+      return route.fulfill({ json: { status: accountStatus } });
+    });
+    await page.route('**/api/login', route => {
+      assert.equal(route.request().method(), 'POST');
+      loginRequests++;
+      browserOpen = true;
+      return route.fulfill({ json: { message: '示例登录浏览器已打开' } });
+    });
+    await page.route('**/api/appearance', route => {
+      theme = route.request().postDataJSON().theme;
+      return route.fulfill({ json: { theme } });
+    });
+
+    await page.setViewportSize({ width: 1440, height: 1080 });
     await page.reload();
-    const session = page.locator('#session-state');
+    const status = page.locator('#sidebar-status');
+    const dot = status.locator('.status-dot');
     const recheck = page.locator('#check-session-top');
+    const footer = page.locator('.page-footer');
+    const expectStatus = async (label, tone, actionable = false) => {
+      await page.locator('#sidebar-status[data-tone="' + tone + '"] #sidebar-status-text')
+        .filter({ hasText: new RegExp('^' + label + '$') }).waitFor();
+      assert.equal(await status.evaluate(button => button.tabIndex >= 0), actionable);
+      assert.equal(await status.isEnabled(), actionable);
+    };
+    const dotColor = () => dot.evaluate(el => getComputedStyle(el).backgroundColor.match(/\d+/g).slice(0, 3).map(Number));
+    const footerLayout = () => footer.evaluate(element => {
+      const outer = element.getBoundingClientRect();
+      return {
+        rightGap: outer.right - element.firstElementChild.getBoundingClientRect().right,
+        bottomGap: innerHeight - outer.bottom,
+        top: outer.top,
+      };
+    });
     await recheck.waitFor();
-    for (const [code, label] of [
-      ['SESSION_NOT_OPEN', '账号未检测'], ['SESSION_LOGIN_REQUIRED', '需登录'],
-      ['SESSION_VERIFICATION_REQUIRED', '需验证'], ['SESSION_LOGGED_IN', '已登录'],
-      ['SESSION_ACCESS_DENIED', '站点异常'],
-    ]) {
-      checks = [{ id: 'session', code }];
-      await recheck.click();
-      await page.waitForFunction(expected => document.querySelector('#session-state').textContent === expected, label);
-    }
-    assert.equal(await session.isVisible(), true);
+    await expectStatus('待检查账号', 'neutral');
+    assert.equal(sessionChecks, 0, 'Automatic checks must wait for an existing dedicated browser');
+    assert.equal(await page.locator('#mode, #session-state').count(), 0);
+    assert.equal(await status.evaluate(button => Boolean(button.closest('[role="status"], [aria-live="polite"]'))), true);
+    assert.equal(await dot.getAttribute('aria-hidden'), 'true');
+    assert.equal((await footer.textContent()).trim(), '@Z-LibraryNo');
+    const shortFooter = await footerLayout();
+    assert.ok(shortFooter.rightGap <= 1, 'Signature must align with the right edge of the footer');
+    assert.ok(shortFooter.bottomGap >= -1 && shortFooter.bottomGap <= 64, 'Short-page footer must stay near the window bottom');
+
+    browserOpen = true;
+    accountStatus = 'login-required';
+    await recheck.click();
+    await expectStatus('请登录账号', 'login', true);
+    const [loginRed, loginGreen] = await dotColor();
+    assert.ok(loginRed > loginGreen, 'Login-required dot must be red');
+    await status.focus();
+    await page.keyboard.press('Enter');
+    await page.getByText('示例登录浏览器已打开', { exact: true }).waitFor();
+    await page.locator('#login:not(:disabled)').waitFor();
+    assert.equal(loginRequests, 1);
+
+    accountStatus = 'logged-in';
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expectStatus('正常运行', 'ok');
+    const [normalRed, normalGreen] = await dotColor();
+    assert.ok(normalGreen > normalRed, 'Confirmed running dot must be green');
+
+    accountStatus = 'verification';
+    await recheck.click();
+    await expectStatus('请完成验证', 'attention', true);
+    const [verifyRed, verifyGreen, verifyBlue] = await dotColor();
+    assert.ok(verifyRed >= verifyGreen && verifyGreen > verifyBlue, 'Verification dot must be amber');
+
+    accountStatus = 'denied';
+    await recheck.click();
+    await expectStatus('站点访问异常', 'attention');
+
+    serviceOnline = false;
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expectStatus('服务连接异常', 'error');
+    assert.equal(await page.locator('#connection-error').isVisible(), true);
+    accountStatus = 'logged-in';
+    serviceOnline = true;
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expectStatus('正常运行', 'ok');
+    assert.equal(await page.locator('#connection-error').isVisible(), false);
+
+    await page.setViewportSize({ width: 390, height: 700 });
+    await page.locator('.nav[data-view="settings"]').click();
+    await page.locator('input[name="appearance-theme"][value="dark"]').check();
+    await page.locator('html[data-theme="dark"]').waitFor({ state: 'attached' });
+    await expectStatus('正常运行', 'ok');
+    assert.equal(await status.isVisible(), true);
+    const [darkRed, darkGreen] = await dotColor();
+    assert.ok(darkGreen > darkRed, 'Confirmed running dot should remain green in the dark theme');
+    await page.evaluate(() => window.scrollTo(0, 0));
+    const longFooter = await footerLayout();
+    const settingsBottom = await page.locator('#view-settings').evaluate(view => view.getBoundingClientRect().bottom);
+    assert.ok(longFooter.top >= settingsBottom && longFooter.bottomGap < 0, 'Long-page footer must follow the active content');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Session controls must fit mobile width');
+
+    demo = true;
+    await page.reload();
+    await expectStatus('演示模式', 'neutral');
+    assert.equal(await page.locator('#demo-banner').isVisible(), true);
+    assert.equal(await recheck.isVisible(), false);
   }
   assert.deepEqual(errors, []);
+  if (!live) console.log('PASS (fixtures): sidebar status, keyboard login, focus recheck, disconnect/recovery, dark/mobile layout, and footer placement.');
   console.log(`PASS (${live ? 'real website + real covers' : 'fixtures'}): covers, card/list switch, selection, edition comparison, local badges, queue link, retry/empty search, and mobile width. No books downloaded.`);
 } finally { await browser.close(); }

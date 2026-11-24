@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, shell, Tray } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, safeStorage, shell, Tray } from 'electron';
 import squirrelStartup from 'electron-squirrel-startup';
 import { existsSync, mkdirSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
@@ -55,6 +55,23 @@ function startService() {
       defaultDirectory: defaultDownloadDirectory(),
       demo,
       port: 0,
+      transferCredentials: {
+        async seal(secret) {
+          try {
+            if (!await safeStorage.isAsyncEncryptionAvailable()) throw new Error();
+            return (await safeStorage.encryptStringAsync(secret)).toString('base64');
+          } catch {
+            throw new Error('系统凭证存储暂不可用，请检查系统密钥服务后重试');
+          }
+        },
+        async open(secret) {
+          try {
+            return (await safeStorage.decryptStringAsync(Buffer.from(secret, 'base64'))).result;
+          } catch {
+            throw new Error('无法读取保存的邮箱授权码，请重新配置');
+          }
+        },
+      },
       onBooklistCompletion: showCompletionNotification,
       onThemeChange(theme) { nativeTheme.themeSource = theme; },
       onShutdown(error) {
@@ -198,6 +215,13 @@ function trustedRenderer(event) {
 }
 
 function installDirectoryActions() {
+  ipcMain.handle('desktop-library:open-boox-transfer', async event => {
+    if (!trustedRenderer(event) || importing || quitting) return false;
+    const url = await service.booxTransferPage();
+    if (!url) return false;
+    await shell.openExternal(url);
+    return true;
+  });
   ipcMain.handle(selectionChannel, async (event, requestedDirectory) => {
     if (!trustedRenderer(event) || importing || quitting) return null;
     let defaultPath = service.directory;

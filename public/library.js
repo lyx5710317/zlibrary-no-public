@@ -10,6 +10,10 @@ const pageLabel = document.querySelector('#local-library-page');
 const previous = document.querySelector('#local-library-previous');
 const next = document.querySelector('#local-library-next');
 const refresh = document.querySelector('#local-library-refresh');
+const layoutButtons = [...libraryView.querySelectorAll('[data-library-layout]')];
+const bookDialog = document.querySelector('#library-book-dialog');
+const bookDetails = document.querySelector('#library-book-details');
+const bookNotice = document.querySelector('#library-book-notice');
 
 const labels = {
   missing: '文件未找到',
@@ -22,35 +26,126 @@ const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, mark => ({
 })[mark]);
 let request, updateTimer, page = 1, pageCount = 1, requestedPage = 1;
 let criteria = { query: '', format: '' };
+let items = [], layout = 'cover', savedLayout, layoutRevision = 0, layoutWrites = Promise.resolve();
 
-function notice(message, error = false) {
-  status.textContent = message || '';
-  status.hidden = !message;
-  status.classList.toggle('danger', error);
+function notice(message, error = false, target = status) {
+  target.textContent = message || '';
+  target.hidden = !message;
+  target.classList.toggle('danger', error);
 }
 
-function row(item) {
+function formatLabel(item) {
+  return item.format === 'DEMO' ? '演示' : (item.format || '未知');
+}
+
+function metadata(item) {
+  return [item.author, item.year, languages[item.language] || item.language].filter(Boolean).map(escapeHtml).join(' · ');
+}
+
+function coverArt(item) {
+  const endpoint = '/api/library/covers/' + encodeURIComponent(item.id);
+  const cover = typeof item.cover === 'string' && (item.cover === endpoint || item.cover.startsWith(endpoint + '?'))
+    ? `<img class="library-cover-image" src="${escapeHtml(item.cover)}" alt="" loading="lazy" decoding="async">` : '';
+  const tone = [...item.id].reduce((sum, letter) => sum + letter.charCodeAt(0), 0) % 4;
+  return `<span class="library-cover-art library-cover-tone-${tone}" aria-hidden="true">
+    <span class="library-cover-placeholder">${escapeHtml(item.title)}</span>${cover}</span>`;
+}
+
+function coverButton(item) {
+  return `<button type="button" class="library-cover-open" data-library-action="details"
+    aria-label="查看《${escapeHtml(item.title)}》">${coverArt(item)}</button>`;
+}
+
+function fileActions(item, compact = false) {
   const bridge = window.desktopLibrary;
   const id = escapeHtml(item.id);
-  const format = item.format === 'DEMO' ? '演示' : (item.format || '未知');
-  const metadata = [item.author, item.year, languages[item.language] || item.language].filter(Boolean).map(escapeHtml).join(' · ');
   let actions = '';
   if (item.availability === 'available') {
     const saveLink = '<a class="button small" href="/api/library/files/' + encodeURIComponent(item.id) + '">保存副本</a>';
     actions = bridge?.openLibraryFile
       ? '<button type="button" class="button small" data-library-action="open">打开文件</button>'
       : saveLink;
-    if (bridge?.revealLibraryFile) actions += '<button type="button" class="button small" data-library-action="reveal">打开所在目录</button>';
+    if (!compact && bridge?.revealLibraryFile) actions += '<button type="button" class="button small" data-library-action="reveal">打开所在目录</button>';
+    actions += '<button type="button" class="button small" data-transfer-library="' + id + '">发送到…</button>';
   } else if (item.canRelink && bridge?.relinkLibraryFile) {
     actions = '<button type="button" class="button small" data-library-action="relink">重新关联</button>';
   }
+  return actions ? '<div class="library-actions">' + actions + '</div>' : '';
+}
+
+function availability(item) {
   const unavailable = labels[item.availability];
-  return '<article class="library-row" data-library-id="' + id + '">'
-    + '<span class="format-tag">' + escapeHtml(format) + '</span>'
-    + '<div class="library-book"><h3>' + escapeHtml(item.title) + '</h3>'
-    + (metadata ? '<p>' + metadata + '</p>' : '') + '<p>' + escapeHtml(item.filename) + '</p>'
-    + (unavailable ? '<p class="library-unavailable">' + unavailable + '</p>' : '') + '</div>'
-    + (actions ? '<div class="library-actions">' + actions + '</div>' : '') + '</article>';
+  return unavailable ? `<p class="library-unavailable">${unavailable}</p>` : '';
+}
+
+function row(item) {
+  const details = metadata(item);
+  return `<article class="library-row" data-library-id="${escapeHtml(item.id)}">
+    ${coverArt(item)}<div class="library-book"><h3>${escapeHtml(item.title)}</h3>
+    ${details ? `<p>${details}</p>` : ''}<p>${escapeHtml(item.filename)}</p>${availability(item)}</div>
+    <span class="format-tag">${escapeHtml(formatLabel(item))}</span>${fileActions(item)}</article>`;
+}
+
+function gridCard(item) {
+  return `<article class="library-grid-card" data-library-id="${escapeHtml(item.id)}">
+    ${coverButton(item)}<div class="library-book"><h3>${escapeHtml(item.title)}</h3>
+    ${item.author ? `<p>${escapeHtml(item.author)}</p>` : ''}${availability(item)}</div>
+    <span class="format-tag">${escapeHtml(formatLabel(item))}</span>${fileActions(item, true)}</article>`;
+}
+
+function coverTile(item) {
+  return `<div class="library-cover-tile" data-library-id="${escapeHtml(item.id)}">${coverButton(item)}</div>`;
+}
+
+const layouts = { cover: coverTile, grid: gridCard, list: row };
+
+function renderBooks() {
+  const emptyMessage = criteria.query || criteria.format ? '没有符合条件的书籍' : '下载完成的书籍会显示在这里';
+  results.dataset.display = layout;
+  results.innerHTML = items.length ? items.map(layouts[layout]).join('') : `<p class="empty-inline">${emptyMessage}</p>`;
+}
+
+function renderLayout(nextLayout) {
+  layout = nextLayout;
+  for (const button of layoutButtons) button.setAttribute('aria-pressed', String(button.dataset.libraryLayout === layout));
+  renderBooks();
+}
+
+async function readLayout() {
+  const revision = layoutRevision;
+  try {
+    const response = await fetch('/api/library/layout');
+    const data = await response.json();
+    if (response.ok && Object.hasOwn(layouts, data.layout) && revision === layoutRevision) {
+      savedLayout = data.layout;
+      renderLayout(data.layout);
+    }
+  } catch { /* The book view can still use its default layout. */ }
+}
+
+function saveLayout(nextLayout) {
+  if (layout === nextLayout && savedLayout === nextLayout) return;
+  const revision = ++layoutRevision;
+  renderLayout(nextLayout);
+  layoutWrites = layoutWrites.then(async () => {
+    const response = await fetch('/api/library/layout', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-local-client': '1' },
+      body: JSON.stringify({ layout: nextLayout }),
+    });
+    if (!response.ok) throw new Error('暂时无法保存书库显示方式');
+    savedLayout = nextLayout;
+  }).catch(() => {
+    if (revision === layoutRevision) notice('暂时无法保存书库显示方式。', true);
+  });
+}
+
+function renderDetails(item) {
+  const details = metadata(item);
+  bookDetails.dataset.libraryId = item.id;
+  bookDetails.innerHTML = `<div class="library-book-summary">${coverArt(item)}<div class="library-book">
+    <h2 id="library-book-title">${escapeHtml(item.title)}</h2>
+    ${details ? `<p>${details}</p>` : ''}<p>${escapeHtml(item.filename)}</p>
+    <span class="format-tag">${escapeHtml(formatLabel(item))}</span>${availability(item)}</div></div>${fileActions(item)}`;
 }
 
 async function loadLibrary(target = requestedPage, feedback = '') {
@@ -69,8 +164,10 @@ async function loadLibrary(target = requestedPage, feedback = '') {
     page = requestedPage = data.page;
     pageCount = data.pages;
     title.textContent = '已保存的书籍 · ' + data.total + ' 本';
-    const emptyMessage = criteria.query || criteria.format ? '没有符合条件的书籍' : '下载完成的书籍会显示在这里';
-    results.innerHTML = data.items.length ? data.items.map(row).join('') : '<p class="empty-inline">' + emptyMessage + '</p>';
+    items = data.items;
+    renderBooks();
+    const openBook = bookDialog.open && items.find(item => item.id === bookDetails.dataset.libraryId);
+    if (openBook) renderDetails(openBook);
     pagination.hidden = pageCount <= 1;
     pageLabel.textContent = '第 ' + page + ' / ' + pageCount + ' 页';
     notice([feedback, data.warning].filter(Boolean).join(' '));
@@ -97,38 +194,69 @@ formatField.addEventListener('change', submitSearch);
 refresh.addEventListener('click', () => void loadLibrary());
 previous.addEventListener('click', () => void loadLibrary(page - 1));
 next.addEventListener('click', () => void loadLibrary(page + 1));
+for (const button of layoutButtons) button.addEventListener('click', () => saveLayout(button.dataset.libraryLayout));
+void readLayout();
 
-results.addEventListener('click', async event => {
+async function handleBookAction(event) {
   const button = event.target.closest('[data-library-action]');
   if (!button) return;
   const card = button.closest('[data-library-id]');
   const id = card.dataset.libraryId;
+  const action = button.dataset.libraryAction;
+  if (action === 'details') {
+    const book = items.find(item => item.id === id);
+    if (!book || bookDialog.open) return;
+    notice('', false, bookNotice);
+    renderDetails(book);
+    bookDialog.showModal();
+    return;
+  }
   const bridge = window.desktopLibrary;
+  const insideDialog = bookDialog.contains(button);
+  const messageTarget = insideDialog ? bookNotice : status;
   button.disabled = true;
   try {
-    if (button.dataset.libraryAction === 'relink') {
+    if (action === 'relink') {
       if (await bridge.relinkLibraryFile(id)) {
-        await loadLibrary(undefined, '已重新关联文件');
-        results.querySelector('[data-library-id="' + CSS.escape(id) + '"] button')?.focus();
+        await loadLibrary(undefined, insideDialog ? '' : '已重新关联文件');
+        if (insideDialog && bookDialog.open) {
+          notice('已重新关联文件', false, bookNotice);
+          bookDetails.querySelector('button')?.focus();
+        } else {
+          results.querySelector('[data-library-id="' + CSS.escape(id) + '"] button')?.focus();
+        }
       }
       return;
     }
-    const opened = button.dataset.libraryAction === 'open'
+    const opened = action === 'open'
       ? await bridge.openLibraryFile(id) : await bridge.revealLibraryFile(id);
     if (!opened) {
       await loadLibrary();
-      notice('无法打开此文件，请确认文件仍在原位置。', true);
+      notice('无法打开此文件，请确认文件仍在原位置。', true, messageTarget);
     }
   } catch (error) {
-    notice(error.message || '无法完成文件操作', true);
+    notice(error.message || '无法完成文件操作', true, messageTarget);
   } finally {
     button.disabled = false;
   }
-});
+}
+
+for (const container of [results, bookDetails]) {
+  container.addEventListener('click', handleBookAction);
+  container.addEventListener('load', event => {
+    if (event.target.matches('.library-cover-image')) event.target.classList.add('loaded');
+  }, true);
+  container.addEventListener('error', event => {
+    if (event.target.matches('.library-cover-image')) event.target.remove();
+  }, true);
+}
 
 new MutationObserver(() => {
   if (!libraryView.hidden) void loadLibrary();
-  else request?.abort();
+  else {
+    if (bookDialog.open) bookDialog.close();
+    request?.abort();
+  }
 }).observe(libraryView, { attributes: true, attributeFilter: ['hidden'] });
 
 window.addEventListener('library:update', () => {

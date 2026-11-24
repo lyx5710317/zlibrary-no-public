@@ -84,7 +84,7 @@ try {
       assert.equal(await page.locator('#site-url').inputValue(), '（已隐藏）');
       assert.equal(await page.locator('#download-directory-input').inputValue(), '（已隐藏）');
       assert.doesNotMatch(visibleText + '\n' + visibleInputs, /https?:\/\/|[a-z]:[\\/]|downloads\/demo/i);
-      const panel = await page.locator('#settings-form').boundingBox();
+      const panel = await page.locator('#download-settings-form').boundingBox();
       assert.ok(panel, 'The settings form must be visible');
       options.clip = { x: 0, y: 0, width: 1440, height: Math.ceil(panel.y + panel.height + 14) };
     }

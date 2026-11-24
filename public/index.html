@@ -7,7 +7,6 @@
       <span class="brand-logo"><img src="/brand-logo.png" width="515" height="197" alt="Z-Library"></span>
       <small><em>通往知识和文化的门户<br>每个人都可以使用</em></small>
     </a>
-    <div class="nav-label">LIBRARY WORKSPACE</div>
     <nav aria-label="主导航">
       <button class="nav active" data-view="search" aria-current="page"><span aria-hidden="true">⌕</span>搜索书籍</button>
       <button class="nav" data-view="booklist"><span aria-hidden="true">☷</span>书单导入</button>
@@ -15,14 +14,16 @@
       <button class="nav" data-view="library"><span aria-hidden="true">▤</span>我的书库</button>
       <button class="nav" data-view="settings"><span aria-hidden="true">⚙</span>设置</button>
     </nav>
-    <div class="sidebar-note"><span class="status-dot"></span> 本机运行 · 私有存储</div>
+    <div class="sidebar-note" role="status">
+      <button id="sidebar-status" type="button" data-tone="neutral" aria-disabled="true" tabindex="-1">
+        <span class="status-dot" aria-hidden="true"></span>
+        <span id="sidebar-status-text">待检查账号</span>
+      </button>
+    </div>
   </aside>
   <main>
     <header class="topbar">
-      <span id="breadcrumb">工作空间 / 搜索书籍</span>
       <div>
-        <span class="mode" id="mode">本地模式</span>
-        <span id="session-state" class="session-state" role="status">账号未检测</span>
         <button class="text-button" id="check-session-top" type="button">重新检查</button>
         <button class="button small" id="login">打开登录浏览器 ↗</button>
         <button class="button small" id="completion-notices-button" type="button" aria-expanded="false" aria-controls="completion-notices">提醒 <span id="completion-unread" class="completion-unread" hidden></span></button>
@@ -117,7 +118,14 @@
       <div class="notice" id="queue-error" hidden></div><div id="queue-list" class="queue-list"></div>
     </section>
     <section id="view-library" class="view" hidden>
-      <div class="section-heading"><div><h1>我的书库</h1></div></div>
+      <div class="section-heading library-heading">
+        <h1>我的书库</h1>
+        <div class="library-display" role="group" aria-label="书库显示方式">
+          <button type="button" data-library-layout="cover" aria-pressed="true" aria-controls="local-library-results">封面</button>
+          <button type="button" data-library-layout="grid" aria-pressed="false" aria-controls="local-library-results">网格</button>
+          <button type="button" data-library-layout="list" aria-pressed="false" aria-controls="local-library-results">列表</button>
+        </div>
+      </div>
       <form id="local-library-search" class="panel library-search">
         <label>查找已下载书籍
           <input id="local-library-query" type="search" maxlength="300" placeholder="书名或作者">
@@ -131,57 +139,184 @@
       </form>
       <div class="results-top"><h2 id="local-library-count" aria-live="polite">已保存的书籍</h2><button type="button" class="button" id="local-library-refresh">刷新</button></div>
       <p id="local-library-notice" class="notice" role="status" hidden></p>
-      <div id="local-library-results" class="library-results"></div>
+      <div id="local-library-results" class="library-results" data-display="cover"></div>
       <div id="local-library-pagination" class="queue-pagination" hidden>
         <button type="button" class="button" id="local-library-previous">上一页</button>
         <span id="local-library-page"></span>
         <button type="button" class="button" id="local-library-next">下一页</button>
       </div>
+      <dialog id="library-book-dialog" class="panel library-book-dialog" aria-labelledby="library-book-title">
+        <div id="library-book-details"></div>
+        <p id="library-book-notice" class="notice" role="status" hidden></p>
+        <form method="dialog"><button type="submit" class="button small">关闭</button></form>
+      </dialog>
     </section>
     <section id="view-settings" class="view" hidden>
       <div class="section-heading workflow-heading settings-heading"><h1>设置</h1></div>
-      <section class="panel settings-panel settings-appearance" aria-labelledby="appearance-title">
-        <h2 id="appearance-title">外观</h2>
-        <div id="appearance-options" class="theme-options" role="group" aria-label="界面主题">
-          <label class="theme-option"><input type="radio" name="appearance-theme" value="light" checked><span>明亮主题</span></label>
-          <label class="theme-option"><input type="radio" name="appearance-theme" value="dark"><span>暗色主题</span></label>
+      <section class="settings-group" aria-labelledby="site-settings-title">
+        <h2 id="site-settings-title" class="settings-section-title">账号与站点</h2>
+        <form id="settings-form" class="panel settings-panel">
+          <div class="settings-account">
+            <div>
+              <p id="settings-account-status" role="status">账号状态 · 待检查账号</p>
+              <p id="browser-session">尚未打开登录浏览器。</p>
+            </div>
+            <div class="settings-actions">
+              <button class="button" id="settings-login" type="button">打开登录浏览器 ↗</button>
+              <button class="button" id="settings-recheck" type="button">重新检查</button>
+            </div>
+          </div>
+          <div class="settings-fields">
+            <label>启动时恢复登录会话<select id="restore-session-on-start"><option value="off">关闭（使用时读取会话）</option><option value="on">开启（启动时后台核验）</option></select></label>
+            <label>站点地址<input id="site-url" type="url" required placeholder="https://zh.z-library.sk/"></label>
+            <label>登录与搜索使用的浏览器<select id="browser-choice"><option value="chrome">Google Chrome（推荐）</option><option value="edge">Microsoft Edge</option><option value="auto">自动选择（Chrome 优先）</option></select></label>
+            <label>浏览器运行方式<select id="browser-mode"><option value="background">后台静默（推荐）</option><option value="visible">显示浏览器窗口（排查问题）</option></select></label>
+          </div>
+          <p>启动时可在后台检查本机已保存的登录会话。切换浏览器后，请在对应浏览器中登录。</p>
+          <button class="button primary" type="submit">保存账号与站点设置</button>
+        </form>
+      </section>
+      <section class="settings-group" aria-labelledby="download-settings-title">
+        <h2 id="download-settings-title" class="settings-section-title">下载</h2>
+        <form id="download-settings-form" class="panel settings-panel">
+          <div class="settings-fields settings-download-fields">
+            <div class="settings-field">
+              <label for="download-directory-input">下载根目录</label>
+              <div class="settings-directory-picker">
+                <input id="download-directory-input" type="text" required placeholder="D:\Books">
+                <button type="button" class="button" id="choose-download-directory" hidden>选择目录</button>
+              </div>
+            </div>
+            <label>同时下载数<select id="download-concurrency"><option value="1">1 本（最稳）</option><option value="2">2 本（推荐）</option><option value="3">3 本（较快）</option></select></label>
+          </div>
+          <p>下载目录的更改从新任务开始生效。</p>
+          <button class="button primary" type="submit">保存下载设置</button>
+        </form>
+        <details id="quota-recovery-options" class="panel settings-panel settings-details">
+          <summary>额度恢复后自动继续</summary>
+          <form id="quota-recovery-form" class="settings-details-content">
+            <div class="settings-fields">
+              <label>自动恢复<select id="quota-auto-resume"><option value="off">关闭（手动继续）</option><option value="on">开启（确认额度恢复后继续）</option></select></label>
+              <label>检查间隔（分钟）<input id="quota-check-minutes" type="number" min="5" max="1440" step="1" value="30" required></label>
+            </div>
+            <p>总队列因每日额度用完而自动暂停时，按设置检查额度。确认额度恢复后继续下载。未登录、需要验证或检查失败时保持暂停。</p>
+            <p id="quota-recovery-status"></p>
+            <p id="quota-check-result" hidden></p>
+            <div class="settings-actions">
+              <button class="button primary" type="submit">保存自动恢复设置</button>
+              <button class="button" type="button" id="quota-check-now">只检查当前额度</button>
+            </div>
+          </form>
+          <section class="settings-quota-wait" aria-labelledby="quota-wait-title">
+            <h3 id="quota-wait-title">当前队列等待额度</h3>
+            <p>可将手动暂停的总队列设为等待额度恢复，并开启上方的定时检查。单独暂停的书单仍保持暂停。</p>
+            <button type="button" class="button" id="quota-wait-current">让当前队列等待额度恢复</button>
+          </section>
+        </details>
+      </section>
+      <section id="transfer-settings" class="settings-group transfer-settings" aria-labelledby="transfer-settings-title">
+        <h2 id="transfer-settings-title" class="settings-section-title">传书</h2>
+        <p id="transfer-settings-status" class="notice" role="status" hidden></p>
+        <details class="panel settings-panel transfer-panel">
+          <summary>Kindle · 邮件传书</summary>
+          <form id="kindle-transfer-settings" class="transfer-config" data-transfer-target="kindle">
+            <p>在亚马逊的个人文档设置里，将发件邮箱加入允许列表。<a href="https://digprjsurvey.amazon.co.uk/csad/help/node/G7NECT4B4ZWHQ8WV" target="_blank" rel="noopener noreferrer">查看配置方法 ↗</a></p>
+            <div class="transfer-fields">
+              <label>Kindle 收件地址<input name="recipient" type="email" placeholder="name@kindle.com" maxlength="254" required></label>
+              <label>发件邮箱<input name="sender" type="email" maxlength="254" required></label>
+              <label>SMTP 服务器<input name="host" placeholder="smtp.example.com" maxlength="253" required></label>
+              <label>SMTP 端口<input name="port" type="number" min="1" max="65535" step="1" value="465" required></label>
+              <label>SMTP 用户名<input name="username" placeholder="默认使用发件邮箱" maxlength="254"></label>
+              <label id="kindle-secret-field">SMTP 授权码<input name="secret" type="password" autocomplete="new-password" maxlength="4096"></label>
+            </div>
+            <p>常用端口为 465（TLS）或 587（STARTTLS）。<span id="kindle-secret-help"></span></p>
+            <div class="transfer-actions">
+              <button class="button primary" type="submit">保存 Kindle 设置</button>
+              <button class="button" type="button" data-transfer-test="kindle">测试 SMTP 连接</button>
+              <button class="text-button" type="button" data-transfer-remove="kindle" hidden>清除 Kindle 设置</button>
+            </div>
+          </form>
+        </details>
+        <details class="panel settings-panel transfer-panel">
+          <summary>微信读书 · 传书到手机</summary>
+          <div class="transfer-config">
+            <p>用专用浏览器扫码登录微信读书。发送 EPUB 时，程序会在官方页面选中本地文件。</p>
+            <div class="transfer-actions"><button class="button" type="button" data-transfer-test="weread">打开微信读书登录</button></div>
+          </div>
+        </details>
+        <details class="panel settings-panel transfer-panel">
+          <summary>BOOX · 局域网传书</summary>
+          <form id="boox-transfer-settings" class="transfer-config" data-transfer-target="boox">
+            <p>让电脑和 BOOX 接入同一网络，在设备上打开 BOOXDrop，然后填写屏幕显示的网址。</p>
+            <p>跨网发送可使用设备所在服务器的云端传书页。<a href="https://send2boox.com/" target="_blank" rel="noopener noreferrer">中国</a> · <a href="https://push.boox.com/" target="_blank" rel="noopener noreferrer">美国／越南</a> · <a href="https://eur.boox.com/" target="_blank" rel="noopener noreferrer">欧洲</a></p>
+            <label>BOOXDrop 设备地址<input name="url" type="url" placeholder="http://192.168.1.20:8085" maxlength="200" required></label>
+            <div class="transfer-actions">
+              <button class="button primary" type="submit">保存设备地址</button>
+              <button class="button" type="button" data-transfer-test="boox">测试设备连接</button>
+              <button class="text-button" type="button" data-transfer-remove="boox" hidden>清除设备地址</button>
+            </div>
+          </form>
+        </details>
+        <details class="panel settings-panel transfer-panel">
+          <summary>最近传书记录</summary>
+          <ul id="transfer-history" class="transfer-history"></ul>
+        </details>
+      </section>
+      <section class="settings-group" aria-labelledby="appearance-title">
+        <h2 id="appearance-title" class="settings-section-title">外观</h2>
+        <div class="panel settings-panel">
+          <div id="appearance-options" class="theme-options" role="group" aria-label="界面主题">
+            <label class="theme-option"><input type="radio" name="appearance-theme" value="light" checked><span>明亮主题</span></label>
+            <label class="theme-option"><input type="radio" name="appearance-theme" value="dark"><span>暗色主题</span></label>
+          </div>
         </div>
       </section>
-      <section class="settings-group" aria-labelledby="site-settings-title">
-        <h2 id="site-settings-title" class="settings-section-title">站点设置</h2>
-        <p class="settings-intro">使用正常网站权限，登录状态只保存在本机。</p>
-        <form id="settings-form" class="panel settings-panel">
-          <h3>网站与下载</h3>
-          <label>站点地址<input id="site-url" type="url" required placeholder="https://zh.z-library.sk/"></label>
-          <label for="download-directory-input">下载根目录</label>
-          <div class="settings-directory-picker">
-            <input id="download-directory-input" type="text" required placeholder="D:\Books">
-            <button type="button" class="button" id="choose-download-directory" hidden>选择目录</button>
-          </div>
-          <label>同时下载数<select id="download-concurrency"><option value="1">1 本（最稳）</option><option value="2">2 本（推荐）</option><option value="3">3 本（较快）</option></select></label>
-          <label>登录与搜索使用的浏览器<select id="browser-choice"><option value="chrome">Google Chrome（推荐）</option><option value="edge">Microsoft Edge</option><option value="auto">自动选择（Chrome 优先）</option></select></label>
-          <label>浏览器运行方式<select id="browser-mode"><option value="background">后台静默（推荐）</option><option value="visible">显示浏览器窗口（排查问题）</option></select></label>
-          <p>后台静默模式使用正常浏览器会话，窗口会移到屏幕外并保持最小化，网页在后台标签页中打开。新任务使用新的下载目录；已有任务和文件仍保留。</p>
-          <button class="button primary" type="submit">保存设置</button>
-        </form>
-        <section class="panel settings-panel" aria-labelledby="diagnostics-title">
-          <h3 id="diagnostics-title">故障诊断</h3>
+      <section class="settings-group" aria-labelledby="diagnostics-title">
+        <h2 id="diagnostics-title" class="settings-section-title">诊断与本地数据</h2>
+        <div class="panel settings-panel">
           <p>检查当前已保存的站点和目录设置、专用浏览器及账号状态。检查期间保留下载队列。</p>
           <div class="diagnostics-actions">
             <button type="button" class="button primary" id="check-environment">检查运行环境</button>
+            <button type="button" class="button" id="check-browser">检查当前页面</button>
             <button type="button" class="button" id="copy-diagnostics" hidden>复制诊断信息</button>
           </div>
           <p id="diagnostics-status" role="status" hidden></p>
           <ul id="diagnostics-checks" class="diagnostics-checks" hidden></ul>
           <textarea id="diagnostics-report" aria-label="脱敏诊断信息" rows="7" readonly hidden></textarea>
-        </section>
-        <form id="quota-recovery-form" class="panel settings-panel"><h3>额度恢复后自动继续</h3><label>自动恢复<select id="quota-auto-resume"><option value="off">关闭（手动继续）</option><option value="on">开启（确认额度恢复后继续）</option></select></label><label>检查间隔（分钟）<input id="quota-check-minutes" type="number" min="5" max="1440" step="1" value="30" required></label><p>只在每日额度用完而自动暂停时，后台读取网站最新额度，不会试下载。默认关闭，默认检查间隔 30 分钟；未登录、需要验证、网络异常或 HTTP 429 时保持暂停。手动保持暂停及单独暂停的书单不会自动恢复。程序退出后不检查，重新启动后可继续检查额度暂停的队列。</p><p id="quota-recovery-status"></p><p id="quota-check-result" hidden></p><button class="button primary" type="submit">保存自动恢复设置</button> <button class="button" type="button" id="quota-check-now">只检查当前额度</button></form>
-        <div class="panel settings-panel"><h3>当前队列等待额度</h3><p>当前队列若是手动暂停，可在确认网站额度已满后，明确转为“等待额度恢复后自动继续”。只读取额度、不试下载，书单的单独暂停仍保留。此操作会开启上方设置的自动恢复间隔。</p><button type="button" class="button" id="quota-wait-current">让当前队列等待额度恢复</button></div>
-        <div class="panel settings-panel"><h3>浏览器会话</h3><p id="browser-session">尚未打开登录浏览器。</p><button type="button" class="button" id="check-browser">检查当前页面</button><p>搜索、书单读取和下载默认在后台进行；只有点击右上角“打开登录浏览器”时才显示窗口，方便登录或处理网站验证。首次切换浏览器后需重新登录。</p></div>
-        <div class="panel settings-panel"><h3>本地文件与会话</h3><dl><dt>下载位置</dt><dd id="download-directory"></dd><dt>会话存储</dt><dd>Chrome：.data/live/browser-profile-chrome；Edge：.data/live/browser-profile（独立浏览器配置）</dd><dt>下载策略</dt><dd>按设置并行下载；网站书单按书单名称建立独立文件夹，并先检查该文件夹内已有文件。单本失败不会影响其他任务，可单独重试。</dd></dl><p>任务与网站书单会保留；重启后点击「继续下载」恢复待处理任务。TXT/CSV 匹配结果仅在本次运行中保留。</p><p>仅下载你有权获取的内容，遵守网站额度与访问规则。</p></div>
+        </div>
+        <details class="panel settings-panel settings-details">
+          <summary>本地文件与会话</summary>
+          <dl>
+            <dt>下载位置</dt><dd id="download-directory"></dd>
+            <dt>会话存储</dt><dd>程序数据目录中的独立浏览器配置。Chrome 使用 browser-profile-chrome，Edge 使用 browser-profile。</dd>
+          </dl>
+          <p>下载记录和网站书单可在重启后查看。TXT／CSV 匹配结果仅在本次运行中保留。</p>
+        </details>
       </section>
     </section>
-    <footer><span>Z-Library · 本地书房</span></footer>
+    <footer class="page-footer"><span>@Z-LibraryNo</span></footer>
   </main><div id="toast" role="status" aria-live="polite" hidden></div>
+  <dialog id="transfer-dialog" class="panel transfer-dialog" aria-labelledby="transfer-title">
+    <form id="transfer-form">
+      <h2 id="transfer-title">发送到阅读器</h2>
+      <p id="transfer-book-name" class="transfer-book-name"></p>
+      <label for="transfer-target">传书目标</label>
+      <select id="transfer-target" required></select>
+      <p id="transfer-target-help"></p>
+      <p id="transfer-result" class="notice" role="status" hidden></p>
+      <div class="transfer-actions transfer-fallbacks">
+        <a id="transfer-manual" class="button" target="_blank" rel="noopener noreferrer" hidden></a>
+        <button id="transfer-boox-page" class="button" type="button" hidden>打开设备上传页</button>
+        <button id="transfer-file-location" class="button" type="button" hidden>在文件夹中显示</button>
+        <a id="transfer-save-copy" class="button" hidden>保存副本</a>
+      </div>
+      <div class="transfer-actions">
+        <button id="transfer-send" class="button primary" type="submit" disabled>发送</button>
+        <button id="transfer-setup" class="button" type="button" hidden>打开传书设置</button>
+        <button id="transfer-close" class="button" type="button">关闭</button>
+      </div>
+    </form>
+  </dialog>
   <script type="module" src="/library.js"></script>
+  <script type="module" src="/transfer.js"></script>
 </body></html>

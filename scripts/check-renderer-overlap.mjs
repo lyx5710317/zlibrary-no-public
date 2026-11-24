@@ -75,7 +75,7 @@ try {
   const saved = page.waitForResponse(response => new URL(response.url()).pathname === '/api/settings');
   await page.locator('#settings-form button[type="submit"]').click();
   assert.equal((await saved).status(), 200);
-  await page.getByText('设置已保存，新任务将使用新的下载目录、并发数和浏览器运行方式', { exact: true }).waitFor();
+  await page.getByText('账号与站点设置已保存', { exact: true }).waitFor();
   await page.locator('#settings-form button[type="submit"]:not(:disabled)').waitFor();
   allowSearch.resolve();
   await nav('search').click();
@@ -106,6 +106,7 @@ try {
     const title = document.querySelector('#queue-control-title');
     new MutationObserver(() => window.queueTitles.push(title.textContent)).observe(title, { childList: true });
   }, newQueue);
+  await page.locator('#quota-recovery-options summary').click();
   const quotaSaved = page.waitForResponse(response => new URL(response.url()).pathname === '/api/quota-recovery');
   await page.locator('#quota-recovery-form button[type="submit"]').click();
   await quotaSaved;

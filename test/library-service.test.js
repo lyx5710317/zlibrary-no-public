@@ -28,6 +28,67 @@ async function post(service, route, value = {}) {
   return response.json();
 }
 
+async function sessionStatus(service) {
+  const response = await fetch(service.origin + '/api/browser/session', { signal: AbortSignal.timeout(5000) });
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('cache-control'), /no-store/);
+  return response.json();
+}
+
+test('account status checks only an open dedicated session and returns no page details', async t => {
+  const site = 'https://library.example';
+  let provider;
+  let navigated = false;
+  let launchedBrowser = false;
+  let readCount = 0;
+  let closed = false;
+  let snapshot = { url: site, title: 'Books', text: 'Example account details', loginForm: false, signOut: false };
+  const page = {
+    isClosed: () => false,
+    url: () => site,
+    goto: async () => { navigated = true; },
+    locator: () => ({
+      async evaluate() {
+        readCount++;
+        if (closed) {
+          provider.context = null;
+          throw new Error('Browser closed during check');
+        }
+        return snapshot;
+      },
+    }),
+  };
+  t.mock.method(LibraryProvider.prototype, 'browser', async () => { launchedBrowser = true; });
+  t.mock.method(LibraryProvider.prototype, 'login', async function () {
+    provider = this;
+    this.context = { pages: () => [page], async close() {} };
+    return {};
+  });
+  const service = await startLibrary({ ...await fixture(t), demo: false });
+  try {
+    assert.deepEqual(await sessionStatus(service), { status: 'not-open' });
+    await post(service, 'settings', { site });
+    await post(service, 'login');
+    assert.deepEqual(await sessionStatus(service), { status: 'unconfirmed' });
+    snapshot = { ...snapshot, signOut: true };
+    assert.deepEqual(await sessionStatus(service), { status: 'logged-in' });
+    snapshot = { ...snapshot, url: site + '/login', signOut: false };
+    assert.deepEqual(await sessionStatus(service), { status: 'login-required' });
+    snapshot = { ...snapshot, url: site, text: 'Checking your browser' };
+    assert.deepEqual(await sessionStatus(service), { status: 'verification' });
+    provider.active++;
+    assert.deepEqual(await sessionStatus(service), { status: 'busy' });
+    assert.equal(readCount, 4);
+    provider.active--;
+    closed = true;
+    assert.deepEqual(await sessionStatus(service), { status: 'not-open' });
+    assert.equal(launchedBrowser, false);
+    assert.equal(navigated, false);
+  } finally {
+    await service.close();
+  }
+});
+
 test('site changes exclude overlapping searches and quota-setting writes', async t => {
   const options = await fixture(t);
   const providerClosing = Promise.withResolvers();
@@ -92,6 +153,7 @@ test('embedded demo service sends progress to opt-in clients and a full queue on
   });
   const service = await startLibrary(options);
   try {
+    assert.deepEqual(await sessionStatus(service), { status: 'demo' });
     const events = await openQueueEvents(service, '?progress=delta');
     const legacyEvents = await openQueueEvents(service);
     assert.deepEqual((await events()).data.jobs, []);

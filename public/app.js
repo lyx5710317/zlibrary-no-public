@@ -54,8 +54,9 @@ function toast(message, error = false) {
   clearTimeout(toastTimer); toastTimer = setTimeout(() => $('#toast').hidden = true, error ? 9000 : 5000);
 }
 function notice(id, message, error = false) { const el = $(id); el.textContent = message || ''; el.hidden = !message; el.classList.toggle('danger', error); }
-async function api(route, input) {
-  const response = await fetch(`/api/${route}`, input === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Local-Client': '1' }, body: JSON.stringify(input) });
+async function api(route, input, signal) {
+  const options = input === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Local-Client': '1' }, body: JSON.stringify(input) };
+  const response = await fetch(`/api/${route}`, { ...options, signal });
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || '请求失败');
   return data;
@@ -86,7 +87,6 @@ function view(name) {
     if (current) el.setAttribute('aria-current', 'page');
     else el.removeAttribute('aria-current');
   });
-  $('#breadcrumb').textContent = '工作空间 / ' + ({ search: '搜索书籍', booklist: '书单导入', queue: '下载管理', library: '我的书库', settings: '设置' }[name]);
 }
 $$('[data-view]').forEach(button => button.addEventListener('click', () => view(button.dataset.view)));
 
@@ -378,35 +378,121 @@ $('#download-selected').onclick = () => task($('#download-selected'), async () =
   }
   await refresh();
 });
-function showSessionState(label, tone, detail = '') {
-  const indicator = $('#session-state');
-  indicator.textContent = label;
-  indicator.dataset.tone = tone;
-  indicator.title = detail;
+const sidebarStatus = $('#sidebar-status');
+const sidebarStatusText = $('#sidebar-status-text');
+const loginButtons = [$('#login'), $('#settings-login')];
+const [loginButton] = loginButtons;
+const checkSessionButtons = [$('#check-session-top'), $('#settings-recheck')];
+const settingsAccountStatus = $('#settings-account-status');
+const sessionLabels = {
+  'logged-in': { label: '正常运行', tone: 'ok', detail: '本地服务已连接，账号已确认登录。' },
+  'login-required': { label: '请登录账号', tone: 'login', detail: '点击打开专用浏览器并登录账号。', action: 'login' },
+  verification: { label: '请完成验证', tone: 'attention', detail: '点击打开专用浏览器，按网站提示完成验证。', action: 'login' },
+  denied: { label: '站点访问异常', tone: 'attention', detail: '站点拒绝了当前会话，请在专用浏览器中查看提示。' },
+  'not-open': { label: '待检查账号', tone: 'neutral', detail: '请先打开专用浏览器，完成登录后返回这里。' },
+  busy: { label: '待检查账号', tone: 'neutral', detail: '专用浏览器正在处理任务，稍后会重新检查。' },
+  unconfirmed: { label: '待检查账号', tone: 'neutral', detail: '在专用浏览器中登录后返回应用，再点击「重新检查」。' },
+  demo: { label: '演示模式', tone: 'neutral', detail: '演示模式可直接体验界面。' },
+  disconnected: { label: '服务连接异常', tone: 'error', detail: '无法连接本地服务，请重新打开应用。' },
+};
+let serviceConnected;
+let sessionStatus = 'unconfirmed';
+let sessionRevision = 0;
+let lastSessionCheck = 0;
+let sessionCheck;
+
+function renderSidebarStatus() {
+  const key = serviceConnected === false ? 'disconnected' : state.app?.demo ? 'demo' : sessionStatus;
+  const { label, tone, detail, action } = sessionLabels[key];
+  if (sidebarStatusText.textContent !== label) sidebarStatusText.textContent = label;
+  sidebarStatus.dataset.tone = tone;
+  sidebarStatus.title = detail;
+  if (action) sidebarStatus.dataset.action = action;
+  else delete sidebarStatus.dataset.action;
+  sidebarStatus.setAttribute('aria-disabled', String(!action));
+  sidebarStatus.tabIndex = action ? 0 : -1;
+  const accountLabel = key === 'logged-in' ? '已登录' : label;
+  const accountText = `账号状态 · ${accountLabel}`;
+  if (settingsAccountStatus.textContent !== accountText) settingsAccountStatus.textContent = accountText;
+  settingsAccountStatus.dataset.tone = tone;
 }
-$('#check-session-top').onclick = () => task($('#check-session-top'), async () => {
-  showSessionState('正在检查账号', 'neutral');
-  try {
-    const { checks } = await api('diagnostics', {});
-    const session = checks.find(check => check.id === 'session');
-    const site = checks.find(check => check.id === 'site');
-    const browser = checks.find(check => check.id === 'browser');
-    const states = {
-      SESSION_LOGGED_IN: ['已登录', 'success'], SESSION_LOGIN_REQUIRED: ['需登录', 'attention'],
-      SESSION_VERIFICATION_REQUIRED: ['需验证', 'attention'], SESSION_ACCESS_DENIED: ['站点异常', 'attention'],
-    };
-    const explicit = states[session?.code];
-    const result = explicit || (browser?.status === 'issue' ? ['浏览器不可用', 'attention'] : site?.status === 'issue'
-      ? ['站点异常', 'attention'] : ['账号未检测', 'neutral']);
-    const detail = explicit ? session.detail : (browser?.status === 'issue' ? browser.detail : site?.status === 'issue' ? site.detail : session?.detail);
-    showSessionState(...result, detail);
-    if (detail) toast(detail, result[1] === 'attention');
-  } catch (error) {
-    showSessionState('账号未检测', 'neutral');
-    throw error;
-  }
-});
-$('#login').onclick = () => task($('#login'), async () => { $('#login').textContent = '正在打开…'; try { const result = await api('login', {}); showSessionState('账号未检测', 'neutral'); toast(result.message); } finally { $('#login').textContent = '打开登录浏览器 ↗'; } });
+
+function invalidateSessionStatus() {
+  sessionRevision++;
+  lastSessionCheck = 0;
+  sessionStatus = 'unconfirmed';
+  renderSidebarStatus();
+}
+
+function checkAccount({ force = false, manual = false } = {}) {
+  if (!serviceConnected || !state.app || state.app.demo || pendingButtons.has(loginButton)) return;
+  if (!manual && !state.app.browserSession?.open) return;
+  if (sessionCheck?.revision === sessionRevision) return sessionCheck.promise;
+  if (!force && Date.now() - lastSessionCheck < 15_000) return;
+  lastSessionCheck = Date.now();
+  const revision = sessionRevision;
+  const promise = api('browser/session', undefined, AbortSignal.timeout(5000))
+    .then(({ status }) => {
+      if (revision !== sessionRevision) return;
+      const account = Object.hasOwn(sessionLabels, status) && status !== 'demo' && status !== 'disconnected' ? status : 'unconfirmed';
+      // An in-flight browser task is inconclusive. Preserve the last verified result.
+      if (account !== 'busy') sessionStatus = account;
+      renderSidebarStatus();
+      return sessionLabels[account];
+    })
+    .catch(() => {
+      if (revision !== sessionRevision) return;
+      sessionStatus = 'unconfirmed';
+      renderSidebarStatus();
+      return sessionLabels.unconfirmed;
+    })
+    .finally(() => { if (sessionCheck?.promise === promise) sessionCheck = null; });
+  sessionCheck = { revision, promise };
+  return promise;
+}
+
+for (const button of checkSessionButtons) {
+  button.onclick = () => task(button, async () => {
+    if (!serviceConnected) await refresh();
+    const result = await checkAccount({ force: true, manual: true });
+    if (result) toast(result.detail, result.tone === 'attention' || result.tone === 'login');
+  });
+}
+
+async function openLoginBrowser() {
+  if (pendingButtons.has(loginButton)) return;
+  await task(loginButton, async () => {
+    const previousStatus = sessionStatus;
+    invalidateSessionStatus();
+    const revision = sessionRevision;
+    for (const button of loginButtons) {
+      button.textContent = '正在打开…';
+      button.disabled = true;
+    }
+    try {
+      const result = await api('login', {});
+      toast(result.message);
+      await refresh();
+    } catch (error) {
+      if (revision === sessionRevision && serviceConnected) {
+        sessionStatus = previousStatus;
+        renderSidebarStatus();
+      }
+      throw error;
+    } finally {
+      for (const button of loginButtons) {
+        button.textContent = '打开登录浏览器 ↗';
+        button.disabled = false;
+      }
+    }
+  });
+  void checkAccount();
+}
+
+for (const button of loginButtons) button.onclick = () => void openLoginBrowser();
+sidebarStatus.onclick = () => {
+  if (sidebarStatus.dataset.action === 'login') void openLoginBrowser();
+};
 $('#check-browser').onclick = () => task($('#check-browser'), async () => { const result = await api('browser/check', {}); toast(result.message); await refresh(); });
 
 $('#booklist-file').onchange = async event => {
@@ -690,7 +776,7 @@ function jobControls(job, batch) {
     const reveal = window.desktopLibrary?.revealDownloadedFile
       ? `<button class="text-button" data-action="reveal-file" data-id="${escapeHtml(job.id)}">在文件夹中显示</button>`
       : '';
-    return `<a class="text-button" href="/api/files/${job.id}">另存文件 ↗</a>${reveal}`;
+    return `<a class="text-button" href="/api/files/${job.id}">另存文件 ↗</a>${reveal}<button type="button" class="text-button" data-transfer-job="${escapeHtml(job.id)}">发送到…</button>`;
   }
   if (['queued', 'running'].includes(job.status)) return `<button class="text-button" data-action="cancel" data-id="${job.id}">取消本书</button>`;
   const retry = batch.state === 'active' ? `<button class="text-button" data-action="retry" data-id="${job.id}">重试</button>` : '';
@@ -978,18 +1064,42 @@ $('#clear-selected-queue').onclick = () => task($('#clear-selected-queue'), asyn
   toast(`已清理 ${ids.length} 条所选单本记录，本地文件仍保留`);
 });
 $('#clear-queue').onclick = () => task($('#clear-queue'), async () => { await queueAction('clear'); toast('已清理全部结束的单本记录，书单记录和本地文件仍保留'); });
-$('#settings-form').onsubmit = event => { event.preventDefault(); task($('#settings-form button[type="submit"]'), async () => {
-  const { settings } = await api('settings', { site: $('#site-url').value, browser: $('#browser-choice').value, browserMode: $('#browser-mode').value, downloadDirectory: $('#download-directory-input').value, downloadConcurrency: Number($('#download-concurrency').value) });
+function bindSettingsForm(selector, readValues, applySaved, message) {
+  const form = $(selector);
+  const button = form.querySelector('button[type="submit"]');
+  form.onsubmit = event => {
+    event.preventDefault();
+    void task(button, async () => {
+      const { settings } = await api('settings', readValues());
+      invalidateSessionStatus();
+      applySaved(settings);
+      clearDiagnostics();
+      toast(message);
+      await refresh();
+    });
+  };
+}
+
+bindSettingsForm('#settings-form', () => ({
+  site: $('#site-url').value,
+  browser: $('#browser-choice').value,
+  browserMode: $('#browser-mode').value,
+  restoreSessionOnStart: $('#restore-session-on-start').value === 'on',
+}), settings => {
   $('#site-url').value = settings.site;
   $('#browser-choice').value = settings.browser;
+  $('#browser-mode').value = settings.browserMode;
+  $('#restore-session-on-start').value = settings.restoreSessionOnStart ? 'on' : 'off';
+  resetSearchResults();
+}, '账号与站点设置已保存');
+
+bindSettingsForm('#download-settings-form', () => ({
+  downloadDirectory: $('#download-directory-input').value,
+  downloadConcurrency: Number($('#download-concurrency').value),
+}), settings => {
   $('#download-directory-input').value = settings.downloadDirectory;
   $('#download-concurrency').value = settings.downloadConcurrency;
-  $('#browser-mode').value = settings.browserMode;
-  resetSearchResults();
-  clearDiagnostics();
-  toast('设置已保存，新任务将使用新的下载目录、并发数和浏览器运行方式');
-  await refresh();
-}); };
+}, '下载设置已保存');
 
 const directoryPicker = $('#choose-download-directory');
 if (typeof window.desktopLibrary?.chooseDownloadDirectory === 'function') {
@@ -1073,7 +1183,7 @@ $('#quota-wait-current').onclick = () => { if (!confirm('确认将当前队列�
 async function readState() {
   const queueAtStart = queueRevision, websiteAtStart = websiteRevision, matchingAtStart = matchingRevision;
   try {
-    const data = await api('state');
+    const data = await api('state', undefined, AbortSignal.timeout(5000));
     const previous = state.app;
     if (previous && queueAtStart !== queueRevision) data.queue = previous.queue;
     if (previous && websiteAtStart !== websiteRevision) data.websiteBooklist = previous.websiteBooklist;
@@ -1084,18 +1194,27 @@ async function readState() {
       applyTheme(savedTheme);
     }
     notice('#connection-error', '');
-    $('#demo-banner').hidden = !data.demo; $('#mode').textContent = data.demo ? '演示模式' : '本地模式';
-    $('#session-state').hidden = $('#check-session-top').hidden = !!data.demo;
-    if (previous && (previous.settings.site !== data.settings.site || previous.settings.browser !== data.settings.browser || (previous.browserSession?.open && !data.browserSession?.open))) {
-      showSessionState('账号未检测', 'neutral');
-    }
-    if (first) { $('#site-url').value = data.settings.site; $('#browser-choice').value = data.settings.browser || 'chrome'; $('#browser-mode').value = data.settings.browserMode || 'background'; $('#download-directory-input').value = data.settings.downloadDirectory || data.directory; $('#download-concurrency').value = data.settings.downloadConcurrency || 2; }
+    $('#demo-banner').hidden = !data.demo;
+    for (const button of checkSessionButtons) button.hidden = !!data.demo;
+    const sessionChanged = previous && (previous.demo !== data.demo || previous.settings.site !== data.settings.site
+      || previous.settings.browser !== data.settings.browser || previous.browserSession?.open !== data.browserSession?.open);
+    const wasConnected = serviceConnected;
+    serviceConnected = true;
+    if (!wasConnected || sessionChanged) invalidateSessionStatus();
+    if (first) { $('#site-url').value = data.settings.site; $('#browser-choice').value = data.settings.browser || 'chrome'; $('#browser-mode').value = data.settings.browserMode || 'background'; $('#restore-session-on-start').value = data.settings.restoreSessionOnStart ? 'on' : 'off'; $('#download-directory-input').value = data.settings.downloadDirectory || data.directory; $('#download-concurrency').value = data.settings.downloadConcurrency || 2; }
     if (first) { $('#quota-auto-resume').value = data.settings.quotaAutoResume ? 'on' : 'off'; $('#quota-check-minutes').value = data.settings.quotaCheckMinutes || 30; }
     $('#download-directory').textContent = data.directory;
     if (first && data.websiteBooklist) $('#website-booklist-url').value = data.websiteBooklist.url;
-    $('#browser-session').textContent = data.browserSession ? `${data.browserSession.browser || '浏览器'} · ${data.browserSession.open ? '已打开' : '未打开'}。${data.browserSession.message || '点击右上角打开登录浏览器。'}` : '服务版本已更新，请重启本地服务以启用 Chrome 会话。';
+    $('#browser-session').textContent = data.browserSession ? `${data.browserSession.browser || '浏览器'} · ${data.browserSession.open ? '已打开' : '未打开'}${data.browserSession.message ? `。${data.browserSession.message}` : ''}` : '重启本地服务后可查看浏览器会话。';
     renderQueue(data.queue); renderMatching(data.matching); renderWebsiteBooklist(data.websiteBooklist);
-  } catch (e) { notice('#connection-error', `无法连接本地服务：${e.message}。请确认服务仍在运行；可重新打开本地书房。`, true); }
+    void checkAccount();
+  } catch (e) {
+    if (serviceConnected !== false) {
+      serviceConnected = false;
+      invalidateSessionStatus();
+    }
+    notice('#connection-error', `无法连接本地服务：${e.message}。请确认服务仍在运行；可重新打开本地书房。`, true);
+  }
 }
 
 let refreshRequest, refreshAgain = false;
@@ -1114,12 +1233,24 @@ function refresh() {
 }
 applyLayout(); selection(); await refresh();
 const events = new EventSource('/api/events?progress=delta');
-events.onopen = () => eventsConnected = true;
-events.onerror = () => eventsConnected = false;
+events.onopen = () => {
+  eventsConnected = true;
+  if (!serviceConnected) void refresh();
+};
+events.onerror = () => {
+  eventsConnected = false;
+  void refresh();
+};
 events.addEventListener('queue', event => { if (!state.app) return; queueRevision++; state.app.queue = JSON.parse(event.data); renderQueue(state.app.queue); renderWebsiteBooklist(state.app.websiteBooklist); });
 events.addEventListener('queue-progress', event => { if (state.app) { queueRevision++; renderProgress(JSON.parse(event.data)); } });
 events.addEventListener('completions', event => updateCompletionNotices(JSON.parse(event.data)));
 events.addEventListener('library', () => window.dispatchEvent(new Event('library:update')));
 events.addEventListener('booklist', event => { if (state.app) acceptWebsiteBooklist(JSON.parse(event.data)); });
+function checkOnReturn() {
+  void refresh().then(() => checkAccount({ force: true }));
+}
+window.addEventListener('focus', checkOnReturn);
+events.addEventListener('account-session', checkOnReturn);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkOnReturn(); });
 let refreshTicks = 0;
 setInterval(() => { if (!eventsConnected || ++refreshTicks % 7 === 0) refresh(); }, 1500);

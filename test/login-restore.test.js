@@ -1,0 +1,139 @@
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import test from 'node:test';
+import { LibraryProvider } from '../src/provider.js';
+import { startLibrary } from '../src/server.js';
+
+const site = 'https://library.example';
+
+async function tempDirectory(t) {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'zlib-login-restore-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  return directory;
+}
+
+function authenticPage() {
+  return {
+    url: () => site,
+    isClosed: () => false,
+    locator: () => ({ evaluate: async () => ({ url: site, title: 'Books', text: '', signOut: true }) }),
+  };
+}
+
+test('startup session verification reuses an existing dedicated profile in the background', async t => {
+  const dataDir = await tempDirectory(t);
+  const executable = path.join(dataDir, 'test-browser.exe');
+  await writeFile(executable, '');
+  const previous = process.env.BROWSER_PATH;
+  process.env.BROWSER_PATH = executable;
+  t.after(() => {
+    if (previous === undefined) delete process.env.BROWSER_PATH;
+    else process.env.BROWSER_PATH = previous;
+  });
+  const provider = new LibraryProvider({ getSettings: () => ({ site, browser: 'chrome', browserMode: 'visible' }), dataDir });
+  const page = authenticPage();
+  const visits = [];
+  page.goto = async url => {
+    visits.push(url);
+    return { ok: () => true };
+  };
+  const context = { pages: () => [page] };
+  const launch = t.mock.method(provider, 'browser', async (_interactive, _forceBackground) => {
+    provider.context = context;
+    return context;
+  });
+  const operation = t.mock.method(provider, 'operationPage', async () => page);
+
+  await provider.restoreSession();
+  assert.equal(launch.mock.callCount(), 0);
+
+  await mkdir(path.join(dataDir, 'browser-profile-custom'));
+  await provider.restoreSession();
+  assert.deepEqual(launch.mock.calls[0].arguments, [false, true]);
+  assert.deepEqual(operation.mock.calls[0].arguments, [context, true]);
+  assert.deepEqual(visits, [site]);
+  assert.equal(await provider.diagnoseSession(), 'logged-in');
+});
+
+test('startup verification is opt-in across restarts and never starts in demo', async t => {
+  const directory = await tempDirectory(t);
+  const options = { dataDir: path.join(directory, 'state'), defaultDirectory: path.join(directory, 'books') };
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const restore = t.mock.method(LibraryProvider.prototype, 'restoreSession', async function (signal) {
+    started.resolve(signal);
+    await release.promise;
+    this.context = { pages: () => [authenticPage()], close: async () => {} };
+  });
+  const first = await startLibrary(options);
+  try {
+    const state = await fetch(first.origin + '/api/state').then(response => response.json());
+    assert.equal(state.settings.restoreSessionOnStart, false);
+    assert.equal(restore.mock.callCount(), 0);
+    const saved = await fetch(first.origin + '/api/settings', {
+      method: 'POST', headers: { 'x-local-client': '1', 'content-type': 'application/json' },
+      body: JSON.stringify({ site, restoreSessionOnStart: true }),
+    });
+    assert.equal(saved.status, 200);
+    assert.equal((await saved.json()).settings.restoreSessionOnStart, true);
+    assert.equal(restore.mock.callCount(), 0);
+  } finally {
+    await first.close();
+  }
+
+  const demo = await startLibrary({ ...options, demo: true });
+  await demo.close();
+  assert.equal(restore.mock.callCount(), 0);
+
+  const restarted = await startLibrary(options);
+  try {
+    assert.equal(restore.mock.callCount(), 1);
+    assert.equal((await started.promise).aborted, false);
+    const status = () => fetch(restarted.origin + '/api/browser/session').then(response => response.json()).then(data => data.status);
+    assert.equal(await status(), 'busy');
+    release.resolve();
+    let verified;
+    for (let attempt = 0; attempt < 20; attempt++) {
+      verified = await status();
+      if (verified !== 'busy') break;
+      await delay(10);
+    }
+    assert.equal(verified, 'logged-in');
+    const state = await fetch(restarted.origin + '/api/state').then(response => response.json());
+    assert.equal(state.queue.jobs.length, 0);
+  } finally {
+    release.resolve();
+    await restarted.close();
+  }
+});
+
+test('opening the login window interrupts a pending background check', async t => {
+  const directory = await tempDirectory(t);
+  const dataDir = path.join(directory, 'state');
+  await mkdir(dataDir);
+  await writeFile(path.join(dataDir, 'settings.json'), JSON.stringify({ site, restoreSessionOnStart: true }));
+  const order = [];
+  t.mock.method(LibraryProvider.prototype, 'restoreSession', async signal => {
+    order.push('check');
+    await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+    order.push('stop');
+  });
+  t.mock.method(LibraryProvider.prototype, 'login', async () => {
+    order.push('login');
+    return { message: 'login window' };
+  });
+  const service = await startLibrary({ dataDir, defaultDirectory: path.join(directory, 'books') });
+  try {
+    const response = await fetch(service.origin + '/api/login', {
+      method: 'POST', headers: { 'x-local-client': '1', 'content-type': 'application/json' },
+      body: '{}', signal: AbortSignal.timeout(5000),
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual(order, ['check', 'stop', 'login']);
+  } finally {
+    await service.close();
+  }
+});

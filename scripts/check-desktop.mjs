@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { spawn } from 'node:child_process';
-import { mkdtemp, readFile, rename, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout } from 'node:timers/promises';
@@ -26,7 +26,14 @@ async function openDemo() {
 }
 
 try {
+  const demoData = path.join(dataRoot, 'demo');
+  await mkdir(demoData);
+  await writeFile(path.join(demoData, 'transfers.json'), JSON.stringify({ version: 1, settings: {}, history: [{
+    id: 'weread-demo-history', target: 'weread', filename: 'Pride and Prejudice.epub', status: 'unconfirmed',
+    time: '2026-11-24T01:00:00.000Z', message: '请检查目标书架',
+  }] }));
   const page = await openDemo();
+  assert.equal(await page.locator('#breadcrumb').count(), 0);
   assert.equal(await page.locator('#exit-app').count(), 0);
   const brandImage = page.locator('.brand img');
   assert.equal(await brandImage.getAttribute('alt'), 'Z-Library');
@@ -81,8 +88,9 @@ try {
   assert.equal(await page.evaluate(jobId => window.desktopLibrary.revealDownloadedFile(jobId), completed.id), true);
 
   await page.locator('.nav[data-view="library"]').click();
+  await page.locator('[data-library-layout="list"]').click();
   const libraryRow = page.locator('#local-library-results .library-row').first();
-  await libraryRow.getByText(completed.book.title, { exact: true }).waitFor();
+  await libraryRow.getByRole('heading', { name: completed.book.title, exact: true }).waitFor();
   const libraryId = await libraryRow.getAttribute('data-library-id');
   await application.evaluate(({ shell }) => { shell.openPath = async () => ''; });
   assert.equal(await page.evaluate(id => window.desktopLibrary.openLibraryFile(id), libraryId), true);
@@ -120,6 +128,10 @@ try {
   assert.equal(await page.locator('#completion-notice-list [data-summary-count="existing"] dd').first().textContent(), '1');
 
   await page.locator('.nav[data-view="settings"]').click();
+  const transferHistory = page.locator('#transfer-history');
+  await page.getByText('最近传书记录', { exact: true }).click();
+  await transferHistory.getByRole('button', { name: /确认.*已导入微信读书/ }).click();
+  await transferHistory.getByText(/Pride and Prejudice.epub · 已导入 · 手动确认/).waitFor();
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
   const nativeThemeSource = () => application.evaluate(({ nativeTheme }) => nativeTheme.themeSource);
   assert.equal(await nativeThemeSource(), 'light');
@@ -142,6 +154,11 @@ try {
   const reopened = await openDemo();
   assert.equal(await reopened.locator('html').getAttribute('data-theme'), 'dark');
   assert.equal(await nativeThemeSource(), 'dark');
+  await reopened.locator('.nav[data-view="library"]').click();
+  await reopened.waitForFunction(() => document.querySelector('[data-library-layout="list"]')?.getAttribute('aria-pressed') === 'true');
+  await reopened.locator('.nav[data-view="settings"]').click();
+  await reopened.getByText('最近传书记录', { exact: true }).click();
+  await reopened.locator('#transfer-history').getByText(/Pride and Prejudice.epub · 已导入 · 手动确认/).waitFor();
   await reopened.locator('.nav[data-view="queue"]').click();
   await reopened.locator('#queue-list .status-completed').waitFor();
   for (const target of ['/guard-test', 'about:blank']) {
@@ -156,7 +173,7 @@ try {
   }
   await application.close();
   application = undefined;
-  console.log('PASS: desktop menus, persistent theme, single instance, navigation guard, demo download, library relink, completion notices, safe exit and queue persistence.');
+  console.log('PASS: desktop menus, persistent theme and library view, single instance, navigation guard, demo download, library relink, manual WeRead confirmation, completion notices, safe exit and queue persistence.');
 } finally {
   await application?.close();
   await rm(dataRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });

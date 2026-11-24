@@ -49,11 +49,26 @@ export function siteUrl(value) {
   return url.origin;
 }
 
+export function bookCoverUrl(value, base) {
+  if (typeof value !== 'string' || !value.trim() || value.length > 2048) return '';
+  try {
+    const url = new URL(value, base);
+    if (url.protocol !== 'https:' || url.username || url.password || url.port
+        || !url.hostname.includes('.') || /^[\d.]+$/.test(url.hostname)
+        || url.hostname.includes(':') || /\.(local|internal|localhost)\.?$/i.test(url.hostname)) return '';
+    url.hash = '';
+    return url.href;
+  } catch {
+    return '';
+  }
+}
+
 export function validateBook(book, base) {
   if (!book || typeof book.title !== 'string' || !book.title.trim()) throw new Error('书籍缺少标题');
   const url = new URL(book.url);
   if (url.origin !== new URL(base).origin || !/^\/book\/[\w-]+(?:\/|$)/.test(url.pathname) || url.username || url.password) throw new Error('只能处理当前站点的书籍详情链接');
-  return { id: url.pathname, title: book.title.slice(0, 500), author: String(book.author || '').slice(0, 500), year: String(book.year || '').slice(0, 12), language: String(book.language || '').slice(0, 80), format: String(book.format || '').slice(0, 20), size: String(book.size || '').slice(0, 40), url: url.href };
+  const cover = bookCoverUrl(book.cover, url);
+  return { id: url.pathname, title: book.title.slice(0, 500), author: String(book.author || '').slice(0, 500), year: String(book.year || '').slice(0, 12), language: String(book.language || '').slice(0, 80), format: String(book.format || '').slice(0, 20), size: String(book.size || '').slice(0, 40), url: url.href, ...(cover ? { cover } : {}) };
 }
 
 export function parseBooklist(input) {

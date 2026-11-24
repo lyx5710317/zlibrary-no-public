@@ -6,7 +6,7 @@ import { summarizeJobs, summarizeBatches } from '../src/booklist.js';
 
 // All API requests are intercepted. This server serves only local UI assets:
 // no production port, queue files, website account or downloaded files are used.
-const assets = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/library.js': ['library.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'], '/favicon.svg': ['favicon.svg', 'image/svg+xml'], '/brand-logo.png': ['brand-logo.png', 'image/png'] };
+const assets = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/library.js': ['library.js', 'text/javascript'], '/transfer.js': ['transfer.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'], '/favicon.svg': ['favicon.svg', 'image/svg+xml'], '/brand-logo.png': ['brand-logo.png', 'image/png'] };
 const server = createServer(async (req, res) => {
   const asset = assets[new URL(req.url, 'http://localhost').pathname];
   if (!asset) { res.writeHead(404); res.end(); return; }
@@ -51,6 +51,8 @@ try {
     const pathname = new URL(route.request().url()).pathname;
     if (pathname === '/api/state') return route.fulfill({ json: fixture });
     if (pathname === '/api/events') return route.fulfill({ contentType: 'text/event-stream', body: ': fixture\n\n' });
+    if (pathname === '/api/library/layout') return route.fulfill({ json: { layout: 'cover' } });
+    if (pathname === '/api/transfers') return route.fulfill({ json: { demo: true, credentials: 'environment', targets: [], history: [] } });
     if (pathname === '/api/queue/action') {
       const { action, id } = route.request().postDataJSON();
       if (action === 'pause') {
@@ -208,6 +210,7 @@ try {
   jobs.forEach(job => { job.status = 'queued'; job.progress = null; });
   update(); await page.reload();
   await page.locator('.nav[data-view="settings"]').click();
+  await page.locator('#quota-recovery-options summary').click();
   await page.locator('#quota-auto-resume').selectOption('on');
   await page.locator('#quota-check-minutes').fill('15');
   await page.locator('#quota-recovery-form button[type="submit"]').click();

@@ -1,6 +1,6 @@
 {
   "name": "zlibrary-local-library",
-  "version": "1.1.7",
+  "version": "1.1.8",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -37,8 +37,13 @@
     "check": "node --check src/server.js && node --check src/provider.js && node --check src/browser-download.js && node --check src/browser-stream-download.js && node --check src/download-start.js && node --check src/queue.js && node --check src/existing-download.js && node --check src/browser-config.js && node --check src/download-link.js && node --check src/startup.js && node --check scripts/archive-identical-downloads.mjs && node --check public/app.js && node --check desktop/main.js && node --check desktop/preload.cjs && node --check desktop/forge.config.cjs && node --check scripts/check-desktop.mjs"
   },
   "dependencies": {
+    "@xmldom/xmldom": "0.9.12",
     "electron-squirrel-startup": "1.0.1",
-    "playwright-core": "^1.58.0"
+    "jpeg-js": "0.4.4",
+    "nodemailer": "10.6.1",
+    "playwright-core": "^1.58.0",
+    "pngjs": "7.0.0",
+    "yauzl": "3.4.0"
   },
   "engines": {
     "node": ">=22"
