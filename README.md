@@ -14,7 +14,7 @@
 | macOS Apple Silicon | `.dmg` | 已有 arm64 构建和演示验收流程，1.1.6 的真实站点流程仍待验证 |
 | Android | — | 处于规划阶段 |
 
-从对应提交的 **Desktop validation builds** 工作流运行中下载 `desktop-validation-windows-x64` 或 `desktop-validation-macos-arm64`，解压后打开安装器。若对应提交还没有产物，可通过工作流发起构建，或按下方开发说明自行打包。验证包自带运行时，可直接启动。真实站点需要本机已安装 Chrome 或 Edge。Windows 验证包未签名，macOS 正式签名和公证属于后续发布流程。 [桌面验证构建](https://github.com/lyx5710317/Zlib-downloader-public/actions/workflows/desktop.yml) · [发布指南](docs/RELEASING.md#桌面构建验收与正式签名)
+从对应提交的 **Desktop validation builds** 工作流运行中下载 `desktop-validation-windows-x64` 或 `desktop-validation-macos-arm64`，解压后打开安装器。若对应提交还没有产物，可通过工作流发起构建，或按下方开发说明自行打包。验证包自带运行时，可直接启动。真实站点需要本机已安装 Chrome 或 Edge。Windows 验证包未签名，macOS 正式签名和公证属于后续发布流程。 [桌面验证构建](https://github.com/lyx5710317/zlibrary-no-public/actions/workflows/desktop.yml) · [发布指南](docs/RELEASING.md#桌面构建验收与正式签名)
 
 ### 本地网页版
 
@@ -105,7 +105,7 @@ node scripts/check-appearance.mjs
 
 桌面测试使用隔离演示数据。浏览器界面及浏览器传输测试需要本机 Chrome。`npm run test:ui` 会修改它连接的演示队列，请使用 `TEST_ORIGIN` 指向单独启动的演示服务。 [贡献指南](CONTRIBUTING.md) · [本地检查流程](.github/workflows/ci.yml)
 
-Windows x64 上运行 `npm run desktop:make -- --arch=x64`。Mac Apple Silicon 上运行 `npm run desktop:make -- --arch=arm64`。验证安装包输出到 `out/make/`。若 Windows 的 Squirrel 在写入图标时报告 `Fatal error: Unable to load file`，请使用纯 ASCII 的项目路径，并将当前终端的 `TEMP`、`TMP` 指向已存在的纯 ASCII 路径后重试。 [Windows 新装、升级与卸载验收](https://github.com/lyx5710317/Zlib-downloader-public/actions/workflows/windows-install.yml)
+Windows x64 上运行 `npm run desktop:make -- --arch=x64`。Mac Apple Silicon 上运行 `npm run desktop:make -- --arch=arm64`。验证安装包输出到 `out/make/`。若 Windows 的 Squirrel 在写入图标时报告 `Fatal error: Unable to load file`，请使用纯 ASCII 的项目路径，并将当前终端的 `TEMP`、`TMP` 指向已存在的纯 ASCII 路径后重试。 [Windows 新装、升级与卸载验收](https://github.com/lyx5710317/zlibrary-no-public/actions/workflows/windows-install.yml)
 
 ## 项目文档
 
