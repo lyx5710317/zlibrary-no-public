@@ -6,7 +6,7 @@ import { summarizeJobs, summarizeBatches } from '../src/booklist.js';
 
 // All API requests are intercepted. This server serves only local UI assets:
 // no production port, queue files, website account or downloaded files are used.
-const assets = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/library.js': ['library.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'], '/favicon.svg': ['favicon.svg', 'image/svg+xml'] };
+const assets = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/library.js': ['library.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'], '/favicon.svg': ['favicon.svg', 'image/svg+xml'], '/brand-logo.png': ['brand-logo.png', 'image/png'] };
 const server = createServer(async (req, res) => {
   const asset = assets[new URL(req.url, 'http://localhost').pathname];
   if (!asset) { res.writeHead(404); res.end(); return; }

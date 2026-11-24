@@ -350,7 +350,7 @@ export async function migrateLegacyData({
     const saved = settingsBytes ? readJson(settingsBytes, 'settings.json') : null;
     const oldDownloads = legacyDownloadDirectory(saved, project);
     if (await checkSourceActive({ projectDirectory: project, sourceDataDirectory: source, downloadDirectory: oldDownloads })) {
-      throw migrationError('MIGRATION_SOURCE_RUNNING', '旧版仍在运行。请在旧版点击「退出程序」，待退出完成后再导入。');
+      throw migrationError('MIGRATION_SOURCE_RUNNING', '来源项目的服务仍在运行。请先安全停止服务，再重新导入。');
     }
     const { updates, ...details } = await incomingData(files, saved, oldDownloads, defaultDownloadDirectory);
     const existing = await readFiles(destination);

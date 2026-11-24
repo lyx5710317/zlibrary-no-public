@@ -1,6 +1,6 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, shell, Tray } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, shell, Tray } from 'electron';
 import squirrelStartup from 'electron-squirrel-startup';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,6 +9,8 @@ import { migrateLegacyData, recoverInterruptedLegacyImport } from '../src/deskto
 import { downloadDirectoryPath } from '../src/utils.js';
 
 const desktopDirectory = path.dirname(fileURLToPath(import.meta.url));
+const windowIconPath = path.join(desktopDirectory, process.platform === 'win32' ? 'app-icon.png' : 'tray.png');
+const installedWindowsAppId = 'com.squirrel.zlibrary_local_library.Z-Library';
 const demo = process.argv.includes('--demo');
 const selectionChannel = 'desktop-library:choose-directory';
 const revealChannel = 'desktop-library:reveal-file';
@@ -25,6 +27,16 @@ let quitting = false;
 let allowQuit = false;
 let confirmingClose = false;
 let importing = false;
+
+function windowsAppId() {
+  const executableDirectory = path.dirname(process.execPath);
+  if (app.isPackaged && /^app-\d/.test(path.basename(executableDirectory))
+    && existsSync(path.resolve(executableDirectory, '..', 'Update.exe'))) {
+    return installedWindowsAppId;
+  }
+  // The Windows taskbar otherwise groups these windows under an existing installation's shortcut.
+  return app.isPackaged ? 'com.zlibrarylocallibrary.desktop.portable' : 'com.zlibrarylocallibrary.desktop.development';
+}
 
 function desktopDataDirectory() {
   return path.join(app.getPath('userData'), demo ? 'demo' : 'live');
@@ -44,6 +56,7 @@ function startService() {
       demo,
       port: 0,
       onBooklistCompletion: showCompletionNotification,
+      onThemeChange(theme) { nativeTheme.themeSource = theme; },
       onShutdown(error) {
         if (error) dialog.showErrorBox('停止服务时遇到问题', error.message);
         void quit('desktop-api-shutdown', true);
@@ -97,7 +110,7 @@ function showCompletionNotification(record) {
 
 function hideForBackground() {
   if (!tray) {
-    const icon = nativeImage.createFromPath(path.join(desktopDirectory, 'tray.png')).resize({ width: 18, height: 18 });
+    const icon = nativeImage.createFromPath(windowIconPath).resize({ width: 18, height: 18 });
     tray = new Tray(icon);
     tray.setToolTip('Z-Library 本地书房');
     tray.setContextMenu(Menu.buildFromTemplate([
@@ -315,6 +328,10 @@ async function importLegacyData() {
 }
 
 function installMenu() {
+  if (process.platform === 'win32') {
+    const highlight = { background: '#72adce', foreground: '#0f172a' };
+    Menu.setHighlightColors({ light: highlight, dark: highlight });
+  }
   const template = [
     { label: '文件', submenu: [
       { label: '打开下载文件夹', click: () => void openDownloads() },
@@ -328,10 +345,42 @@ function installMenu() {
     { role: 'windowMenu', label: '窗口' },
   ];
   if (process.platform === 'darwin') template.unshift({ role: 'appMenu' });
-  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+  const menu = Menu.buildFromTemplate(template);
+  const labels = new Map([
+    ['undo', '撤销'],
+    ['redo', '重做'],
+    ['cut', '剪切'],
+    ['copy', '复制'],
+    ['paste', '粘贴'],
+    ['pasteandmatchstyle', '粘贴并匹配样式'],
+    ['delete', '删除'],
+    ['selectall', '全选'],
+    ['Substitutions', '替换'],
+    ['showsubstitutions', '显示替换选项'],
+    ['togglesmartquotes', '智能引号'],
+    ['togglesmartdashes', '智能破折号'],
+    ['toggletextreplacement', '文本替换'],
+    ['Speech', '朗读'],
+    ['startspeaking', '开始朗读'],
+    ['stopspeaking', '停止朗读'],
+    ['minimize', '最小化'],
+    ['zoom', '缩放窗口'],
+    ['close', '关闭窗口'],
+    ['front', '全部置于前台'],
+  ]);
+  function translate(item) {
+    const label = labels.get(item.role || item.label);
+    if (label) item.label = label;
+    item.submenu?.items.forEach(translate);
+  }
+  // Keep Electron's platform-specific roles, shortcuts and separators.
+  for (const item of menu.items) {
+    if (item.role === 'editmenu' || item.role === 'windowmenu') item.submenu.items.forEach(translate);
+  }
+  Menu.setApplicationMenu(menu);
 }
 
-async function openWindow() {
+async function openWindow(appId) {
   mainWindow = new BrowserWindow({
     title: 'Z-Library · 本地书房',
     width: 1200,
@@ -339,7 +388,7 @@ async function openWindow() {
     minWidth: 700,
     minHeight: 520,
     show: false,
-    icon: path.join(desktopDirectory, 'tray.png'),
+    icon: windowIconPath,
     webPreferences: {
       preload: path.join(desktopDirectory, 'preload.cjs'),
       contextIsolation: true,
@@ -348,6 +397,15 @@ async function openWindow() {
       partition: 'local-library-window',
     },
   });
+  if (appId && appId !== installedWindowsAppId) {
+    const projectArgument = app.isPackaged ? '' : ` "${app.getAppPath()}"`;
+    mainWindow.setAppDetails({
+      appId,
+      appIconPath: app.isPackaged ? process.execPath : path.join(desktopDirectory, 'app-icon.ico'),
+      relaunchCommand: `"${process.execPath}"${projectArgument}${demo ? ' --demo' : ''}`,
+      relaunchDisplayName: 'Z-Library',
+    });
+  }
   setupWindowAccess(mainWindow);
   mainWindow.on('close', event => {
     if (allowQuit) return;
@@ -367,7 +425,8 @@ else {
   app.setPath('sessionData', userData);
   if (!app.requestSingleInstanceLock()) app.quit();
   else {
-    if (process.platform === 'win32') app.setAppUserModelId('com.squirrel.zlibrary_local_library.Z-Library');
+    const appId = process.platform === 'win32' ? windowsAppId() : undefined;
+    if (appId) app.setAppUserModelId(appId);
     app.on('activate', restoreWindow);
     app.on('second-instance', restoreWindow);
     app.on('before-quit', event => {
@@ -379,7 +438,7 @@ else {
       installDirectoryActions();
       installMenu();
       await startService();
-      if (!quitting) await openWindow();
+      if (!quitting) await openWindow(appId);
     }).catch(error => {
       dialog.showErrorBox('无法启动本地书房', error.message);
       void quit('desktop-start-failed');

@@ -7,7 +7,7 @@ import { demoBooks } from '../src/demo.js';
 import { summarizeJobs, summarizeBatches } from '../src/booklist.js';
 
 // Isolated fake session only. Never connect to the running application or website.
-const assets = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'], '/favicon.svg': ['favicon.svg', 'image/svg+xml'] };
+const assets = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/library.js': ['library.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'], '/favicon.svg': ['favicon.svg', 'image/svg+xml'], '/brand-logo.png': ['brand-logo.png', 'image/png'] };
 const server = createServer(async (req, res) => {
   const asset = assets[new URL(req.url, 'http://localhost').pathname];
   if (!asset) { res.writeHead(404); res.end(); return; }
@@ -37,10 +37,15 @@ try {
     queue: { paused: true, concurrency: 2, busy: false, error: null, jobs, summary: summarizeJobs(jobs), batches: summarizeBatches(jobs) },
   };
   await page.route('**/api/**', route => {
-    const pathname = new URL(route.request().url()).pathname;
+    const request = route.request();
+    const pathname = new URL(request.url()).pathname;
     if (pathname === '/api/state') return route.fulfill({ json: fixture });
     if (pathname === '/api/events') return route.fulfill({ contentType: 'text/event-stream', body: ': demo\n\n' });
     if (pathname === '/api/search') return route.fulfill({ json: { books, page: 1, hasNext: false } });
+    if (pathname === '/api/library/known' && request.method() === 'POST') {
+      const known = request.postDataJSON().books.filter(book => book.id === jobs[0].book.id);
+      return route.fulfill({ json: { books: known } });
+    }
     throw new Error('Unexpected screenshot API request: ' + pathname);
   });
   await page.route('https://demo.example/**', route => route.abort());

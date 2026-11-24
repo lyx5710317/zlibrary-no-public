@@ -27,11 +27,37 @@ export async function startLibrary({
   moveLegacyFiles = port !== 0,
   onShutdown = () => {},
   onBooklistCompletion = () => {},
+  onThemeChange = () => {},
 } = {}) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('PORT 必须为 0–65535');
   let closing = null;
   await mkdir(dataDir, { recursive: true });
   const configFile = path.join(dataDir, 'settings.json');
+  const appearanceFile = path.join(dataDir, 'appearance.json');
+  let appearance = { theme: 'light' };
+  try {
+    const saved = JSON.parse(await readFile(appearanceFile, 'utf8'));
+    if (saved?.theme === 'dark') appearance = { theme: 'dark' };
+  } catch (error) {
+    if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) console.warn('无法读取外观设置：', error.code);
+  }
+  onThemeChange(appearance.theme);
+  let appearanceSaves = Promise.resolve();
+
+  function saveAppearance(theme) {
+    if (theme !== 'light' && theme !== 'dark') throw new Error('请选择明亮或暗色主题');
+    const save = appearanceSaves.then(async () => {
+      if (theme !== appearance.theme) {
+        const next = { theme };
+        await atomicJson(appearanceFile, next);
+        appearance = next;
+        onThemeChange(theme);
+      }
+      return appearance;
+    });
+    appearanceSaves = save.catch(() => {});
+    return save;
+  }
   async function prepareDownloadDirectory(value) {
     const target = downloadDirectoryPath(value);
     try {
@@ -175,7 +201,7 @@ export async function startLibrary({
       if (req.headers['sec-fetch-site'] === 'cross-site') return json(res, 403, { error: '禁止跨站请求' });
       const url = new URL(req.url, origin);
       if (req.method === 'GET' && url.pathname === '/api/health') return json(res, 200, { app: APP_ID, demo, directory, workspace: root, pid: process.pid });
-      if (req.method === 'GET' && url.pathname === '/api/state') return json(res, 200, { demo, settings, directory, downloadNetwork, browserSession: provider.sessionStatus(), queue: queueSnapshot(), matching, websiteBooklist });
+      if (req.method === 'GET' && url.pathname === '/api/state') return json(res, 200, { demo, appearance, settings, directory, downloadNetwork, browserSession: provider.sessionStatus(), queue: queueSnapshot(), matching, websiteBooklist });
       if (req.method === 'GET' && url.pathname === '/api/library') return json(res, 200, await library.list(Object.fromEntries(url.searchParams)));
       if (req.method === 'GET' && url.pathname === '/api/events') {
         res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', 'Connection': 'keep-alive' });
@@ -192,6 +218,7 @@ export async function startLibrary({
         const input = await body(req);
         if (closing) return json(res, 503, { error: '程序正在退出' });
         switch (url.pathname) {
+          case '/api/appearance': return json(res, 200, await saveAppearance(input.theme));
           case '/api/search': {
             const query = String(input.query || '').trim();
             if (!query || query.length > 300) throw new Error('请输入 1–300 字的书名、作者或 ISBN');
@@ -331,10 +358,22 @@ export async function startLibrary({
         res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': info.size, 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(job.filename)}` });
         await pipeline(createReadStream(file), res); return;
       }
-      const assets = { '/': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript; charset=utf-8'], '/library.js': ['library.js', 'text/javascript; charset=utf-8'], '/style.css': ['style.css', 'text/css; charset=utf-8'], '/favicon.svg': ['favicon.svg', 'image/svg+xml'] };
+      const assets = {
+        '/': ['index.html', 'text/html; charset=utf-8'],
+        '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+        '/library.js': ['library.js', 'text/javascript; charset=utf-8'],
+        '/style.css': ['style.css', 'text/css; charset=utf-8'],
+        '/favicon.svg': ['favicon.svg', 'image/svg+xml'],
+        '/brand-logo.png': ['brand-logo.png', 'image/png'],
+      };
       if (req.method === 'GET' && assets[url.pathname]) {
         const [file, type] = assets[url.pathname];
-        res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-cache' }); res.end(await readFile(path.join(root, 'public', file))); return;
+        const content = await readFile(path.join(root, 'public', file));
+        res.writeHead(200, { 'Content-Type': type, 'Cache-Control': url.pathname === '/' ? 'no-store' : 'no-cache' });
+        res.end(url.pathname === '/' && appearance.theme === 'dark'
+          ? content.toString('utf8').replace('<html lang="zh-CN" data-theme="light">', '<html lang="zh-CN" data-theme="dark">')
+          : content);
+        return;
       }
       json(res, 404, { error: '未找到请求的资源' });
     } catch (e) { if (!res.headersSent) json(res, e.code === 'ENOENT' ? 404 : 400, { error: e.message }); else res.destroy(); }

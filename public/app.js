@@ -41,7 +41,7 @@ const $$ = selector => [...document.querySelectorAll(selector)];
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const state = { books: [], selected: new Map(), queueSelected: new Set(), batchSelected: new Set(), batchExpanded: new Set(), page: 1, hasNext: false, search: null, app: null, matchingId: null, choices: new Map(), searching: false, preview: false };
 Object.assign(state, { websiteId: null, websiteSelected: new Set(), websiteKnown: new Set(), websitePage: 1 });
-let websiteSignature = '', eventsConnected = false, exiting = false;
+let websiteSignature = '', eventsConnected = false;
 try { state.layout = localStorage.getItem('zlibrary.resultLayout') === 'list' ? 'list' : 'cards'; } catch { state.layout = 'cards'; }
 let toastTimer, queueSignature = '', matchSignature = '';
 const languages = { chinese: '中文', english: '英文', japanese: '日文', french: '法文', german: '德文', spanish: '西班牙文' };
@@ -72,9 +72,39 @@ function syncControls() {
 function view(name) {
   $$('.view').forEach(el => el.hidden = el.id !== `view-${name}`);
   $$('.nav').forEach(el => el.classList.toggle('active', el.dataset.view === name));
-  $('#breadcrumb').textContent = '工作空间 / ' + ({ search: '搜索书籍', booklist: '书单导入', queue: '下载管理', library: '我的书库', settings: '站点设置' }[name]);
+  $('#breadcrumb').textContent = '工作空间 / ' + ({ search: '搜索书籍', booklist: '书单导入', queue: '下载管理', library: '我的书库', settings: '设置' }[name]);
 }
 $$('[data-view]').forEach(button => button.addEventListener('click', () => view(button.dataset.view)));
+
+const themeOptions = $$('input[name="appearance-theme"]');
+let savedTheme = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+let themeWrite = Promise.resolve();
+let themeRevision = 0;
+
+function applyTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  for (const option of themeOptions) option.checked = option.value === theme;
+}
+
+applyTheme(savedTheme);
+$('#appearance-options').addEventListener('change', event => {
+  if (!themeOptions.includes(event.target)) return;
+  const { value: theme } = event.target;
+  const revision = ++themeRevision;
+  applyTheme(theme);
+  themeWrite = themeWrite.then(async () => {
+    try {
+      const saved = await api('appearance', { theme });
+      savedTheme = saved.theme;
+      if (themeRevision === revision) applyTheme(savedTheme);
+    } catch (error) {
+      if (themeRevision === revision) {
+        applyTheme(savedTheme);
+        toast(`外观设置未保存：${error.message}`, true);
+      }
+    }
+  });
+});
 
 const listFilters = $('#search-filters').cloneNode(true);
 listFilters.querySelector('#reset-filters').remove();
@@ -962,18 +992,6 @@ $('#quota-check-now').onclick = () => task($('#quota-check-now'), () => checkQue
 $('#check-queue-quota').onclick = () => task($('#check-queue-quota'), () => checkQueueQuota('#queue-quota-result'));
 $('#quota-wait-current').onclick = () => { if (!confirm('确认将当前队列设为等待额度恢复，并开启定时检查？\n\n读取到每日额度恢复后会自动继续；单独暂停的书单不变。')) return; task($('#quota-wait-current'), async () => { const result = await api('quota-recovery/wait', { quotaCheckMinutes: Number($('#quota-check-minutes').value) }); $('#quota-auto-resume').value = result.settings.quotaAutoResume ? 'on' : 'off'; await refresh(); toast('当前队列已等待额度恢复，定时检查已开启'); }); };
 
-$('#exit-app').onclick = async () => {
-  const active = state.app?.queue?.busy || state.app?.websiteBooklist?.running || state.app?.matching?.running;
-  const warning = active ? '当前仍有任务运行。退出会安全暂停任务并保存进度，下次启动后可以继续。\n\n确定退出程序吗？' : '退出后后台服务和专用浏览器都会关闭。\n\n确定退出程序吗？';
-  if (!confirm(warning)) return;
-  const button = $('#exit-app'); button.disabled = true; button.textContent = '正在退出…';
-  try {
-    const result = await api('shutdown', {});
-    exiting = true; events.close(); clearInterval(refreshTimer);
-    notice('#connection-error', result.message || '程序已安全退出。需要使用时请重新运行 start.bat。');
-  } catch (error) { button.disabled = false; button.textContent = '退出程序'; toast(error.message, true); }
-};
-
 let refreshing = false;
 async function refresh() {
   if (refreshing) return; refreshing = true;
@@ -981,6 +999,10 @@ async function refresh() {
     const data = await api('state');
     const previous = state.app;
     const first = !previous; state.app = data;
+    if (first && themeRevision === 0 && ['light', 'dark'].includes(data.appearance?.theme)) {
+      savedTheme = data.appearance.theme;
+      applyTheme(savedTheme);
+    }
     notice('#connection-error', '');
     $('#demo-banner').hidden = !data.demo; $('#mode').textContent = data.demo ? '演示模式' : '本地模式';
     $('#session-state').hidden = $('#check-session-top').hidden = !!data.demo;
@@ -993,7 +1015,7 @@ async function refresh() {
     if (first && data.websiteBooklist) $('#website-booklist-url').value = data.websiteBooklist.url;
     $('#browser-session').textContent = data.browserSession ? `${data.browserSession.browser || '浏览器'} · ${data.browserSession.open ? '已打开' : '未打开'}。${data.browserSession.message || '点击右上角打开登录浏览器。'}` : '服务版本已更新，请重启本地服务以启用 Chrome 会话。';
     renderQueue(data.queue); renderMatching(data.matching); renderWebsiteBooklist(data.websiteBooklist);
-  } catch (e) { if (!exiting) notice('#connection-error', `无法连接本地服务：${e.message}。请确认服务仍在运行；可重新运行 start.bat，异常日志位于 .data/live/logs。`, true); }
+  } catch (e) { notice('#connection-error', `无法连接本地服务：${e.message}。请确认服务仍在运行；可重新打开本地书房。`, true); }
   finally { refreshing = false; }
 }
 applyLayout(); selection(); await refresh();
@@ -1006,4 +1028,4 @@ events.addEventListener('completions', event => updateCompletionNotices(JSON.par
 events.addEventListener('library', () => window.dispatchEvent(new Event('library:update')));
 events.addEventListener('booklist', event => { if (!state.app) return; state.app.websiteBooklist = JSON.parse(event.data); renderWebsiteBooklist(state.app.websiteBooklist); });
 let refreshTicks = 0;
-const refreshTimer = setInterval(() => { if (!eventsConnected || ++refreshTicks % 7 === 0) refresh(); }, 1500);
+setInterval(() => { if (!eventsConnected || ++refreshTicks % 7 === 0) refresh(); }, 1500);

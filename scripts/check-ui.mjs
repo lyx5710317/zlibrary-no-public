@@ -11,7 +11,10 @@ try {
   page.on('pageerror', e => errors.push(e.message));
   await page.goto(origin);
   await page.waitForFunction(() => !document.querySelector('#demo-banner').hidden);
-  assert.equal(await page.locator('#exit-app').isVisible(), true);
+  assert.equal(await page.locator('#exit-app').count(), 0);
+  await page.locator('.brand img[src="/brand-logo.png"]').evaluate(image => image.decode());
+  const tagline = await page.locator('.brand small em').innerText();
+  assert.equal(tagline, '通往知识和文化的门户\n每个人都可以使用');
   const initialState = await (await context.request.get(`${origin}/api/state`)).json();
   if (initialState.queue.batches?.length) {
     const deleted = await context.request.post(`${origin}/api/queue/action`, { headers: { 'X-Local-Client': '1' }, data: { action: 'batch-delete-selected', ids: initialState.queue.batches.map(batch => batch.id) } });

@@ -27,6 +27,12 @@ async function openDemo() {
 
 try {
   const page = await openDemo();
+  assert.equal(await page.locator('#exit-app').count(), 0);
+  const brandImage = page.locator('.brand img');
+  assert.equal(await brandImage.getAttribute('alt'), 'Z-Library');
+  await brandImage.evaluate(image => image.decode());
+  const tagline = await page.locator('.brand small em').innerText();
+  assert.equal(tagline, '通往知识和文化的门户\n每个人都可以使用');
   const initialUrl = page.url();
   assert.match(initialUrl, /^http:\/\/127\.0\.0\.1:\d+\/$/);
   const preferences = await application.evaluate(({ BrowserWindow }) => {
@@ -35,6 +41,16 @@ try {
   });
   assert.deepEqual(preferences, { contextIsolation: true, nodeIntegration: false, sandbox: true });
   assert.equal(await page.evaluate(() => typeof window.require), 'undefined');
+  const nativeMenus = await application.evaluate(({ Menu }) => {
+    const labels = menu => menu.items.flatMap(item => item.type === 'separator' ? []
+      : [item.label, ...(item.submenu ? labels(item.submenu) : [])]);
+    return Menu.getApplicationMenu().items.filter(item => ['editmenu', 'windowmenu'].includes(item.role))
+      .map(item => ({ title: item.label, entries: labels(item.submenu) }));
+  });
+  assert.deepEqual(nativeMenus.map(item => item.title), ['编辑', '窗口']);
+  assert.ok(nativeMenus.every(item => item.entries.length && item.entries.every(label => /\p{Script=Han}/u.test(label))));
+  assert.ok(nativeMenus[0].entries.includes('复制'));
+  assert.ok(nativeMenus[1].entries.includes('最小化'));
   await application.evaluate(({ dialog }) => {
     dialog.showOpenDialog = async (_window, options) => ({ canceled: false, filePaths: [options.defaultPath] });
   });
@@ -52,9 +68,8 @@ try {
   await page.locator('.book-card').first().waitFor();
   await page.locator('#select-all').check();
   await page.locator('#download-selected').click();
+  await page.locator('#search-ready-text').filter({ hasText: /^已加入 1 本$/ }).waitFor();
   await page.locator('.nav[data-view="queue"]').click();
-  const resume = page.locator('#resume-queue:not([hidden])');
-  if (await resume.isVisible()) await resume.click();
   await page.locator('#queue-list .status-completed').waitFor();
 
   const state = await (await page.request.get(new URL('/api/state', initialUrl).href)).json();
@@ -104,13 +119,29 @@ try {
   await page.locator('#completion-notice-list').getByText('桌面演示书单', { exact: true }).waitFor();
   assert.equal(await page.locator('#completion-notice-list [data-summary-count="existing"] dd').first().textContent(), '1');
 
-  const stopped = application.waitForEvent('close');
-  page.once('dialog', dialog => dialog.accept());
-  await page.locator('#exit-app').click();
+  await page.locator('.nav[data-view="settings"]').click();
+  assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
+  const nativeThemeSource = () => application.evaluate(({ nativeTheme }) => nativeTheme.themeSource);
+  assert.equal(await nativeThemeSource(), 'light');
+  for (const [theme, label] of [['dark', '暗色主题'], ['light', '明亮主题'], ['dark', '暗色主题']]) {
+    const appearanceSaved = page.waitForResponse(response => new URL(response.url()).pathname === '/api/appearance'
+      && response.request().method() === 'POST' && response.ok());
+    await page.getByRole('radio', { name: label }).check();
+    await appearanceSaved;
+    assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
+    assert.equal(await nativeThemeSource(), theme);
+  }
+
+  const stopped = application.waitForEvent('close', { timeout: 15000 });
+  await application.evaluate(({ BrowserWindow }) => {
+    setTimeout(() => BrowserWindow.getAllWindows()[0].close(), 50);
+  });
   await stopped;
   application = undefined;
 
   const reopened = await openDemo();
+  assert.equal(await reopened.locator('html').getAttribute('data-theme'), 'dark');
+  assert.equal(await nativeThemeSource(), 'dark');
   await reopened.locator('.nav[data-view="queue"]').click();
   await reopened.locator('#queue-list .status-completed').waitFor();
   for (const target of ['/guard-test', 'about:blank']) {
@@ -125,7 +156,7 @@ try {
   }
   await application.close();
   application = undefined;
-  console.log('PASS: isolated desktop window, single instance, navigation guard, demo download, library relink, completion notices, safe exit and queue persistence.');
+  console.log('PASS: desktop menus, persistent theme, single instance, navigation guard, demo download, library relink, completion notices, safe exit and queue persistence.');
 } finally {
   await application?.close();
   await rm(dataRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });

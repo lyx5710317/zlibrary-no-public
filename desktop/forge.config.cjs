@@ -7,6 +7,7 @@ const packagedFiles = new Set([
   'desktop', 'src', 'public', 'node_modules', 'package.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md',
 ]);
 const electronChecksums = require('electron/checksums.json');
+const windowsIcon = path.join(__dirname, 'app-icon.ico');
 const signingExtensions = new Set(['.pfx', '.p12', '.p8']);
 const windowsCredentials = ['ZLIB_WINDOWS_CERTIFICATE_FILE', 'ZLIB_WINDOWS_CERTIFICATE_PASSWORD'];
 const macCredentials = [
@@ -99,6 +100,7 @@ module.exports = {
     executableName: 'Z-Library',
     appBundleId: 'com.zlibrarylocallibrary.desktop',
     asar: true,
+    ...(process.platform === 'win32' ? { icon: windowsIcon } : {}),
     download: { checksums: electronChecksums },
     ...(windowsSign ? { windowsSign: { ...windowsSign, continueOnError: false } } : {}),
     ...(osxSign ? { osxSign, osxNotarize } : {}),
@@ -115,6 +117,7 @@ module.exports = {
       config: {
         name: 'zlibrary_local_library',
         setupExe: 'Z-Library-Setup.exe',
+        setupIcon: windowsIcon,
         ...(windowsSign ? { windowsSign } : {}),
       },
     },

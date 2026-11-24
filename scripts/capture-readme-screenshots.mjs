@@ -6,22 +6,20 @@ import { chromium } from 'playwright-core';
 import { readmeScreenshotState } from './readme-screenshot-data.mjs';
 
 // No production state is read, including saved files or running local services.
-// Keep the user-selected search image unchanged; regenerate the other views.
+// These fixtures are local diagnostics. The README uses separate captures from the running app.
 const snapshot = readmeScreenshotState();
-const sessionShots = [
-  { view: 'search', filename: 'readme-open-login-browser.png', button: '#login' },
-  { view: 'queue', filename: 'readme-exit-app.png', button: '#exit-app' },
-];
+const knownBookIds = new Set(snapshot.queue.jobs.filter(job => job.status === 'completed').map(job => job.book.id));
+const loginShot = { view: 'search', filename: 'readme-open-login-browser.png', button: '#login' };
 const settingsShot = { view: 'settings', filename: 'readme-settings.png' };
 const featureShots = [
   settingsShot,
   { view: 'booklist', filename: 'readme-booklist.png' },
   { view: 'queue', filename: 'readme-download-manager.png' },
 ];
-let shots = [sessionShots[0], ...featureShots, sessionShots[1]];
-if (process.argv.includes('--session-only')) shots = sessionShots;
+let shots = [loginShot, ...featureShots];
+if (process.argv.includes('--session-only')) shots = [loginShot];
 if (process.argv.includes('--settings-only')) shots = [settingsShot];
-const assets = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'], '/favicon.svg': ['favicon.svg', 'image/svg+xml'] };
+const assets = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/library.js': ['library.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'], '/favicon.svg': ['favicon.svg', 'image/svg+xml'], '/brand-logo.png': ['brand-logo.png', 'image/png'] };
 const server = createServer(async (req, res) => {
   const asset = assets[new URL(req.url, 'http://localhost').pathname];
   if (req.method !== 'GET' || !asset) { res.writeHead(404); res.end(); return; }
@@ -41,6 +39,9 @@ try {
   await page.route('**/*', async route => {
     const request = route.request(), url = new URL(request.url());
     if (url.origin !== previewOrigin) { externalRequests++; return route.abort(); }
+    if (request.method() === 'POST' && url.pathname === '/api/library/known') {
+      return route.fulfill({ json: { books: request.postDataJSON().books.filter(book => knownBookIds.has(book.id)) } });
+    }
     if (request.method() !== 'GET') { mutationAttempts++; return route.abort(); }
     if (url.pathname === '/api/state') return route.fulfill({ json: snapshot });
     if (url.pathname === '/api/events') return route.fulfill({ contentType: 'text/event-stream', body: ': fictional screenshot\n\n' });
@@ -49,11 +50,11 @@ try {
   });
   await page.goto(previewOrigin);
   await page.waitForFunction(() => document.querySelector('#queue-control-title').textContent !== '正在读取队列状态…');
-  const output = new URL('../docs/images/', import.meta.url);
+  const output = new URL('../out/readme-fixtures/', import.meta.url);
   await mkdir(output, { recursive: true });
   for (const { view, filename, button } of shots) {
     if (view !== 'search') await page.locator('.nav[data-view="' + view + '"]').click();
-    if (view === 'queue' && !button) await page.locator('#queue-control-panel').scrollIntoViewIfNeeded();
+    if (view === 'queue') await page.locator('#queue-control-panel').scrollIntoViewIfNeeded();
     else await page.evaluate(() => scrollTo(0, 0));
     await page.evaluate(() => document.fonts.ready);
     if (view === 'settings') {
@@ -92,5 +93,5 @@ try {
   assert.equal(mutationAttempts, 0);
   assert.equal(externalRequests, 0);
   assert.deepEqual(errors, []);
-  console.log(JSON.stringify({ result: 'PASS', files: shots.map(shot => shot.filename), source: 'fixed fictional data', searchImage: 'unchanged', productionStateReads: 0, mutationAttempts, externalRequests, realDownloads: 0 }));
+  console.log(JSON.stringify({ result: 'PASS', output: fileURLToPath(output), files: shots.map(shot => shot.filename), source: 'fixed fictional data', productionStateReads: 0, mutationAttempts, externalRequests, realDownloads: 0 }));
 } finally { if (browser) await browser.close(); await new Promise(resolve => server.close(resolve)); }

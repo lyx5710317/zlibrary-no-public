@@ -26,9 +26,10 @@ test('README fixtures have fixed invented records and no account, real quota or 
   assert.equal(readmeScreenshotState().queue.jobs[0].book.title, '示例书籍 A');
 });
 
-test('README capture does not read production state or overwrite the selected search image', async () => {
+test('README screenshot fixtures stay local and write outside the published images', async () => {
   const source = await readFile(new URL('../scripts/capture-readme-screenshots.mjs', import.meta.url), 'utf8');
   assert.doesNotMatch(source, /\bfetch\s*\(|SCREENSHOT_ORIGIN|\.data[\\/]|test-results|copyFile/);
   assert.match(source, /const snapshot = readmeScreenshotState\(\)/);
+  assert.match(source, /const output = new URL\('\.\.\/out\/readme-fixtures\/', import\.meta\.url\)/);
   assert.match(source, /assert\.equal\(externalRequests, 0\)/);
 });

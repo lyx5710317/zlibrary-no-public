@@ -8,7 +8,8 @@ export const releaseEntries = [
   '.github', 'desktop', 'src', 'public', 'scripts', 'test', 'examples', 'docs',
 ];
 const blockedNames = new Set(['.git', '.data', '.local', 'node_modules', 'downloads', 'test-results', 'release', '.npmrc', 'cookies', 'login data']);
-const allowedExtensions = new Set(['.js', '.cjs', '.mjs', '.json', '.md', '.svg', '.png', '.css', '.html', '.txt', '.csv', '.bat', '.yml', '.yaml']);
+const imageExtensions = new Set(['.png', '.ico']);
+const allowedExtensions = new Set(['.js', '.cjs', '.mjs', '.json', '.md', '.svg', ...imageExtensions, '.css', '.html', '.txt', '.csv', '.bat', '.yml', '.yaml']);
 
 export function assertReleasePath(relative) {
   const normalized = relative.replaceAll('\\', '/');
@@ -58,7 +59,7 @@ export async function auditRelease(root, files) {
     const full = path.join(root, file), info = await lstat(full);
     if (!info.isFile() || info.isSymbolicLink()) { findings.push({ file, reason: 'Not a regular file' }); continue; }
     if (info.size > 8 * 1024 * 1024) { findings.push({ file, reason: 'File exceeds publication size limit' }); continue; }
-    if (path.extname(file).toLowerCase() === '.png') continue; // Images require human review.
+    if (imageExtensions.has(path.extname(file).toLowerCase())) continue; // Images require human review.
     const text = await readFile(full, 'utf8');
     for (const reason of textFindings(text)) findings.push({ file, reason });
     if (file.endsWith('.md')) for (const match of text.matchAll(/\]\(([^)]+)\)/g)) {

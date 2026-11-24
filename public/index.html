@@ -1,21 +1,32 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="light">
 <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Z-Library · 本地书房</title><link rel="icon" href="/favicon.svg"><link rel="stylesheet" href="/style.css"><script type="module" src="/app.js"></script></head>
 <body>
   <aside class="sidebar">
-    <a class="brand" href="/"><img src="/favicon.svg" width="38" height="38" alt=""><span>Z-Library<small>你的本地书房</small></span></a>
+    <a class="brand" href="/">
+      <span class="brand-logo"><img src="/brand-logo.png" width="515" height="197" alt="Z-Library"></span>
+      <small><em>通往知识和文化的门户<br>每个人都可以使用</em></small>
+    </a>
     <div class="nav-label">LIBRARY WORKSPACE</div>
     <nav aria-label="主导航">
       <button class="nav active" data-view="search"><span>⌕</span>搜索书籍</button>
       <button class="nav" data-view="booklist"><span>☷</span>书单导入</button>
       <button class="nav" data-view="queue"><span>↓</span>下载管理<b id="queue-count">0</b></button>
       <button class="nav" data-view="library"><span>▤</span>我的书库</button>
-      <button class="nav" data-view="settings"><span>⚙</span>站点设置</button>
+      <button class="nav" data-view="settings"><span aria-hidden="true">⚙</span>设置</button>
     </nav>
-    <div class="sidebar-note"><span class="status-dot"></span> 本机运行 · 私有存储<p>把想读的书，<br>留在自己的书架上。</p><small>LOCAL LIBRARY / 01</small></div>
+    <div class="sidebar-note"><span class="status-dot"></span> 本机运行 · 私有存储</div>
   </aside>
   <main>
-    <header class="topbar"><span id="breadcrumb">工作空间 / 搜索书籍</span><div><span class="mode" id="mode">本地模式</span><span id="session-state" class="session-state" role="status">账号未检测</span><button class="text-button" id="check-session-top" type="button">重新检查</button><button class="button small" id="login">打开登录浏览器 ↗</button><button class="button small" id="completion-notices-button" type="button" aria-expanded="false" aria-controls="completion-notices">提醒 <span id="completion-unread" class="completion-unread" hidden></span></button><button class="button small danger-button" id="exit-app">退出程序</button></div>
+    <header class="topbar">
+      <span id="breadcrumb">工作空间 / 搜索书籍</span>
+      <div>
+        <span class="mode" id="mode">本地模式</span>
+        <span id="session-state" class="session-state" role="status">账号未检测</span>
+        <button class="text-button" id="check-session-top" type="button">重新检查</button>
+        <button class="button small" id="login">打开登录浏览器 ↗</button>
+        <button class="button small" id="completion-notices-button" type="button" aria-expanded="false" aria-controls="completion-notices">提醒 <span id="completion-unread" class="completion-unread" hidden></span></button>
+      </div>
       <section id="completion-notices" class="completion-popover" aria-labelledby="completion-notices-title" hidden>
         <h2 id="completion-notices-title">书单提醒</h2>
         <div id="completion-notice-list"><p>暂无书单提醒</p></div>
@@ -128,38 +139,49 @@
       </div>
     </section>
     <section id="view-settings" class="view" hidden>
-      <div class="section-heading"><div><div class="eyebrow">MAKE YOURSELF AT HOME</div><h1>你的书房，你来设置。</h1><p>使用正常网站权限，登录状态只保存在本机。</p></div></div>
-      <form id="settings-form" class="panel settings-panel">
-        <h2>网站与下载</h2>
-        <label>站点地址<input id="site-url" type="url" required placeholder="https://zh.z-library.sk/"></label>
-        <label for="download-directory-input">下载根目录</label>
-        <div class="settings-directory-picker">
-          <input id="download-directory-input" type="text" required placeholder="D:\Books">
-          <button type="button" class="button" id="choose-download-directory" hidden>选择目录</button>
+      <div class="section-heading workflow-heading settings-heading"><h1>设置</h1></div>
+      <section class="panel settings-panel settings-appearance" aria-labelledby="appearance-title">
+        <h2 id="appearance-title">外观</h2>
+        <div id="appearance-options" class="theme-options" role="group" aria-label="界面主题">
+          <label class="theme-option"><input type="radio" name="appearance-theme" value="light" checked><span>明亮主题</span></label>
+          <label class="theme-option"><input type="radio" name="appearance-theme" value="dark"><span>暗色主题</span></label>
         </div>
-        <label>同时下载数<select id="download-concurrency"><option value="1">1 本（最稳）</option><option value="2">2 本（推荐）</option><option value="3">3 本（较快）</option></select></label>
-        <label>登录与搜索使用的浏览器<select id="browser-choice"><option value="chrome">Google Chrome（推荐）</option><option value="edge">Microsoft Edge</option><option value="auto">自动选择（Chrome 优先）</option></select></label>
-        <label>浏览器运行方式<select id="browser-mode"><option value="background">后台静默（推荐）</option><option value="visible">显示浏览器窗口（排查问题）</option></select></label>
-        <p>后台静默模式使用正常浏览器会话，窗口会移到屏幕外并保持最小化，网页在后台标签页中打开。新任务使用新的下载目录；已有任务和文件仍保留。</p>
-        <button class="button primary" type="submit">保存设置</button>
-      </form>
-      <section class="panel settings-panel" aria-labelledby="diagnostics-title">
-        <h2 id="diagnostics-title">故障诊断</h2>
-        <p>检查当前已保存的站点和目录设置、专用浏览器及账号状态。检查期间保留下载队列。</p>
-        <div class="diagnostics-actions">
-          <button type="button" class="button primary" id="check-environment">检查运行环境</button>
-          <button type="button" class="button" id="copy-diagnostics" hidden>复制诊断信息</button>
-        </div>
-        <p id="diagnostics-status" role="status" hidden></p>
-        <ul id="diagnostics-checks" class="diagnostics-checks" hidden></ul>
-        <textarea id="diagnostics-report" aria-label="脱敏诊断信息" rows="7" readonly hidden></textarea>
       </section>
-      <form id="quota-recovery-form" class="panel settings-panel"><h2>额度恢复后自动继续</h2><label>自动恢复<select id="quota-auto-resume"><option value="off">关闭（手动继续）</option><option value="on">开启（确认额度恢复后继续）</option></select></label><label>检查间隔（分钟）<input id="quota-check-minutes" type="number" min="5" max="1440" step="1" value="30" required></label><p>只在每日额度用完而自动暂停时，后台读取网站最新额度，不会试下载。默认关闭，默认检查间隔 30 分钟；未登录、需要验证、网络异常或 HTTP 429 时保持暂停。手动保持暂停及单独暂停的书单不会自动恢复。程序退出后不检查，重新启动后可继续检查额度暂停的队列。</p><p id="quota-recovery-status"></p><p id="quota-check-result" hidden></p><button class="button primary" type="submit">保存自动恢复设置</button> <button class="button" type="button" id="quota-check-now">只检查当前额度</button></form>
-      <div class="panel settings-panel"><h2>当前队列等待额度</h2><p>当前队列若是手动暂停，可在确认网站额度已满后，明确转为“等待额度恢复后自动继续”。只读取额度、不试下载，书单的单独暂停仍保留。此操作会开启上方设置的自动恢复间隔。</p><button type="button" class="button" id="quota-wait-current">让当前队列等待额度恢复</button></div>
-      <div class="panel settings-panel"><h2>浏览器会话</h2><p id="browser-session">尚未打开登录浏览器。</p><button type="button" class="button" id="check-browser">检查当前页面</button><p>搜索、书单读取和下载默认在后台进行；只有点击右上角“打开登录浏览器”时才显示窗口，方便登录或处理网站验证。首次切换浏览器后需重新登录。</p></div>
-      <div class="panel settings-panel"><h2>本地文件与会话</h2><dl><dt>下载位置</dt><dd id="download-directory"></dd><dt>会话存储</dt><dd>Chrome：.data/live/browser-profile-chrome；Edge：.data/live/browser-profile（独立浏览器配置）</dd><dt>下载策略</dt><dd>按设置并行下载；网站书单按书单名称建立独立文件夹，并先检查该文件夹内已有文件。单本失败不会影响其他任务，可单独重试。</dd></dl><p>任务与网站书单会保留；重启后点击「继续下载」恢复待处理任务。TXT/CSV 匹配结果仅在本次运行中保留。</p><p>仅下载你有权获取的内容，遵守网站额度与访问规则。</p></div>
+      <section class="settings-group" aria-labelledby="site-settings-title">
+        <h2 id="site-settings-title" class="settings-section-title">站点设置</h2>
+        <p class="settings-intro">使用正常网站权限，登录状态只保存在本机。</p>
+        <form id="settings-form" class="panel settings-panel">
+          <h3>网站与下载</h3>
+          <label>站点地址<input id="site-url" type="url" required placeholder="https://zh.z-library.sk/"></label>
+          <label for="download-directory-input">下载根目录</label>
+          <div class="settings-directory-picker">
+            <input id="download-directory-input" type="text" required placeholder="D:\Books">
+            <button type="button" class="button" id="choose-download-directory" hidden>选择目录</button>
+          </div>
+          <label>同时下载数<select id="download-concurrency"><option value="1">1 本（最稳）</option><option value="2">2 本（推荐）</option><option value="3">3 本（较快）</option></select></label>
+          <label>登录与搜索使用的浏览器<select id="browser-choice"><option value="chrome">Google Chrome（推荐）</option><option value="edge">Microsoft Edge</option><option value="auto">自动选择（Chrome 优先）</option></select></label>
+          <label>浏览器运行方式<select id="browser-mode"><option value="background">后台静默（推荐）</option><option value="visible">显示浏览器窗口（排查问题）</option></select></label>
+          <p>后台静默模式使用正常浏览器会话，窗口会移到屏幕外并保持最小化，网页在后台标签页中打开。新任务使用新的下载目录；已有任务和文件仍保留。</p>
+          <button class="button primary" type="submit">保存设置</button>
+        </form>
+        <section class="panel settings-panel" aria-labelledby="diagnostics-title">
+          <h3 id="diagnostics-title">故障诊断</h3>
+          <p>检查当前已保存的站点和目录设置、专用浏览器及账号状态。检查期间保留下载队列。</p>
+          <div class="diagnostics-actions">
+            <button type="button" class="button primary" id="check-environment">检查运行环境</button>
+            <button type="button" class="button" id="copy-diagnostics" hidden>复制诊断信息</button>
+          </div>
+          <p id="diagnostics-status" role="status" hidden></p>
+          <ul id="diagnostics-checks" class="diagnostics-checks" hidden></ul>
+          <textarea id="diagnostics-report" aria-label="脱敏诊断信息" rows="7" readonly hidden></textarea>
+        </section>
+        <form id="quota-recovery-form" class="panel settings-panel"><h3>额度恢复后自动继续</h3><label>自动恢复<select id="quota-auto-resume"><option value="off">关闭（手动继续）</option><option value="on">开启（确认额度恢复后继续）</option></select></label><label>检查间隔（分钟）<input id="quota-check-minutes" type="number" min="5" max="1440" step="1" value="30" required></label><p>只在每日额度用完而自动暂停时，后台读取网站最新额度，不会试下载。默认关闭，默认检查间隔 30 分钟；未登录、需要验证、网络异常或 HTTP 429 时保持暂停。手动保持暂停及单独暂停的书单不会自动恢复。程序退出后不检查，重新启动后可继续检查额度暂停的队列。</p><p id="quota-recovery-status"></p><p id="quota-check-result" hidden></p><button class="button primary" type="submit">保存自动恢复设置</button> <button class="button" type="button" id="quota-check-now">只检查当前额度</button></form>
+        <div class="panel settings-panel"><h3>当前队列等待额度</h3><p>当前队列若是手动暂停，可在确认网站额度已满后，明确转为“等待额度恢复后自动继续”。只读取额度、不试下载，书单的单独暂停仍保留。此操作会开启上方设置的自动恢复间隔。</p><button type="button" class="button" id="quota-wait-current">让当前队列等待额度恢复</button></div>
+        <div class="panel settings-panel"><h3>浏览器会话</h3><p id="browser-session">尚未打开登录浏览器。</p><button type="button" class="button" id="check-browser">检查当前页面</button><p>搜索、书单读取和下载默认在后台进行；只有点击右上角“打开登录浏览器”时才显示窗口，方便登录或处理网站验证。首次切换浏览器后需重新登录。</p></div>
+        <div class="panel settings-panel"><h3>本地文件与会话</h3><dl><dt>下载位置</dt><dd id="download-directory"></dd><dt>会话存储</dt><dd>Chrome：.data/live/browser-profile-chrome；Edge：.data/live/browser-profile（独立浏览器配置）</dd><dt>下载策略</dt><dd>按设置并行下载；网站书单按书单名称建立独立文件夹，并先检查该文件夹内已有文件。单本失败不会影响其他任务，可单独重试。</dd></dl><p>任务与网站书单会保留；重启后点击「继续下载」恢复待处理任务。TXT/CSV 匹配结果仅在本次运行中保留。</p><p>仅下载你有权获取的内容，遵守网站额度与访问规则。</p></div>
+      </section>
     </section>
-    <footer><span>Z-Library · 本地书房</span><span>为专注阅读留一点空间。</span></footer>
+    <footer><span>Z-Library · 本地书房</span></footer>
   </main><div id="toast" role="status" aria-live="polite" hidden></div>
   <script type="module" src="/library.js"></script>
 </body></html>

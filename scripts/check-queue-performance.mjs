@@ -9,6 +9,7 @@ import { summarizeBatches, summarizeJobs } from '../src/booklist.js';
 const assets = new Map(await Promise.all([
   ['/', 'index.html', 'text/html'], ['/app.js', 'app.js', 'text/javascript'], ['/library.js', 'library.js', 'text/javascript'],
   ['/style.css', 'style.css', 'text/css'], ['/favicon.svg', 'favicon.svg', 'image/svg+xml'],
+  ['/brand-logo.png', 'brand-logo.png', 'image/png'],
 ].map(async ([route, file, type]) => [route, {
   type, content: await readFile(new URL(`../public/${file}`, import.meta.url)),
 }])));
