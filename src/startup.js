@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 
 export const APP_ID = 'zlibrary-local-library';
 
-async function readLocalJson(port, endpoint) {
+export async function readLocalJson(port, endpoint) {
   try {
     const response = await fetch(`http://127.0.0.1:${port}${endpoint}`, { signal: AbortSignal.timeout(1200), redirect: 'error' });
     if (!response.ok) { await response.body?.cancel(); return null; }
@@ -40,6 +40,10 @@ function listen(server, port) {
 }
 
 export async function startLocalServer(server, { port, directory, demo, attempts = 200 }) {
+  if (port === 0) {
+    await listen(server, 0);
+    return { port: server.address().port, reused: false };
+  }
   const lastPort = Math.min(65535, port + attempts - 1);
   // Look for an already-running instance before opening another one on a free port.
   for (let candidate = port; candidate <= lastPort; candidate++) {

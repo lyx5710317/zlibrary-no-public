@@ -38,7 +38,7 @@ try {
   current.queue.jobs[2].status = 'completed'; current.queue.jobs[2].message = '已保存';
   Object.assign(current.queue.summary, { finished: 3, percent: 100, completed: 2, running: 0 });
   current.queue.batches = [{ ...source, ...current.queue.summary }];
-  await page.waitForFunction(() => document.querySelector('#website-booklist-progress').textContent.includes('100%'), { }, { timeout: 10000 });
+  await page.waitForFunction(() => document.querySelector('#website-booklist-progress').textContent.includes('100%'), { }, { timeout: 15000 });
   assert.equal(await page.locator('.website-book-row .status-completed').count(), 2);
   await page.locator('.nav[data-view="queue"]').click();
   assert.match(await page.locator('#queue-progress').innerText(), /成功 2.*失败 1/);

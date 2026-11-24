@@ -1,0 +1,132 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { spawn } from 'node:child_process';
+import { mkdtemp, readFile, rename, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { setTimeout } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { _electron as electron } from 'playwright-core';
+
+const projectRoot = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
+const packagedExecutable = process.argv[2] && path.resolve(process.argv[2]);
+const dataRoot = await mkdtemp(path.join(tmpdir(), 'zlib-desktop-smoke-'));
+const args = [
+  ...(packagedExecutable ? [] : [projectRoot]),
+  '--demo',
+  `--user-data-dir=${dataRoot}`,
+];
+let application;
+
+async function openDemo() {
+  application = await electron.launch({ args, executablePath: packagedExecutable });
+  const page = await application.firstWindow();
+  await page.locator('#demo-banner:not([hidden])').waitFor();
+  return page;
+}
+
+try {
+  const page = await openDemo();
+  const initialUrl = page.url();
+  assert.match(initialUrl, /^http:\/\/127\.0\.0\.1:\d+\/$/);
+  const preferences = await application.evaluate(({ BrowserWindow }) => {
+    const { contextIsolation, nodeIntegration, sandbox } = BrowserWindow.getAllWindows()[0].webContents.getLastWebPreferences();
+    return { contextIsolation, nodeIntegration, sandbox };
+  });
+  assert.deepEqual(preferences, { contextIsolation: true, nodeIntegration: false, sandbox: true });
+  assert.equal(await page.evaluate(() => typeof window.require), 'undefined');
+  await application.evaluate(({ dialog }) => {
+    dialog.showOpenDialog = async (_window, options) => ({ canceled: false, filePaths: [options.defaultPath] });
+  });
+  assert.equal(await page.evaluate(() => window.desktopLibrary.chooseDownloadDirectory()), path.join(dataRoot, 'demo', 'books'));
+  assert.equal(await page.evaluate(() => window.desktopLibrary.revealDownloadedFile('nonexistent')), false);
+
+  const executablePath = await application.evaluate(() => process.execPath);
+  const second = spawn(executablePath, args, { stdio: 'ignore', windowsHide: true });
+  const [code] = await once(second, 'exit', { signal: AbortSignal.timeout(15000) });
+  assert.equal(code, 0);
+  assert.equal(application.windows().length, 1);
+
+  await page.locator('#query').fill('Pride');
+  await page.locator('#search-submit').click();
+  await page.locator('.book-card').first().waitFor();
+  await page.locator('#select-all').check();
+  await page.locator('#download-selected').click();
+  await page.locator('.nav[data-view="queue"]').click();
+  const resume = page.locator('#resume-queue:not([hidden])');
+  if (await resume.isVisible()) await resume.click();
+  await page.locator('#queue-list .status-completed').waitFor();
+
+  const state = await (await page.request.get(new URL('/api/state', initialUrl).href)).json();
+  const completed = state.queue.jobs.find(job => job.status === 'completed');
+  assert.equal(path.resolve(state.directory), path.resolve(dataRoot, 'demo', 'books'));
+  assert.match(completed.filename, /\.demo\.txt$/);
+  assert.ok((await readFile(path.join(state.directory, completed.filename), 'utf8')).length);
+  await application.evaluate(({ shell }) => { shell.showItemInFolder = () => {}; });
+  assert.equal(await page.evaluate(jobId => window.desktopLibrary.revealDownloadedFile(jobId), completed.id), true);
+
+  await page.locator('.nav[data-view="library"]').click();
+  const libraryRow = page.locator('#local-library-results .library-row').first();
+  await libraryRow.getByText(completed.book.title, { exact: true }).waitFor();
+  const libraryId = await libraryRow.getAttribute('data-library-id');
+  await application.evaluate(({ shell }) => { shell.openPath = async () => ''; });
+  assert.equal(await page.evaluate(id => window.desktopLibrary.openLibraryFile(id), libraryId), true);
+  assert.equal(await page.evaluate(id => window.desktopLibrary.revealLibraryFile(id), libraryId), true);
+  const moved = path.join(state.directory, 'renamed.demo.txt');
+  await rename(path.join(state.directory, completed.filename), moved);
+  await page.locator('#local-library-refresh').click();
+  const relink = libraryRow.getByRole('button', { name: '重新关联' });
+  await relink.waitFor();
+  await application.evaluate(({ dialog }, file) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] });
+  }, moved);
+  await relink.click();
+  await libraryRow.getByRole('button', { name: '打开文件' }).waitFor();
+
+  const post = async (route, data) => {
+    const response = await page.request.post(new URL('/api/' + route, initialUrl).href, { data, headers: { 'x-local-client': '1' } });
+    assert.equal(response.status(), 200);
+    return response.json();
+  };
+  const imported = await post('booklist/import', { url: state.settings.site + '/booklist/1/demo/桌面演示书单.html' });
+  let websiteBooklist;
+  for (let attempt = 0; attempt < 100; attempt++) {
+    ({ websiteBooklist } = await (await page.request.get(new URL('/api/state', initialUrl).href)).json());
+    if (websiteBooklist?.id === imported.id && !websiteBooklist.running) break;
+    await setTimeout(30);
+  }
+  assert.equal(websiteBooklist?.id, imported.id);
+  assert.equal(websiteBooklist.running, false);
+  const originalBook = websiteBooklist.books.find(book => book.url === completed.book.url);
+  const { reused } = await post('booklist/download', { booklistId: imported.id, ids: [originalBook.id] });
+  assert.equal(reused, 1);
+  await page.locator('#completion-notices-button').click();
+  await page.locator('#completion-notice-list').getByText('桌面演示书单', { exact: true }).waitFor();
+  assert.equal(await page.locator('#completion-notice-list [data-summary-count="existing"] dd').first().textContent(), '1');
+
+  const stopped = application.waitForEvent('close');
+  page.once('dialog', dialog => dialog.accept());
+  await page.locator('#exit-app').click();
+  await stopped;
+  application = undefined;
+
+  const reopened = await openDemo();
+  await reopened.locator('.nav[data-view="queue"]').click();
+  await reopened.locator('#queue-list .status-completed').waitFor();
+  for (const target of ['/guard-test', 'about:blank']) {
+    const result = await application.evaluate(async ({ BrowserWindow }, url) => {
+      const { webContents } = BrowserWindow.getAllWindows()[0];
+      const initial = webContents.getURL();
+      await webContents.executeJavaScript(`location.assign(${JSON.stringify(url)}); void 0`);
+      await new Promise(resolve => setTimeout(resolve, 400));
+      return { initial, final: webContents.getURL() };
+    }, target);
+    assert.equal(result.final, result.initial, `Blocked navigation to ${target}`);
+  }
+  await application.close();
+  application = undefined;
+  console.log('PASS: isolated desktop window, single instance, navigation guard, demo download, library relink, completion notices, safe exit and queue persistence.');
+} finally {
+  await application?.close();
+  await rm(dataRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}

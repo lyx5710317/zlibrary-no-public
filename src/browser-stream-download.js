@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { open, rename, stat, unlink } from 'node:fs/promises';
 import { watchDownload } from './download-watch.js';
-import { downloadHttpError } from './download-errors.js';
+import { atDownloadStage, downloadHttpError } from './download-errors.js';
 import { downloadLimitFromText } from './download-limit.js';
 
 async function settle(promise, timeoutMs = 2000) {
@@ -17,7 +17,7 @@ const header = (entries, name) => entries?.find(entry => entry.name.toLowerCase(
 export async function downloadWithBrowserStream({ context, page, url, destination, signal = new AbortController().signal, onProgress = () => {}, timeouts = {} }) {
   const temporary = `${destination}.${randomUUID()}.part`;
   const watch = watchDownload(context, page, { totalTimeoutMs: 3600000, requireProgress: true, ...timeouts });
-  let session, file, stream, rejectResponse, responseTimer, onPaused;
+  let session, file, stream, rejectResponse, responseTimer, onPaused, stage = 'starting';
   const intercepted = new Set();
   const interrupted = new Promise((_, reject) => { rejectResponse = reject; });
   interrupted.catch(() => {});
@@ -74,6 +74,7 @@ export async function downloadWithBrowserStream({ context, page, url, destinatio
     watch.startTransfer();
     onProgress('正在通过 Chrome 分块传输文件…');
     file = await open(temporary, 'wx');
+    stage = 'transferring';
     let receivedBytes = 0;
     let lastReport = 0, lastPercent = -1;
     while (true) {
@@ -84,7 +85,7 @@ export async function downloadWithBrowserStream({ context, page, url, destinatio
         let written = 0;
         while (written < bytes.length) {
           const { bytesWritten } = await file.write(bytes, written, bytes.length - written);
-          if (!bytesWritten) throw new Error('无法继续写入下载文件，请检查磁盘空间');
+          if (!bytesWritten) throw atDownloadStage(new Error('无法继续写入下载文件，请检查磁盘空间'), 'saving');
           written += bytesWritten;
         }
         receivedBytes += bytes.length;
@@ -102,13 +103,14 @@ export async function downloadWithBrowserStream({ context, page, url, destinatio
     if (!resource.encoded && resource.totalBytes && receivedBytes !== resource.totalBytes) throw new Error('Chrome 文件传输中断：接收字节数与文件大小不符，请稍后重试');
     if (signal.aborted) throw new Error('已取消');
     watch.progress({ state: 'completed', receivedBytes });
+    stage = 'saving';
     await file.close(); file = null;
     await rename(temporary, destination);
     return await stat(destination);
   } catch (error) {
     await file?.close().catch(() => {});
     await unlink(temporary).catch(() => {});
-    throw watch.error || error;
+    throw atDownloadStage(watch.error || error, stage);
   } finally {
     clearTimeout(responseTimer);
     signal.removeEventListener('abort', onAbort);

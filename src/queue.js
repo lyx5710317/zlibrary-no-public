@@ -4,7 +4,7 @@ import path from 'node:path';
 import { atomicJson, downloadConcurrency, safeFilename } from './utils.js';
 import { summarizeJobs, summarizeBatches } from './booklist.js';
 import { findExistingDownload } from './existing-download.js';
-import { downloadHttpStatus, isRetryableDownloadHttpError } from './download-errors.js';
+import { downloadFailureStage, downloadHttpStatus, isRetryableDownloadHttpError } from './download-errors.js';
 import { isDownloadLimit, downloadLimitError } from './download-limit.js';
 import { loadQueueFile, loadQueueState, recoverySummary } from './queue-storage.js';
 
@@ -40,8 +40,8 @@ async function waitForRetry(delayMs, signal) {
 }
 
 export class DownloadQueue {
-  constructor({ file, provider, directory, concurrency = 1, delayMs = 2500, retryDelays = [5000, 15000, 30000], originRetryDelays = [30000, 60000, 120000], onChange = () => {} }) {
-    Object.assign(this, { file, provider, delayMs, retryDelays, originRetryDelays, onChange });
+  constructor({ file, provider, directory, concurrency = 1, delayMs = 2500, retryDelays = [5000, 15000, 30000], originRetryDelays = [30000, 60000, 120000], onChange = () => {}, onPersist = () => {}, moveLegacyFiles = true }) {
+    Object.assign(this, { file, provider, delayMs, retryDelays, originRetryDelays, onChange, onPersist, moveLegacyFiles });
     this.setDirectory(directory);
     this.setConcurrency(concurrency);
     this.jobs = []; this.paused = true; this.busy = false; this.controllers = new Map(); this.tasks = new Map(); this.pumpTask = null; this.saves = Promise.resolve(); this.lastError = ''; this.autoPause = null;
@@ -82,6 +82,7 @@ export class DownloadQueue {
   }
   setConcurrency(value) { this.concurrency = downloadConcurrency(value, 1); }
   rootFor(job) {
+    if (job?.foreignDownloadRoot) throw new Error('历史文件位于另一系统的下载目录，请在原系统查看');
     const root = job?.downloadRoot || this.directory;
     if (!path.isAbsolute(root)) throw new Error('任务下载目录无效');
     return path.resolve(root);
@@ -111,6 +112,7 @@ export class DownloadQueue {
       if (job.status !== 'completed' || !job.filename || path.basename(job.filename) !== job.filename) {
         job.folder = folder; changed = true; continue;
       }
+      if (!this.moveLegacyFiles || job.foreignDownloadRoot || job.linkedFile) continue;
       const root = this.rootFor(job);
       const targetDirectory = path.join(root, folder);
       await mkdir(targetDirectory, { recursive: true });
@@ -138,23 +140,54 @@ export class DownloadQueue {
     this.onChange();
     const snapshot = structuredClone(this.jobs);
     const metadata = { version: 1, autoPause: structuredClone(this.autoPause), recovery: structuredClone(this.recovery) };
-    const promise = this.saves.then(async () => { await atomicJson(this.file, snapshot, { backup: true }); await atomicJson(this.file + '.state.json', metadata, { backup: true }); });
+    const promise = this.saves.then(async () => {
+      await atomicJson(this.file, snapshot, { backup: true });
+      await atomicJson(this.file + '.state.json', metadata, { backup: true });
+      await this.onPersist(snapshot);
+    });
     this.saves = promise.catch(error => { this.lastError = `任务记录保存失败：${error.message}`; this.paused = true; });
     return promise;
   }
-  async add(books, { source } = {}) {
+  async add(books, { source, existingFiles } = {}) {
     const folder = folderForSource(source);
     const batchSource = source ? normalizedSource({ ...source, createdAt: source.createdAt || new Date().toISOString(), state: 'active' }) : null;
-    let added = 0;
+    let added = 0, reused = 0;
     for (const book of books) {
-      const sameDestination = job => path.relative(this.rootFor(job), this.directory) === '' && (job.folder || '') === folder;
-      const existing = this.jobs.find(j => j.book.url === book.url && sameDestination(j) && ['queued', 'running', 'completed'].includes(j.status));
+      const local = existingFiles?.get(book.url);
+      const sameDestination = job => !job.foreignDownloadRoot && path.relative(this.rootFor(job), this.directory) === '' && (job.folder || '') === folder;
+      const sameFile = job => local && job.status === 'completed' && !job.foreignDownloadRoot && job.filename === local.filename
+        && path.relative(this.filePath(job), local.file) === '';
+      const existing = this.jobs.find(j => j.book.url === book.url && (sameDestination(j) || sameFile(j)) && ['queued', 'running', 'completed'].includes(j.status));
       if (existing) {
         const linked = batchSource && existing.sources?.find(item => item.id === batchSource.id);
-        if (linked) linked.state = 'active'; else if (batchSource) (existing.sources ||= []).push({ ...batchSource });
+        if (linked) linked.state = 'active';
+        else if (batchSource) (existing.sources ||= []).push({ ...batchSource, ...(local && existing.status === 'completed' ? { reused: true } : {}) });
+        if (local && existing.status === 'completed') reused++;
         continue;
       }
       const previous = this.jobs.find(j => j.book.url === book.url && sameDestination(j) && ['failed', 'cancelled'].includes(j.status));
+      if (local) {
+        if (previous && this.controllers.has(previous.id)) continue;
+        const target = previous || {
+          id: randomUUID(), book, attempts: 0, sources: [], createdAt: new Date().toISOString(),
+        };
+        if (batchSource) {
+          const linked = target.sources?.find(item => item.id === batchSource.id);
+          if (linked) Object.assign(linked, { state: 'active', reused: true });
+          else (target.sources ||= []).push({ ...batchSource, reused: true });
+        }
+        Object.assign(target, {
+          status: 'completed', message: '本地已有，已复用文件', reused: true, linkedFile: true,
+          downloadRoot: path.dirname(local.file), filename: local.filename, finishedAt: new Date().toISOString(),
+          progress: null,
+        });
+        delete target.folder;
+        delete target.failureStage;
+        delete target.autoPause;
+        if (!previous) this.jobs.push(target);
+        reused++;
+        continue;
+      }
       if (previous) {
         if (this.controllers.has(previous.id)) continue;
         const linked = batchSource && previous.sources?.find(item => item.id === batchSource.id);
@@ -166,13 +199,13 @@ export class DownloadQueue {
     await this.save();
     if (!this.autoPause && !this.recovery) this.paused = false;
     this.onChange(); this.kick();
-    return { added, skipped: books.length - added };
+    return { added, skipped: books.length - added, ...(reused ? { reused } : {}) };
   }
   kick() {
-    if (this.pumpTask || this.paused) return;
+    if (this.closing || this.pumpTask || this.paused) return;
     this.pumpTask = this.pump().catch(error => { this.lastError = error.message; this.paused = true; }).finally(() => {
       this.pumpTask = null; this.busy = false; this.onChange();
-      if (!this.paused && this.jobs.some(job => job.status === 'queued' && runnable(job))) this.kick();
+      if (!this.closing && !this.paused && this.jobs.some(job => job.status === 'queued' && runnable(job))) this.kick();
     });
   }
   async action(action, id, ids = []) {
@@ -261,6 +294,7 @@ export class DownloadQueue {
     const controller = new AbortController();
     this.controllers.set(job.id, controller);
     job.status = 'running'; job.attempts++; job.message = '正在打开书籍页面…'; job.progress = null;
+    delete job.failureStage;
     const task = (async () => {
       try {
         await this.save();
@@ -272,7 +306,7 @@ export class DownloadQueue {
               if (job.status !== 'running') return;
               if (typeof update === 'string') job.message = update;
               else { job.message = update.message; job.progress = { receivedBytes: update.receivedBytes, totalBytes: update.totalBytes, percent: update.percent, ...(update.transferStarted ? { transferStarted: true } : {}) }; }
-              this.onChange();
+              this.onChange(job);
             });
             break;
           } catch (error) {
@@ -301,6 +335,7 @@ export class DownloadQueue {
           job.message = '已暂停，等待继续'; job.progress = null;
         } else if (job.status !== 'cancelled') {
           job.status = 'failed'; job.message = e.message;
+          job.failureStage = downloadFailureStage(e);
           job.finishedAt = new Date().toISOString();
         }
       } finally {
@@ -352,7 +387,7 @@ export class DownloadQueue {
     if (this.busy || this.paused) return;
     this.busy = true; this.onChange();
     while (true) {
-      if (!this.paused) {
+      if (!this.closing && !this.paused) {
         while (this.tasks.size < this.concurrency) {
           const job = this.jobs.find(item => item.status === 'queued' && runnable(item));
           if (!job) break;

@@ -1,14 +1,25 @@
 {
   "name": "zlibrary-local-library",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "license": "MIT",
   "type": "module",
+  "productName": "Z-Library",
+  "author": "Z-Library Local Library contributors",
   "description": "Local browser-assisted ebook search and download manager",
+  "main": "desktop/main.js",
+  "config": {
+    "forge": "./desktop/forge.config.cjs"
+  },
   "scripts": {
     "start": "node src/server.js",
     "start:background": "node scripts/start-background.mjs",
     "demo": "node src/server.js --demo",
+    "desktop": "electron-forge start",
+    "desktop:demo": "electron-forge start -- --demo",
+    "desktop:package": "electron-forge package",
+    "desktop:make": "electron-forge make",
+    "test:desktop": "node scripts/check-desktop.mjs",
     "test": "node scripts/test-unit.mjs",
     "test:ui": "node scripts/check-ui.mjs",
     "test:views": "node scripts/check-result-views.mjs",
@@ -22,8 +33,19 @@
     "test:download": "node scripts/check-browser-stream.mjs && node scripts/check-parallel-browser-stream.mjs",
     "test:quota": "node scripts/check-download-limit.mjs",
     "cleanup:duplicates": "node scripts/archive-identical-downloads.mjs",
-    "check": "node --check src/server.js && node --check src/provider.js && node --check src/browser-download.js && node --check src/browser-stream-download.js && node --check src/download-start.js && node --check src/queue.js && node --check src/existing-download.js && node --check src/browser-config.js && node --check src/download-link.js && node --check src/startup.js && node --check scripts/archive-identical-downloads.mjs && node --check public/app.js"
+    "check": "node --check src/server.js && node --check src/provider.js && node --check src/browser-download.js && node --check src/browser-stream-download.js && node --check src/download-start.js && node --check src/queue.js && node --check src/existing-download.js && node --check src/browser-config.js && node --check src/download-link.js && node --check src/startup.js && node --check scripts/archive-identical-downloads.mjs && node --check public/app.js && node --check desktop/main.js && node --check desktop/preload.cjs && node --check desktop/forge.config.cjs && node --check scripts/check-desktop.mjs"
   },
-  "dependencies": { "playwright-core": "^1.58.0" },
-  "engines": { "node": ">=22" }
+  "dependencies": {
+    "electron-squirrel-startup": "1.0.1",
+    "playwright-core": "^1.58.0"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "@electron-forge/cli": "8.0.1",
+    "@electron-forge/maker-dmg": "8.0.1",
+    "@electron-forge/maker-squirrel": "8.0.1",
+    "electron": "45.4.1"
+  }
 }

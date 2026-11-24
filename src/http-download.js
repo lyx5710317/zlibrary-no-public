@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import tls from 'node:tls';
-import { downloadHttpError } from './download-errors.js';
+import { atDownloadStage, downloadHttpError } from './download-errors.js';
 import { downloadLimitFromText, readDownloadNotice } from './download-limit.js';
 
 function enableSystemCertificates() {
@@ -40,7 +40,7 @@ export async function downloadHttp({ url, destination, headers = {}, signal, onP
   const temporary = `${destination}.${randomUUID()}.part`;
   const controller = new AbortController();
   const transferSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
-  let timer;
+  let timer, stage = 'starting';
   const fail = message => controller.abort(Object.assign(new Error(message), { code: 'DOWNLOAD_HTTP_TIMEOUT' }));
   const armIdle = (timeoutMs, message) => { clearTimeout(timer); timer = setTimeout(() => fail(message), timeoutMs); };
   const idleMessage = `直连文件传输连续 ${Math.ceil(idleTimeoutMs / 1000)} 秒没有收到新数据`;
@@ -58,6 +58,7 @@ export async function downloadHttp({ url, destination, headers = {}, signal, onP
     if (isPage) throw new Error('网站返回了网页而非电子书，请检查登录状态或下载额度');
     if (!response.body) throw new Error('下载服务器没有返回文件内容');
     armIdle(idleTimeoutMs, idleMessage);
+    stage = 'transferring';
 
     const totalBytes = Number(response.headers.get('content-length')) || 0;
     let receivedBytes = 0;
@@ -78,13 +79,13 @@ export async function downloadHttp({ url, destination, headers = {}, signal, onP
     });
     await pipeline(Readable.fromWeb(response.body), meter, createWriteStream(temporary, { flags: 'wx' }), { signal: transferSignal });
     if (!receivedBytes) throw new Error('下载的文件为空');
+    stage = 'saving';
     await rename(temporary, destination);
-    return stat(destination);
+    return await stat(destination);
   } catch (error) {
     await unlink(temporary).catch(() => {});
-    if (controller.signal.aborted && !signal?.aborted) throw controller.signal.reason;
+    if (controller.signal.aborted && !signal?.aborted) throw atDownloadStage(controller.signal.reason, stage);
     const message = networkError(error);
-    if (message) throw new Error(message, { cause: error });
-    throw error;
+    throw atDownloadStage(message ? new Error(message, { cause: error }) : error, stage);
   } finally { clearTimeout(timer); clearTimeout(totalTimer); }
 }

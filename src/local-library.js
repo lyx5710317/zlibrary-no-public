@@ -1,0 +1,319 @@
+import { randomUUID } from 'node:crypto';
+import { constants } from 'node:fs';
+import { copyFile, lstat, open, readFile, realpath } from 'node:fs/promises';
+import path from 'node:path';
+import { atomicJson } from './utils.js';
+
+const formats = new Set(['EPUB', 'PDF', 'MOBI', 'AZW3', 'TXT', 'DJVU', 'FB2', 'DEMO']);
+const pageSize = 32;
+const idPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+function normalized(value, size) {
+  return typeof value === 'string' ? value.trim().slice(0, size) : '';
+}
+
+function fileFormat(filename, demo) {
+  if (demo && filename.toLowerCase().endsWith('.demo.txt')) return 'DEMO';
+  if (filename.toLowerCase().endsWith('.demo.txt')) return '';
+  const extension = path.extname(filename).slice(1).toUpperCase();
+  if (extension === 'DJV') return 'DJVU';
+  return formats.has(extension) && extension !== 'DEMO' ? extension : '';
+}
+
+function bookFormat(value) {
+  const format = normalized(value, 20).toUpperCase();
+  return format === 'DJV' ? 'DJVU' : format;
+}
+
+function editionKey(value) {
+  if (typeof value !== 'string' || value.length > 2048) return '';
+  try {
+    const url = new URL(value);
+    const identifier = url.pathname.match(/^\/book\/[\w-]+(?=\/|$)/i)?.[0];
+    if (url.protocol === 'https:' && !url.username && !url.password && identifier) return url.origin + identifier;
+  } catch {
+    // Ignore imported book URLs that cannot identify an edition.
+  }
+  return '';
+}
+
+function nativePath(file) {
+  return typeof file === 'string' && file.length <= 32768 && !file.includes('\0') && path.isAbsolute(file)
+    && (process.platform !== 'win32' || /^[a-z]:[\\/]|^\\\\[^.?]/i.test(file));
+}
+
+function pathKey(file) {
+  if (/^[a-z]:[\\/]|^\\\\/i.test(file)) return path.win32.normalize(file).toLocaleLowerCase('en-US');
+  return path.posix.normalize(file);
+}
+
+function savedForeignPath(job, filename) {
+  const root = job.downloadRoot;
+  const folder = job.folder || '';
+  const foreign = process.platform === 'win32' ? path.posix : path.win32;
+  if (!job.foreignDownloadRoot || typeof root !== 'string' || nativePath(root) || !foreign.isAbsolute(root)
+      || /\u0000/u.test(root) || typeof folder !== 'string' || /[\\/:\u0000]/u.test(folder) || ['.', '..'].includes(folder)) return null;
+  return foreign.join(root, folder, filename);
+}
+
+function isEpub(data) {
+  if (data.length < 30 || data.readUInt32LE(0) !== 0x04034b50 || data.readUInt16LE(8) !== 0) return false;
+  const nameBytes = data.readUInt16LE(26);
+  const contentStart = 30 + nameBytes + data.readUInt16LE(28);
+  const mime = 'application/epub+zip';
+  return data.subarray(30, 30 + nameBytes).toString('ascii') === 'mimetype'
+    && data.readUInt32LE(18) === mime.length
+    && data.subarray(contentStart, contentStart + mime.length).toString('ascii') === mime;
+}
+
+function decodedText(data) {
+  let encodings = ['utf-8', 'gb18030'];
+  if (data[0] === 0xff && data[1] === 0xfe) encodings = ['utf-16le'];
+  if (data[0] === 0xfe && data[1] === 0xff) encodings = ['utf-16be'];
+  for (const encoding of encodings) {
+    try {
+      const text = new TextDecoder(encoding, { fatal: true }).decode(data, { stream: true });
+      if (text.trim() && !/[\u0000-\u0008\u000e-\u001f]/u.test(text)) return text;
+    } catch { /* Try the next text encoding. */ }
+  }
+  return '';
+}
+
+function matchesFormat(data, format) {
+  switch (format) {
+    case 'PDF': return data.subarray(0, 5).toString('ascii') === '%PDF-';
+    case 'EPUB': return isEpub(data);
+    case 'MOBI':
+    case 'AZW3': return data.subarray(60, 68).toString('ascii') === 'BOOKMOBI';
+    case 'DJVU': return data.subarray(0, 8).toString('ascii') === 'AT&TFORM' && /^DJV[UM]/.test(data.subarray(12, 16).toString('ascii'));
+    case 'FB2': return /^(?:\s|<\?xml[^>]*>|<!--[\s\S]*?-->)*<FictionBook(?:\s|>)/u.test(decodedText(data));
+    case 'TXT': return !!decodedText(data);
+    case 'DEMO': return decodedText(data).startsWith('演示下载占位文件（不是电子书）');
+    default: return false;
+  }
+}
+
+async function inspectFile(file, format, demo) {
+  if (!nativePath(file)) return { availability: 'missing' };
+  if (!format || fileFormat(path.basename(file), demo) !== format) return { availability: 'invalid' };
+  let handle;
+  try {
+    const candidate = await lstat(file);
+    if (!candidate.isFile()) return { availability: 'invalid' };
+    const canonical = await realpath(file);
+    handle = await open(canonical, constants.O_RDONLY | (constants.O_NOFOLLOW || 0));
+    const info = await handle.stat();
+    if (!info.isFile() || info.size === 0) return { availability: 'invalid' };
+    const header = Buffer.alloc(8192);
+    const { bytesRead } = await handle.read(header, 0, header.length, 0);
+    if (!matchesFormat(header.subarray(0, bytesRead), format)) return { availability: 'invalid' };
+    return { availability: 'available', file: canonical, filename: path.basename(file), format, bytes: info.size };
+  } catch (error) {
+    return { availability: ['ENOENT', 'ENOTDIR'].includes(error.code) ? 'missing' : 'unreadable' };
+  } finally {
+    await handle?.close();
+  }
+}
+
+function isStoredEntry(entry) {
+  return entry && idPattern.test(entry.id) && (entry.file === null || typeof entry.file === 'string')
+    && ['filename', 'title', 'author', 'format', 'year', 'language', 'completedAt'].every(key => typeof entry[key] === 'string')
+    && (formats.has(entry.format) || entry.format === '')
+    && Array.isArray(entry.jobs) && entry.jobs.every(job => typeof job === 'string')
+    && Array.isArray(entry.editions) && entry.editions.every(edition => typeof edition?.key === 'string' && typeof edition.format === 'string');
+}
+
+async function readIndex(file) {
+  try {
+    const parsed = JSON.parse(await readFile(file, 'utf8'));
+    if (parsed?.version !== 1 || !Array.isArray(parsed.entries) || !parsed.entries.every(isStoredEntry)
+        || new Set(parsed.entries.map(entry => entry.id)).size !== parsed.entries.length) return { invalid: true };
+    return { entries: parsed.entries };
+  } catch (error) {
+    if (error.code === 'ENOENT') return { missing: true };
+    if (error instanceof SyntaxError) return { invalid: true };
+    if (['EACCES', 'EPERM', 'EISDIR', 'ENOTDIR', 'EBUSY'].includes(error.code)) return { unreadable: true };
+    throw error;
+  }
+}
+
+export async function createLocalLibrary({ dataDir, demo = false, getJobs, filePath }) {
+  const indexFile = path.join(dataDir, 'local-library.json');
+  const main = await readIndex(indexFile);
+  const backup = main.entries ? {} : await readIndex(indexFile + '.bak');
+  let entries = main.entries || backup.entries || [];
+  let rebuild = !main.entries && !!(main.invalid || backup.entries);
+  let warning = '';
+  let readOnly = main.unreadable || backup.unreadable;
+  if (main.invalid && !readOnly) {
+    try {
+      await copyFile(indexFile, indexFile + '.corrupt-' + randomUUID(), constants.COPYFILE_EXCL);
+    } catch {
+      readOnly = true;
+    }
+    warning = backup.entries ? '书库索引已从备份恢复。' : '书库索引已损坏，已从现有下载记录重建。';
+  }
+  if (readOnly) warning = '书库索引暂时无法写入，当前列出可以读取的记录。';
+  let serialized = Promise.resolve();
+  let indexedJobs = new Set(entries.flatMap(entry => entry.jobs));
+
+  function change(work) {
+    const pending = serialized.then(work);
+    serialized = pending.catch(() => {});
+    return pending;
+  }
+
+  async function save(next, { transient = false } = {}) {
+    if (!readOnly) {
+      try {
+        await atomicJson(indexFile, { version: 1, entries: next }, { backup: !rebuild });
+      } catch (error) {
+        if (!transient || !['EACCES', 'EPERM', 'EISDIR', 'ENOTDIR', 'EBUSY', 'EROFS', 'ENOSPC'].includes(error.code)) throw error;
+        readOnly = true;
+        warning = '书库索引暂时无法写入，当前列出可以读取的记录。';
+      }
+    } else if (!transient) throw new Error('书库索引暂时无法写入，请检查数据目录权限后重新启动应用');
+    entries = next;
+    indexedJobs = new Set(next.flatMap(entry => entry.jobs));
+    rebuild = false;
+  }
+
+  function sync(snapshot = getJobs()) {
+    const jobs = [];
+    for (const job of snapshot) {
+      if (job.status !== 'completed' || !normalized(job.id, 128) || !job.book || indexedJobs.has(job.id)) continue;
+      const filename = normalized(job.filename, 255);
+      if (!filename || filename === '.' || filename === '..' || /[\\/:\u0000]/u.test(filename)) continue;
+      let file;
+      try { file = filePath(job); } catch { /* Keep the record when its historical path is unavailable. */ }
+      jobs.push({ ...job, filename, file: nativePath(file) ? file : savedForeignPath(job, filename) });
+    }
+    if (!jobs.length && !rebuild) return serialized.then(() => false);
+    return change(async () => {
+      const pending = jobs.filter(job => !indexedJobs.has(job.id));
+      if (!pending.length && !rebuild) return false;
+      const next = structuredClone(entries);
+      const files = new Map(next.filter(item => item.file).map(item => [pathKey(item.file), item]));
+      for (const job of pending) {
+        const { book, filename, file } = job;
+        const format = fileFormat(filename, demo) || bookFormat(book.format);
+        // A present symlink is kept at its recorded path so it fails the open check.
+        const metadata = nativePath(file) ? await lstat(file).catch(() => null) : null;
+        const canonical = metadata?.isFile() ? await realpath(file).catch(() => file) : file;
+        let entry = canonical ? files.get(pathKey(canonical)) : undefined;
+        if (!entry) {
+          entry = {
+            id: randomUUID(),
+            title: normalized(book.title, 500) || filename,
+            author: normalized(book.author, 500),
+            year: normalized(book.year, 12),
+            language: normalized(book.language, 80),
+            filename,
+            format: formats.has(format) ? format : '',
+            file: canonical,
+            jobs: [],
+            editions: [],
+            completedAt: normalized(job.finishedAt || job.createdAt, 50),
+          };
+          next.push(entry);
+          if (canonical) files.set(pathKey(canonical), entry);
+        }
+        entry.jobs.push(job.id);
+        const key = editionKey(book.url);
+        const editionFormat = bookFormat(book.format) || entry.format;
+        if (key && !entry.editions.some(edition => edition.key === key && edition.format === editionFormat)) {
+          entry.editions.push({ key, format: editionFormat });
+        }
+      }
+      await save(next, { transient: true });
+      return true;
+    });
+  }
+
+  async function list({ query: rawQuery, format: rawFormat, page: rawPage } = {}) {
+    await sync();
+    const query = normalized(rawQuery, 300);
+    const normalizedQuery = query.normalize('NFKC').toLowerCase();
+    const format = bookFormat(rawFormat);
+    const page = Math.max(1, Number.isSafeInteger(Number(rawPage)) ? Number(rawPage) : 1);
+    const matching = entries.filter(entry => (!format || entry.format === format)
+      && (entry.title + ' ' + entry.author).normalize('NFKC').toLowerCase().includes(normalizedQuery))
+      .sort((a, b) => b.completedAt.localeCompare(a.completedAt));
+    const pages = Math.max(1, Math.ceil(matching.length / pageSize));
+    const current = Math.min(page, pages);
+    const items = await Promise.all(matching.slice((current - 1) * pageSize, current * pageSize).map(async entry => {
+      const { id, title, author, format, year, language, filename } = entry;
+      const { availability } = await inspectFile(entry.file, format, demo);
+      return { id, title, author, format, year, language, filename, availability, canRelink: !!format };
+    }));
+    return { items, query, format, page: current, total: matching.length, pages, warning };
+  }
+
+  async function matchBooks(books, limit) {
+    if (!Array.isArray(books) || books.length > limit) throw new Error('每次可检查最多 ' + limit + ' 个书籍版本');
+    await sync();
+    const byEdition = new Map();
+    for (const entry of entries) for (const edition of entry.editions) {
+      const candidates = byEdition.get(edition.key) || [];
+      candidates.push({ ...edition, entry });
+      byEdition.set(edition.key, candidates);
+    }
+    const cache = new Map();
+    async function match(book) {
+      const key = editionKey(book?.url);
+      const format = bookFormat(book?.format);
+      if (!key) return null;
+      for (const { entry, format: sourceFormat } of byEdition.get(key) || []) {
+        if (format && format !== (entry.format === 'DEMO' ? sourceFormat : entry.format)) continue;
+        if (!cache.has(entry.id)) cache.set(entry.id, inspectFile(entry.file, entry.format, demo));
+        const file = await cache.get(entry.id);
+        if (file.availability === 'available') return { book, file };
+      }
+      return null;
+    }
+    const matches = [];
+    for (let offset = 0; offset < books.length; offset += pageSize) {
+      matches.push(...await Promise.all(books.slice(offset, offset + pageSize).map(match)));
+    }
+    return matches;
+  }
+
+  async function known(books) {
+    const matches = await matchBooks(books, 200);
+    return matches.filter(Boolean).map(({ book }) => ({ url: book.url, format: book.format }));
+  }
+
+  async function findExisting(books) {
+    const matches = await matchBooks(books, 5000);
+    return new Map(matches.filter(Boolean).map(({ book, file }) => [book.url, file]));
+  }
+
+  async function resolve(id) {
+    if (!idPattern.test(id)) return null;
+    await serialized;
+    const entry = entries.find(item => item.id === id);
+    if (!entry) return null;
+    const file = await inspectFile(entry.file, entry.format, demo);
+    return file.availability === 'available' ? file : null;
+  }
+
+  async function relink(id, file) {
+    if (!idPattern.test(id)) return false;
+    return change(async () => {
+      const index = entries.findIndex(entry => entry.id === id);
+      if (index === -1) return false;
+      const validated = await inspectFile(file, entries[index].format, demo);
+      if (validated.availability !== 'available') throw new Error('无法读取所选文件或文件格式不匹配，请选择原书籍文件');
+      if (entries.some(entry => entry.id !== id && entry.file && pathKey(entry.file) === pathKey(validated.file))) {
+        throw new Error('此文件已关联到书库中的另一本书');
+      }
+      const next = entries.slice();
+      next[index] = { ...entries[index], file: validated.file, filename: validated.filename };
+      await save(next);
+      return true;
+    });
+  }
+
+  await sync();
+  return { sync, list, known, findExisting, resolve, relink };
+}

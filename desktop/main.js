@@ -1,0 +1,388 @@
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, shell, Tray } from 'electron';
+import squirrelStartup from 'electron-squirrel-startup';
+import { mkdirSync } from 'node:fs';
+import { stat } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { startLibrary } from '../src/server.js';
+import { migrateLegacyData, recoverInterruptedLegacyImport } from '../src/desktop-migration.js';
+import { downloadDirectoryPath } from '../src/utils.js';
+
+const desktopDirectory = path.dirname(fileURLToPath(import.meta.url));
+const demo = process.argv.includes('--demo');
+const selectionChannel = 'desktop-library:choose-directory';
+const revealChannel = 'desktop-library:reveal-file';
+const libraryFormats = new Map([
+  ['EPUB', '.epub'], ['PDF', '.pdf'], ['MOBI', '.mobi'], ['AZW3', '.azw3'],
+  ['DJVU', '.djvu'], ['FB2', '.fb2'], ['TXT', '.txt'], ['DEMO', '.demo.txt'],
+]);
+const visibleNotifications = new Set();
+let mainWindow;
+let tray;
+let service;
+let startingService;
+let quitting = false;
+let allowQuit = false;
+let confirmingClose = false;
+let importing = false;
+
+function desktopDataDirectory() {
+  return path.join(app.getPath('userData'), demo ? 'demo' : 'live');
+}
+
+function defaultDownloadDirectory() {
+  return demo ? path.join(desktopDataDirectory(), 'books') : path.join(app.getPath('downloads'), 'Z-Library');
+}
+
+function startService() {
+  startingService = (async () => {
+    const dataDir = desktopDataDirectory();
+    if (!demo) await recoverInterruptedLegacyImport(dataDir);
+    service = await startLibrary({
+      dataDir,
+      defaultDirectory: defaultDownloadDirectory(),
+      demo,
+      port: 0,
+      onBooklistCompletion: showCompletionNotification,
+      onShutdown(error) {
+        if (error) dialog.showErrorBox('停止服务时遇到问题', error.message);
+        void quit('desktop-api-shutdown', true);
+      },
+    });
+  })();
+  return startingService;
+}
+
+async function quit(reason, serviceAlreadyClosed = false) {
+  if (quitting || importing) return;
+  quitting = true;
+  try {
+    await startingService?.catch(() => {});
+    if (!serviceAlreadyClosed) await service?.close(reason);
+  } catch (error) {
+    dialog.showErrorBox('停止服务时遇到问题', error.message);
+  } finally {
+    tray?.destroy();
+    allowQuit = true;
+    app.quit();
+  }
+}
+
+function restoreWindow() {
+  if (quitting || !mainWindow) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+  tray?.destroy();
+  tray = undefined;
+}
+
+function showCompletionNotification(record) {
+  if (!Notification.isSupported() || !mainWindow || quitting || importing) return;
+  const notification = new Notification({
+    title: '书单已处理完毕',
+    body: `${record.title.slice(0, 100)} · 完成 ${record.completed} 本 · 失败 ${record.failed} 本 · 已存在 ${record.existing} 本${record.cancelled ? ` · 已取消 ${record.cancelled} 本` : ''}`,
+  });
+  visibleNotifications.add(notification);
+  notification.once('close', () => visibleNotifications.delete(notification));
+  notification.once('failed', () => visibleNotifications.delete(notification));
+  notification.once('click', () => {
+    visibleNotifications.delete(notification);
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    restoreWindow();
+    mainWindow.webContents.send('desktop-library:show-completion', record.id);
+  });
+  notification.show();
+}
+
+function hideForBackground() {
+  if (!tray) {
+    const icon = nativeImage.createFromPath(path.join(desktopDirectory, 'tray.png')).resize({ width: 18, height: 18 });
+    tray = new Tray(icon);
+    tray.setToolTip('Z-Library 本地书房');
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: '显示主窗口', click: restoreWindow },
+      { label: '暂停并退出', click: () => void quit('desktop-tray-quit') },
+    ]));
+    tray.on('double-click', restoreWindow);
+  }
+  mainWindow.hide();
+}
+
+async function requestWindowClose() {
+  if (importing || quitting || confirmingClose) return;
+  if (!service?.isWorking()) {
+    await quit('desktop-window-close');
+    return;
+  }
+  confirmingClose = true;
+  try {
+    const { response } = await dialog.showMessageBox(mainWindow, {
+      type: 'question',
+      message: '任务仍在运行',
+      detail: '可关闭窗口并继续处理任务，或保存任务状态后退出。',
+      buttons: ['继续后台运行', '暂停并退出', '取消'],
+      defaultId: 0,
+      cancelId: 2,
+    });
+    if (response === 0) hideForBackground();
+    if (response === 1) await quit('desktop-window-close');
+  } catch (error) {
+    dialog.showErrorBox('关闭窗口时遇到问题', error.message);
+  } finally {
+    confirmingClose = false;
+  }
+}
+
+function parseUrl(value) {
+  try { return new URL(value); } catch { return null; }
+}
+
+function isAppPage(url) {
+  return Boolean(service && url?.origin === service.origin && url.pathname === '/');
+}
+
+function setupWindowAccess(window) {
+  const contents = window.webContents;
+  const allowedNavigation = value => {
+    const target = parseUrl(value);
+    return isAppPage(target) || Boolean(service && target?.origin === service.origin && /^\/api\/files\/[\w-]+$/.test(target.pathname));
+  };
+  contents.setWindowOpenHandler(({ url }) => {
+    const target = parseUrl(url);
+    if (isAppPage(parseUrl(contents.getURL())) && target?.protocol === 'https:' && !target.username && !target.password) {
+      void shell.openExternal(target.href).catch(error => dialog.showErrorBox('无法打开链接', error.message));
+    }
+    return { action: 'deny' };
+  });
+  contents.on('will-frame-navigate', event => {
+    if (!event.isMainFrame || !allowedNavigation(event.url)) event.preventDefault();
+  });
+  contents.on('will-redirect', event => {
+    if (!allowedNavigation(event.url)) event.preventDefault();
+  });
+  contents.on('did-navigate', (_event, url) => {
+    // Chromium also permits certain non-network documents without a cancellable navigation event.
+    if (service && !quitting && !allowedNavigation(url)) {
+      void contents.loadURL(service.origin).catch(() => {});
+    }
+  });
+  contents.on('will-attach-webview', (event) => event.preventDefault());
+  contents.session.webRequest.onBeforeRequest((details, respond) => {
+    const cancel = details.resourceType === 'subFrame' || (details.resourceType === 'mainFrame' && !allowedNavigation(details.url));
+    respond({ cancel });
+  });
+  contents.session.setPermissionCheckHandler((_contents, permission, origin) =>
+    permission === 'clipboard-sanitized-write' && Boolean(service) && parseUrl(origin)?.origin === service.origin);
+  contents.session.setPermissionRequestHandler((_contents, permission, respond, details) =>
+    respond(permission === 'clipboard-sanitized-write' && isAppPage(parseUrl(details.requestingUrl))));
+}
+
+function trustedRenderer(event) {
+  return event.sender === mainWindow?.webContents &&
+    event.senderFrame?.parent === null &&
+    isAppPage(parseUrl(event.senderFrame.url));
+}
+
+function installDirectoryActions() {
+  ipcMain.handle(selectionChannel, async (event, requestedDirectory) => {
+    if (!trustedRenderer(event) || importing || quitting) return null;
+    let defaultPath = service.directory;
+    if (typeof requestedDirectory === 'string' && requestedDirectory.length <= 4096 &&
+        (process.platform !== 'win32' || /^[a-z]:[\\/]/i.test(requestedDirectory))) {
+      try { defaultPath = downloadDirectoryPath(requestedDirectory); } catch { /* Use the saved folder. */ }
+    }
+    const result = await dialog.showOpenDialog(mainWindow, { defaultPath, properties: ['openDirectory', 'createDirectory'] });
+    return result.canceled ? null : result.filePaths[0] || null;
+  });
+  ipcMain.handle(revealChannel, async (event, jobId) => {
+    if (!trustedRenderer(event) || importing || quitting || typeof jobId !== 'string' || !/^[\w-]{1,128}$/.test(jobId)) return false;
+    const file = await service.findCompletedFile(jobId);
+    if (!file || !(await stat(file).catch(() => null))?.isFile()) return false;
+    shell.showItemInFolder(file);
+    return true;
+  });
+  const libraryRequest = (event, id) => trustedRenderer(event) && !importing && !quitting
+    && typeof id === 'string' && /^[\w-]{1,128}$/.test(id);
+  ipcMain.handle('desktop-library:open-library-file', async (event, id) => {
+    if (!libraryRequest(event, id)) return false;
+    const entry = await service.resolveLibraryFile(id);
+    const extension = libraryFormats.get(entry?.format);
+    if (!extension || ((entry.format === 'DEMO') !== demo)) return false;
+    const file = entry.file.toLowerCase();
+    if (!file.endsWith(extension) && !(entry.format === 'DJVU' && file.endsWith('.djv'))) return false;
+    const error = await shell.openPath(entry.file);
+    if (error) throw new Error('系统无法打开此文件，请先确认已安装适合该格式的阅读器。');
+    return true;
+  });
+  ipcMain.handle('desktop-library:reveal-library-file', async (event, id) => {
+    if (!libraryRequest(event, id)) return false;
+    const entry = await service.resolveLibraryFile(id);
+    if (!entry) return false;
+    shell.showItemInFolder(entry.file);
+    return true;
+  });
+  ipcMain.handle('desktop-library:relink-library-file', async (event, id) => {
+    if (!libraryRequest(event, id)) return false;
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: '选择书籍移动后的文件',
+      properties: ['openFile'],
+      filters: [{
+        name: demo ? '演示文件' : '电子书',
+        extensions: demo ? ['txt'] : [...libraryFormats.values()].filter(value => value !== '.demo.txt').map(value => value.slice(1)).concat('djv'),
+      }],
+    });
+    if (result.canceled || !result.filePaths[0] || !libraryRequest(event, id)) return false;
+    return service.relinkLibraryFile(id, result.filePaths[0]);
+  });
+}
+
+async function openDownloads() {
+  if (!service || importing || quitting) return;
+  const error = await shell.openPath(service.directory);
+  if (error) dialog.showErrorBox('无法打开下载文件夹', error);
+}
+
+async function importLegacyData() {
+  if (!mainWindow || importing || quitting || demo || !service) return;
+  importing = true;
+  let result;
+  try {
+    const selection = await dialog.showOpenDialog(mainWindow, {
+      title: '选择旧版本的项目文件夹',
+      properties: ['openDirectory'],
+    });
+    if (selection.canceled) return;
+    const confirmation = await dialog.showMessageBox(mainWindow, {
+      type: 'question',
+      message: '导入旧版设置和任务记录？',
+      detail: '请先退出旧版程序。当前任务将在导入时暂停，已保存的书籍保留原位置。导入后请在桌面版重新登录。',
+      buttons: ['取消', '继续导入'],
+      defaultId: 0,
+      cancelId: 0,
+    });
+    if (confirmation.response !== 1) return;
+
+    try { await service.close('desktop-migration'); }
+    finally { service = undefined; }
+    const options = {
+      projectDirectory: selection.filePaths[0],
+      dataDirectory: desktopDataDirectory(),
+      defaultDownloadDirectory: defaultDownloadDirectory(),
+    };
+    try {
+      result = await migrateLegacyData(options);
+    } catch (error) {
+      if (error.code !== 'MIGRATION_DESTINATION_NOT_EMPTY') throw error;
+      const replacement = await dialog.showMessageBox(mainWindow, {
+        type: 'warning',
+        message: '桌面版已有设置或任务',
+        detail: '替换前会备份现有记录。已下载的书籍仍保留在原文件夹。',
+        buttons: ['保留现有数据', '备份并替换'],
+        defaultId: 0,
+        cancelId: 0,
+      });
+      if (replacement.response !== 1) return;
+      result = await migrateLegacyData({ ...options, replaceExisting: true });
+    }
+  } catch (error) {
+    dialog.showErrorBox('无法导入旧版数据', error.message);
+  } finally {
+    if (!service) {
+      try {
+        await startService();
+        await mainWindow.loadURL(service.origin);
+      } catch (error) {
+        dialog.showErrorBox('无法重新启动本地书房', error.message);
+        importing = false;
+        void quit('desktop-restart-failed');
+      }
+    }
+    importing = false;
+  }
+  if (result && !quitting) {
+    const details = [];
+    if (result.unavailableHistory) details.push(`有 ${result.unavailableHistory} 条历史路径目前不可用。`);
+    if (result.downloadDirectoryChanged) details.push('后续下载将使用桌面版默认文件夹。');
+    if (result.recoveredFromBackup) details.push('部分任务记录来自旧版备份。');
+    if (result.backupDirectory) details.push(`原桌面版记录的备份位于 ${result.backupDirectory}`);
+    await dialog.showMessageBox(mainWindow, {
+      type: 'info',
+      message: result.status === 'already-imported' ? '这些旧版记录已经导入' : '已导入旧版记录',
+      detail: details.join('\n'),
+    });
+  }
+}
+
+function installMenu() {
+  const template = [
+    { label: '文件', submenu: [
+      { label: '打开下载文件夹', click: () => void openDownloads() },
+      { label: '导入旧版数据…', enabled: !demo, click: () => void importLegacyData() },
+      { type: 'separator' },
+      process.platform === 'darwin'
+        ? { label: '关闭窗口', role: 'close' }
+        : { label: '退出本地书房', role: 'quit' },
+    ] },
+    { role: 'editMenu', label: '编辑' },
+    { role: 'windowMenu', label: '窗口' },
+  ];
+  if (process.platform === 'darwin') template.unshift({ role: 'appMenu' });
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+async function openWindow() {
+  mainWindow = new BrowserWindow({
+    title: 'Z-Library · 本地书房',
+    width: 1200,
+    height: 820,
+    minWidth: 700,
+    minHeight: 520,
+    show: false,
+    icon: path.join(desktopDirectory, 'tray.png'),
+    webPreferences: {
+      preload: path.join(desktopDirectory, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      partition: 'local-library-window',
+    },
+  });
+  setupWindowAccess(mainWindow);
+  mainWindow.on('close', event => {
+    if (allowQuit) return;
+    event.preventDefault();
+    void requestWindowClose();
+  });
+  await mainWindow.loadURL(service.origin);
+  restoreWindow();
+}
+
+if (squirrelStartup) app.quit();
+else {
+  const customData = app.commandLine.getSwitchValue('user-data-dir');
+  const userData = customData ? path.resolve(customData) : path.join(app.getPath('appData'), 'Z-Library Local Library');
+  mkdirSync(userData, { recursive: true });
+  app.setPath('userData', userData);
+  app.setPath('sessionData', userData);
+  if (!app.requestSingleInstanceLock()) app.quit();
+  else {
+    if (process.platform === 'win32') app.setAppUserModelId('com.squirrel.zlibrary_local_library.Z-Library');
+    app.on('activate', restoreWindow);
+    app.on('second-instance', restoreWindow);
+    app.on('before-quit', event => {
+      if (allowQuit) return;
+      event.preventDefault();
+      void quit('desktop-quit');
+    });
+    app.whenReady().then(async () => {
+      installDirectoryActions();
+      installMenu();
+      await startService();
+      if (!quitting) await openWindow();
+    }).catch(error => {
+      dialog.showErrorBox('无法启动本地书房', error.message);
+      void quit('desktop-start-failed');
+    });
+  }
+}

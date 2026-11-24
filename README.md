@@ -60,7 +60,7 @@ A local, browser-assisted ebook download manager with persistent queues and per-
 从仓库下载并解压源码后，在项目目录执行：
 
 ```powershell
-npm ci
+npm ci --omit=dev
 npm run start:background
 ```
 
@@ -76,7 +76,7 @@ Windows 也可双击 `start.bat`：它会检查 Node.js、在需要时安装依�
 
 1. 先阅读仓库 README，检查 Git、Node.js 22 或更新版本、npm，以及 Chrome 或 Edge。缺少的工具请从官方来源安装，遇到需要我授权的步骤请说明。
 2. 把仓库克隆到合适的目录。如果已经安装过，先检查该目录的状态，保留现有设置、下载记录和书籍文件。
-3. 在项目目录运行 npm ci，再运行 npm run start:background -- --no-open。
+3. 在项目目录运行 npm ci --omit=dev，再运行 npm run start:background -- --no-open。
 4. 用启动输出中的实际地址检查 /api/health。确认服务可用后，告诉我安装目录和可点击的本地地址。如果安装或启动失败，请告诉我失败在哪一步。
 5. 提醒我先在页面右上角点击「打开登录浏览器」，由我完成账号登录和网站验证。用完后提醒我点击「退出程序」。安装期间请不要索要我的密码、Cookie 或验证码，也不要试下载书籍。
 ```
@@ -181,6 +181,25 @@ npm run test:quota
 `npm run test:ui` 会修改目标演示队列；只能对单独启动的演示服务运行，可用 `TEST_ORIGIN` 指定地址。不得对真实队列运行。更多说明见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 CI 配置执行语法检查、核心回归及发布审查；尚未在远程 GitHub 执行，不代表已验证所有平台或真实网站。
+
+### 桌面验证版
+
+使用 Node.js 24 和 npm 10.9 或更新版本开发。用户运行已打包的应用可直接使用包中的运行时，实际登录和下载仍需要本机 Chrome 或 Edge。
+
+```sh
+npm ci
+npm run desktop:demo
+npm run test:desktop
+node scripts/check-queue-performance.mjs
+```
+
+Windows x64 在 Windows 运行 `npm run desktop:make -- --arch=x64`，macOS Apple Silicon 在 Mac 运行 `npm run desktop:make -- --arch=arm64`。安装验证包输出至 `out/make/`。仓库包含可手动运行的 Windows 和 macOS [打包工作流](.github/workflows/desktop.yml)。
+
+桌面端从「文件 → 导入旧版数据」选择旧项目目录。先退出旧版，导入后重新登录，已下载书籍保持原位置。遇到连接或保存问题，可在「站点设置 → 检查运行环境」查看结果。
+
+桌面数据存放在系统应用数据目录下的 `Z-Library Local Library`，正式模式用 `live`，演示模式用 `demo`。正式模式默认保存到系统下载文件夹下的 `Z-Library` 子目录，可在设置中修改。
+
+在桌面演示模式搜索 `Walden` 可查看同一本书的可选版本。下载管理把总队列状态、当前任务和最近完成放在首屏，从书单提醒可直接打开失败条目。系统提醒默认关闭，可在顶栏「提醒」开启。下载成功的文件可从「我的书库」查找和打开，移动后可重新关联。
 
 ## 文档与发布
 

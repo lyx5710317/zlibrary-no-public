@@ -15,7 +15,7 @@ if errorlevel 1 (
   exit /b 1
 )
 if not exist node_modules\playwright-core (
-  call npm install
+  call npm ci --omit=dev
   if errorlevel 1 (
     pause
     exit /b 1

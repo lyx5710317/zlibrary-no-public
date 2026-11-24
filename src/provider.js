@@ -11,6 +11,7 @@ import { validateBooklistUrl } from './booklist.js';
 import { booklistPageState, booklistResponseInfo, readBooklistResponse, booklistResponseDiagnostic, booklistDomDiagnostic, booklistApiCursor, fetchBooklistApiPage, booklistApiRecords } from './booklist-pagination.js';
 import { watchDownload } from './download-watch.js';
 import { downloadHttp, isDownloadNetworkError } from './http-download.js';
+import { atDownloadStage } from './download-errors.js';
 import { downloadWithBrowserStream } from './browser-stream-download.js';
 import { waitForDownloadStart } from './download-start.js';
 import { TaskLimiter } from './task-limiter.js';
@@ -146,6 +147,34 @@ export class LibraryProvider {
   }
 
   sessionStatus() { return { open: !!this.context, browser: this.browserName, message: this.sessionMessage }; }
+
+  async diagnoseSession() {
+    if (this.active || this.launching) return 'busy';
+    if (!this.context) return 'not-open';
+    const site = this.getSettings().site;
+    const pages = [this.recoveryPage, ...this.context.pages()];
+    const page = pages.find(candidate => candidate && !candidate.isClosed() && new URL(candidate.url()).origin === site);
+    if (!page) return 'no-page';
+    const snapshot = await page.locator('body').evaluate((body) => ({
+      title: document.title,
+      text: (body.innerText || '').slice(0, 20000),
+      url: document.URL,
+      loginForm: Boolean(body.querySelector('form[action*="login"] input[type="password"], form[action*="signin"] input[type="password"]')),
+      signOut: [...body.querySelectorAll('a[href], form[action]')].some(element => {
+        try {
+          const url = new URL(element.href || element.action, document.URL);
+          return url.origin === location.origin && /\/(?:logout|signout)(?:\/|$)/i.test(url.pathname);
+        } catch { return false; }
+      }),
+    }), null, { timeout: 2000 });
+    const current = new URL(snapshot.url);
+    if (current.origin !== site) return 'no-page';
+    const problem = pageAccessProblem(snapshot.title, snapshot.text, snapshot.url);
+    if (problem?.code === 'SITE_VERIFICATION_REQUIRED') return 'verification';
+    if (problem?.code === 'SITE_ACCESS_DENIED') return 'denied';
+    if (problem?.code === 'LOGIN_REQUIRED' || snapshot.loginForm || /\/(?:signin|auth)(?:\/|$)/i.test(current.pathname)) return 'login-required';
+    return snapshot.signOut ? 'logged-in' : 'unconfirmed';
+  }
 
   async inspectSession() {
     if (!this.context) return { message: '尚未打开登录浏览器，请先点击右上角的登录按钮。' };
@@ -373,24 +402,28 @@ export class LibraryProvider {
   }
 
   async download(book, directory, signal, onProgress) {
-    await mkdir(directory, { recursive: true });
-    if (signal.aborted) throw new Error('已取消');
-    if (!this.demo) {
-      const existing = await findExistingDownload(directory, book);
-      if (existing) {
-        onProgress({ state: 'completed', message: '文件已存在，已跳过下载', receivedBytes: existing.bytes, totalBytes: existing.bytes, percent: 100 });
-        return existing;
+    try {
+      await mkdir(directory, { recursive: true });
+      if (signal.aborted) throw new Error('已取消');
+      if (!this.demo) {
+        const existing = await findExistingDownload(directory, book);
+        if (existing) {
+          onProgress({ state: 'completed', message: '文件已存在，已跳过下载', receivedBytes: existing.bytes, totalBytes: existing.bytes, percent: 100 });
+          return existing;
+        }
       }
-    }
-    if (this.demo) {
-      const filename = await reserveFilename(directory, bookFilename(book, '', { demo: true }));
-      try {
-        await writeFile(path.join(directory, filename), `演示下载占位文件（不是电子书）\n${book.title}\n${book.author}\n此文件仅用于验证下载队列和保存流程。\n`);
-      } catch (error) { await unlink(path.join(directory, filename)).catch(() => {}); throw error; }
-      onProgress('演示文件已保存');
-      return { filename, bytes: (await stat(path.join(directory, filename))).size };
-    }
-    const context = await this.browser(); this.active++;
+      if (this.demo) {
+        const filename = await reserveFilename(directory, bookFilename(book, '', { demo: true }));
+        try {
+          await writeFile(path.join(directory, filename), `演示下载占位文件（不是电子书）\n${book.title}\n${book.author}\n此文件仅用于验证下载队列和保存流程。\n`);
+        } catch (error) { await unlink(path.join(directory, filename)).catch(() => {}); throw error; }
+        onProgress('演示文件已保存');
+        return { filename, bytes: (await stat(path.join(directory, filename))).size };
+      }
+    } catch (error) { throw atDownloadStage(error, 'saving'); }
+    const context = await this.browser().catch(error => { throw atDownloadStage(error, 'starting'); });
+    this.active++;
+    let stage = 'starting';
     let page, download, savedPath, saveTask, watch, retained = false, directRoute, chromeFallback = false;
     const cancel = () => { download?.cancel().catch(() => {}); void closePage(page); };
     signal.addEventListener('abort', cancel, { once: true });
@@ -461,9 +494,11 @@ export class LibraryProvider {
       watch.startTransfer();
       const suggested = download?.suggestedFilename() || '';
       if (/\.(html?|aspx?|php)$/i.test(suggested)) throw new Error('网站返回了网页而非电子书，请检查登录或下载额度');
+      stage = 'saving';
       const filename = await reserveFilename(directory, bookFilename(book, suggested));
       savedPath = path.join(directory, filename);
       await page.unroute('**/*', directRoute).catch(() => {}); directRoute = null;
+      stage = 'transferring';
       let info;
       if (outcome.direct) {
         Object.assign(requestHeaders, outcome.direct.headers || {});
@@ -503,6 +538,7 @@ export class LibraryProvider {
         await watch.race(saveTask);
         const failure = await watch.race(download.failure());
         if (failure) throw new Error(failure);
+        stage = 'saving';
         info = await stat(savedPath);
       }
       if (!info.size) throw new Error('下载的文件为空');
@@ -510,17 +546,17 @@ export class LibraryProvider {
       onProgress(completed);
       return { filename, bytes: info.size };
     } catch (error) {
-      const failure = watch?.error || error;
+      const failure = atDownloadStage(watch?.error || error, stage);
       await download?.cancel().catch(() => {});
       await saveTask?.catch(() => {});
       if (savedPath) await unlink(savedPath).catch(() => {});
       if (signal.aborted) throw new Error('已取消');
       if (/Target page, context or browser has been closed/.test(failure.message)) {
         const phase = chromeFallback ? 'Chrome 兜底传输' : '下载页面处理';
-        throw new Error(`${phase}期间页面意外关闭，文件未保存（原始错误：${failure.message}）。请重新打开登录浏览器后重试。`);
+        throw atDownloadStage(new Error(`${phase}期间页面意外关闭，文件未保存（原始错误：${failure.message}）。请重新打开登录浏览器后重试。`), failure.downloadStage);
       }
       retained = await this.holdForUser(page, failure);
-      if (/Timeout/.test(failure.name)) throw new Error('下载等待超时：请在登录浏览器中检查额度、验证页面或下载按钮是否跳转到其他页面');
+      if (/Timeout/.test(failure.name)) throw atDownloadStage(new Error('下载等待超时：请在登录浏览器中检查额度、验证页面或下载按钮是否跳转到其他页面'), failure.downloadStage);
       throw failure;
     } finally { if (directRoute) await page?.unroute('**/*', directRoute).catch(() => {}); await watch?.dispose(); signal.removeEventListener('abort', cancel); this.active--; if (!retained) await closePage(page); }
   }

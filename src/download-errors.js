@@ -1,6 +1,21 @@
 import { downloadLimitError } from './download-limit.js';
 
 const retryableStatuses = new Set([410, 502, 503, 504, 522]);
+const failureStages = new Set(['starting', 'transferring', 'saving']);
+const fileSystemCalls = new Set(['open', 'write', 'rename', 'mkdir', 'stat', 'fsync', 'close']);
+
+export function downloadFailureStage(error) {
+  const stage = error?.downloadStage;
+  return failureStages.has(stage) ? stage : undefined;
+}
+
+export function atDownloadStage(error, stage) {
+  const failure = error instanceof Error ? error : new Error(String(error));
+  if (!downloadFailureStage(failure)) {
+    failure.downloadStage = fileSystemCalls.has(failure.syscall) ? 'saving' : stage;
+  }
+  return failure;
+}
 
 export function downloadHttpStatus(error) {
   return Number(error?.httpStatus) || Number(error?.message?.match(/下载服务器返回 HTTP (\d{3})\b/)?.[1]) || 0;

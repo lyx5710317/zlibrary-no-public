@@ -5,10 +5,10 @@ import { lstat, readdir, readFile, mkdir, copyFile } from 'node:fs/promises';
 export const releaseEntries = [
   '.gitignore', 'LICENSE', 'README.md', 'SECURITY.md', 'CONTRIBUTING.md',
   'THIRD_PARTY_NOTICES.md', 'package.json', 'package-lock.json', 'start.bat',
-  '.github', 'src', 'public', 'scripts', 'test', 'examples', 'docs',
+  '.github', 'desktop', 'src', 'public', 'scripts', 'test', 'examples', 'docs',
 ];
 const blockedNames = new Set(['.git', '.data', '.local', 'node_modules', 'downloads', 'test-results', 'release', '.npmrc', 'cookies', 'login data']);
-const allowedExtensions = new Set(['.js', '.mjs', '.json', '.md', '.svg', '.png', '.css', '.html', '.txt', '.csv', '.bat', '.yml', '.yaml']);
+const allowedExtensions = new Set(['.js', '.cjs', '.mjs', '.json', '.md', '.svg', '.png', '.css', '.html', '.txt', '.csv', '.bat', '.yml', '.yaml']);
 
 export function assertReleasePath(relative) {
   const normalized = relative.replaceAll('\\', '/');

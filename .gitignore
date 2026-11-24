@@ -7,6 +7,7 @@ test-results/
 # Local-only backups and clean publication exports
 .local/
 release/
+out/
 
 # Credentials / machine-specific configuration
 .env

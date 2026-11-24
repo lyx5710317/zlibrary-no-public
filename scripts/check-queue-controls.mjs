@@ -6,7 +6,7 @@ import { summarizeJobs, summarizeBatches } from '../src/booklist.js';
 
 // All API requests are intercepted. This server serves only local UI assets:
 // no production port, queue files, website account or downloaded files are used.
-const assets = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'], '/favicon.svg': ['favicon.svg', 'image/svg+xml'] };
+const assets = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/library.js': ['library.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'], '/favicon.svg': ['favicon.svg', 'image/svg+xml'] };
 const server = createServer(async (req, res) => {
   const asset = assets[new URL(req.url, 'http://localhost').pathname];
   if (!asset) { res.writeHead(404); res.end(); return; }
@@ -59,6 +59,10 @@ try {
         jobs.filter(job => job.status === 'running').forEach(job => job.status = 'queued');
       } else if (action === 'resume') {
         fixture.queue.paused = false; fixture.queue.autoPause = null; fixture.queue.error = null; startEligible();
+      } else if (action === 'retry') {
+        const retried = jobs.find(job => job.id === id && job.status === 'failed');
+        assert.ok(retried);
+        retried.status = 'queued'; retried.message = '等待重试'; startEligible();
       } else if (action === 'batch-pause' || action === 'batch-resume') {
         for (const job of jobs) for (const source of job.sources) if (source.id === id) {
           source.state = action === 'batch-pause' ? 'paused' : 'active';
@@ -75,6 +79,16 @@ try {
       return route.fulfill({ json: { settings: fixture.settings } });
     }
     if (pathname === '/api/quota/check') return route.fulfill({ json: { available: false, quota: { used: 999, limit: 999 }, message: '每日下载额度仍已用完，继续等待' } });
+    if (pathname === '/api/library/known') return route.fulfill({ json: { books: [] } });
+    if (pathname === '/api/booklist/completion/read') {
+      const { id } = route.request().postDataJSON();
+      fixture.queue.completions.records.find(record => record.id === id).unread = false;
+      return route.fulfill({ json: fixture.queue.completions });
+    }
+    if (pathname === '/api/booklist/completion/settings') {
+      fixture.queue.completions.systemEnabled = route.request().postDataJSON().enabled;
+      return route.fulfill({ json: fixture.queue.completions });
+    }
     if (pathname === '/api/quota-recovery/wait') {
       fixture.settings.quotaAutoResume = true;
       fixture.queue.autoPause = { kind: 'quota', message: '每日下载额度已满', quota: { used: 999, limit: 999 } };
@@ -176,6 +190,11 @@ try {
   assert.equal(await page.locator('#pause-queue').innerText(), '暂停剩余传输');
   assert.equal(await page.locator('#pause-queue').isEnabled(), true);
   assert.match(await page.locator('#queue-control-description').innerText(), /继续保存/);
+  assert.equal(await page.locator('#queue-attention progress').getAttribute('value'), '12');
+  await page.locator('#check-queue-quota').click();
+  await page.locator('#queue-quota-result').waitFor();
+  assert.match(await page.locator('#queue-quota-result').innerText(), /每日限额 999/);
+  assert.equal(fixture.queue.paused, true);
   await page.screenshot({ path: 'test-results/queue-controls-quota.png' });
   page.once('dialog', dialog => dialog.dismiss());
   await page.locator('#resume-queue').click();
@@ -224,8 +243,60 @@ try {
   await waitTitle('总队列已暂停');
   assert.equal(await page.locator('#resume-queue').isEnabled(), false);
   assert.match(await page.locator('#queue-control-description').innerText(), /暂无待下载/);
+
+  const source = { id: 'completed-booklist', title: '科学探索', state: 'active' };
+  jobs.push(
+    { id: 'new-book', status: 'completed', book: book('new-book'), sources: [source] },
+    { id: 'failed-book', status: 'failed', message: '连接超时', book: book('failed-book'), sources: [source] },
+    { id: 'existing-book', status: 'completed', reused: true, book: book('existing-book'), sources: [source] },
+    { id: 'cancelled-book', status: 'cancelled', book: book('cancelled-book'), sources: [source] },
+  );
+  fixture.queue.completions = {
+    systemEnabled: true, records: [{
+      id: 'completion-test-record', batchId: source.id, title: source.title, finishedAt: '2026-10-16T12:35:00.000Z',
+      total: 4, completed: 1, failed: 1, existing: 1, cancelled: 1, unread: true,
+    }],
+  };
+  update();
+  await page.addInitScript(() => {
+    window.desktopLibrary = { onShowCompletion: callback => window.showTestCompletion = callback };
+  });
+  await page.reload();
+  await page.getByRole('button', { name: '书单提醒，1 条未读' }).click();
+  const popover = page.locator('#completion-notices');
+  assert.equal(await popover.isVisible(), true);
+  const system = popover.getByRole('checkbox', { name: '系统通知' });
+  await system.uncheck();
+  await page.waitForFunction(() => !document.querySelector('#completion-system-enabled').disabled);
+  assert.equal(fixture.queue.completions.systemEnabled, false);
+  assert.deepEqual(await popover.locator('dd').allTextContents(), ['1', '1', '1', '1']);
+  await popover.getByRole('button', { name: '查看 1 个失败项' }).click();
+  await page.waitForFunction(() => document.querySelector('#completion-unread').hidden);
+  assert.equal(await popover.isVisible(), false);
+  assert.equal(await page.locator('#view-queue').isVisible(), true);
+  const reviewed = list(source.id);
+  assert.equal(await reviewed.locator('.batch-book-row').count(), 1);
+  assert.match(await reviewed.locator('.batch-book-row').innerText(), /连接超时/);
+  assert.deepEqual(await page.locator('#queue-recent dd').allTextContents(), ['1', '1', '1', '1']);
+  await page.screenshot({ path: 'test-results/queue-completion-review.png' });
+  await reviewed.getByRole('button', { name: '重试', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('[data-batch-details="completed-booklist"]').textContent.includes('没有符合当前条件的任务'));
+  await reviewed.getByRole('button', { name: '查看全部任务' }).click();
+  assert.equal(await reviewed.locator('.batch-book-row').count(), 4);
+  assert.equal(await reviewed.locator('[data-queue-job="failed-book"] .status-pill').innerText(), '随总队列暂停');
+  await page.locator('.nav[data-view="search"]').click();
+  await page.evaluate(() => window.showTestCompletion('completion-test-record'));
+  assert.equal(await page.locator('#view-queue').isVisible(), true);
+  assert.equal(await reviewed.locator('.batch-book-row').count(), 4);
+  await page.setViewportSize({ width: 320, height: 780 });
+  await page.locator('#completion-notices-button').click();
+  assert.equal(await popover.isVisible(), true);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.keyboard.press('Escape');
+  assert.equal(await popover.isVisible(), false);
+  assert.equal(await page.locator('#completion-notices-button').evaluate(button => document.activeElement === button), true);
   assert.deepEqual(errors, []);
-  console.log('PASS: queue controls, quota recovery settings and next-check display, manual hold, desktop/mobile layout, no script errors. Isolated fixtures only; no production mutations or downloads.');
+  console.log('PASS: queue controls, progress, quota, desktop/mobile layout, completion notices, drill-down and retry. Isolated fixtures only; no production mutations or downloads.');
 } finally {
   if (browser) await browser.close();
   await new Promise(resolve => server.close(resolve));

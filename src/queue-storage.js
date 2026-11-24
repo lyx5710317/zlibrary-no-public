@@ -11,12 +11,12 @@ function validJob(job) {
     && statuses.has(job.status) && (job.sources == null || Array.isArray(job.sources) && job.sources.every(object));
 }
 function invalidFormat() { return Object.assign(new Error('下载记录格式错误'), { code: 'INVALID_QUEUE' }); }
-function parseJobs(text) {
+export function parseQueueJobs(text) {
   const jobs = JSON.parse(text);
   if (!Array.isArray(jobs) || !jobs.every(validJob) || new Set(jobs.map(job => job.id)).size !== jobs.length) throw invalidFormat();
   return jobs;
 }
-function parseState(text) {
+export function parseQueueState(text) {
   const state = JSON.parse(text);
   if (!object(state) || state.autoPause != null && !object(state.autoPause)
     || state.recovery != null && (!object(state.recovery) || typeof state.recovery.message !== 'string'
@@ -100,8 +100,8 @@ async function loadWithRecovery(file, { parse, empty, salvage, label }) {
   return { value, recovery };
 }
 
-export const loadQueueFile = file => loadWithRecovery(file, { parse: parseJobs, empty: () => [], salvage: recoverQueuePrefix, label: '下载记录文件' });
-export const loadQueueState = file => loadWithRecovery(file, { parse: parseState, empty: () => ({ version: 1, autoPause: null }), label: '队列状态文件' });
+export const loadQueueFile = file => loadWithRecovery(file, { parse: parseQueueJobs, empty: () => [], salvage: recoverQueuePrefix, label: '下载记录文件' });
+export const loadQueueState = file => loadWithRecovery(file, { parse: parseQueueState, empty: () => ({ version: 1, autoPause: null }), label: '队列状态文件' });
 
 export function recoverySummary(recovery) {
   return recovery ? { ...recovery, archives: recovery.archives.map(file => path.basename(file)) } : null;

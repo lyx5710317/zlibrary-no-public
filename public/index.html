@@ -9,16 +9,23 @@
       <button class="nav active" data-view="search"><span>⌕</span>搜索书籍</button>
       <button class="nav" data-view="booklist"><span>☷</span>书单导入</button>
       <button class="nav" data-view="queue"><span>↓</span>下载管理<b id="queue-count">0</b></button>
+      <button class="nav" data-view="library"><span>▤</span>我的书库</button>
       <button class="nav" data-view="settings"><span>⚙</span>站点设置</button>
     </nav>
     <div class="sidebar-note"><span class="status-dot"></span> 本机运行 · 私有存储<p>把想读的书，<br>留在自己的书架上。</p><small>LOCAL LIBRARY / 01</small></div>
   </aside>
   <main>
-    <header class="topbar"><span id="breadcrumb">工作空间 / 搜索书籍</span><div><span class="mode" id="mode">本地模式</span><button class="button small" id="login">打开登录浏览器 ↗</button><button class="button small danger-button" id="exit-app">退出程序</button></div></header>
+    <header class="topbar"><span id="breadcrumb">工作空间 / 搜索书籍</span><div><span class="mode" id="mode">本地模式</span><span id="session-state" class="session-state" role="status">账号未检测</span><button class="text-button" id="check-session-top" type="button">重新检查</button><button class="button small" id="login">打开登录浏览器 ↗</button><button class="button small" id="completion-notices-button" type="button" aria-expanded="false" aria-controls="completion-notices">提醒 <span id="completion-unread" class="completion-unread" hidden></span></button><button class="button small danger-button" id="exit-app">退出程序</button></div>
+      <section id="completion-notices" class="completion-popover" aria-labelledby="completion-notices-title" hidden>
+        <h2 id="completion-notices-title">书单提醒</h2>
+        <div id="completion-notice-list"><p>暂无书单提醒</p></div>
+        <label id="completion-system-setting" class="check-label" hidden><input type="checkbox" id="completion-system-enabled">系统通知</label>
+      </section>
+    </header>
     <div id="connection-error" class="notice danger" hidden></div>
     <div id="demo-banner" class="notice" hidden>演示模式 · 书籍信息为示例；下载生成 .demo.txt 占位文件，不是真实电子书。</div>
     <section id="view-search" class="view">
-      <div class="section-heading"><div><div class="eyebrow">DISCOVER YOUR NEXT READ</div><h1>好书，从这里开始。</h1><p>搜索一本书，或从一份书单出发。</p></div><div class="heading-mark" aria-hidden="true">读<span>READ / COLLECT</span></div></div>
+      <div class="section-heading workflow-heading"><h1>搜索书籍</h1></div>
       <form id="search-form" class="search-panel">
         <div class="search-line"><span aria-hidden="true">⌕</span><input id="query" name="query" required maxlength="300" placeholder="搜索书名、作者或 ISBN…" aria-label="搜索书名、作者或 ISBN"><button class="button primary" type="submit" id="search-submit">搜索书籍 <span>↗</span></button></div>
         <div class="filters" id="search-filters">
@@ -28,45 +35,125 @@
           <button type="button" class="text-button" id="reset-filters">重置筛选</button>
         </div>
       </form>
-      <div class="results-top"><div><h2 id="results-title">发现与收藏</h2><span id="results-meta">支持多种格式，按需选择版本</span></div><div class="result-actions"><div class="view-toggle" role="group" aria-label="搜索结果显示方式"><button type="button" data-layout="cards" aria-pressed="true">▦ 卡片</button><button type="button" data-layout="list" aria-pressed="false">☷ 列表</button></div><label class="check-label"><input type="checkbox" id="select-all">全选本页</label><button class="button primary" id="download-selected" disabled>↓ 下载所选 <span id="selected-count">0</span></button></div></div>
-      <div id="search-message" class="notice" hidden></div>
+      <div id="search-ready" class="workflow-result" hidden><span id="search-ready-text" role="status"></span><button type="button" class="button" data-view="queue">查看下载管理</button></div>
+      <div id="results-toolbar" class="results-top" hidden><div><h2 id="results-title">搜索结果</h2><span id="results-meta"></span></div><div class="result-actions"><div class="view-toggle" role="group" aria-label="搜索结果显示方式"><button type="button" data-layout="cards" aria-pressed="true">▦ 卡片</button><button type="button" data-layout="list" aria-pressed="false">☷ 列表</button></div><label class="check-label"><input type="checkbox" id="select-all">全选本页</label><button class="button primary" id="download-selected" disabled>加入所选 <span id="selected-count">0</span></button></div></div>
+      <div id="search-message" class="notice" role="status" hidden></div>
+      <section id="edition-comparison" class="panel edition-comparison" aria-labelledby="edition-comparison-title" hidden>
+        <div class="panel-title"><div><h2 id="edition-comparison-title"></h2><p id="edition-comparison-author"></p></div><button class="text-button" id="close-edition-comparison" type="button">关闭比较</button></div>
+        <div id="edition-comparison-rows" class="edition-options"></div>
+      </section>
       <div id="book-grid" class="book-grid" role="list" aria-label="搜索结果"></div>
-      <div id="search-empty" class="empty-state"><div class="empty-art">▤</div><h3>你的下一本好书，正在等你</h3><p>输入关键词开始搜索，或导入书单批量查找。<br>首次使用请先打开登录浏览器，完成网站登录。</p><button class="text-button" data-view="booklist">从书单开始 →</button></div>
+      <div id="search-empty" class="empty-state workflow-empty"><h3 id="search-empty-title">输入关键词开始搜索</h3><p id="search-empty-copy">也可以导入书单，批量查找每本书的版本。</p><button class="text-button" id="search-empty-import" type="button" data-view="booklist">导入书单</button></div>
+      <div id="search-recovery" class="workflow-result" hidden><button class="button" id="retry-search" type="button">重试搜索</button></div>
       <div class="pagination" id="pagination" hidden><button class="button" id="prev-page">← 上一页</button><span id="page-number"></span><button class="button" id="next-page">下一页 →</button></div>
-      <div class="bottom-note"><span>✳ 一个版本，一次选择，一份属于你的阅读收藏。</span><span>PDF / EPUB / MORE</span></div>
     </section>
     <section id="view-booklist" class="view" hidden>
-      <div class="section-heading"><div><div class="eyebrow">FROM A LIST TO YOUR LIBRARY</div><h1>把书单变成书架。</h1><p>粘贴 Z-Library 书单链接，读取全部书籍，一键批量下载。</p></div></div>
-      <form id="website-booklist-form" class="panel"><h2>导入网站书单</h2><p>支持你自己创建的书单，以及当前账号能够访问的他人书单。</p><div class="booklist-url-row"><input id="website-booklist-url" type="url" required placeholder="https://zh.z-library.sk/booklist/…" aria-label="Z-Library 书单链接"><button class="button primary" id="import-website-booklist" type="submit">读取书单</button><button class="button" id="stop-website-booklist" type="button" hidden>停止读取</button></div><p class="list-hint">读取时会自动加载“显示更多”，保留书单中的原始版本；读取完成后再选择下载。</p></form>
-      <div class="results-top"><div><h2 id="website-booklist-title">书单中的书籍</h2><span id="website-booklist-meta">粘贴书单链接开始</span></div><div class="result-actions"><label class="check-label"><input type="checkbox" id="website-booklist-select-all">全选书单</label><button class="button" id="pause-website-downloads" hidden>暂停本书单</button><button class="button" id="resume-website-downloads" hidden>继续本书单</button><button class="text-button" id="cancel-website-downloads" hidden>取消本书单</button><button class="button" id="download-website-selected" disabled>下载所选</button><button class="button primary" id="download-website-all" disabled>↓ 下载整份书单</button></div></div>
+      <div class="section-heading workflow-heading"><h1>书单导入</h1></div>
+      <form id="website-booklist-form" class="panel"><h2>读取网站书单</h2><div class="booklist-url-row"><input id="website-booklist-url" type="url" required placeholder="粘贴可访问的 Z-Library 书单链接" aria-label="Z-Library 书单链接"><button class="button primary" id="import-website-booklist" type="submit">读取书单</button><button class="button" id="stop-website-booklist" type="button" hidden>停止读取</button></div><p class="list-hint">读取完成或停止后，确认要加入队列的书籍。书单中的版本会保留。</p></form>
+      <div class="results-top"><div><h2 id="website-booklist-title">确认书单中的书籍</h2><span id="website-booklist-meta" role="status">等待书单链接</span></div><div class="result-actions"><label class="check-label"><input type="checkbox" id="website-booklist-select-all">全选书单</label><button class="button" id="pause-website-downloads" hidden>暂停本书单</button><button class="button" id="resume-website-downloads" hidden>继续本书单</button><button class="text-button" id="cancel-website-downloads" hidden>取消本书单</button><button class="button primary" id="download-website-selected" disabled>加入所选</button><button class="button" id="download-website-all" disabled>加入全部</button></div></div>
       <div id="website-download-gate" class="download-gate" hidden><span>总队列已暂停：登录验证不会自动开始下载。请到下载管理顶部开启总队列。</span><button class="button" id="go-download-controls">前往下载总控 →</button></div>
-      <div id="website-booklist-message" class="notice" hidden></div><div id="website-booklist-progress"></div>
+      <div id="website-booklist-message" class="notice" role="status" hidden></div><div id="website-booklist-progress"></div>
+      <div id="website-ready" class="workflow-result" hidden><span id="website-ready-text" role="status"></span><button type="button" class="button" data-view="queue">查看下载管理</button></div>
       <div id="website-booklist-books"><div class="empty-inline">尚未读取网站书单</div></div>
       <div id="website-booklist-pagination" class="pagination" hidden><button class="button" id="website-booklist-prev">← 上一页</button><span id="website-booklist-page"></span><button class="button" id="website-booklist-next">下一页 →</button></div>
-      <details class="text-import"><summary>其他方式：从 TXT / CSV 匹配书籍</summary>
-      <div class="panel"><div class="panel-title"><h2>导入书单</h2><label class="button small file-button">选择 TXT / CSV<input type="file" id="booklist-file" accept=".txt,.csv,text/plain,text/csv"></label></div>
+      <details class="text-import"><summary>从 TXT / CSV 匹配书籍</summary>
+      <div class="panel"><div class="panel-title"><h2>读取书名、作者或 ISBN</h2><label class="button small file-button">选择 TXT / CSV<input type="file" id="booklist-file" accept=".txt,.csv,text/plain,text/csv"></label></div>
         <textarea id="booklist-text" rows="7" placeholder="每行一本书，例如：&#10;红楼梦&#10;Pride and Prejudice&#10;&#10;也支持 CSV 表头：书名,作者,ISBN" aria-label="书单内容"></textarea>
         <div class="list-hint">UTF-8 编码 · 每批最多 200 本 · 自动去重 · CSV 支持书名、作者和 ISBN 列</div>
         <div class="filters" id="list-filters"></div>
         <div class="panel-actions"><button class="button" id="parse-list">预览书单</button><button class="button primary" id="match-list">匹配候选版本 →</button><button class="button" id="stop-match" hidden>停止匹配</button></div>
       </div>
-      <div class="results-top"><div><h2>匹配结果</h2><span id="match-meta">候选版本需要你确认后才会下载</span></div><button class="button primary" id="download-matches" disabled>↓ 下载已确认版本</button></div>
-      <div id="match-message" class="notice" hidden></div><div id="match-results" class="match-results"><div class="empty-inline">还没有导入书单</div></div>
+      <div class="results-top"><div><h2>确认匹配版本</h2><span id="match-meta" role="status">候选版本可以多选</span></div><button class="button primary" id="download-matches" disabled>加入已确认版本</button></div>
+      <div id="match-message" class="notice" role="status" hidden></div><div id="match-results" class="match-results"><div class="empty-inline">还没有导入书单</div></div>
       </details>
     </section>
-    <section id="view-queue" class="view" hidden>
-      <div class="section-heading"><div><div class="eyebrow">YOUR READING COLLECTION</div><h1>让阅读，慢慢积累。</h1><p>有序下载，保留记录；中断后可以重新尝试。</p></div></div>
-      <div class="panel queue-control-panel" id="queue-control-panel"><div class="queue-control-copy"><div class="eyebrow">下载总控 · 书单与单本任务</div><h2 id="queue-control-title" aria-live="polite">正在读取队列状态…</h2><p id="queue-control-description"></p><p class="queue-control-scope">“暂停全部下载”控制整个队列；每个书单的按钮只控制本书单。</p></div><div class="queue-control-actions"><button class="button primary" id="resume-queue" disabled>开始 / 继续下载</button><button class="button" id="pause-queue" hidden disabled>暂停全部下载</button></div></div>
-      <div class="stats" id="queue-stats"></div>
-      <div id="queue-progress"></div>
+    <section id="view-queue" class="view" aria-labelledby="queue-heading" hidden>
+      <h1 id="queue-heading" class="download-heading">下载管理</h1>
+      <section class="panel queue-control-panel" id="queue-control-panel" aria-labelledby="queue-control-title">
+        <span class="queue-state-icon" aria-hidden="true"></span>
+        <div class="queue-control-copy">
+          <h2 id="queue-control-title" aria-live="polite">正在读取队列状态…</h2>
+          <p id="queue-control-description"></p>
+          <p id="queue-quota-result" class="queue-control-scope" role="status" hidden></p>
+        </div>
+        <div class="queue-control-actions">
+          <button class="button primary" id="check-queue-quota" type="button" hidden>检查额度</button>
+          <button class="button primary" id="resume-queue" disabled>开始 / 继续下载</button>
+          <button class="button" id="pause-queue" hidden disabled>暂停全部下载</button>
+        </div>
+      </section>
+      <div class="download-overview">
+        <section class="panel download-work" aria-labelledby="queue-work-title">
+          <h2 id="queue-work-title" tabindex="-1">当前任务</h2>
+          <div id="queue-progress"></div>
+          <div id="queue-stats" class="download-statuses"></div>
+          <div id="queue-attention"><p>暂无需关注的任务</p></div>
+        </section>
+        <aside class="download-recent" aria-labelledby="queue-recent-title">
+          <h2 id="queue-recent-title">最近完成</h2>
+          <div id="queue-recent"><p class="panel completion-empty">暂无已结束的书单</p></div>
+        </aside>
+      </div>
+      <label class="queue-filter">任务状态
+        <select id="queue-status-filter">
+          <option value="all">全部</option><option value="queued">排队</option><option value="running">下载中</option>
+          <option value="completed">已完成</option><option value="failed">失败</option><option value="cancelled">已取消</option>
+        </select>
+      </label>
       <div class="results-top"><div><h2>书单下载记录</h2><span>每个书单可独立暂停、继续、取消和查看详情</span></div><div class="result-actions"><label class="check-label"><input type="checkbox" id="select-all-batches">全选书单记录</label><button class="button" id="delete-selected-batches" disabled>删除所选 <span id="batch-selected-count">0</span></button></div></div>
       <div id="booklist-queue-list" class="booklist-queue-list"><div class="empty-inline">还没有书单下载记录</div></div>
       <div class="results-top"><div><h2>单本下载任务</h2><span id="queue-meta">文件保存在已配置的下载目录</span></div><div class="result-actions"><button class="button" id="clear-selected-queue" disabled>清理所选 <span id="queue-selected-count">0</span></button><button class="text-button" id="clear-queue">清理全部已结束</button></div></div>
       <div class="notice" id="queue-error" hidden></div><div id="queue-list" class="queue-list"></div>
     </section>
+    <section id="view-library" class="view" hidden>
+      <div class="section-heading"><div><h1>我的书库</h1></div></div>
+      <form id="local-library-search" class="panel library-search">
+        <label>查找已下载书籍
+          <input id="local-library-query" type="search" maxlength="300" placeholder="书名或作者">
+        </label>
+        <label>文件格式
+          <select id="local-library-format">
+            <option value="">全部格式</option><option>EPUB</option><option>PDF</option><option>MOBI</option><option>AZW3</option><option>TXT</option><option>DJVU</option><option>FB2</option><option value="DEMO">演示文件</option>
+          </select>
+        </label>
+        <button type="submit" class="button primary">查找</button>
+      </form>
+      <div class="results-top"><h2 id="local-library-count" aria-live="polite">已保存的书籍</h2><button type="button" class="button" id="local-library-refresh">刷新</button></div>
+      <p id="local-library-notice" class="notice" role="status" hidden></p>
+      <div id="local-library-results" class="library-results"></div>
+      <div id="local-library-pagination" class="queue-pagination" hidden>
+        <button type="button" class="button" id="local-library-previous">上一页</button>
+        <span id="local-library-page"></span>
+        <button type="button" class="button" id="local-library-next">下一页</button>
+      </div>
+    </section>
     <section id="view-settings" class="view" hidden>
       <div class="section-heading"><div><div class="eyebrow">MAKE YOURSELF AT HOME</div><h1>你的书房，你来设置。</h1><p>使用正常网站权限，登录状态只保存在本机。</p></div></div>
-      <form id="settings-form" class="panel settings-panel"><h2>网站与下载</h2><label>站点地址<input id="site-url" type="url" required placeholder="https://zh.z-library.sk/"></label><label>下载根目录<input id="download-directory-input" type="text" required placeholder="D:\Books"></label><label>同时下载数<select id="download-concurrency"><option value="1">1 本（最稳）</option><option value="2">2 本（推荐）</option><option value="3">3 本（较快）</option></select></label><label>登录与搜索使用的浏览器<select id="browser-choice"><option value="chrome">Google Chrome（推荐）</option><option value="edge">Microsoft Edge</option><option value="auto">自动选择（Chrome 优先）</option></select></label><label>浏览器运行方式<select id="browser-mode"><option value="background">后台静默（推荐）</option><option value="visible">显示浏览器窗口（排查问题）</option></select></label><p>后台静默模式使用正常浏览器会话，窗口会移到屏幕外并保持最小化，网页在后台标签页中打开。新任务使用新的下载目录；已有任务和文件仍保留。</p><button class="button primary" type="submit">保存设置</button></form>
+      <form id="settings-form" class="panel settings-panel">
+        <h2>网站与下载</h2>
+        <label>站点地址<input id="site-url" type="url" required placeholder="https://zh.z-library.sk/"></label>
+        <label for="download-directory-input">下载根目录</label>
+        <div class="settings-directory-picker">
+          <input id="download-directory-input" type="text" required placeholder="D:\Books">
+          <button type="button" class="button" id="choose-download-directory" hidden>选择目录</button>
+        </div>
+        <label>同时下载数<select id="download-concurrency"><option value="1">1 本（最稳）</option><option value="2">2 本（推荐）</option><option value="3">3 本（较快）</option></select></label>
+        <label>登录与搜索使用的浏览器<select id="browser-choice"><option value="chrome">Google Chrome（推荐）</option><option value="edge">Microsoft Edge</option><option value="auto">自动选择（Chrome 优先）</option></select></label>
+        <label>浏览器运行方式<select id="browser-mode"><option value="background">后台静默（推荐）</option><option value="visible">显示浏览器窗口（排查问题）</option></select></label>
+        <p>后台静默模式使用正常浏览器会话，窗口会移到屏幕外并保持最小化，网页在后台标签页中打开。新任务使用新的下载目录；已有任务和文件仍保留。</p>
+        <button class="button primary" type="submit">保存设置</button>
+      </form>
+      <section class="panel settings-panel" aria-labelledby="diagnostics-title">
+        <h2 id="diagnostics-title">故障诊断</h2>
+        <p>检查当前已保存的站点和目录设置、专用浏览器及账号状态。检查期间保留下载队列。</p>
+        <div class="diagnostics-actions">
+          <button type="button" class="button primary" id="check-environment">检查运行环境</button>
+          <button type="button" class="button" id="copy-diagnostics" hidden>复制诊断信息</button>
+        </div>
+        <p id="diagnostics-status" role="status" hidden></p>
+        <ul id="diagnostics-checks" class="diagnostics-checks" hidden></ul>
+        <textarea id="diagnostics-report" aria-label="脱敏诊断信息" rows="7" readonly hidden></textarea>
+      </section>
       <form id="quota-recovery-form" class="panel settings-panel"><h2>额度恢复后自动继续</h2><label>自动恢复<select id="quota-auto-resume"><option value="off">关闭（手动继续）</option><option value="on">开启（确认额度恢复后继续）</option></select></label><label>检查间隔（分钟）<input id="quota-check-minutes" type="number" min="5" max="1440" step="1" value="30" required></label><p>只在每日额度用完而自动暂停时，后台读取网站最新额度，不会试下载。默认关闭，默认检查间隔 30 分钟；未登录、需要验证、网络异常或 HTTP 429 时保持暂停。手动保持暂停及单独暂停的书单不会自动恢复。程序退出后不检查，重新启动后可继续检查额度暂停的队列。</p><p id="quota-recovery-status"></p><p id="quota-check-result" hidden></p><button class="button primary" type="submit">保存自动恢复设置</button> <button class="button" type="button" id="quota-check-now">只检查当前额度</button></form>
       <div class="panel settings-panel"><h2>当前队列等待额度</h2><p>当前队列若是手动暂停，可在确认网站额度已满后，明确转为“等待额度恢复后自动继续”。只读取额度、不试下载，书单的单独暂停仍保留。此操作会开启上方设置的自动恢复间隔。</p><button type="button" class="button" id="quota-wait-current">让当前队列等待额度恢复</button></div>
       <div class="panel settings-panel"><h2>浏览器会话</h2><p id="browser-session">尚未打开登录浏览器。</p><button type="button" class="button" id="check-browser">检查当前页面</button><p>搜索、书单读取和下载默认在后台进行；只有点击右上角“打开登录浏览器”时才显示窗口，方便登录或处理网站验证。首次切换浏览器后需重新登录。</p></div>
@@ -74,4 +161,5 @@
     </section>
     <footer><span>Z-Library · 本地书房</span><span>为专注阅读留一点空间。</span></footer>
   </main><div id="toast" role="status" aria-live="polite" hidden></div>
+  <script type="module" src="/library.js"></script>
 </body></html>

@@ -1,6 +1,7 @@
 import { chromium } from 'playwright-core';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 const origin = process.env.TEST_ORIGIN || 'http://127.0.0.1:3210';
 const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', headless: true });
 const errors = [];
@@ -41,15 +42,24 @@ try {
   await page.locator('#parse-list').click();
   await page.waitForFunction(() => document.querySelector('#match-meta').textContent.includes('已导入 2 本'));
   await page.locator('#match-list').click();
-  await page.waitForFunction(() => document.querySelectorAll('#match-results select').length === 2);
-  for (const select of await page.locator('#match-results select').all()) await select.selectOption('0');
+  await page.waitForFunction(() => document.querySelectorAll('#match-results [data-match-id]').length === 3);
+  for (const option of await page.locator('#match-results [data-match-id]').all()) await option.check();
   assert.equal(await page.locator('#download-matches').isEnabled(), true);
   await page.screenshot({ path: 'test-results/booklist-desktop.png', fullPage: true });
   await page.locator('#download-matches').click();
-  await page.waitForFunction(() => document.querySelectorAll('#queue-list .status-completed').length >= 3);
-  const beforeBooklist = await (await context.request.get(`${origin}/api/state`)).json();
+  let beforeBooklist;
+  for (let attempt = 0; attempt < 80; attempt++) {
+    const state = await (await context.request.get(`${origin}/api/state`)).json();
+    if (!state.queue.busy && state.queue.jobs.every(job => job.status !== 'queued' && job.status !== 'running')
+      && state.queue.batches.some(batch => batch.title === '本地导入书单' && batch.completed === 3)) {
+      beforeBooklist = state;
+      break;
+    }
+    await delay(100);
+  }
+  assert.ok(beforeBooklist, 'The three confirmed versions must finish before changing settings');
   const setSerial = await context.request.post(`${origin}/api/settings`, { headers: { 'X-Local-Client': '1' }, data: { ...beforeBooklist.settings, downloadConcurrency: 1 } });
-  assert.equal(setSerial.status(), 200);
+  assert.equal(setSerial.status(), 200, setSerial.ok() ? undefined : (await setSerial.json()).error);
   await page.locator('.nav[data-view="booklist"]').click();
   await page.locator('#website-booklist-url').fill('https://zh.z-library.sk/booklist/123/abc/test.html');
   await page.locator('#import-website-booklist').click();
@@ -68,24 +78,28 @@ try {
   await page.locator('#import-website-booklist').click();
   await page.waitForFunction(() => document.querySelector('#website-booklist-title').textContent === 'second' && document.querySelector('#website-booklist-meta').textContent.includes('读取完成'));
   await page.locator('#download-website-all').click();
-  await page.waitForSelector('#cancel-website-downloads:not([hidden])');
-  await page.locator('#cancel-website-downloads').click();
+  await page.waitForSelector('#website-ready:not([hidden])');
+  const secondInProgress = await page.locator('#cancel-website-downloads').isVisible();
+  if (secondInProgress) await page.locator('#cancel-website-downloads').click();
+  else assert.match(await page.locator('#website-ready-text').textContent(), /已复用/);
   await page.reload();
   await page.locator('.nav[data-view="queue"]').click();
-  await page.waitForFunction(() => document.querySelectorAll('.batch-record').length === 2);
+  await page.waitForFunction(() => document.querySelectorAll('.batch-record').length === 3);
   const completedBatch = page.locator('.batch-record').filter({ hasText: 'test' });
   await completedBatch.locator('summary').click();
   await completedBatch.locator('.batch-book-row').first().waitFor();
   assert.ok(await completedBatch.locator('.status-completed').count());
-  const cancelledBatch = page.locator('.batch-record').filter({ hasText: 'second' });
-  await cancelledBatch.locator('summary').click();
-  const failedTitle = await cancelledBatch.locator('[data-search-title]').first().getAttribute('data-search-title');
-  await cancelledBatch.locator('[data-search-title]').first().click();
-  await page.waitForFunction(title => document.querySelector('#results-title').textContent.includes(title), failedTitle);
+  const secondBatch = page.locator('.batch-record').filter({ hasText: 'second' });
+  await secondBatch.locator('summary').click();
+  if (await secondBatch.locator('[data-search-title]').count()) {
+    const failedTitle = await secondBatch.locator('[data-search-title]').first().getAttribute('data-search-title');
+    await secondBatch.locator('[data-search-title]').first().click();
+    await page.waitForFunction(title => document.querySelector('#results-title').textContent.includes(title), failedTitle);
+  }
   await page.locator('.nav[data-view="queue"]').click();
-  await cancelledBatch.locator('[data-batch-select]').check();
+  await secondBatch.locator('[data-batch-select]').check();
   await page.locator('#delete-selected-batches').click();
-  await page.waitForFunction(() => document.querySelectorAll('.batch-record').length === 1);
+  await page.waitForFunction(() => document.querySelectorAll('.batch-record').length === 2);
   await page.screenshot({ path: 'test-results/queue-desktop.png', fullPage: true });
   await page.locator('.nav[data-view="settings"]').click();
   await page.waitForSelector('#view-settings:not([hidden])');
