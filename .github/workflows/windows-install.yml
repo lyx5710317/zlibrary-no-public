@@ -1,0 +1,59 @@
+name: Windows install acceptance
+
+on:
+  workflow_dispatch:
+    inputs:
+      baseline_commit:
+        description: Full SHA of an earlier desktop release on this branch
+        type: string
+        default: a6efe5286f070ec26a8a706d06d7f7d16d7f8e14
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Validate the baseline revision
+        id: baseline
+        shell: pwsh
+        env:
+          BASELINE_COMMIT: ${{ inputs.baseline_commit }}
+        run: |
+          if ($env:BASELINE_COMMIT -cnotmatch '^[a-f0-9]{40}$') { throw 'Use a full lowercase commit SHA.' }
+          git merge-base --is-ancestor $env:BASELINE_COMMIT HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'The baseline must be in the candidate history.' }
+          if ((git rev-parse HEAD) -eq $env:BASELINE_COMMIT) { throw 'Choose an earlier desktop release.' }
+          "commit=$env:BASELINE_COMMIT" >> $env:GITHUB_OUTPUT
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ steps.baseline.outputs.commit }}
+          path: installer-baseline
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            installer-baseline/package-lock.json
+      - name: Build baseline setup
+        working-directory: installer-baseline
+        run: |
+          npm ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run desktop:make -- --arch=x64
+      - name: Build candidate setup
+        run: |
+          npm ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run desktop:make -- --arch=x64
+      - name: Install, upgrade and uninstall
+        run: node scripts/check-windows-install.mjs installer-baseline/package.json installer-baseline/out/make/squirrel.windows/x64/Z-Library-Setup.exe package.json out/make/squirrel.windows/x64/Z-Library-Setup.exe
