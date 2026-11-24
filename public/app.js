@@ -44,7 +44,17 @@ Object.assign(state, { websiteId: null, websiteSelected: new Set(), websiteKnown
 let websiteSignature = '', eventsConnected = false;
 let queueRevision = 0, websiteRevision = 0, matchingRevision = 0, searchRevision = 0;
 const pendingButtons = new WeakSet();
-try { state.layout = localStorage.getItem('zlibrary.resultLayout') === 'list' ? 'list' : 'cards'; } catch { state.layout = 'cards'; }
+const searchLayouts = ['cover', 'grid', 'list'];
+const searchLayoutButtons = $$('#results-toolbar [data-layout]');
+const searchLayoutKey = 'zlibrary.resultLayout';
+let legacySearchLayout;
+try {
+  const saved = localStorage.getItem(searchLayoutKey);
+  if (searchLayouts.includes(saved)) legacySearchLayout = saved;
+  else if (saved === 'cards') legacySearchLayout = 'grid';
+} catch {}
+state.layout = legacySearchLayout || 'grid';
+let searchLayoutRevision = 0, searchLayoutWrites = Promise.resolve();
 let toastTimer, queueSignature = '', matchSignature = '';
 const languages = { chinese: '中文', english: '英文', japanese: '日文', french: '法文', german: '德文', spanish: '西班牙文' };
 const statuses = { queued: '等待下载', running: '下载中', completed: '已完成', failed: '失败', cancelled: '已取消', pending: '等待匹配', searching: '匹配中', matched: '待确认', missing: '未找到' };
@@ -177,7 +187,10 @@ async function checkKnownEditions(books) {
 
 function showWorkflowResult(target, { added, reused = 0, skipped = 0 }) {
   const duplicates = Math.max(0, skipped - reused);
-  const message = [`已加入 ${added} 本`, reused && `本地已有 ${reused} 本，已复用`, duplicates && `${duplicates} 本已有任务或记录`].filter(Boolean).join(' · ');
+  const addedMessage = target === 'search-ready'
+    ? added && `已加入下载队列 · ${added} 本`
+    : `已加入 ${added} 本`;
+  const message = [addedMessage, reused && `本地已有 ${reused} 本，已复用`, duplicates && `${duplicates} 本已有任务或记录`].filter(Boolean).join(' · ');
   $(`#${target}-text`).textContent = message;
   $(`#${target}`).hidden = false;
   toast(message);
@@ -213,18 +226,70 @@ function coverUrl(value) {
   try { const url = new URL(value, location.origin); return value && !url.username && !url.password && (url.protocol === 'https:' || url.origin === location.origin) ? url.href : ''; } catch { return ''; }
 }
 function applyLayout() {
-  $('#book-grid').classList.toggle('list-view', state.layout === 'list');
-  $$('[data-layout]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.layout === state.layout)));
+  const grid = $('#book-grid');
+  grid.classList.toggle('cover-view', state.layout === 'cover');
+  grid.classList.toggle('list-view', state.layout === 'list');
+  for (const button of searchLayoutButtons) {
+    button.setAttribute('aria-pressed', String(button.dataset.layout === state.layout));
+  }
 }
-$$('[data-layout]').forEach(button => button.onclick = () => {
-  state.layout = button.dataset.layout;
-  try { localStorage.setItem('zlibrary.resultLayout', state.layout); } catch {}
+
+function saveSearchLayout(layout) {
+  const revision = ++searchLayoutRevision;
+  state.layout = layout;
   applyLayout();
-});
+  try { localStorage.setItem(searchLayoutKey, layout); } catch {}
+  searchLayoutWrites = searchLayoutWrites
+    .then(() => api('search/layout', { layout }))
+    .catch(error => {
+      if (revision === searchLayoutRevision) toast(`搜索视图未保存：${error.message}`, true);
+    });
+}
+
+async function restoreSearchLayout() {
+  const revision = searchLayoutRevision;
+  try {
+    const { layout } = await api('search/layout');
+    if (revision !== searchLayoutRevision) return;
+    if (searchLayouts.includes(layout)) {
+      state.layout = layout;
+      applyLayout();
+    } else if (legacySearchLayout) {
+      saveSearchLayout(legacySearchLayout);
+    }
+  } catch {}
+}
+
+for (const button of searchLayoutButtons) button.onclick = () => saveSearchLayout(button.dataset.layout);
+void restoreSearchLayout();
+
 function renderBooks() {
-  $('#book-grid').innerHTML = state.books.map((b, i) => `<article role="listitem" class="book-card tone-${i % 4} ${state.selected.has(b.id) ? 'selected' : ''}">
-    <div class="cover"><input type="checkbox" class="cover-check" data-book-index="${i}" aria-label="选择 ${escapeHtml(b.title)}" ${state.selected.has(b.id) ? 'checked' : ''}><div class="cover-book" aria-hidden="true"><strong>${escapeHtml(b.title)}</strong><small>暂无封面</small></div>${coverUrl(b.cover) ? `<img class="book-cover-image" src="${escapeHtml(coverUrl(b.cover))}" alt="${escapeHtml(b.title)} 的封面" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : ''}</div>
-    <div class="book-content"><h3 title="${escapeHtml(b.title)}"><a href="${escapeHtml(b.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(b.title)}</a></h3><div class="book-author">${escapeHtml(b.author || '作者未知')}</div><div class="book-meta">${[b.year, languages[b.language] || b.language, b.edition, b.size].filter(Boolean).map(escapeHtml).join(' · ') || '元数据待核对'}</div><div class="book-bottom"><span class="format-tag">${escapeHtml(b.format || '未知格式')}</span>${localEditionBadge(b)}${(editionGroups.get(titleAuthorKey(b))?.length || 0) > 1 ? `<button class="text-button" type="button" data-edition-group="${i}" aria-controls="edition-comparison" aria-expanded="${comparedEdition === i}">比较版本</button>` : ''}<button class="text-button" type="button" data-download-index="${i}">加入</button></div></div></article>`).join('');
+  $('#book-grid').innerHTML = state.books.map((book, index) => {
+    const { id, author, language, year, edition, size, format } = book;
+    const title = escapeHtml(book.title), url = escapeHtml(book.url), cover = coverUrl(book.cover);
+    const selected = state.selected.has(id);
+    const metadata = [year, languages[language] || language, edition, size].filter(Boolean).map(escapeHtml).join(' · ') || '元数据待核对';
+    const compare = editionGroups.get(titleAuthorKey(book))?.length > 1
+      ? `<button class="text-button" type="button" data-edition-group="${index}" aria-controls="edition-comparison" aria-expanded="${comparedEdition === index}">比较版本</button>`
+      : '';
+    return `<article role="listitem" class="book-card tone-${index % 4}${selected ? ' selected' : ''}">
+      <div class="cover">
+        <input type="checkbox" class="cover-check" data-book-index="${index}" aria-label="选择 ${title}" ${selected ? 'checked' : ''}>
+        <div class="cover-book" aria-hidden="true"><strong>${title}</strong><small>暂无封面</small></div>
+        ${cover ? `<img class="book-cover-image" src="${escapeHtml(cover)}" alt="${title} 的封面" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : ''}
+        <a class="book-cover-link" href="${url}" target="_blank" rel="noopener noreferrer" aria-label="查看《${title}》" title="${title}"></a>
+      </div>
+      <div class="book-content">
+        <h3 title="${title}"><a href="${url}" target="_blank" rel="noopener noreferrer">${title}</a></h3>
+        <div class="book-author">${escapeHtml(author || '作者未知')}</div>
+        <div class="book-meta">${metadata}</div>
+        <div class="book-bottom">
+          <span class="format-tag">${escapeHtml(format || '未知格式')}</span>${localEditionBadge(book)}${compare}
+          <button class="text-button" type="button" data-download-index="${index}">下载</button>
+        </div>
+      </div>
+    </article>`;
+  }).join('');
   $$('#book-grid .book-cover-image').forEach(img => {
     const loaded = () => img.closest('.cover').classList.add('has-image');
     const failed = () => img.remove();
@@ -340,7 +405,7 @@ async function search(page = 1, fresh = false, previousRequest) {
     $('#results-meta').textContent = `本页 ${result.books.length} 个版本`;
     $('#search-empty').hidden = !!result.books.length;
     if (!result.books.length) {
-      $('#search-empty-title').textContent = '没有找到符合条件的书籍';
+      $('#search-empty-title').textContent = '未找到匹配书籍';
       $('#search-empty-copy').textContent = '试试缩短关键词，或调整格式、语言和年份。';
       $('#search-empty-import').hidden = true;
     }

@@ -52,8 +52,9 @@ function coverArt(item) {
 }
 
 function coverButton(item) {
+  const title = escapeHtml(item.title);
   return `<button type="button" class="library-cover-open" data-library-action="details"
-    aria-label="查看《${escapeHtml(item.title)}》">${coverArt(item)}</button>`;
+    aria-label="查看《${title}》" title="${title}">${coverArt(item)}</button>`;
 }
 
 function fileActions(item, compact = false) {
@@ -78,18 +79,25 @@ function availability(item) {
   return unavailable ? `<p class="library-unavailable">${unavailable}</p>` : '';
 }
 
+function bookHeading(item) {
+  const title = escapeHtml(item.title);
+  return `<h3 title="${title}">${title}</h3>`;
+}
+
 function row(item) {
   const details = metadata(item);
+  const filename = escapeHtml(item.filename);
   return `<article class="library-row" data-library-id="${escapeHtml(item.id)}">
-    ${coverArt(item)}<div class="library-book"><h3>${escapeHtml(item.title)}</h3>
-    ${details ? `<p>${details}</p>` : ''}<p>${escapeHtml(item.filename)}</p>${availability(item)}</div>
+    ${coverArt(item)}<div class="library-book">${bookHeading(item)}
+    ${details ? `<p title="${details}">${details}</p>` : ''}<p title="${filename}">${filename}</p>${availability(item)}</div>
     <span class="format-tag">${escapeHtml(formatLabel(item))}</span>${fileActions(item)}</article>`;
 }
 
 function gridCard(item) {
+  const author = escapeHtml(item.author);
   return `<article class="library-grid-card" data-library-id="${escapeHtml(item.id)}">
-    ${coverButton(item)}<div class="library-book"><h3>${escapeHtml(item.title)}</h3>
-    ${item.author ? `<p>${escapeHtml(item.author)}</p>` : ''}${availability(item)}</div>
+    ${coverButton(item)}<div class="library-book">${bookHeading(item)}
+    ${author ? `<p title="${author}">${author}</p>` : ''}${availability(item)}</div>
     <span class="format-tag">${escapeHtml(formatLabel(item))}</span>${fileActions(item, true)}</article>`;
 }
 

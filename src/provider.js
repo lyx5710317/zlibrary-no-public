@@ -28,6 +28,29 @@ async function closePage(page, timeoutMs = 2000) {
   clearTimeout(timer);
 }
 
+function emptySearch(result) {
+  return result.noResults || /nothing found|no (?:books|results|matches)|未找到|没有找到|暂无结果|搜索结果.*0/i.test(result.body);
+}
+
+async function navigateToBookDetail(page, navigate) {
+  // Chromium aborts the navigation on HTTP 204 before goto or reload can return the response.
+  let empty = false;
+  const onResponse = response => {
+    if (response.status() !== 204) return;
+    const request = response.request();
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) empty = true;
+  };
+  page.on('response', onResponse);
+  let response;
+  try { response = await navigate(); }
+  catch (error) { if (!empty) throw error; }
+  finally { page.off('response', onResponse); }
+  if (empty || response?.status() === 204) {
+    throw Object.assign(new Error('该版本详情页无内容，暂无法下载。请返回搜索结果选择其他版本。'), { httpStatus: 204 });
+  }
+  return response;
+}
+
 export class LibraryProvider {
   sessionProbePage = null;
 
@@ -295,13 +318,17 @@ export class LibraryProvider {
       }
       await this.checkPage(page);
       if (response && !response.ok()) throw new Error(`网站返回 HTTP ${response.status()}，请检查站点地址或登录状态`);
-      await page.locator('z-bookcard, .book-item, .resItemBox, a[href*="/book/"]').first().waitFor({ timeout: 7000 }).catch(() => {});
-      const result = await page.evaluate(extractBooksDom);
+      let result = await page.evaluate(extractBooksDom);
+      if (!result.books.length && !emptySearch(result)) {
+        await page.locator('#searchResultBox > .notFound:visible, z-bookcard:visible, .book-item:visible, .resItemBox:visible, a[href*="/book/"]:visible').first().waitFor({ timeout: 7000 }).catch(() => {});
+        result = await page.evaluate(extractBooksDom);
+      }
       const seen = new Set();
       const books = result.books.filter(b => { const url = new URL(b.url); if (url.origin !== new URL(base).origin || seen.has(url.pathname)) return false; seen.add(url.pathname); b.id = url.pathname; return true; });
-      if (!books.length && !/nothing found|no (?:books|results|matches)|未找到|没有找到|暂无结果|搜索结果.*0/i.test(result.body)) throw new Error('未能识别搜索结果：网站可能要求登录，或页面结构已变化。请打开登录浏览器检查；当前适配器需要真实站点联调。');
+      if (!books.length && !emptySearch(result)) throw new Error('未能识别搜索结果：网站可能要求登录，或页面结构已变化。请打开登录浏览器检查；当前适配器需要真实站点联调。');
       this.sessionMessage = '搜索成功，正在使用当前浏览器会话。';
-      return { books, page: pageNumber, hasNext: result.hasNext, source: 'website', warning: '筛选参数已传递给网站；缺失的书籍元数据请在详情页核对。' };
+      const warning = books.length ? '筛选参数已传递给网站；缺失的书籍元数据请在详情页核对。' : '';
+      return { books, page: pageNumber, hasNext: result.hasNext, source: 'website', warning };
     } catch (error) { retained = await this.holdForUser(page, error); throw error; }
     finally { this.active--; if (!retained) await closePage(page); }
   }
@@ -484,7 +511,7 @@ export class LibraryProvider {
       if (signal.aborted) throw new Error('已取消');
       page = await this.operationPage(context);
       if (signal.aborted) throw new Error('已取消');
-      let response = await page.goto(book.url, { waitUntil: 'domcontentloaded', timeout: 45000 });
+      const response = await navigateToBookDetail(page, () => page.goto(book.url, { waitUntil: 'domcontentloaded', timeout: 45000 }));
       const initialLimit = await downloadLimitOnPage(page);
       if (initialLimit) throw initialLimit;
       await this.checkPage(page);
@@ -496,7 +523,7 @@ export class LibraryProvider {
         if (limit) throw limit;
         if (response?.status() !== 503) throw error;
         await page.waitForTimeout(1500);
-        response = await page.reload({ waitUntil: 'domcontentloaded', timeout: 45000 });
+        await navigateToBookDetail(page, () => page.reload({ waitUntil: 'domcontentloaded', timeout: 45000 }));
         const refreshedLimit = await downloadLimitOnPage(page);
         if (refreshedLimit) throw refreshedLimit;
         await this.checkPage(page);

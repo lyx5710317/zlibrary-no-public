@@ -71,6 +71,46 @@ try {
   assert.ok((await page.locator('.library-grid-card').first().boundingBox()).width < 180);
   await page.locator('[data-library-layout="list"]').click();
   await page.locator('#local-library-results .library-row').first().waitFor();
+
+  const longTitle = '拉普拉斯的魔女【' + '这是一段用来验证超长书名自动省略的内容。'.repeat(10) + '】';
+  const libraryItems = Array.from({ length: 12 }, (_, index) => {
+    const title = index ? `书籍 ${index + 1}` : longTitle;
+    return { id: `layout-${index}`, title, filename: title + '.epub', format: 'EPUB', author: '作者', availability: index === 10 ? 'missing' : 'available' };
+  });
+  const libraryRoute = '**/api/library?*';
+  await page.route(libraryRoute, route => route.fulfill({ json: { items: libraryItems, page: 1, pages: 1, total: libraryItems.length } }));
+  await page.locator('#local-library-refresh').click();
+  await page.waitForFunction(() => document.querySelectorAll('#local-library-results .library-row').length === 12);
+  const listTitle = page.locator('.library-row h3').first();
+  assert.equal(await listTitle.getAttribute('title'), longTitle);
+  assert.ok(await listTitle.evaluate(node => getComputedStyle(node).textOverflow === 'ellipsis' && node.scrollWidth > node.clientWidth));
+
+  await page.locator('[data-library-layout="grid"]').click();
+  const cards = page.locator('.library-grid-card');
+  const gridTitle = cards.first().locator('h3');
+  assert.equal(await gridTitle.getAttribute('title'), longTitle);
+  assert.ok(await gridTitle.evaluate(node => {
+    const style = getComputedStyle(node);
+    return style.webkitLineClamp === '2' && Math.abs(node.getBoundingClientRect().height - 2 * parseFloat(style.lineHeight)) < 1;
+  }));
+  for (const viewport of [{ width: 1440, height: 1080 }, { width: 390, height: 844 }]) {
+    await page.setViewportSize(viewport);
+    const bounds = await cards.evaluateAll(nodes => nodes.map(node => {
+      const { width, height, top } = node.getBoundingClientRect();
+      return { width, height, top };
+    }));
+    assert.ok(new Set(bounds.map(bound => bound.top)).size > 1, 'Fixture should span multiple rows');
+    assert.ok(bounds.every(bound => bound.width === bounds[0].width && bound.height === bounds[0].height));
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
+  await cards.first().locator('.library-cover-open').click();
+  assert.equal(await page.locator('#library-book-title').textContent(), longTitle);
+  await page.locator('#library-book-dialog').getByRole('button', { name: '关闭' }).click();
+  await page.locator('[data-library-layout="cover"]').click();
+  assert.equal(await page.locator('.library-cover-tile .library-cover-open').first().getAttribute('title'), longTitle);
+  await page.unroute(libraryRoute);
+  await page.setViewportSize({ width: 1440, height: 1080 });
+
   await page.locator('.nav[data-view="booklist"]').click();
   await page.locator('.text-import summary').click();
   await page.locator('#booklist-text').fill('红楼梦\nWalden\n红楼梦');

@@ -1,13 +1,25 @@
 export function extractBooksDom({ booklist = false, html } = {}) {
-        const root = typeof html === 'string' ? document.createElement('div') : booklist ? document.querySelector('.readlist-view, .booklist-main') : document;
+        const search = !booklist && typeof html !== 'string';
+        const searchResults = search && document.querySelector('#searchResultBox');
+        const root = typeof html === 'string' ? document.createElement('div') : booklist ? document.querySelector('.readlist-view, .booklist-main') : searchResults || document;
         if (typeof html === 'string') root.innerHTML = html;
         if (!root) return { books: [], hasNext: false, body: '' };
-        const cards = [...root.querySelectorAll('z-bookcard')];
-        const nodes = cards.length ? cards : [...root.querySelectorAll('.book-item, .resItemBox')];
-        const roots = nodes.length ? nodes : [...root.querySelectorAll('a[href*="/book/"]')].map(a => a.closest('tr') || a.closest('article') || a.parentElement);
+        const visible = node => !node.closest('[hidden], [aria-hidden="true"], [inert]')
+          && getComputedStyle(node).visibility === 'visible' && node.getClientRects().length > 0;
+        const elements = (within, selector) => [...within.querySelectorAll(selector)].filter(node => !search || visible(node));
+        const noResults = Boolean(searchResults && elements(root, ':scope > .notFound').length);
+        if (noResults) return { books: [], hasNext: false, body: '', noResults };
+        const bookLink = 'a[href*="/book/"]';
+        const cards = elements(root, 'z-bookcard');
+        const nodes = cards.length ? cards : elements(root, '.book-item, .resItemBox');
+        const roots = nodes.length ? nodes : elements(root, bookLink).map(a => {
+          const container = a.closest('tr') || a.closest('article') || a.parentElement;
+          return !search || (root.contains(container) && visible(container)) ? container : a;
+        });
         const text = (el, selectors) => { for (const s of selectors) { const v = el.querySelector(s)?.textContent?.trim(); if (v) return v; } return ''; };
         const books = roots.map(el => {
-          const link = el.getAttribute('href') || el.querySelector('a[href*="/book/"]')?.getAttribute('href');
+          const anchor = el.matches(bookLink) ? el : elements(el, bookLink)[0];
+          const link = el.getAttribute('href') || anchor?.getAttribute('href');
           if (!link) return null;
           const raw = el.innerText || el.textContent || '';
           const year = el.getAttribute('year') || text(el, ['.year', '[data-field="year"]', '.property_year .property_value']) || raw.match(/(?:Year|年份|出版年)\s*:?\s*(\d{4})/i)?.[1] || '';
@@ -19,7 +31,7 @@ export function extractBooksDom({ booklist = false, html } = {}) {
           return {
             url: new URL(link, location.href).href,
             cover,
-            title: el.getAttribute('title') || text(el, ['[slot="title"]', 'h3', '.book-title', 'a[href*="/book/"]']),
+            title: el.getAttribute('title') || text(el, ['[slot="title"]', 'h3', '.book-title']) || anchor?.textContent?.trim(),
             author: el.getAttribute('author') || text(el, ['[slot="author"]', '.authors', '.author', 'a[href*="/author/"]']),
             year,
             language: el.getAttribute('language') || text(el, ['.property_language .property_value', '.property__language', '.language']),

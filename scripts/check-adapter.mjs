@@ -15,8 +15,11 @@ try {
       const query = decodeURIComponent(url.pathname.slice(3));
       if (query === 'denied') return route.fulfill({ contentType: 'text/html', body: '<title>Access Denied | DiamWall</title><body>Denied</body>' });
       if (query === 'empty') return route.fulfill({ contentType: 'text/html', body: '<body>No books found</body>' });
+      if (query === '优绩主义的危机') return route.fulfill({ contentType: 'text/html', body: `<a>书籍 (0)</a><div id="searchResultBox"><div class="notFound">按照您的查询，没有找到任何信息。</div><div class="book-item resItemBoxBooks" hidden><z-bookcard href="/book/empty-detail/hash" title="优绩主义的危机" extension="epub"></z-bookcard></div></div>` });
+      if (query === 'legacy') return route.fulfill({ contentType: 'text/html', body: `<z-bookcard href="/book/navigation/hash" title="Outside Results"></z-bookcard><div id="searchResultBox"><section style="display:none"><z-bookcard href="/book/hidden/hash" title="Hidden Card"></z-bookcard></section><div class="book-item"><a aria-hidden="true" href="/book/hidden-link/hash">Hidden Link</a><a href="/book/legacy/hash">Legacy Result</a></div></div>` });
       return route.fulfill({ contentType: 'text/html', body: `<body><div class="book-item"><z-bookcard href="/book/1/hash" title="Fixture Book" author="Test Author" year="2020" language="english" extension="epub" filesize="1 MB"><img src="/placeholder.gif" data-src="https://covers.example/real-cover.jpg"></z-bookcard></div><z-bookcard href="/book/1/hash" title="duplicate"></z-bookcard><a rel="next" href="?page=2">Next</a></body>` });
     }
+    if (url.pathname === '/book/empty-detail/hash') return route.fulfill({ status: 204 });
     if (url.pathname === '/book/reader-only/hash') return route.fulfill({ contentType: 'text/html', body: '<body><a class="btn dlButton reader-link" target="_blank" href="/read/only?download_location=/dl/1/hash">线上阅读</a></body>' });
     if (url.pathname.startsWith('/book/gateway')) return route.fulfill({ contentType: 'text/html', body: `<a class="addDownloadedBook" ${url.pathname.includes('popup') ? 'target="_blank"' : ''} href="/dl/gateway${url.pathname.includes('522') ? 522 : 504}">Download</a>` });
     if (url.pathname.startsWith('/book/')) return route.fulfill({ contentType: 'text/html', body: '<body><a class="btn btn-primary dlButton reader-link" target="_blank" href="/read/1?download_location=/dl/1/hash">线上阅读</a><a class="btn btn-default dlButton addDownloadedBook" href="/dl/1/hash">epub, 1 MB</a></body>' });
@@ -39,6 +42,17 @@ try {
   assert.equal(download.filename, 'Fixture Book(Test Author)-2020.epub');
   assert.equal(await readFile(path.join(dir, download.filename), 'utf8'), 'Fixture download payload, not an ebook.');
   assert.ok(!requests.some(url => url.pathname.startsWith('/read/')), 'Must never open the online reader, even when it precedes the download link');
+  const falseMatch = await provider.search('优绩主义的危机', {});
+  assert.deepEqual(falseMatch.books, []);
+  assert.equal(falseMatch.hasNext, false);
+  assert.equal(falseMatch.warning, '');
+  assert.deepEqual((await provider.search('legacy', {})).books.map(book => book.title), ['Legacy Result']);
+  await assert.rejects(provider.download({ ...result.books[0], url: 'https://fixture.example/book/empty-detail/hash' }, dir, new AbortController().signal, () => {}), {
+    message: /该版本详情页无内容/,
+    httpStatus: 204,
+    downloadStage: 'starting',
+  });
+  console.log('PASS: zero-result page ignores hidden cards, legacy results ignore hidden and external cards, HTTP 204 gives an actionable download failure');
   await assert.rejects(() => provider.download({ ...result.books[0], url: 'https://fixture.example/book/reader-only/hash' }, dir, new AbortController().signal, () => {}), /已排除线上阅读/);
   assert.ok(!requests.some(url => url.pathname.startsWith('/read/')), 'Reader-only pages must fail without clicking anything');
   for (const kind of ['gateway', 'gateway-popup', 'gateway522', 'gateway522-popup']) {

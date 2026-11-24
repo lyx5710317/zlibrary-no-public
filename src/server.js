@@ -20,7 +20,7 @@ import { createLocalLibrary } from './local-library.js';
 import { createTransfers } from './transfers.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const libraryLayouts = new Set(['cover', 'grid', 'list']);
+const bookLayouts = new Set(['cover', 'grid', 'list']);
 const settingsDependentActions = new Set([
   '/api/search', '/api/login', '/api/browser/check', '/api/diagnostics',
   '/api/quota/check', '/api/quota-recovery', '/api/quota-recovery/wait',
@@ -50,7 +50,8 @@ export async function startLibrary({
   try {
     const saved = JSON.parse(await readFile(appearanceFile, 'utf8'));
     if (saved?.theme === 'dark') appearance.theme = 'dark';
-    if (libraryLayouts.has(saved?.libraryLayout)) appearance.libraryLayout = saved.libraryLayout;
+    if (bookLayouts.has(saved?.libraryLayout)) appearance.libraryLayout = saved.libraryLayout;
+    if (bookLayouts.has(saved?.searchLayout)) appearance.searchLayout = saved.searchLayout;
   } catch (error) {
     if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) console.warn('无法读取外观设置：', error.code);
   }
@@ -61,7 +62,7 @@ export async function startLibrary({
     const save = appearanceSaves.then(async () => {
       const next = { ...appearance, ...update };
       const themeChanged = next.theme !== appearance.theme;
-      if (themeChanged || next.libraryLayout !== appearance.libraryLayout) {
+      if (Object.keys(update).some(key => next[key] !== appearance[key])) {
         await atomicJson(appearanceFile, next);
         appearance = next;
         if (themeChanged) onThemeChange(next.theme);
@@ -254,6 +255,7 @@ export async function startLibrary({
       if (req.method === 'GET' && url.pathname === '/api/state') return json(res, 200, { demo, appearance, settings, directory, downloadNetwork, browserSession: provider.sessionStatus(), queue: queueSnapshot(), matching, websiteBooklist });
       if (req.method === 'GET' && url.pathname === '/api/library') return json(res, 200, await library.list(Object.fromEntries(url.searchParams)));
       if (req.method === 'GET' && url.pathname === '/api/library/layout') return json(res, 200, { layout: appearance.libraryLayout });
+      if (req.method === 'GET' && url.pathname === '/api/search/layout') return json(res, 200, { layout: appearance.searchLayout ?? null });
       if (req.method === 'GET' && url.pathname === '/api/transfers') return json(res, 200, await transfers.snapshot());
       if (req.method === 'GET' && url.pathname === '/api/events') {
         res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', 'Connection': 'keep-alive' });
@@ -283,9 +285,14 @@ export async function startLibrary({
             return json(res, 200, { theme: (await saveAppearance({ theme })).theme });
           }
           case '/api/library/layout': {
-            if (!libraryLayouts.has(input.layout)) throw new Error('请选择封面、网格或列表');
+            if (!bookLayouts.has(input.layout)) throw new Error('请选择封面、网格或列表');
             const { libraryLayout } = await saveAppearance({ libraryLayout: input.layout });
             return json(res, 200, { layout: libraryLayout });
+          }
+          case '/api/search/layout': {
+            if (!bookLayouts.has(input.layout)) throw new Error('请选择封面、网格或列表');
+            const { searchLayout } = await saveAppearance({ searchLayout: input.layout });
+            return json(res, 200, { layout: searchLayout });
           }
           case '/api/transfers/settings': return json(res, 200, await transfers.save(input));
           case '/api/transfers/test': return json(res, 200, await transfers.test(input));

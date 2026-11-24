@@ -7,9 +7,17 @@ const browser = await chromium.launch({ channel: 'chrome', headless: true });
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1080 } });
   const errors = []; let submitted = null, retried = false;
+  let savedSearchLayout = null, searchRequest;
   page.on('pageerror', error => errors.push(error.message));
   // Never create real download jobs in a display test, including --live.
   await page.route('**/api/queue/add', route => { submitted = route.request().postDataJSON().books; return route.fulfill({ json: { added: submitted.length, skipped: 0 } }); });
+  await page.route('**/api/search/layout', route => {
+    if (route.request().method() === 'POST') savedSearchLayout = route.request().postDataJSON().layout;
+    return route.fulfill({ json: { layout: savedSearchLayout } });
+  });
+  await page.addInitScript(() => {
+    if (!localStorage.getItem('zlibrary.resultLayout')) localStorage.setItem('zlibrary.resultLayout', 'cards');
+  });
   if (!live) {
     const books = [
       { id: '/book/1/test', url: 'https://zh.z-library.sk/book/1/test', title: '有封面的书', author: '作者甲', format: 'EPUB', year: '2020', language: '中文', size: '1 MB', cover: 'https://covers.example/good.png' },
@@ -19,18 +27,26 @@ try {
       { id: '/book/5/test', url: 'https://zh.z-library.sk/book/5/test', title: '有封面的书', author: '作者乙', format: 'EPUB' },
     ];
     await page.route('**/api/search', route => {
-      const { query } = route.request().postDataJSON();
+      searchRequest = route.request().postDataJSON();
+      const { query, page } = searchRequest;
       if (query === 'retry' && !retried) {
         retried = true;
         return route.fulfill({ status: 503, json: { error: '样本：站点暂不可用' } });
       }
-      return route.fulfill({ json: { books: ['missing', 'retry'].includes(query) ? [] : books, page: 1, hasNext: false } });
+      return route.fulfill({ json: {
+        books: ['missing', 'retry'].includes(query) ? [] : page === 1 ? books : books.slice(1, 3),
+        page,
+        hasNext: query === 'test' && page === 1,
+      } });
     });
     await page.route('**/api/library/known', route => route.fulfill({ json: { books: [{ url: books[3].url, format: books[3].format }] } }));
     await page.route('https://covers.example/good.png', route => route.fulfill({ contentType: 'image/png', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64') }));
     await page.route('https://covers.example/missing.png', route => route.fulfill({ status: 404, body: 'not found' }));
   }
   await page.goto(origin);
+  await page.waitForFunction(() => localStorage.getItem('zlibrary.resultLayout') === 'grid');
+  assert.equal(await page.locator('[data-layout="grid"]').getAttribute('aria-pressed'), 'true');
+  if (!live) await page.locator('#search-filters [name="format"]').selectOption('EPUB');
   await page.locator('#query').fill(live ? 'Pride and Prejudice' : 'test');
   await page.locator('#search-submit').click();
   await page.waitForSelector('.book-card', { timeout: 60000 });
@@ -53,21 +69,55 @@ try {
     await page.locator('#close-edition-comparison').click();
   }
   await page.locator('.cover-check').first().check();
+  await page.locator('[data-layout="cover"]').click();
+  assert.equal(await page.locator('#book-grid').evaluate(el => el.classList.contains('cover-view')), true);
+  assert.equal(await page.locator('.book-card h3').first().isVisible(), false);
+  assert.equal(await page.locator('.book-cover-link').first().isVisible(), true);
+  assert.equal(await page.locator('.cover-check').first().isChecked(), true);
+  if (!live) {
+    await page.locator('[data-edition-group]').first().click();
+    await page.locator('#edition-comparison').waitFor();
+    await page.locator('#next-page').click();
+    await page.getByText('第 2 页', { exact: true }).waitFor();
+    await page.locator('[data-layout="grid"]').click();
+    assert.equal(await page.locator('#page-number').textContent(), '第 2 页');
+    assert.equal(await page.locator('#search-filters [name="format"]').inputValue(), 'EPUB');
+    assert.equal(searchRequest.filters.format, 'EPUB');
+    assert.equal(await page.locator('#selected-count').innerText(), '1');
+    await page.locator('#prev-page').click();
+    await page.getByText('第 1 页', { exact: true }).waitFor();
+    assert.equal(await page.locator('.cover-check').first().isChecked(), true);
+    await page.locator('[data-layout="cover"]').click();
+  }
+  await mkdir('test-results', { recursive: true });
+  await page.screenshot({ path: `test-results/results-${live ? 'live' : 'fixture'}-cover.png` });
+  const singleDownload = page.locator('.book-card').first().getByRole('button', { name: '下载', exact: true });
+  await singleDownload.click();
+  await page.getByText('已加入下载队列 · 1 本', { exact: true }).first().waitFor();
+  assert.equal(submitted?.length, 1);
+  assert.equal(await page.locator('.cover-check').first().isChecked(), true);
   await page.locator('[data-layout="list"]').click();
   assert.equal(await page.locator('#book-grid').evaluate(el => el.classList.contains('list-view')), true);
   assert.equal(await page.locator('.cover-check').first().isChecked(), true);
   assert.equal(await page.locator('#selected-count').innerText(), '1');
-  await mkdir('test-results', { recursive: true });
   await page.screenshot({ path: `test-results/results-${live ? 'live' : 'fixture'}-list.png` });
-  await page.locator('[data-layout="cards"]').click();
+  await page.locator('[data-layout="grid"]').click();
+  assert.equal(await page.locator('.book-card h3').first().isVisible(), true);
+  assert.equal(await page.locator('.book-cover-link').first().isVisible(), false);
   assert.equal(await page.locator('.cover-check').first().isChecked(), true);
-  await page.screenshot({ path: `test-results/results-${live ? 'live' : 'fixture'}-cards.png` });
+  await page.screenshot({ path: `test-results/results-${live ? 'live' : 'fixture'}-grid.png` });
   await page.locator('[data-layout="list"]').click();
   await page.locator('#download-selected').click();
   await page.waitForFunction(() => document.querySelector('#selected-count').textContent === '0');
   assert.equal(submitted?.length, 1);
   await page.locator('#search-ready').getByRole('button', { name: '查看下载管理' }).waitFor();
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('[data-layout="cover"]').click();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Cover tiles must fit mobile width');
+  const layoutSaved = page.waitForResponse(response => new URL(response.url()).pathname === '/api/search/layout'
+    && response.request().method() === 'POST' && response.request().postDataJSON().layout === 'list' && response.ok());
+  await page.locator('[data-layout="list"]').click();
+  await layoutSaved;
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'List must fit mobile width');
   await page.locator('.book-card').first().scrollIntoViewIfNeeded();
   await page.screenshot({ path: `test-results/results-${live ? 'live' : 'fixture'}-mobile.png` });
@@ -77,10 +127,12 @@ try {
     await page.locator('#retry-search').waitFor();
     assert.match(await page.locator('#search-message').textContent(), /暂不可用/);
     await page.locator('#retry-search').click();
-    await page.getByRole('heading', { name: '没有找到符合条件的书籍' }).waitFor();
+    await page.getByRole('heading', { name: '未找到匹配书籍' }).waitFor();
     assert.equal(await page.locator('#retry-search').isVisible(), false);
   }
+  await page.evaluate(() => localStorage.removeItem('zlibrary.resultLayout'));
   await page.reload();
+  await page.waitForFunction(() => document.querySelector('[data-layout="list"]').getAttribute('aria-pressed') === 'true');
   assert.equal(await page.locator('[data-layout="list"]').getAttribute('aria-pressed'), 'true');
   if (!live) {
     let accountStatus = 'not-open';
@@ -209,5 +261,5 @@ try {
   }
   assert.deepEqual(errors, []);
   if (!live) console.log('PASS (fixtures): sidebar status, keyboard login, focus recheck, disconnect/recovery, dark/mobile layout, and footer placement.');
-  console.log(`PASS (${live ? 'real website + real covers' : 'fixtures'}): covers, card/list switch, selection, edition comparison, local badges, queue link, retry/empty search, and mobile width. No books downloaded.`);
+  console.log(`PASS (${live ? 'real website + real covers' : 'fixtures'}): cover/grid/list, saved layout, selection, edition comparison, local badges, individual/bulk queue actions, retry/empty search, and mobile width. No books downloaded.`);
 } finally { await browser.close(); }

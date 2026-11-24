@@ -73,9 +73,12 @@ try {
   await page.locator('#query').fill('Pride');
   await page.locator('#search-submit').click();
   await page.locator('.book-card').first().waitFor();
-  await page.locator('#select-all').check();
-  await page.locator('#download-selected').click();
-  await page.locator('#search-ready-text').filter({ hasText: /^已加入 1 本$/ }).waitFor();
+  const searchLayoutSaved = page.waitForResponse(response => new URL(response.url()).pathname === '/api/search/layout'
+    && response.request().method() === 'POST' && response.ok());
+  await page.locator('[data-layout="cover"]').click();
+  await searchLayoutSaved;
+  await page.locator('.book-card').first().getByRole('button', { name: '下载', exact: true }).click();
+  await page.locator('#search-ready-text').filter({ hasText: /^已加入下载队列 · 1 本$/ }).waitFor();
   await page.locator('.nav[data-view="queue"]').click();
   await page.locator('#queue-list .status-completed').waitFor();
 
@@ -154,6 +157,7 @@ try {
   const reopened = await openDemo();
   assert.equal(await reopened.locator('html').getAttribute('data-theme'), 'dark');
   assert.equal(await nativeThemeSource(), 'dark');
+  await reopened.waitForFunction(() => document.querySelector('[data-layout="cover"]')?.getAttribute('aria-pressed') === 'true');
   await reopened.locator('.nav[data-view="library"]').click();
   await reopened.waitForFunction(() => document.querySelector('[data-library-layout="list"]')?.getAttribute('aria-pressed') === 'true');
   await reopened.locator('.nav[data-view="settings"]').click();
@@ -173,7 +177,7 @@ try {
   }
   await application.close();
   application = undefined;
-  console.log('PASS: desktop menus, persistent theme and library view, single instance, navigation guard, demo download, library relink, manual WeRead confirmation, completion notices, safe exit and queue persistence.');
+  console.log('PASS: desktop menus, persistent theme and search/library views, single instance, navigation guard, demo download, library relink, manual WeRead confirmation, completion notices, safe exit and queue persistence.');
 } finally {
   await application?.close();
   await rm(dataRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });

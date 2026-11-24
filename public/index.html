@@ -48,7 +48,18 @@
         </div>
       </form>
       <div id="search-ready" class="workflow-result" hidden><span id="search-ready-text" role="status"></span><button type="button" class="button" data-view="queue">查看下载管理</button></div>
-      <div id="results-toolbar" class="results-top" hidden><div><h2 id="results-title">搜索结果</h2><span id="results-meta"></span></div><div class="result-actions"><div class="view-toggle" role="group" aria-label="搜索结果显示方式"><button type="button" data-layout="cards" aria-pressed="true">▦ 卡片</button><button type="button" data-layout="list" aria-pressed="false">☷ 列表</button></div><label class="check-label"><input type="checkbox" id="select-all">全选本页</label><button class="button primary" id="download-selected" disabled>加入所选 <span id="selected-count">0</span></button></div></div>
+      <div id="results-toolbar" class="results-top" hidden>
+        <div><h2 id="results-title">搜索结果</h2><span id="results-meta"></span></div>
+        <div class="result-actions">
+          <div class="library-display" role="group" aria-label="搜索结果显示方式">
+            <button type="button" data-layout="cover" aria-pressed="false" aria-controls="book-grid">封面</button>
+            <button type="button" data-layout="grid" aria-pressed="true" aria-controls="book-grid">网格</button>
+            <button type="button" data-layout="list" aria-pressed="false" aria-controls="book-grid">列表</button>
+          </div>
+          <label class="check-label"><input type="checkbox" id="select-all">全选本页</label>
+          <button class="button primary" id="download-selected" disabled>加入所选 <span id="selected-count">0</span></button>
+        </div>
+      </div>
       <div id="search-message" class="notice" role="status" hidden></div>
       <section id="edition-comparison" class="panel edition-comparison" aria-labelledby="edition-comparison-title" hidden>
         <div class="panel-title"><div><h2 id="edition-comparison-title"></h2><p id="edition-comparison-author"></p></div><button class="text-button" id="close-edition-comparison" type="button">关闭比较</button></div>
