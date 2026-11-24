@@ -9,6 +9,10 @@ const formats = new Set(['EPUB', 'PDF', 'MOBI', 'AZW3', 'TXT', 'DJVU', 'FB2', 'D
 const pageSize = 32;
 const idPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
+function validId(value) {
+  return typeof value === 'string' && idPattern.test(value);
+}
+
 function normalized(value, size) {
   return typeof value === 'string' ? value.trim().slice(0, size) : '';
 }
@@ -118,11 +122,13 @@ async function inspectFile(file, format, demo) {
 }
 
 function isStoredEntry(entry) {
-  return entry && typeof entry.id === 'string' && idPattern.test(entry.id) && (entry.file === null || typeof entry.file === 'string')
+  return entry && validId(entry.id) && (entry.file === null || typeof entry.file === 'string')
     && ['filename', 'title', 'author', 'format', 'year', 'language', 'completedAt'].every(key => typeof entry[key] === 'string')
     && (formats.has(entry.format) || entry.format === '')
     && Array.isArray(entry.jobs) && entry.jobs.every(job => typeof job === 'string')
-    && Array.isArray(entry.editions) && entry.editions.every(edition => typeof edition?.key === 'string' && typeof edition.format === 'string');
+    && Array.isArray(entry.editions) && entry.editions.every(edition => typeof edition?.key === 'string' && typeof edition.format === 'string')
+    && ((entry.derivedFrom === undefined && entry.conversionJobId === undefined)
+      || (validId(entry.derivedFrom) && entry.derivedFrom !== entry.id && validId(entry.conversionJobId)));
 }
 
 async function readIndex(file) {
@@ -130,6 +136,8 @@ async function readIndex(file) {
     const parsed = JSON.parse(await readFile(file, 'utf8'));
     if (parsed?.version !== 1 || !Array.isArray(parsed.entries) || !parsed.entries.every(isStoredEntry)
         || new Set(parsed.entries.map(entry => entry.id)).size !== parsed.entries.length) return { invalid: true };
+    const conversionJobs = parsed.entries.flatMap(entry => entry.conversionJobId ? [entry.conversionJobId] : []);
+    if (new Set(conversionJobs).size !== conversionJobs.length) return { invalid: true };
     return { entries: parsed.entries };
   } catch (error) {
     if (error.code === 'ENOENT') return { missing: true };
@@ -247,12 +255,13 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
     const pages = Math.max(1, Math.ceil(matching.length / pageSize));
     const current = Math.min(page, pages);
     const items = await Promise.all(matching.slice((current - 1) * pageSize, current * pageSize).map(async entry => {
-      const { id, title, author, format, year, language, filename } = entry;
+      const { id, title, author, format, year, language, filename, derivedFrom } = entry;
       const file = await inspectFile(entry.file, format, demo);
       const embedded = file.availability === 'available' && format === 'EPUB' ? file : null;
       const source = demo ? '' : bookCoverUrl(entry.coverSource);
       const cover = embedded || source ? { cover: `/api/library/covers/${id}?v=${coverVersion(embedded, source)}` } : {};
-      return { id, title, author, format, year, language, filename, availability: file.availability, canRelink: !!format, ...cover };
+      return { id, title, author, format, year, language, filename, availability: file.availability, canRelink: !!format,
+        ...(derivedFrom && { derivedFrom }), ...cover };
     }));
     return { items, query, format, page: current, total: matching.length, pages, warning };
   }
@@ -296,13 +305,59 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
     return new Map(matches.filter(Boolean).map(({ book, file }) => [book.url, file]));
   }
 
-  async function resolve(id) {
-    if (!idPattern.test(id)) return null;
+  async function resolveEntry(id) {
+    if (!validId(id)) return null;
     await serialized;
     const entry = entries.find(item => item.id === id);
     if (!entry) return null;
     const file = await inspectFile(entry.file, entry.format, demo);
-    return file.availability === 'available' ? file : null;
+    return file.availability === 'available' ? { entry, file } : null;
+  }
+
+  async function resolve(id) {
+    return (await resolveEntry(id))?.file || null;
+  }
+
+  async function conversionSource(id) {
+    if (demo) return null;
+    const resolved = await resolveEntry(id);
+    if (!resolved) return null;
+    const { title, author, year, language } = resolved.entry;
+    return { ...resolved.file, title, author, year, language };
+  }
+
+  async function derivedIdForJob(jobId) {
+    if (demo || !validId(jobId)) return null;
+    await serialized;
+    return entries.find(entry => entry.conversionJobId === jobId)?.id || null;
+  }
+
+  async function addDerived({ sourceId, jobId, file, format }) {
+    if (demo) throw new Error('演示模式下无法保存转换结果');
+    if (!validId(sourceId) || !validId(jobId)) throw new Error('转换任务或原书籍无效');
+    return change(async () => {
+      const existing = entries.find(entry => entry.conversionJobId === jobId);
+      if (existing) {
+        if (existing.derivedFrom !== sourceId || existing.format !== format) throw new Error('转换任务与已登记结果不匹配');
+        return existing.id;
+      }
+      const source = entries.find(entry => entry.id === sourceId);
+      if (!source) throw new Error('找不到转换来源书籍');
+      const output = await inspectFile(file, format, false);
+      if (output.availability !== 'available') throw new Error('无法读取转换结果或转换文件格式不匹配');
+      if (entries.some(entry => entry.file && pathKey(entry.file) === pathKey(output.file))) {
+        throw new Error('转换文件已关联到书库中的其他记录');
+      }
+      const { title, author, year, language, coverSource } = source;
+      const derived = {
+        id: randomUUID(), title, author, year, language, coverSource,
+        filename: output.filename, format: output.format, file: output.file,
+        jobs: [], editions: [], completedAt: new Date().toISOString(),
+        derivedFrom: sourceId, conversionJobId: jobId,
+      };
+      await save([...entries, derived]);
+      return derived.id;
+    });
   }
 
   async function cover(id) {
@@ -342,5 +397,5 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
   }
 
   await sync();
-  return { sync, list, known, findExisting, resolve, cover, idForJob, relink };
+  return { sync, list, known, findExisting, resolve, cover, idForJob, relink, conversionSource, addDerived, derivedIdForJob };
 }

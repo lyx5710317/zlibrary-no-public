@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, readdir, realpath, rename, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { mkdtemp, mkdir, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -68,6 +69,54 @@ test('a moved book remains visible and accepts a format-verified relink that sur
   assert.equal((await restarted.list()).items[0].filename, 'moved.pdf');
   assert.equal((await restarted.resolve(id)).file, await realpath(moved));
   assert.equal((await restarted.findExisting([jobs[0].book])).get(jobs[0].book.url).file, await realpath(moved));
+});
+
+test('registers a validated conversion once without treating it as the original website edition', async t => {
+  const { dataDir, jobs, options } = await fixture();
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  const input = path.join(dataDir, '原书.pdf');
+  const output = path.join(dataDir, '派生版本.txt');
+  const original = completed(input, 'converted', 'PDF', { language: 'chinese' });
+  await writeFile(input, pdf);
+  jobs.push(original);
+  const library = await createLocalLibrary(options);
+  const sourceId = await library.idForJob(original.id);
+  const source = await library.conversionSource(sourceId);
+  assert.equal(source.file, await realpath(input));
+  assert.deepEqual({ title: source.title, author: source.author, year: source.year, language: source.language }, {
+    title: original.book.title, author: original.book.author, year: '2022', language: 'chinese',
+  });
+
+  const registration = { sourceId, jobId: randomUUID(), file: output, format: 'TXT' };
+  await writeFile(output, Buffer.from([0, 1, 2]));
+  await assert.rejects(library.addDerived(registration), /转换文件格式不匹配/);
+  assert.equal(await library.derivedIdForJob(registration.jobId), null);
+  await writeFile(output, '转换后的正文。');
+  const [id, duplicate] = await Promise.all([library.addDerived(registration), library.addDerived(registration)]);
+  assert.equal(duplicate, id);
+  await assert.rejects(library.addDerived({ ...registration, jobId: randomUUID() }), /已关联/);
+  await assert.rejects(library.addDerived({ ...registration, format: 'EPUB' }), /不匹配/);
+  assert.equal((await library.resolve(id)).file, await realpath(output));
+
+  const { items } = await library.list({ query: original.book.title, format: 'TXT' });
+  assert.equal(items.length, 1);
+  assert.equal(items[0].derivedFrom, sourceId);
+  assert.equal(items[0].author, original.book.author);
+  assert.equal(Object.hasOwn(items[0], 'conversionJobId'), false);
+  assert.deepEqual(await library.known([{ ...original.book, format: 'TXT' }]), []);
+  assert.equal((await library.findExisting([original.book])).get(original.book.url).file, await realpath(input));
+
+  await rename(output, path.join(dataDir, '移动后的派生版本.txt'));
+  const restarted = await createLocalLibrary(options);
+  assert.equal(await restarted.resolve(id), null);
+  assert.equal(await restarted.derivedIdForJob(registration.jobId), id);
+  assert.equal(await restarted.addDerived(registration), id);
+  assert.equal((await restarted.list()).total, 2);
+
+  const demo = await createLocalLibrary({ ...options, dataDir: path.join(dataDir, 'demo'), demo: true, getJobs: () => [] });
+  assert.equal(await demo.conversionSource(sourceId), null);
+  assert.equal(await demo.derivedIdForJob(registration.jobId), null);
+  await assert.rejects(demo.addDerived(registration), /演示模式/);
 });
 
 test('uses the successful-save snapshot and treats demo placeholders as their requested edition only in demo mode', async () => {

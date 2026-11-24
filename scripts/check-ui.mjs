@@ -77,6 +77,7 @@ try {
     const title = index ? `书籍 ${index + 1}` : longTitle;
     return { id: `layout-${index}`, title, filename: title + '.epub', format: 'EPUB', author: '作者', availability: index === 10 ? 'missing' : 'available' };
   });
+  libraryItems[1] = { ...libraryItems[1], format: 'TXT', filename: '书籍 2.txt', derivedFrom: libraryItems[0].id };
   const libraryRoute = '**/api/library?*';
   await page.route(libraryRoute, route => route.fulfill({ json: { items: libraryItems, page: 1, pages: 1, total: libraryItems.length } }));
   await page.locator('#local-library-refresh').click();
@@ -84,6 +85,58 @@ try {
   const listTitle = page.locator('.library-row h3').first();
   assert.equal(await listTitle.getAttribute('title'), longTitle);
   assert.ok(await listTitle.evaluate(node => getComputedStyle(node).textOverflow === 'ellipsis' && node.scrollWidth > node.clientWidth));
+  assert.equal(await page.locator('.library-row .format-tag').nth(1).textContent(), 'TXT · 转换版');
+
+  const conversionRoute = /\/api\/conversions(?:\/(?:start|cancel))?$/;
+  const conversionJobs = [];
+  const conversionRequests = new Set();
+  await page.route(conversionRoute, route => {
+    const pathname = new URL(route.request().url()).pathname;
+    if (pathname.endsWith('/start')) {
+      const { libraryId, format, requestId } = route.request().postDataJSON();
+      assert.equal(route.request().headers()['x-local-client'], '1');
+      assert.match(requestId, /^[0-9a-f-]{36}$/i);
+      assert.ok(!conversionRequests.has(requestId));
+      conversionRequests.add(requestId);
+      const source = conversionJobs.length ? libraryItems[1] : libraryItems[0];
+      assert.equal(libraryId, source.id);
+      assert.equal(format, source.format === 'EPUB' ? 'TXT' : 'EPUB');
+      const job = { id: `conversion-${conversionJobs.length}`, sourceLibraryId: source.id, sourceTitle: source.title,
+        sourceFormat: source.format, format, status: 'queued', createdAt: new Date().toISOString() };
+      conversionJobs.unshift(job);
+      return route.fulfill({ json: { job } });
+    }
+    if (pathname.endsWith('/cancel')) {
+      assert.equal(route.request().postDataJSON().id, conversionJobs[0].id);
+      conversionJobs[0].status = 'cancelled';
+      return route.fulfill({ json: { job: conversionJobs[0] } });
+    }
+    return route.fulfill({ json: { available: true, jobs: conversionJobs } });
+  });
+  const conversion = page.locator('#conversion-dialog');
+  const conversionClose = conversion.getByRole('button', { name: '关闭' });
+  await page.locator('.library-row').first().getByRole('button', { name: '转换…' }).click();
+  assert.equal(await conversion.locator('#conversion-format').textContent(), 'EPUB → TXT');
+  await conversion.getByRole('button', { name: '开始转换' }).click();
+  await conversion.getByRole('button', { name: '取消转换' }).click();
+  await conversion.getByText('已取消', { exact: true }).waitFor();
+  await conversionClose.click();
+  await page.locator('.library-row').nth(1).getByRole('button', { name: '转换…' }).click();
+  assert.equal(await conversion.locator('#conversion-format').textContent(), 'TXT → EPUB');
+  await conversion.getByRole('button', { name: '开始转换' }).click();
+  await conversion.getByText('等待转换', { exact: true }).waitFor();
+  conversionJobs[0].status = 'completed';
+  conversionJobs[0].resultLibraryId = libraryItems[2].id;
+  const convertedCopy = conversion.getByRole('link', { name: '保存副本' });
+  await convertedCopy.waitFor();
+  assert.equal(await convertedCopy.getAttribute('href'), `/api/library/files/${libraryItems[2].id}`);
+  await conversionClose.click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('#open-conversions').click();
+  await conversion.getByText('已加入书库', { exact: true }).waitFor();
+  assert.ok(await conversion.evaluate(node => node.scrollWidth <= node.clientWidth));
+  await conversionClose.click();
+  await page.setViewportSize({ width: 1440, height: 1080 });
 
   await page.locator('[data-library-layout="grid"]').click();
   const cards = page.locator('.library-grid-card');
@@ -105,9 +158,18 @@ try {
   }
   await cards.first().locator('.library-cover-open').click();
   assert.equal(await page.locator('#library-book-title').textContent(), longTitle);
+  await page.locator('#library-book-dialog').getByRole('button', { name: '转换…' }).click();
+  assert.equal(await conversion.locator('#conversion-format').textContent(), 'EPUB → TXT');
+  await conversionClose.click();
   await page.locator('#library-book-dialog').getByRole('button', { name: '关闭' }).click();
   await page.locator('[data-library-layout="cover"]').click();
   assert.equal(await page.locator('.library-cover-tile .library-cover-open').first().getAttribute('title'), longTitle);
+  await page.reload();
+  await page.locator('.nav[data-view="library"]').click();
+  await page.locator('#open-conversions').click();
+  await conversion.getByText('已加入书库', { exact: true }).waitFor();
+  await conversionClose.click();
+  await page.unroute(conversionRoute);
   await page.unroute(libraryRoute);
   await page.setViewportSize({ width: 1440, height: 1080 });
 
@@ -212,5 +274,5 @@ try {
   assert.equal(crossSite.status(), 403);
   const invalidBook = await context.request.post(`${origin}/api/queue/add`, { headers: { 'X-Local-Client': '1' }, data: { books: [{ title: 'Invalid', url: 'https://untrusted.example/book/1/x' }] } });
   assert.equal(invalidBook.status(), 400);
-  console.log('PASS: format filter, selection, download + file retrieval, reader transfer from queue and library, deduplicated booklist, candidate selection, multiple booklist records, independent pause/resume/cancel, expandable details, failed-resource actions, selected batch deletion, configurable concurrency, persisted state, mobile layout, cross-site rejection, URL validation; no browser errors.');
+  console.log('PASS: format filter, selection, download + file retrieval, reader transfer from queue and library, conversion submission/cancellation/history, deduplicated booklist, candidate selection, multiple booklist records, independent pause/resume/cancel, expandable details, failed-resource actions, selected batch deletion, configurable concurrency, persisted state, mobile layout, cross-site rejection, URL validation; no browser errors.');
 } finally { await browser.close(); }

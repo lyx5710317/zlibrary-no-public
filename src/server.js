@@ -18,6 +18,7 @@ import { checkDirectoryWritable, checkEnvironment } from './environment-diagnost
 import { BooklistCompletions } from './booklist-completions.js';
 import { createLocalLibrary } from './local-library.js';
 import { createTransfers } from './transfers.js';
+import { createConversions } from './conversions.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const bookLayouts = new Set(['cover', 'grid', 'list']);
@@ -185,6 +186,11 @@ export async function startLibrary({
   let origin = `http://127.0.0.1:${port}`;
   const requests = new Set();
   const diagnostics = startRuntimeDiagnostics({ directory: path.join(dataDir, 'logs'), getStatus: () => ({ paused: queue.paused, busy: queue.busy, running: queue.controllers.size, jobs: queue.jobs.length }) });
+  const conversions = createConversions({
+    dataDir, demo, library,
+    onLibraryChange: () => { if (clients.size && !closing) broadcast('library', {}); },
+    onError: error => diagnostics.record('conversion_state_save_failed', { code: error.code }),
+  });
 
   function findCompletedFile(jobId) {
     const job = queue.jobs.find(item => item.id === jobId && item.status === 'completed');
@@ -257,6 +263,7 @@ export async function startLibrary({
       if (req.method === 'GET' && url.pathname === '/api/library/layout') return json(res, 200, { layout: appearance.libraryLayout });
       if (req.method === 'GET' && url.pathname === '/api/search/layout') return json(res, 200, { layout: appearance.searchLayout ?? null });
       if (req.method === 'GET' && url.pathname === '/api/transfers') return json(res, 200, await transfers.snapshot());
+      if (req.method === 'GET' && url.pathname === '/api/conversions') return json(res, 200, await conversions.snapshot());
       if (req.method === 'GET' && url.pathname === '/api/events') {
         res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', 'Connection': 'keep-alive' });
         res.write(`event: queue\ndata: ${JSON.stringify(queueSnapshot())}\n\n`);
@@ -299,6 +306,8 @@ export async function startLibrary({
           case '/api/transfers/book': return json(res, 200, await transfers.preview(input));
           case '/api/transfers/send': return json(res, 200, await transfers.send(input));
           case '/api/transfers/confirm': return json(res, 200, await transfers.confirmImport(input.id));
+          case '/api/conversions/start': return json(res, 200, await conversions.start(input));
+          case '/api/conversions/cancel': return json(res, 200, await conversions.cancel(input));
           case '/api/search': {
             const query = String(input.query || '').trim();
             if (!query || query.length > 300) throw new Error('请输入 1–300 字的书名、作者或 ISBN');
@@ -465,6 +474,7 @@ export async function startLibrary({
         '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
         '/library.js': ['library.js', 'text/javascript; charset=utf-8'],
         '/transfer.js': ['transfer.js', 'text/javascript; charset=utf-8'],
+        '/conversion.js': ['conversion.js', 'text/javascript; charset=utf-8'],
         '/style.css': ['style.css', 'text/css; charset=utf-8'],
         '/favicon.svg': ['favicon.svg', 'image/svg+xml'],
         '/brand-logo.png': ['brand-logo.png', 'image/png'],
@@ -525,7 +535,7 @@ export async function startLibrary({
       for (const client of clients.keys()) client.end();
       const stopped = new Promise(resolve => server.close(() => resolve()));
       server.closeAllConnections();
-      const results = await Promise.allSettled([quotaRecovery.close(), transfers.close(), stopStartupSessionCheck(), ...requests]);
+      const results = await Promise.allSettled([quotaRecovery.close(), transfers.close(), conversions.close(), stopStartupSessionCheck(), ...requests]);
       results.push(...await Promise.allSettled([queue.close()]));
       results.push(...await Promise.allSettled([provider.close()]));
       results.push(...await Promise.allSettled([importTask, matchingTask, stopped]));
@@ -552,7 +562,7 @@ export async function startLibrary({
       if (linked && clients.size && !closing) broadcast('library', {});
       return linked;
     },
-    isWorking: () => Boolean(queue.busy || provider.active || provider.launching || matching?.running || websiteBooklist?.running || requests.size),
+    isWorking: () => Boolean(queue.busy || provider.active || provider.launching || matching?.running || websiteBooklist?.running || conversions.isWorking() || requests.size),
   };
 }
 

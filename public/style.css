@@ -5,6 +5,7 @@
 .library-search input,.library-search select{box-sizing:border-box;width:100%;height:38px;border:1px solid var(--control-line);border-radius:7px;background:var(--field);padding:0 9px;color:var(--ink);font:inherit}
 .library-heading{gap:14px;flex-wrap:wrap}
 .library-heading h1{margin:0}
+.library-heading-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .library-display{display:inline-flex;align-items:center;flex-shrink:0;gap:3px;padding:3px;border:1px solid var(--line);border-radius:8px;background:var(--paper)}
 .library-display button{min-width:48px;padding:6px 10px;border:1px solid transparent;border-radius:5px;background:transparent;color:var(--muted);font-size:12px}
 .library-display button:hover{background:var(--surface-hover)}
@@ -48,6 +49,17 @@
 .library-book-summary .library-book h2{overflow-wrap:anywhere}
 .library-book-summary .format-tag{display:inline-block;margin-top:5px}
 .library-book-dialog form{display:flex;justify-content:flex-end;margin-top:14px}
+.conversion-dialog{box-sizing:border-box;width:min(600px,calc(100% - 32px));max-height:calc(100% - 32px);overflow:auto;margin:auto;color:var(--ink)}
+.conversion-dialog::backdrop{background:#10171e99}
+.conversion-heading,.conversion-dialog #conversion-form,.conversion-job{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.conversion-heading h2{margin:0}
+.conversion-dialog #conversion-form{margin-top:14px;padding:12px;border:1px solid var(--line);border-radius:7px}
+.conversion-source,.conversion-job-info{flex:1 1 190px;min-width:0;overflow-wrap:anywhere}
+.conversion-source p,.conversion-job-info p{font-size:12px}
+.conversion-jobs{list-style:none;padding:0;margin:14px 0 0;display:grid;gap:8px}
+.conversion-job{padding:10px 12px;border:1px solid var(--line);border-radius:7px}
+.conversion-job-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.conversion-empty{color:var(--muted);font-size:12px;padding:10px 0}
 .transfer-settings{margin-bottom:22px}
 .transfer-panel summary{cursor:pointer;font-size:14px;font-weight:650}
 .transfer-config{display:grid;gap:12px;margin-top:10px}

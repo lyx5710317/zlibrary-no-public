@@ -131,10 +131,13 @@
     <section id="view-library" class="view" hidden>
       <div class="section-heading library-heading">
         <h1>我的书库</h1>
-        <div class="library-display" role="group" aria-label="书库显示方式">
-          <button type="button" data-library-layout="cover" aria-pressed="true" aria-controls="local-library-results">封面</button>
-          <button type="button" data-library-layout="grid" aria-pressed="false" aria-controls="local-library-results">网格</button>
-          <button type="button" data-library-layout="list" aria-pressed="false" aria-controls="local-library-results">列表</button>
+        <div class="library-heading-actions">
+          <button type="button" class="button small" id="open-conversions">转换任务</button>
+          <div class="library-display" role="group" aria-label="书库显示方式">
+            <button type="button" data-library-layout="cover" aria-pressed="true" aria-controls="local-library-results">封面</button>
+            <button type="button" data-library-layout="grid" aria-pressed="false" aria-controls="local-library-results">网格</button>
+            <button type="button" data-library-layout="list" aria-pressed="false" aria-controls="local-library-results">列表</button>
+          </div>
         </div>
       </div>
       <form id="local-library-search" class="panel library-search">
@@ -307,6 +310,22 @@
     </section>
     <footer class="page-footer"><span>@Z-LibraryNo</span></footer>
   </main><div id="toast" role="status" aria-live="polite" hidden></div>
+  <dialog id="conversion-dialog" class="panel conversion-dialog" aria-labelledby="conversion-title">
+    <div class="conversion-heading">
+      <h2 id="conversion-title">转换任务</h2>
+      <form method="dialog"><button type="submit" class="button small">关闭</button></form>
+    </div>
+    <form id="conversion-form" hidden>
+      <div class="conversion-source">
+        <strong id="conversion-book"></strong>
+        <p id="conversion-format"></p>
+      </div>
+      <button type="submit" class="button primary" id="conversion-start" disabled>开始转换</button>
+    </form>
+    <p id="conversion-availability" class="notice" role="status" hidden></p>
+    <p id="conversion-notice" class="notice" role="status" hidden></p>
+    <ul id="conversion-jobs" class="conversion-jobs" aria-label="转换任务列表" aria-live="polite"></ul>
+  </dialog>
   <dialog id="transfer-dialog" class="panel transfer-dialog" aria-labelledby="transfer-title">
     <form id="transfer-form">
       <h2 id="transfer-title">发送到阅读器</h2>
