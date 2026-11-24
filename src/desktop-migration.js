@@ -53,6 +53,15 @@ async function requireDirectory(directory) {
   return realpath(directory);
 }
 
+async function resolveDestination(directory) {
+  try { return await realpath(directory); }
+  catch (error) {
+    const parent = path.dirname(directory);
+    if (error.code !== 'ENOENT' || parent === directory) throw error;
+    return path.join(await resolveDestination(parent), path.basename(directory));
+  }
+}
+
 async function readOptional(file) {
   try {
     if (!(await lstat(file)).isFile()) {
@@ -319,6 +328,8 @@ export async function migrateLegacyData({
   const project = await realpath(projectDirectory);
   const source = await requireDirectory(path.join(await requireDirectory(path.join(project, '.data')), 'live'));
   verifySeparateDirectories(source, dataDirectory);
+  const projectedDestination = await resolveDestination(path.resolve(dataDirectory));
+  verifySeparateDirectories(source, projectedDestination);
   await mkdir(dataDirectory, { recursive: true });
   const destination = await requireDirectory(dataDirectory);
   verifySeparateDirectories(source, destination);

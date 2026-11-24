@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rename, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rename, rm, symlink } from 'node:fs/promises';
 import { setTimeout } from 'node:timers/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -110,6 +110,10 @@ test('renderer shutdown completes without exiting the embedded host', async t =>
 
 test('a finished booklist survives restart and exact local versions are counted as reused', async t => {
   const options = await fixture(t);
+  const alias = path.join(path.dirname(options.defaultDirectory), 'books-alias');
+  await mkdir(options.defaultDirectory);
+  await symlink(options.defaultDirectory, alias, process.platform === 'win32' ? 'junction' : 'dir');
+  options.defaultDirectory = alias;
   let service = await startLibrary(options);
   const state = async () => (await fetch(service.origin + '/api/state')).json();
   const withRecord = async id => {

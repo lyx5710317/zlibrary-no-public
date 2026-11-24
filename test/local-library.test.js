@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, realpath, rename, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -37,7 +37,7 @@ test('backfills, deduplicates one physical path and keeps the saved index after 
   jobs.length = 0;
   const restarted = await createLocalLibrary(options);
   assert.equal((await restarted.list()).items[0].id, id);
-  assert.equal((await restarted.resolve(id)).file, file);
+  assert.equal((await restarted.resolve(id)).file, await realpath(file));
   assert.deepEqual(await restarted.known([{ url: rootUrl + '/book/456/changed-name?query=other', format: 'PDF' }]), [
     { url: rootUrl + '/book/456/changed-name?query=other', format: 'PDF' },
   ]);
@@ -66,8 +66,8 @@ test('a moved book remains visible and accepts a format-verified relink that sur
   assert.equal(await library.relink(id, moved), true);
   const restarted = await createLocalLibrary(options);
   assert.equal((await restarted.list()).items[0].filename, 'moved.pdf');
-  assert.equal((await restarted.resolve(id)).file, moved);
-  assert.equal((await restarted.findExisting([jobs[0].book])).get(jobs[0].book.url).file, moved);
+  assert.equal((await restarted.resolve(id)).file, await realpath(moved));
+  assert.equal((await restarted.findExisting([jobs[0].book])).get(jobs[0].book.url).file, await realpath(moved));
 });
 
 test('uses the successful-save snapshot and treats demo placeholders as their requested edition only in demo mode', async () => {

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, rename, stat, unlink } from 'node:fs/promises';
+import { mkdir, realpath, rename, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { atomicJson, downloadConcurrency, safeFilename } from './utils.js';
 import { summarizeJobs, summarizeBatches } from './booklist.js';
@@ -148,15 +148,32 @@ export class DownloadQueue {
     this.saves = promise.catch(error => { this.lastError = `任务记录保存失败：${error.message}`; this.paused = true; });
     return promise;
   }
+  async knownCompletedJobs(existingFiles) {
+    const matches = new Set();
+    if (!existingFiles?.size) return matches;
+    const candidates = this.jobs.filter(job => job.status === 'completed' && !job.foreignDownloadRoot && existingFiles.has(job.book.url));
+    for (let offset = 0; offset < candidates.length; offset += 32) {
+      await Promise.all(candidates.slice(offset, offset + 32).map(async job => {
+        try {
+          const file = this.filePath(job);
+          const expected = existingFiles.get(job.book.url).file;
+          if (file && (path.relative(file, expected) === '' || path.relative(await realpath(file), expected) === '')) matches.add(job.id);
+        } catch { /* An invalid or missing history file does not match the available file. */ }
+      }));
+    }
+    return matches;
+  }
   async add(books, { source, existingFiles } = {}) {
     const folder = folderForSource(source);
     const batchSource = source ? normalizedSource({ ...source, createdAt: source.createdAt || new Date().toISOString(), state: 'active' }) : null;
+    const completedMatches = await this.knownCompletedJobs(existingFiles);
     let added = 0, reused = 0;
     for (const book of books) {
       const local = existingFiles?.get(book.url);
       const sameDestination = job => !job.foreignDownloadRoot && path.relative(this.rootFor(job), this.directory) === '' && (job.folder || '') === folder;
-      const sameFile = job => local && job.status === 'completed' && !job.foreignDownloadRoot && job.filename === local.filename
-        && path.relative(this.filePath(job), local.file) === '';
+      // A simultaneous add may already have linked the same canonical path while the checks ran.
+      const sameFile = job => local && job.status === 'completed' && (completedMatches.has(job.id)
+        || job.linkedFile && !job.foreignDownloadRoot && job.filename === local.filename && path.relative(this.filePath(job), local.file) === '');
       const existing = this.jobs.find(j => j.book.url === book.url && (sameDestination(j) || sameFile(j)) && ['queued', 'running', 'completed'].includes(j.status));
       if (existing) {
         const linked = batchSource && existing.sources?.find(item => item.id === batchSource.id);

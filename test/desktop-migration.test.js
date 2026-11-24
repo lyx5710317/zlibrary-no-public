@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
-import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { migrateLegacyData, recoverInterruptedLegacyImport } from '../src/desktop-migration.js';
@@ -141,9 +141,12 @@ test('restores valid legacy backups and leaves invalid source data unchanged', a
 });
 
 test('rejects overlapping directories before writing into the legacy profile', async t => {
-  const { args, source } = await workspace(t);
+  const { args, root, source } = await workspace(t);
   await writeJson(source, 'queue.json', []);
   await assert.rejects(migrateLegacyData({ ...args, dataDirectory: path.join(source, 'overlap') }), { code: 'MIGRATION_SAME_DIRECTORY' });
+  const alias = path.join(root, 'legacy-alias');
+  await symlink(source, alias, process.platform === 'win32' ? 'junction' : 'dir');
+  await assert.rejects(migrateLegacyData({ ...args, dataDirectory: path.join(alias, 'overlap') }), { code: 'MIGRATION_SAME_DIRECTORY' });
   assert.deepEqual(await readdir(source), ['queue.json']);
 });
 
