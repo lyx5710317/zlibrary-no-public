@@ -1,6 +1,6 @@
 {
   "name": "zlibrary-local-library",
-  "version": "1.1.6",
+  "version": "1.1.7",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -46,7 +46,7 @@
   "devDependencies": {
     "@electron/asar": "4.3.2",
     "@electron-forge/cli": "8.0.1",
-    "@electron-forge/maker-dmg": "8.0.1",
+    "@electron-forge/maker-base": "8.0.1",
     "@electron-forge/maker-squirrel": "8.0.1",
     "debug": "4.4.3",
     "electron": "45.4.1"

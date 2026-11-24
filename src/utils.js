@@ -73,6 +73,7 @@ export function parseBooklist(input) {
   }
   if (quoted) throw new Error('CSV 引号未闭合');
   row.push(field.trim()); if (row.some(Boolean)) rows.push(row);
+  if (!rows.length) throw new Error('书单中没有有效书名或 ISBN');
   const aliases = { title: ['title', '书名', '名称'], author: ['author', '作者'], isbn: ['isbn', 'isbn13', 'isbn-13'] };
   const header = rows[0].map(x => x.toLowerCase());
   const columns = Object.fromEntries(Object.entries(aliases).map(([k, v]) => [k, header.findIndex(h => v.includes(h))]));

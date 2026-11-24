@@ -84,6 +84,17 @@ test('Chrome network stream preserves the HTTP status behind response-code failu
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
+test('Chrome network stream releases an unsolicited partial response', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'zlib-browser-partial-'));
+  const destination = path.join(directory, 'book.epub');
+  const { context, calls } = mockContext([Buffer.from('fragment')], { httpStatusCode: 206 });
+  try {
+    await assert.rejects(downloadWithBrowserNetwork({ context, page: {}, url: 'https://download.example/book', destination, signal: new AbortController().signal }), { httpStatus: 206 });
+    assert.ok(calls.includes('IO.close'));
+    await assert.rejects(readFile(destination), { code: 'ENOENT' });
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
 test('Chrome network stream times out when no response headers arrive', async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'zlib-browser-download-'));
   const destination = path.join(directory, 'book.epub');

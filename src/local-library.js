@@ -116,7 +116,7 @@ async function inspectFile(file, format, demo) {
 }
 
 function isStoredEntry(entry) {
-  return entry && idPattern.test(entry.id) && (entry.file === null || typeof entry.file === 'string')
+  return entry && typeof entry.id === 'string' && idPattern.test(entry.id) && (entry.file === null || typeof entry.file === 'string')
     && ['filename', 'title', 'author', 'format', 'year', 'language', 'completedAt'].every(key => typeof entry[key] === 'string')
     && (formats.has(entry.format) || entry.format === '')
     && Array.isArray(entry.jobs) && entry.jobs.every(job => typeof job === 'string')

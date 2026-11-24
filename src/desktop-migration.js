@@ -193,6 +193,7 @@ async function normalizeJobs(jobs, sourceDirectory, targetDirectory, writableRoo
     }
     const downloadRoot = job.downloadRoot || sourceDirectory;
     const updated = { ...job, downloadRoot };
+    delete updated.foreignDownloadRoot;
     if (updated.autoPause) updated.autoPause = manualPause(updated.autoPause);
     if (job.status === 'completed') {
       if (!isNativePath(downloadRoot)) updated.foreignDownloadRoot = true;
@@ -201,7 +202,6 @@ async function normalizeJobs(jobs, sourceDirectory, targetDirectory, writableRoo
       if (!writableRoots.get(downloadRoot)) {
         updated.originalDownloadRoot = downloadRoot;
         updated.downloadRoot = targetDirectory;
-        delete updated.foreignDownloadRoot;
       }
     }
     normalized.push(updated);

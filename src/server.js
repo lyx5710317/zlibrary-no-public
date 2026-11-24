@@ -7,7 +7,7 @@ import { pipeline } from 'node:stream/promises';
 import { LibraryProvider } from './provider.js';
 import { DownloadQueue } from './queue.js';
 import { atomicJson, browserMode, downloadConcurrency, downloadDirectoryPath, parseBooklist, filtersFrom, siteUrl, validateBook } from './utils.js';
-import { APP_ID, startLocalServer, openBrowser } from './startup.js';
+import { APP_ID, serviceProfile, startLocalServer, openBrowser } from './startup.js';
 import { browserPreference } from './browser-config.js';
 import { validateBooklistUrl } from './booklist.js';
 import { randomUUID } from 'node:crypto';
@@ -19,6 +19,12 @@ import { BooklistCompletions } from './booklist-completions.js';
 import { createLocalLibrary } from './local-library.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const settingsDependentActions = new Set([
+  '/api/search', '/api/login', '/api/browser/check', '/api/diagnostics',
+  '/api/quota/check', '/api/quota-recovery', '/api/quota-recovery/wait',
+  '/api/queue/add', '/api/queue/action', '/api/booklist/import', '/api/booklist/download',
+  '/api/booklist/match', '/api/booklist/match-download',
+]);
 export async function startLibrary({
   demo = false,
   dataDir = path.join(root, '.data', demo ? 'demo' : 'live'),
@@ -31,6 +37,9 @@ export async function startLibrary({
 } = {}) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('PORT 必须为 0–65535');
   let closing = null;
+  let savingSettings = false;
+  let settingsDependentRequests = 0;
+  const profile = serviceProfile(dataDir);
   await mkdir(dataDir, { recursive: true });
   const configFile = path.join(dataDir, 'settings.json');
   const appearanceFile = path.join(dataDir, 'appearance.json');
@@ -128,6 +137,18 @@ export async function startLibrary({
   });
   const queueSnapshot = () => ({ ...queue.snapshot(), completions: completions.snapshot() });
   const quotaRecovery = new QuotaRecovery({ queue, provider, getSettings: () => settings, onChange: queueChanged });
+  let quotaSettingsWrites = Promise.resolve();
+  function updateQuotaSettings(getOptions) {
+    const write = quotaSettingsWrites.then(async () => {
+      const options = await getOptions();
+      const updated = { ...settings, ...options };
+      await atomicJson(configFile, updated);
+      settings = updated;
+      quotaRecovery.configure();
+    });
+    quotaSettingsWrites = write.catch(() => {});
+    return write;
+  }
   let matching = null, matchingTask = null;
   let searchFailed = false;
   const websiteBooklistFile = path.join(dataDir, 'website-booklist.json');
@@ -182,14 +203,15 @@ export async function startLibrary({
       Object.assign(job, result, { complete: true, message: `书单读取完成，共 ${result.books.length} 本` });
     } catch (error) { job.error = error.message; job.message = error.message; }
     finally {
+      try { await atomicJson(websiteBooklistFile, { ...job, running: false }); } catch (error) { job.error = `保存书单失败：${error.message}`; }
       job.running = false;
-      try { await atomicJson(websiteBooklistFile, job); } catch (error) { job.error = `保存书单失败：${error.message}`; }
       broadcast('booklist', job);
       if (importController === controller) importController = null;
     }
   }
 
   async function handleRequest(req, res) {
+    let usesSettings = false;
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data: https:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
@@ -200,7 +222,7 @@ export async function startLibrary({
       if (req.headers.origin && ![origin, `http://localhost:${port}`].includes(req.headers.origin)) return json(res, 403, { error: '禁止跨站请求' });
       if (req.headers['sec-fetch-site'] === 'cross-site') return json(res, 403, { error: '禁止跨站请求' });
       const url = new URL(req.url, origin);
-      if (req.method === 'GET' && url.pathname === '/api/health') return json(res, 200, { app: APP_ID, demo, directory, workspace: root, pid: process.pid });
+      if (req.method === 'GET' && url.pathname === '/api/health') return json(res, 200, { app: APP_ID, demo, directory, workspace: root, profile, pid: process.pid });
       if (req.method === 'GET' && url.pathname === '/api/state') return json(res, 200, { demo, appearance, settings, directory, downloadNetwork, browserSession: provider.sessionStatus(), queue: queueSnapshot(), matching, websiteBooklist });
       if (req.method === 'GET' && url.pathname === '/api/library') return json(res, 200, await library.list(Object.fromEntries(url.searchParams)));
       if (req.method === 'GET' && url.pathname === '/api/events') {
@@ -217,6 +239,11 @@ export async function startLibrary({
         if (req.headers['x-local-client'] !== '1') return json(res, 403, { error: '缺少本地客户端标识' });
         const input = await body(req);
         if (closing) return json(res, 503, { error: '程序正在退出' });
+        if (settingsDependentActions.has(url.pathname)) {
+          if (savingSettings) return json(res, 409, { error: '正在保存站点设置，请稍后重试' });
+          usesSettings = true;
+          settingsDependentRequests++;
+        }
         switch (url.pathname) {
           case '/api/appearance': return json(res, 200, await saveAppearance(input.theme));
           case '/api/search': {
@@ -250,36 +277,41 @@ export async function startLibrary({
             return json(res, 200, await provider.checkDownloadQuota());
           }
           case '/api/quota-recovery': {
-            const updated = { ...settings, ...quotaRecoverySettings(input) };
-            await atomicJson(configFile, updated);
-            settings = updated; quotaRecovery.configure();
+            await updateQuotaSettings(() => quotaRecoverySettings(input));
             return json(res, 200, { settings, quotaRecovery: quotaRecovery.snapshot() });
           }
           case '/api/quota-recovery/wait': {
-            if (!queue.paused || queue.busy || provider.active || provider.launching) throw new Error('请先暂停下载并等待当前操作结束');
-            const version = queue.controlVersion;
-            const options = quotaRecoverySettings({ quotaAutoResume: true, quotaCheckMinutes: input.quotaCheckMinutes ?? settings.quotaCheckMinutes });
-            const result = await provider.checkDownloadQuota();
-            if (result.available || !result.quota) throw new Error(result.available ? '网站额度已可用，请确认后直接继续下载' : result.message || '未读到明确额度，保持暂停');
-            await queue.waitForQuotaRecovery(result.quota, version);
-            const updated = { ...settings, ...options };
-            await atomicJson(configFile, updated); settings = updated; quotaRecovery.configure();
+            await updateQuotaSettings(async () => {
+              if (!queue.paused || queue.busy || provider.active || provider.launching) throw new Error('请先暂停下载并等待当前操作结束');
+              const version = queue.controlVersion;
+              const options = quotaRecoverySettings({ quotaAutoResume: true, quotaCheckMinutes: input.quotaCheckMinutes ?? settings.quotaCheckMinutes });
+              const result = await provider.checkDownloadQuota();
+              if (result.available || !result.quota) throw new Error(result.available ? '网站额度已可用，请确认后直接继续下载' : result.message || '未读到明确额度，保持暂停');
+              await queue.waitForQuotaRecovery(result.quota, version);
+              return options;
+            });
             return json(res, 200, { settings, queue: queue.snapshot() });
           }
           case '/api/settings': {
+            if (savingSettings || settingsDependentRequests) return json(res, 409, { error: '请等待当前操作结束后修改设置' });
             if (queue.busy || provider.active || matching?.running || websiteBooklist?.running || provider.launching) throw new Error('请等待当前搜索、书单读取或下载结束后修改设置');
             if (queue.jobs.some(j => j.status === 'queued')) throw new Error('请先完成或取消待下载任务，再修改设置');
-            const site = siteUrl(input.site);
-            const browser = browserPreference(input.browser ?? settings.browser);
-            const mode = browserMode(input.browserMode ?? settings.browserMode);
-            const concurrency = downloadConcurrency(input.downloadConcurrency ?? settings.downloadConcurrency);
-            const downloadDirectory = await prepareDownloadDirectory(input.downloadDirectory ?? settings.downloadDirectory);
-            await provider.close();
-            const updated = { ...settings, site, browser, browserMode: mode, downloadDirectory, downloadConcurrency: concurrency };
-            await atomicJson(configFile, updated);
-            settings = updated; directory = downloadDirectory; queue.setDirectory(directory); queue.setConcurrency(concurrency);
-            quotaRecovery.configure();
-            return json(res, 200, { settings });
+            savingSettings = true;
+            try {
+              const site = siteUrl(input.site);
+              const browser = browserPreference(input.browser ?? settings.browser);
+              const mode = browserMode(input.browserMode ?? settings.browserMode);
+              const concurrency = downloadConcurrency(input.downloadConcurrency ?? settings.downloadConcurrency);
+              const downloadDirectory = await prepareDownloadDirectory(input.downloadDirectory ?? settings.downloadDirectory);
+              await provider.close();
+              const updated = { ...settings, site, browser, browserMode: mode, downloadDirectory, downloadConcurrency: concurrency };
+              await atomicJson(configFile, updated);
+              settings = updated; directory = downloadDirectory; queue.setDirectory(directory); queue.setConcurrency(concurrency);
+              quotaRecovery.configure();
+              return json(res, 200, { settings });
+            } finally {
+              savingSettings = false;
+            }
           }
           case '/api/queue/add': {
             if (!Array.isArray(input.books) || !input.books.length || input.books.length > 200) throw new Error('每次请选择 1–200 本书');
@@ -377,6 +409,7 @@ export async function startLibrary({
       }
       json(res, 404, { error: '未找到请求的资源' });
     } catch (e) { if (!res.headersSent) json(res, e.code === 'ENOENT' ? 404 : 400, { error: e.message }); else res.destroy(); }
+    finally { if (usesSettings) settingsDependentRequests--; }
   }
   const server = http.createServer((req, res) => {
     const request = handleRequest(req, res);
@@ -389,7 +422,7 @@ export async function startLibrary({
   server.requestTimeout = 180000;
   let started;
   try {
-    started = await startLocalServer(server, { port, directory, demo });
+    started = await startLocalServer(server, { port, directory, demo, workspace: root, profile });
     port = started.port;
     origin = `http://127.0.0.1:${port}`;
     diagnostics.record(started.reused ? 'reused' : 'ready', { port });

@@ -1,6 +1,30 @@
 import path from 'node:path';
 import { open } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { safeFilename } from './utils.js';
+
+// Leave room for " (10000)" and the ".<uuid>.part" required during transfer.
+const downloadFilenameBytes = 255 - 8 - 42;
+
+function downloadExtension(filename) {
+  return filename.endsWith('.demo.txt') ? '.demo.txt' : path.extname(filename);
+}
+
+export function limitDownloadFilename(filename) {
+  if (Buffer.byteLength(filename) <= downloadFilenameBytes) return filename;
+  const extension = downloadExtension(filename);
+  const stem = filename.slice(0, filename.length - extension.length);
+  const fingerprint = createHash('sha256').update(filename).digest('hex').slice(0, 12);
+  const suffix = `-${fingerprint}${extension}`;
+  const limit = downloadFilenameBytes - Buffer.byteLength(suffix);
+  let bytes = 0, end = 0;
+  for (const char of stem) {
+    bytes += Buffer.byteLength(char);
+    if (bytes > limit) break;
+    end += char.length;
+  }
+  return stem.slice(0, end).replace(/[. ]+$/g, '') + suffix;
+}
 
 function cleanMetadata(value) {
   return String(value || '').replace(/[（(\[]([^）)\]]+)[）)\]]/g, (whole, content) => {
@@ -40,8 +64,9 @@ export function legacyBookFilename(book, suggested = '', { demo = false } = {}) 
 }
 
 export async function reserveFilename(directory, filename) {
-  const extension = filename.endsWith('.demo.txt') ? '.demo.txt' : path.extname(filename);
-  const stem = filename.slice(0, -extension.length);
+  filename = limitDownloadFilename(filename);
+  const extension = downloadExtension(filename);
+  const stem = filename.slice(0, filename.length - extension.length);
   for (let n = 1; n <= 10000; n++) {
     const name = n === 1 ? filename : `${stem} (${n})${extension}`;
     try {

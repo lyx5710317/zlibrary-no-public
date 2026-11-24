@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { copyFile, mkdir, mkdtemp, open, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, open, readFile, readdir, readlink, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -180,6 +180,7 @@ async function checkMac(options, expected) {
     const installerSignature = await macSignature(installer, requireSigned, true);
     await nativeOutput('hdiutil', ['attach', '-readonly', '-nobrowse', '-mountpoint', mount, installer]);
     attached = true;
+    if (await readlink(path.join(mount, 'Applications')) !== '/Applications') throw new Error('Disk image lacks the Applications shortcut');
     const mounted = path.join(mount, path.basename(app));
     await nativeOutput('ditto', [mounted, installed]);
     const info = path.join(installed, 'Contents', 'Info.plist');

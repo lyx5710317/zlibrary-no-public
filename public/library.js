@@ -20,7 +20,7 @@ const languages = { chinese: '中文', english: '英语', japanese: '日语', fr
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, mark => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 })[mark]);
-let request, updateTimer, page = 1;
+let request, updateTimer, page = 1, pageCount = 1, requestedPage = 1;
 let criteria = { query: '', format: '' };
 
 function notice(message, error = false) {
@@ -53,32 +53,36 @@ function row(item) {
     + (actions ? '<div class="library-actions">' + actions + '</div>' : '') + '</article>';
 }
 
-async function loadLibrary(target = page, feedback = '') {
+async function loadLibrary(target = requestedPage, feedback = '') {
   request?.abort();
   const current = new AbortController();
   request = current;
+  requestedPage = target;
   results.setAttribute('aria-busy', 'true');
-  refresh.disabled = true;
+  refresh.disabled = previous.disabled = next.disabled = true;
   try {
     const search = new URLSearchParams({ ...criteria, page: target });
     const response = await fetch('/api/library?' + search, { signal: current.signal });
     const data = await response.json();
+    if (request !== current || current.signal.aborted) return;
     if (!response.ok || !Array.isArray(data.items)) throw new Error(data.error || '暂时无法读取本地书库');
-    page = data.page;
+    page = requestedPage = data.page;
+    pageCount = data.pages;
     title.textContent = '已保存的书籍 · ' + data.total + ' 本';
     const emptyMessage = criteria.query || criteria.format ? '没有符合条件的书籍' : '下载完成的书籍会显示在这里';
     results.innerHTML = data.items.length ? data.items.map(row).join('') : '<p class="empty-inline">' + emptyMessage + '</p>';
-    pagination.hidden = data.pages <= 1;
-    pageLabel.textContent = '第 ' + page + ' / ' + data.pages + ' 页';
-    previous.disabled = page <= 1;
-    next.disabled = page >= data.pages;
+    pagination.hidden = pageCount <= 1;
+    pageLabel.textContent = '第 ' + page + ' / ' + pageCount + ' 页';
     notice([feedback, data.warning].filter(Boolean).join(' '));
   } catch (error) {
-    if (error.name !== 'AbortError') notice(error.message, true);
+    if (request === current && !current.signal.aborted) notice(error.message, true);
   } finally {
     if (request === current) {
       results.removeAttribute('aria-busy');
       refresh.disabled = false;
+      previous.disabled = page <= 1;
+      next.disabled = page >= pageCount;
+      request = null;
     }
   }
 }
@@ -104,7 +108,7 @@ results.addEventListener('click', async event => {
   try {
     if (button.dataset.libraryAction === 'relink') {
       if (await bridge.relinkLibraryFile(id)) {
-        await loadLibrary(page, '已重新关联文件');
+        await loadLibrary(undefined, '已重新关联文件');
         results.querySelector('[data-library-id="' + CSS.escape(id) + '"] button')?.focus();
       }
       return;

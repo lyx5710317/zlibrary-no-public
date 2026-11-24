@@ -1,7 +1,13 @@
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 
 export const APP_ID = 'zlibrary-local-library';
+
+export function serviceProfile(dataDirectory) {
+  const absolute = path.resolve(dataDirectory);
+  return createHash('sha256').update(process.platform === 'win32' ? absolute.toLowerCase() : absolute).digest('hex');
+}
 
 export async function readLocalJson(port, endpoint) {
   try {
@@ -20,10 +26,16 @@ export async function readLocalJson(port, endpoint) {
   } catch { return null; }
 }
 
-export async function isOurServer(port, { directory, demo }) {
+export async function isOurServer(port, { directory, demo, workspace, profile }) {
   const sameWorkspace = state => state && typeof state.directory === 'string' && path.resolve(state.directory) === path.resolve(directory) && state.demo === demo;
   const health = await readLocalJson(port, '/api/health');
-  if (health?.app === APP_ID && sameWorkspace(health)) return true;
+  if (health) {
+    if (health.app !== APP_ID || health.demo !== demo) return false;
+    if (workspace && health.workspace !== undefined
+        && (typeof health.workspace !== 'string' || serviceProfile(health.workspace) !== serviceProfile(workspace))) return false;
+    if (profile && health.profile) return health.profile === profile;
+    return sameWorkspace(health);
+  }
   // Recognize the initial release, which had no health endpoint.
   const state = await readLocalJson(port, '/api/state');
   return !!(sameWorkspace(state) && typeof state.settings?.site === 'string' && Array.isArray(state.queue?.jobs));
@@ -39,7 +51,7 @@ function listen(server, port) {
   });
 }
 
-export async function startLocalServer(server, { port, directory, demo, attempts = 200 }) {
+export async function startLocalServer(server, { port, attempts = 200, ...identity }) {
   if (port === 0) {
     await listen(server, 0);
     return { port: server.address().port, reused: false };
@@ -47,7 +59,7 @@ export async function startLocalServer(server, { port, directory, demo, attempts
   const lastPort = Math.min(65535, port + attempts - 1);
   // Look for an already-running instance before opening another one on a free port.
   for (let candidate = port; candidate <= lastPort; candidate++) {
-    if (await isOurServer(candidate, { directory, demo })) return { port: candidate, reused: true };
+    if (await isOurServer(candidate, identity)) return { port: candidate, reused: true };
   }
   for (let candidate = port; candidate <= lastPort; candidate++) {
     try { await listen(server, candidate); return { port: candidate, reused: false }; }
@@ -55,7 +67,7 @@ export async function startLocalServer(server, { port, directory, demo, attempts
       // Windows also reserves whole port ranges (e.g. for Hyper-V/WSL).
       if (!['EADDRINUSE', 'EACCES'].includes(error.code)) throw error;
       // Another launch may have won the race after the initial scan.
-      if (await isOurServer(candidate, { directory, demo })) return { port: candidate, reused: true };
+      if (await isOurServer(candidate, identity)) return { port: candidate, reused: true };
     }
   }
   throw new Error(`端口 ${port}–${lastPort} 均被占用或被系统保留，请设置其他 PORT 后重试`);

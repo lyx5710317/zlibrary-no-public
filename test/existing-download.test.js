@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { declaredBytes, findExistingDownload } from '../src/existing-download.js';
-import { bookFilename } from '../src/download-name.js';
+import { bookFilename, reserveFilename } from '../src/download-name.js';
 import { LibraryProvider } from '../src/provider.js';
 
 const book = { title: 'Fixture Book', author: 'Test Author', year: '2020', format: 'EPUB', size: '1 MB' };
@@ -28,6 +29,29 @@ test('findExistingDownload reuses a valid current canonical or numbered file', a
     const payload = Buffer.alloc(1024 * 1024); payload.set([0x50, 0x4b, 0x03, 0x04]);
     await writeFile(path.join(directory, 'Fixture Book(Test Author)-2020 (2).epub'), payload);
     assert.deepEqual(await findExistingDownload(directory, book), { filename: 'Fixture Book(Test Author)-2020 (2).epub', bytes: payload.length, reused: true });
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test('multibyte paths leave room for numbered temporary files and retain historical reuse', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'zlib-long-name-'));
+  const metadata = { title: '阅读'.repeat(37) + '📖', format: 'PDF' };
+  const originalFilename = bookFilename(metadata);
+  const payload = Buffer.from('%PDF-fixture');
+  try {
+    assert.ok(Buffer.byteLength(`${originalFilename}.${randomUUID()}.part`) > 255);
+    await writeFile(path.join(directory, originalFilename), payload);
+    assert.equal((await findExistingDownload(directory, metadata)).filename, originalFilename);
+
+    const filename = await reserveFilename(directory, originalFilename);
+    const numbered = await reserveFilename(directory, originalFilename);
+    assert.notEqual(filename, originalFilename);
+    assert.match(numbered, / \(2\)\.pdf$/);
+    assert.ok(Buffer.byteLength(`${numbered}.${randomUUID()}.part`) <= 255);
+    assert.doesNotMatch(filename, /\uFFFD/u);
+    const differentTitle = await reserveFilename(directory, bookFilename({ ...metadata, title: metadata.title + '二' }));
+    assert.doesNotMatch(differentTitle, / \(\d+\)\.pdf$/);
+    await writeFile(path.join(directory, filename), payload);
+    assert.equal((await findExistingDownload(directory, metadata)).filename, filename);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 

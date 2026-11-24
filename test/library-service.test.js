@@ -15,14 +15,54 @@ async function fixture(t) {
   };
 }
 
-async function post(service, route, value = {}) {
-  const response = await fetch(service.origin + '/api/' + route, {
+function postResponse(service, route, value = {}) {
+  return fetch(service.origin + '/api/' + route, {
     method: 'POST', headers: { 'x-local-client': '1', 'content-type': 'application/json' },
     body: JSON.stringify(value), signal: AbortSignal.timeout(5000),
   });
+}
+
+async function post(service, route, value = {}) {
+  const response = await postResponse(service, route, value);
   assert.equal(response.status, 200);
   return response.json();
 }
+
+test('site changes exclude overlapping searches and quota-setting writes', async t => {
+  const options = await fixture(t);
+  const providerClosing = Promise.withResolvers();
+  const allowSettingsCommit = Promise.withResolvers();
+  const closeProvider = LibraryProvider.prototype.close;
+  t.mock.method(LibraryProvider.prototype, 'close', async function (...args) {
+    providerClosing.resolve();
+    await allowSettingsCommit.promise;
+    return closeProvider.apply(this, args);
+  });
+  const service = await startLibrary(options);
+  const pending = postResponse(service, 'settings', { site: 'https://example.test' });
+  try {
+    await Promise.race([providerClosing.promise, pending.then(response => {
+      throw new Error('Settings finished before reaching the provider: ' + response.status);
+    })]);
+    for (const [route, input] of [
+      ['search', { query: 'Pride' }],
+      ['quota-recovery', { quotaAutoResume: true }],
+    ]) {
+      const response = await postResponse(service, route, input);
+      assert.equal(response.status, 409);
+      assert.match((await response.json()).error, /正在保存站点设置/);
+    }
+  } finally {
+    allowSettingsCommit.resolve();
+    try {
+      assert.equal((await pending).status, 200);
+      const response = await post(service, 'search', { query: 'Pride' });
+      assert.ok(response.books.every(book => new URL(book.url).origin === 'https://example.test'));
+    } finally {
+      await service.close();
+    }
+  }
+});
 
 async function openQueueEvents(service, search = '') {
   const response = await fetch(service.origin + '/api/events' + search, { signal: AbortSignal.timeout(8000) });

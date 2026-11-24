@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import path from 'node:path';
-import { APP_ID, startLocalServer } from '../src/startup.js';
+import { APP_ID, serviceProfile, startLocalServer } from '../src/startup.js';
 
 const directory = path.resolve('downloads/books');
 async function fixture(t, handler) {
@@ -44,6 +44,30 @@ test('does not reuse a demo session or a different workspace', async t => {
     const port = await fixture(t, (req, res) => respond(res, state));
     await assert.rejects(() => startLocalServer(unusedServer(t), { port, directory, demo: false, attempts: 1 }), /均被占用/);
   }
+});
+
+test('shared download folders do not make distinct application profiles interchangeable', async t => {
+  const workspace = path.resolve('checkout');
+  const profile = serviceProfile(path.join(workspace, '.data', 'live'));
+  for (const health of [
+    { workspace: path.resolve('other-checkout'), profile },
+    { workspace, profile: serviceProfile(path.join(workspace, 'different-profile')) },
+  ]) {
+    const port = await fixture(t, (req, res) => respond(res, { app: APP_ID, demo: false, directory, ...health }));
+    await assert.rejects(() => startLocalServer(unusedServer(t), {
+      port, directory, demo: false, workspace, profile, attempts: 1,
+    }), /均被占用/);
+  }
+});
+
+test('reuses its own profile after the download folder changes', async t => {
+  const workspace = path.resolve('checkout');
+  const profile = serviceProfile(path.join(workspace, '.data', 'live'));
+  const port = await fixture(t, (req, res) => respond(res, {
+    app: APP_ID, demo: false, directory: path.resolve('new-downloads'), workspace, profile,
+  }));
+  const result = await startLocalServer(unusedServer(t), { port, directory, demo: false, workspace, profile, attempts: 1 });
+  assert.deepEqual(result, { port, reused: true });
 });
 
 test('skips a system-reserved port when Windows rejects binding with EACCES', async t => {

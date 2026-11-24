@@ -54,6 +54,13 @@ test('response stream rejects truncated content and removes the partial file', (
   assert.deepEqual(await readdir(directory), []);
 }));
 
+test('response stream rejects partial content even when the received length would match', () => temporary(async directory => {
+  const mock = fixture({ status: 206 });
+  await assert.rejects(downloadWithBrowserStream({ ...mock, url: 'https://cdn.example/file', destination: path.join(directory, 'book.pdf') }), { httpStatus: 206 });
+  assert.deepEqual(await readdir(directory), []);
+  assert.ok(mock.calls.some(call => call.method === 'Fetch.failRequest'));
+}));
+
 test('response stream reports concrete HTTP status and refuses HTML', () => temporary(async directory => {
   await assert.rejects(downloadWithBrowserStream({ ...fixture({ status: 504 }), url: 'https://cdn.example/file', destination: path.join(directory, 'book.pdf') }), /HTTP 504/);
   await assert.rejects(downloadWithBrowserStream({ ...fixture({ status: 522 }), url: 'https://cdn.example/file', destination: path.join(directory, 'book.pdf') }), error => {

@@ -56,6 +56,24 @@ test('downloadHttp rejects an HTML response without leaving a partial file', asy
   }
 });
 
+test('downloadHttp discards an unsolicited partial response', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'zlib-http-partial-'));
+  let cancelled = false;
+  const body = new ReadableStream({
+    start(controller) { controller.enqueue(Buffer.from('%PDF-')); controller.close(); },
+    cancel() { cancelled = true; },
+  });
+  try {
+    await assert.rejects(downloadHttp({
+      url: 'https://fixture.example/book',
+      destination: path.join(directory, 'book.pdf'),
+      fetchImpl: async () => new Response(body, { status: 206, headers: { 'content-type': 'application/pdf', 'content-range': 'bytes 0-4/100', 'content-length': '5' } }),
+    }), { httpStatus: 206 });
+    assert.equal(cancelled, true);
+    assert.deepEqual(await readdir(directory), []);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
 test('downloadHttp explains system certificate failures instead of returning generic fetch failed', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'zlib-http-cert-'));
   try {

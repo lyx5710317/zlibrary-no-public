@@ -9,10 +9,10 @@
     </a>
     <div class="nav-label">LIBRARY WORKSPACE</div>
     <nav aria-label="主导航">
-      <button class="nav active" data-view="search"><span>⌕</span>搜索书籍</button>
-      <button class="nav" data-view="booklist"><span>☷</span>书单导入</button>
-      <button class="nav" data-view="queue"><span>↓</span>下载管理<b id="queue-count">0</b></button>
-      <button class="nav" data-view="library"><span>▤</span>我的书库</button>
+      <button class="nav active" data-view="search" aria-current="page"><span aria-hidden="true">⌕</span>搜索书籍</button>
+      <button class="nav" data-view="booklist"><span aria-hidden="true">☷</span>书单导入</button>
+      <button class="nav" data-view="queue"><span aria-hidden="true">↓</span>下载管理<b id="queue-count">0</b></button>
+      <button class="nav" data-view="library"><span aria-hidden="true">▤</span>我的书库</button>
       <button class="nav" data-view="settings"><span aria-hidden="true">⚙</span>设置</button>
     </nav>
     <div class="sidebar-note"><span class="status-dot"></span> 本机运行 · 私有存储</div>
@@ -60,7 +60,7 @@
     </section>
     <section id="view-booklist" class="view" hidden>
       <div class="section-heading workflow-heading"><h1>书单导入</h1></div>
-      <form id="website-booklist-form" class="panel"><h2>读取网站书单</h2><div class="booklist-url-row"><input id="website-booklist-url" type="url" required placeholder="粘贴可访问的 Z-Library 书单链接" aria-label="Z-Library 书单链接"><button class="button primary" id="import-website-booklist" type="submit">读取书单</button><button class="button" id="stop-website-booklist" type="button" hidden>停止读取</button></div><p class="list-hint">读取完成或停止后，确认要加入队列的书籍。书单中的版本会保留。</p></form>
+      <form id="website-booklist-form" class="panel"><h2>读取网站书单</h2><div class="booklist-url-row"><input id="website-booklist-url" type="url" required placeholder="粘贴可访问的 Z-Library 书单链接" aria-label="Z-Library 书单链接"><button class="button primary" id="import-website-booklist" type="submit" disabled>读取书单</button><button class="button" id="stop-website-booklist" type="button" hidden>停止读取</button></div><p class="list-hint">读取完成或停止后，确认要加入队列的书籍。书单中的版本会保留。</p></form>
       <div class="results-top"><div><h2 id="website-booklist-title">确认书单中的书籍</h2><span id="website-booklist-meta" role="status">等待书单链接</span></div><div class="result-actions"><label class="check-label"><input type="checkbox" id="website-booklist-select-all">全选书单</label><button class="button" id="pause-website-downloads" hidden>暂停本书单</button><button class="button" id="resume-website-downloads" hidden>继续本书单</button><button class="text-button" id="cancel-website-downloads" hidden>取消本书单</button><button class="button primary" id="download-website-selected" disabled>加入所选</button><button class="button" id="download-website-all" disabled>加入全部</button></div></div>
       <div id="website-download-gate" class="download-gate" hidden><span>总队列已暂停：登录验证不会自动开始下载。请到下载管理顶部开启总队列。</span><button class="button" id="go-download-controls">前往下载总控 →</button></div>
       <div id="website-booklist-message" class="notice" role="status" hidden></div><div id="website-booklist-progress"></div>

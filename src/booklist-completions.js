@@ -50,6 +50,7 @@ export class BooklistCompletions {
     this.records = [];
     this.tracked = new Map();
     this.systemEnabled = false;
+    this.recoveredFromBackup = false;
     this.pending = Promise.resolve();
   }
 
@@ -57,6 +58,7 @@ export class BooklistCompletions {
     for (const file of [this.file, this.file + '.bak']) {
       try {
         Object.assign(this, readHistory(await readFile(file, 'utf8')));
+        this.recoveredFromBackup = file !== this.file;
         break;
       } catch (error) {
         if (error.code && error.code !== 'ENOENT') throw error;
@@ -76,7 +78,8 @@ export class BooklistCompletions {
   }
 
   async save({ records = this.records, tracked = this.tracked, systemEnabled = this.systemEnabled }) {
-    await atomicJson(this.file, { version: 1, records, tracked: [...tracked], systemEnabled }, { backup: true });
+    await atomicJson(this.file, { version: 1, records, tracked: [...tracked], systemEnabled }, { backup: !this.recoveredFromBackup });
+    this.recoveredFromBackup = false;
     Object.assign(this, { records, tracked, systemEnabled });
     this.onChange(this.snapshot());
   }
@@ -102,7 +105,7 @@ export class BooklistCompletions {
       const records = fresh.length
         ? [...fresh, ...this.records].sort((first, second) => second.finishedAt.localeCompare(first.finishedAt)).slice(0, recordLimit)
         : this.records;
-      if (markerChanged || fresh.length) await this.save({ tracked, records });
+      if (markerChanged || fresh.length || this.recoveredFromBackup) await this.save({ tracked, records });
       if (!startup && this.systemEnabled) for (const record of fresh) this.onNotify(record);
     });
   }

@@ -2,6 +2,7 @@ const { execFile } = require('node:child_process');
 const { realpathSync, statSync } = require('node:fs');
 const path = require('node:path');
 const { promisify } = require('node:util');
+const MakerDMG = require('./maker-dmg.cjs');
 
 const packagedFiles = new Set([
   'desktop', 'src', 'public', 'node_modules', 'package.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md',
@@ -121,11 +122,7 @@ module.exports = {
         ...(windowsSign ? { windowsSign } : {}),
       },
     },
-    {
-      name: '@electron-forge/maker-dmg',
-      platforms: ['darwin'],
-      config: { format: 'ULFO' },
-    },
+    new MakerDMG(),
   ],
   ...(platform ? {
     hooks: {

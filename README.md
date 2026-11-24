@@ -10,8 +10,8 @@
 
 | 平台 | 验证包 | 当前状态 |
 | --- | --- | --- |
-| Windows x64 | `Z-Library-Setup.exe` | 1.1.6 已生成本地验证包，并通过演示流程与明暗主题切换测试 |
-| macOS Apple Silicon | `.dmg` | 已有 arm64 构建和演示验收流程，1.1.6 的真实站点流程仍待验证 |
+| Windows x64 | `Z-Library-Setup.exe` | 1.1.7 审计修复版，经桌面工作流构建验证包 |
+| macOS Apple Silicon | `.dmg` | 1.1.7 审计修复版，经桌面工作流构建 arm64 验证包 |
 | Android | — | 处于规划阶段 |
 
 从对应提交的 **Desktop validation builds** 工作流运行中下载 `desktop-validation-windows-x64` 或 `desktop-validation-macos-arm64`，解压后打开安装器。若对应提交还没有产物，可通过工作流发起构建，或按下方开发说明自行打包。验证包自带运行时，可直接启动。真实站点需要本机已安装 Chrome 或 Edge。Windows 验证包未签名，macOS 正式签名和公证属于后续发布流程。 [桌面验证构建](https://github.com/lyx5710317/zlibrary-no-public/actions/workflows/desktop.yml) · [发布指南](docs/RELEASING.md#桌面构建验收与正式签名)

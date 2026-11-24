@@ -28,6 +28,7 @@ export function isRetryableDownloadHttpError(error) {
 // Keep status and wording consistent for HTTP, browser navigation and CDP.
 export function downloadHttpError(status) {
   if (status === 429) return downloadLimitError('request-limit', { httpStatus: status });
+  if (status === 206) return Object.assign(new Error('下载服务器返回 HTTP 206，仅收到文件的一部分。请重新获取下载链接后重试。'), { httpStatus: status });
   const reasons = { 410: '下载链接已失效', 502: '网关错误', 503: '服务暂时不可用', 504: '网关超时', 522: '网站源站连接超时' };
   let message;
   if (status === 429) message = '下载服务器返回 HTTP 429（请求过于频繁或达到下载限制）。请暂停下载，稍后再试，并检查网站显示的下载额度。';

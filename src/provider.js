@@ -263,6 +263,7 @@ export class LibraryProvider {
 
   async importBooklist(value, { signal, onProgress }) {
     const url = validateBooklistUrl(value, this.getSettings().site);
+    if (signal.aborted) throw new Error('已停止读取书单');
     if (this.demo) {
       const books = demoBooks(this.getSettings().site);
       const slug = decodeURIComponent(new URL(url).pathname.split('/').filter(Boolean).at(-1) || '').replace(/\.html?$/i, '');
@@ -273,6 +274,11 @@ export class LibraryProvider {
     let page, retained = false;
     const stop = () => { void closePage(page); };
     signal.addEventListener('abort', stop, { once: true });
+    const target = new URL(url);
+    const checkBooklistLocation = () => {
+      const current = new URL(page.url());
+      if (current.origin !== target.origin || current.pathname !== target.pathname) throw new Error('书单页面发生跳转，请确认书单可访问并已登录');
+    };
     const all = new Map(); let title = '网站书单', pages = 0, pageDepth = 1, apiCursor = null, finishedAfterDom = false, sourceTotal = null;
     const complete = () => ({ title: title.trim(), books: [...all.values()], pages, sourceTotal,
       warning: sourceTotal !== null && sourceTotal !== all.size ? `网站标示 ${sourceTotal} 条，实际返回 ${all.size} 本。已读取至分页末尾；数量差异来自网站返回结果，不能保证未返回的条目可访问。` : '' });
@@ -280,9 +286,10 @@ export class LibraryProvider {
     try {
       if (signal.aborted) throw new Error('已停止读取书单');
       page = await this.operationPage(context);
+      if (signal.aborted) throw new Error('已停止读取书单');
       let response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 });
       await this.checkPage(page);
-      if (new URL(page.url()).pathname !== new URL(url).pathname) throw new Error('书单页面发生跳转，请确认书单可访问并已登录');
+      checkBooklistLocation();
       const booklistRoot = page.locator('.booklist-main .readlist-view').first();
       if (response && !response.ok()) {
         // The site sometimes returns 503 while still rendering a complete, usable booklist page.
@@ -292,14 +299,14 @@ export class LibraryProvider {
       await booklistRoot.waitFor({ state: 'attached', timeout: 12000 });
       await page.waitForLoadState('load', { timeout: 10000 }).catch(() => {});
       title = await page.locator('.booklist-header__title-value').first().textContent().catch(() => null) || (await page.title()).split(/—|\|/)[0].trim();
-      const listId = new URL(url).pathname.split('/')[2];
+      const listId = target.pathname.split('/')[2];
       booklistLoop: for (let round = 0; round < 1500; round++) {
         if (signal.aborted) throw new Error('已停止读取书单');
         await this.checkPage(page);
         const result = await page.evaluate(extractBooksDom, { booklist: true });
         for (const book of result.books) {
           const bookUrl = new URL(book.url);
-          if (bookUrl.origin !== new URL(url).origin || !/^\/book\//.test(bookUrl.pathname)) continue;
+          if (bookUrl.origin !== target.origin || !/^\/book\//.test(bookUrl.pathname)) continue;
           book.id = bookUrl.pathname; all.set(book.id, book);
         }
         pages = Math.max(pages, pageDepth);
@@ -338,7 +345,7 @@ export class LibraryProvider {
               if (returnedBooks.length !== records.expected) throw new Error('后续分页的部分书籍无法识别，已保留读取结果');
               for (const book of returnedBooks) {
                 const bookUrl = new URL(book.url);
-                if (bookUrl.origin !== new URL(url).origin || !/^\/book\//.test(bookUrl.pathname)) throw new Error('后续分页返回了无效书籍链接，已保留读取结果');
+                if (bookUrl.origin !== target.origin || !/^\/book\//.test(bookUrl.pathname)) throw new Error('后续分页返回了无效书籍链接，已保留读取结果');
                 book.id = bookUrl.pathname; all.set(book.id, book);
               }
               if (all.size >= 5000) throw new Error('书单已读取 5000 本，达到单次上限；可下载已读取部分');
@@ -386,6 +393,7 @@ export class LibraryProvider {
           if (signal.aborted) throw new Error('已停止读取书单');
           response = await page.reload({ waitUntil: 'domcontentloaded', timeout: 45000 });
           await this.checkPage(page);
+          checkBooklistLocation();
           await booklistRoot.waitFor({ state: 'attached', timeout: 12000 });
           await page.waitForLoadState('load', { timeout: 10000 }).catch(() => {});
           pageDepth = 1; apiCursor = null; finishedAfterDom = false;
@@ -430,6 +438,7 @@ export class LibraryProvider {
     try {
       if (signal.aborted) throw new Error('已取消');
       page = await this.operationPage(context);
+      if (signal.aborted) throw new Error('已取消');
       let response = await page.goto(book.url, { waitUntil: 'domcontentloaded', timeout: 45000 });
       const initialLimit = await downloadLimitOnPage(page);
       if (initialLimit) throw initialLimit;

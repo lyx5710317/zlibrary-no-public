@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -68,4 +68,21 @@ test('a cancelled booklist can finish while shared tasks continue for another bo
   assert.equal(record.batchId, 'science');
   assert.equal(record.cancelled, 1);
   assert.equal(completions.snapshot().records.length, 1);
+});
+
+test('repairs a corrupt completion history without rotating over the valid backup', async t => {
+  const history = await fixture(t);
+  const jobs = [batchJob('completed')];
+  await history.init(jobs);
+  await history.setSystemEnabled(true);
+  const original = await readFile(history.file, 'utf8');
+  const backup = history.file + '.bak';
+  await writeFile(backup, original);
+  await writeFile(history.file, 'interrupted write');
+
+  const restored = new BooklistCompletions(history.file);
+  await restored.init(jobs);
+  assert.deepEqual(restored.snapshot(), history.snapshot());
+  assert.equal(await readFile(history.file, 'utf8'), original);
+  assert.equal(await readFile(backup, 'utf8'), original);
 });

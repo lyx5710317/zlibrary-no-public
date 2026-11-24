@@ -164,6 +164,7 @@ export class DownloadQueue {
     return matches;
   }
   async add(books, { source, existingFiles } = {}) {
+    const controlVersion = this.controlVersion;
     const folder = folderForSource(source);
     const batchSource = source ? normalizedSource({ ...source, createdAt: source.createdAt || new Date().toISOString(), state: 'active' }) : null;
     const completedMatches = await this.knownCompletedJobs(existingFiles);
@@ -214,7 +215,7 @@ export class DownloadQueue {
       this.jobs.push({ id: randomUUID(), book, status: 'queued', message: '等待下载', attempts: 0, sources: batchSource ? [{ ...batchSource }] : [], downloadRoot: this.directory, ...(folder ? { folder } : {}), createdAt: new Date().toISOString() }); added++;
     }
     await this.save();
-    if (!this.autoPause && !this.recovery) this.paused = false;
+    if (!this.closing && this.controlVersion === controlVersion && !this.autoPause && !this.recovery) this.paused = false;
     this.onChange(); this.kick();
     return { added, skipped: books.length - added, ...(reused ? { reused } : {}) };
   }
@@ -341,8 +342,9 @@ export class DownloadQueue {
             await this.save();
           }
         }
-        if (job.status === 'cancelled') await unlink(path.join(jobDirectory, result.filename)).catch(() => {});
-        else { Object.assign(job, result); job.status = 'completed'; job.message = result.reused ? '文件已存在，已跳过下载' : '已保存'; job.progress = { receivedBytes: result.bytes, totalBytes: result.bytes, percent: 100 }; job.finishedAt = new Date().toISOString(); }
+        if (job.status === 'cancelled') {
+          if (!result.reused) await unlink(path.join(jobDirectory, result.filename)).catch(() => {});
+        } else { Object.assign(job, result); job.status = 'completed'; job.message = result.reused ? '文件已存在，已跳过下载' : '已保存'; job.progress = { receivedBytes: result.bytes, totalBytes: result.bytes, percent: 100 }; job.finishedAt = new Date().toISOString(); }
       } catch (e) {
         if (isDownloadLimit(e) && !controller.signal.aborted && job.status !== 'cancelled') {
           this.pauseForDownloadLimit(job, e);
@@ -406,7 +408,7 @@ export class DownloadQueue {
     while (true) {
       if (!this.closing && !this.paused) {
         while (this.tasks.size < this.concurrency) {
-          const job = this.jobs.find(item => item.status === 'queued' && runnable(item));
+          const job = this.jobs.find(item => item.status === 'queued' && !this.tasks.has(item.id) && runnable(item));
           if (!job) break;
           this.run(job);
         }

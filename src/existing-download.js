@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { open, readdir, stat } from 'node:fs/promises';
-import { bookFilename, legacyBookFilename } from './download-name.js';
+import { bookFilename, legacyBookFilename, limitDownloadFilename } from './download-name.js';
 
 export function declaredBytes(value) {
   const match = String(value || '').trim().match(/^([\d.,]+)\s*([KMGT]?B)$/i);
@@ -42,15 +42,21 @@ function matchesFilenameFamily(name, filename, extension) {
 }
 
 export async function findExistingDownload(directory, book) {
-  const filename = bookFilename(book);
+  const priorFilename = bookFilename(book);
+  const filename = limitDownloadFilename(priorFilename);
   const extension = path.extname(filename).toLowerCase();
   const stem = filename.slice(0, -extension.length);
   const pattern = new RegExp(`^${stem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?: \\(\\d+\\))?${extension.replace('.', '\\.')}$`, 'i');
   const legacyFilename = legacyBookFilename(book);
   const entries = await readdir(directory, { withFileTypes: true });
-  const candidates = entries.filter(entry => entry.isFile() && (pattern.test(entry.name) || matchesFilenameFamily(entry.name, legacyFilename, extension))).sort((a, b) => {
+  const candidates = entries.filter(entry => entry.isFile() && (
+    pattern.test(entry.name) || matchesFilenameFamily(entry.name, legacyFilename, extension)
+    || (priorFilename !== filename && matchesFilenameFamily(entry.name, priorFilename, extension))
+  )).sort((a, b) => {
     if (a.name === filename) return -1;
     if (b.name === filename) return 1;
+    if (a.name === priorFilename) return -1;
+    if (b.name === priorFilename) return 1;
     if (a.name === legacyFilename) return -1;
     if (b.name === legacyFilename) return 1;
     return a.name.localeCompare(b.name, 'zh-CN', { numeric: true });

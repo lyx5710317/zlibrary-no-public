@@ -112,6 +112,20 @@ test('preserves foreign historical paths and rebases waiting transfers to a nati
   assert.equal(waiting.downloadRoot, args.defaultDownloadDirectory);
 });
 
+test('importing a previously foreign path on its native system makes that file available', async t => {
+  const { args, source, oldDownloads } = await workspace(t);
+  await writeFile(path.join(oldDownloads, 'saved.epub'), 'saved book');
+  await writeJson(source, 'queue.json', [
+    job('finished', { filename: 'saved.epub', downloadRoot: oldDownloads, foreignDownloadRoot: true }),
+    job('waiting', { status: 'queued', downloadRoot: oldDownloads, foreignDownloadRoot: true }),
+  ]);
+
+  const result = await migrateLegacyData(args);
+  assert.equal(result.unavailableHistory, 0);
+  const jobs = await readJson(args.dataDirectory, 'queue.json');
+  assert.ok(jobs.every(item => !item.foreignDownloadRoot && item.downloadRoot === oldDownloads));
+});
+
 test('detects an active legacy service on a custom port from its own runtime logs', async t => {
   const { args, source, oldDownloads } = await workspace(t);
   const server = createServer((request, response) => {

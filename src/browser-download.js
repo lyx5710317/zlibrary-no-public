@@ -50,13 +50,13 @@ export async function downloadWithBrowserNetwork({ context, page, url, destinati
     // Chrome often reports HTTP 5xx responses as both success=false and
     // ERR_HTTP_RESPONSE_CODE_FAILURE. Preserve the concrete status first so
     // the queue can classify temporary gateway failures and retry them.
-    if (resource.httpStatusCode >= 400) throw downloadHttpError(resource.httpStatusCode);
+    stream = resource.stream;
+    if (resource.httpStatusCode === 206 || resource.httpStatusCode >= 400) throw downloadHttpError(resource.httpStatusCode);
     if (!resource.success) throw new Error(`Chrome 网络请求失败${resource.netErrorName ? `（${resource.netErrorName}）` : ''}`);
     const contentType = header(resource.headers, 'content-type');
     if (/text\/html|application\/xhtml\+xml/i.test(contentType)) throw new Error('网站返回了网页而非电子书，请检查登录状态或下载额度');
-    if (!resource.stream) throw new Error('Chrome 未返回文件数据流');
+    if (!stream) throw new Error('Chrome 未返回文件数据流');
 
-    stream = resource.stream;
     file = await open(temporary, 'wx');
     const totalBytes = Number(header(resource.headers, 'content-length')) || 0;
     let receivedBytes = 0;

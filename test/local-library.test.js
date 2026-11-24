@@ -96,13 +96,16 @@ test('restores the last index backup and archives the corrupted main generation'
   await library.sync([completed(a, 'a')]);
   await library.sync([completed(b, 'b')]);
   const indexFile = path.join(dataDir, 'local-library.json');
-  await writeFile(indexFile, 'damaged');
+  const corrupt = JSON.parse(await readFile(indexFile, 'utf8'));
+  corrupt.entries[0].id = { toString: null };
+  const damaged = JSON.stringify(corrupt);
+  await writeFile(indexFile, damaged);
   const restarted = await createLocalLibrary(options);
   const contents = await restarted.list();
   assert.equal(contents.total, 1);
   assert.match(contents.warning, /从备份恢复/);
   const archived = (await readdir(dataDir)).find(name => name.startsWith('local-library.json.corrupt-'));
-  assert.equal(await readFile(path.join(dataDir, archived), 'utf8'), 'damaged');
+  assert.equal(await readFile(path.join(dataDir, archived), 'utf8'), damaged);
 });
 
 test('still backfills readable queue records when the index cannot be opened', async () => {

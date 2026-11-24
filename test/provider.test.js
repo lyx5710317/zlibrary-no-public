@@ -1,10 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { LibraryProvider } from '../src/provider.js';
 
 function provider() {
   return new LibraryProvider({
-    getSettings: () => ({ browserMode: 'background' }),
+    getSettings: () => ({ browserMode: 'background', site: 'https://library.example' }),
     dataDir: '.',
     demo: false,
   });
@@ -34,4 +37,51 @@ test('a failed Chrome fallback does not block the next transfer', async () => {
   const library = provider();
   await assert.rejects(library.runBrowserTransfer(async () => { throw new Error('first failed'); }), /first failed/);
   assert.equal(await library.runBrowserTransfer(async () => 'second completed'), 'second completed');
+});
+
+test('cancellation while creating the operation tab closes it before navigating', async () => {
+  const library = provider();
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'zlib-provider-cancel-'));
+  library.browser = async () => ({});
+  try {
+    const book = { title: 'Demo', format: 'PDF', url: 'https://library.example/book/1/demo' };
+    for (const action of [
+      signal => library.download(book, directory, signal, () => {}),
+      signal => library.importBooklist('https://library.example/booklist/1/demo', { signal, onProgress() {} }),
+    ]) {
+      const controller = new AbortController();
+      let closed = false, navigated = false;
+      library.operationPage = async () => {
+        controller.abort();
+        return {
+          isClosed: () => closed,
+          async close() { closed = true; },
+          async goto() { navigated = true; throw new Error('Unexpected navigation'); },
+        };
+      };
+      await assert.rejects(action(controller.signal), /已取消|已停止读取书单/);
+      assert.equal(closed, true);
+      assert.equal(navigated, false);
+    }
+    assert.equal(library.active, 0);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test('booklist rejects a redirect to another host even when the pathname agrees', async () => {
+  const library = provider();
+  let closed = false;
+  library.browser = async () => ({});
+  library.checkPage = async () => {};
+  library.operationPage = async () => ({
+    url: () => 'https://other.example/booklist/1/demo',
+    async goto() { return { ok: () => true }; },
+    isClosed: () => closed,
+    async close() { closed = true; },
+  });
+  await assert.rejects(library.importBooklist('https://library.example/booklist/1/demo', {
+    signal: new AbortController().signal,
+    onProgress() {},
+  }), /书单页面发生跳转/);
+  assert.equal(closed, true);
+  assert.equal(library.active, 0);
 });

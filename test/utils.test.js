@@ -17,6 +17,7 @@ test('CSV handles quotes, multiline fields, author, and ISBN', () => {
 test('rejects malformed/oversized/empty booklists', () => {
   assert.throws(() => parseBooklist('title\n"unfinished'), /引号/);
   assert.throws(() => parseBooklist('书名,作者,ISBN'), /没有有效/);
+  assert.throws(() => parseBooklist(' , , \n""'), /没有有效/);
   assert.throws(() => parseBooklist(Array.from({ length: 201 }, (_, i) => `Book${i}`).join('\n')), /200/);
 });
 test('formats and year ranges are validated and encoded as separate query parameters', () => {

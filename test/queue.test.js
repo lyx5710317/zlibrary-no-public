@@ -54,6 +54,55 @@ test('runs up to the configured number of downloads concurrently', async t => {
   release(); await until(() => !queue.busy);
   assert.equal(peak, 3); assert.ok(queue.jobs.every(job => job.status === 'completed'));
 });
+
+test('a pause made during an add remains in effect after its save finishes', async t => {
+  const firstSave = Promise.withResolvers();
+  const releaseSave = Promise.withResolvers();
+  let downloads = 0;
+  const queue = await setup(t, async () => { downloads++; return { filename: 'unused', bytes: 1 }; }, {
+    onPersist: async () => { firstSave.resolve(); await releaseSave.promise; },
+  });
+  const added = queue.add([book()]);
+  await firstSave.promise;
+  const paused = queue.action('pause');
+  releaseSave.resolve();
+  await Promise.all([added, paused]);
+  await until(() => !queue.busy);
+  assert.equal(downloads, 0);
+  assert.equal(queue.paused, true);
+  assert.equal(queue.jobs[0].status, 'queued');
+});
+
+test('resuming does not start the same job while its cancelled transfer is cleaning up', async t => {
+  const cleanup = [Promise.withResolvers(), Promise.withResolvers()];
+  const attempts = new Map();
+  const thirdStarted = Promise.withResolvers();
+  const queue = await setup(t, async b => {
+    const attempt = (attempts.get(b.url) || 0) + 1;
+    attempts.set(b.url, attempt);
+    if (b.url === book(3).url) thirdStarted.resolve();
+    if (attempt === 1 && b.url === book().url) {
+      await cleanup[0].promise;
+      throw new Error('first transfer cancelled');
+    }
+    if (attempt === 1 && b.url === book(2).url) await cleanup[1].promise;
+    return { filename: b.title + '.epub', bytes: 1 };
+  }, { concurrency: 2 });
+  try {
+    await queue.add([book(), book(2), book(3)]);
+    await until(() => attempts.size === 2);
+    await queue.action('pause');
+    await queue.action('resume');
+    cleanup[1].resolve();
+    await thirdStarted.promise;
+    assert.equal(attempts.get(book().url), 1);
+  } finally {
+    for (const gate of cleanup) gate.resolve();
+    await until(() => !queue.busy);
+  }
+  assert.equal(attempts.get(book().url), 2);
+  assert.ok(queue.jobs.every(job => job.status === 'completed'));
+});
 test('a failed book does not interrupt later downloads and can be retried separately', async t => {
   let fail = true;
   const queue = await setup(t, async () => { if (fail) { fail = false; throw new Error('额度不足'); } return { filename: 'x', bytes: 10 }; });
@@ -259,6 +308,29 @@ test('cancelling an active download aborts it without marking it failed', async 
   await queue.add([book()]); await until(() => queue.jobs[0].status === 'running');
   await queue.action('cancel', queue.jobs[0].id); await until(() => !queue.busy);
   assert.equal(queue.jobs[0].status, 'cancelled');
+});
+
+test('cancelling during a completed-file lookup preserves the reused file', async t => {
+  const lookup = Promise.withResolvers();
+  const finishLookup = Promise.withResolvers();
+  const filename = 'existing.epub';
+  const queue = await setup(t, async () => {
+    lookup.resolve();
+    await finishLookup.promise;
+    return { filename, bytes: 12, reused: true };
+  });
+  const file = path.join(queue.directory, filename);
+  await writeFile(file, 'already here');
+  await queue.add([book()]);
+  await lookup.promise;
+  try {
+    await queue.action('cancel', queue.jobs[0].id);
+  } finally {
+    finishLookup.resolve();
+    await until(() => !queue.busy);
+  }
+  assert.equal(queue.jobs[0].status, 'cancelled');
+  assert.equal(await readFile(file, 'utf8'), 'already here');
 });
 test('cancelling one concurrent download does not abort its neighbour', async t => {
   const queue = await setup(t, async (b, dir, signal) => {
