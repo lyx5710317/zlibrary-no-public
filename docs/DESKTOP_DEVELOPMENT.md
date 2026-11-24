@@ -12,7 +12,7 @@
 | 书单与队列 | `src/booklist*.js`、`src/queue.js`、`src/queue-storage.js`、`src/quota-recovery.js` | 保留部分导入结果、全局与书单级控制、去重、备份及额度保护 |
 | 文件传输 | `src/http-download.js`、`src/browser-download.js`、`src/browser-stream-download.js` | 临时文件、安全落盘、取消、超时和按传输方式如实报告进度 |
 
-当前发布脚本生成源码 ZIP。Windows 有启动脚本，macOS 已包含部分浏览器与启动路径，完整浏览器流程仍需实机验证。现有 CI 的系统矩阵为 Windows 和 Ubuntu。 [项目说明](../README.md) · [现有 CI](../.github/workflows/ci.yml) · [源码发布指南](RELEASING.md)
+源码发布脚本生成 ZIP。桌面构建提供 Windows 与 macOS 安装包，两端的真实站点流程另行验收。核心 CI 覆盖 Windows、Ubuntu 和 macOS。 [项目说明](../README.md) · [现有 CI](../.github/workflows/ci.yml) · [发布指南](RELEASING.md)
 
 ## 2. 桌面版技术选型
 
@@ -81,6 +81,8 @@ P0 是桌面安装验证版的验收门槛。Windows 和 macOS 的安装、下�
 ### 阶段三：桌面发布与升级
 
 在 GitHub Actions 添加 macOS 回归矩阵，以及按平台生成安装包的作业。先产出内部测试包，正式分发时配置 Windows 签名、macOS 签名和公证。构建产物检查应用版本、签名与 SHA-256，安装包中仅包含应用运行所需文件。更新流程至少验证一个旧版到新版的覆盖安装，设置、历史文件路径和队列应保留。停用新版本后仍能从备份恢复旧版可读的数据。 [Electron 签名指南](https://www.electronjs.org/docs/latest/tutorial/code-signing)
+
+Windows 安装验收在 GitHub 托管的临时主机上运行，先安装 1.1.0 基线，再安装候选版并检查演示设置、队列与文件，最后确认卸载清除程序与系统登记。macOS 从生成的 DMG 复制应用后运行演示测试。平台版本、架构、签名状态和校验和随打包验收记录保存。 [Windows 安装工作流](../.github/workflows/windows-install.yml) · [双平台打包工作流](../.github/workflows/desktop.yml)
 
 **验收**　完成新装、覆盖安装、卸载和意外中断测试。无账号、浏览器配置、书单、下载文件或本地日志进入仓库与安装产物。发布说明写清支持的系统、架构、浏览器依赖和数据位置。
 

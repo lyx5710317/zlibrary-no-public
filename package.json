@@ -43,9 +43,11 @@
     "node": ">=22"
   },
   "devDependencies": {
+    "@electron/asar": "4.3.2",
     "@electron-forge/cli": "8.0.1",
     "@electron-forge/maker-dmg": "8.0.1",
     "@electron-forge/maker-squirrel": "8.0.1",
+    "debug": "4.4.3",
     "electron": "45.4.1"
   }
 }

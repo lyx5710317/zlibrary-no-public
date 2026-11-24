@@ -180,7 +180,7 @@ npm run test:quota
 
 `npm run test:ui` 会修改目标演示队列；只能对单独启动的演示服务运行，可用 `TEST_ORIGIN` 指定地址。不得对真实队列运行。更多说明见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
-CI 配置执行语法检查、核心回归及发布审查；尚未在远程 GitHub 执行，不代表已验证所有平台或真实网站。
+GitHub CI 在 Windows、Ubuntu 和 macOS 上执行语法检查、核心回归及发布审查。真实站点登录与下载另行验收。
 
 ### 桌面验证版
 
@@ -193,7 +193,7 @@ npm run test:desktop
 node scripts/check-queue-performance.mjs
 ```
 
-Windows x64 在 Windows 运行 `npm run desktop:make -- --arch=x64`，macOS Apple Silicon 在 Mac 运行 `npm run desktop:make -- --arch=arm64`。安装验证包输出至 `out/make/`。仓库包含可手动运行的 Windows 和 macOS [打包工作流](.github/workflows/desktop.yml)。
+Windows x64 在 Windows 运行 `npm run desktop:make -- --arch=x64`，macOS Apple Silicon 在 Mac 运行 `npm run desktop:make -- --arch=arm64`。安装验证包输出至 `out/make/`。GitHub 上可以手动运行 [Windows 和 macOS 打包验收](.github/workflows/desktop.yml) 及 [Windows 新装、升级与卸载验收](.github/workflows/windows-install.yml)。正式签名配置见 [发布指南](docs/RELEASING.md#桌面构建验收与正式签名)。
 
 桌面端从「文件 → 导入旧版数据」选择旧项目目录。先退出旧版，导入后重新登录，已下载书籍保持原位置。遇到连接或保存问题，可在「站点设置 → 检查运行环境」查看结果。
 

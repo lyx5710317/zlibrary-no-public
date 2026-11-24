@@ -16,6 +16,9 @@ out/
 .npmrc
 *.pem
 *.key
+*.pfx
+*.p12
+*.p8
 *storage-state*.json
 *storageState*.json
 
