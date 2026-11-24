@@ -184,6 +184,7 @@ CI 配置执行语法检查、核心回归及发布审查；尚未在远程 GitH
 
 ## 文档与发布
 
+- [Windows、macOS 与 Android 开发技术文档](docs/DESKTOP_DEVELOPMENT.md)
 - [技术交接与维护边界](docs/HANDOFF.md)
 - [通俗设计复盘](docs/TECHNICAL_BLOG.md)
 - [实现细节](docs/TECHNICAL_BLOG_DEEP_DIVE.md)
@@ -205,3 +206,5 @@ CI 配置执行语法检查、核心回归及发布审查；尚未在远程 GitH
 ## 许可证
 
 本项目源码采用 [MIT License](LICENSE)。第三方依赖保留各自许可证；该授权不包含网站内容、电子书或第三方商标的使用授权。包中的 `private: true` 仅防止意外发布到 npm，不妨碍在 GitHub 公开源码。
+
+上游项目见 [lcyy052/Zlib-downloader-public](https://github.com/lcyy052/Zlib-downloader-public)。
