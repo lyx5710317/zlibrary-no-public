@@ -9,6 +9,8 @@ const packagedFiles = new Set([
 ]);
 const electronChecksums = require('electron/checksums.json');
 const windowsIcon = path.join(__dirname, 'app-icon.ico');
+const pdfRuntime = path.resolve(__dirname, '..', '.local', 'pdf-runtime', 'dist', 'pdf-ocr');
+const llamaRuntime = path.resolve(__dirname, '..', '.local', 'llama-runtime', 'dist', 'llama-runtime');
 const signingExtensions = new Set(['.pfx', '.p12', '.p8']);
 const windowsCredentials = ['ZLIB_WINDOWS_CERTIFICATE_FILE', 'ZLIB_WINDOWS_CERTIFICATE_PASSWORD'];
 const macCredentials = [
@@ -124,12 +126,29 @@ module.exports = {
     },
     new MakerDMG(),
   ],
-  ...(platform ? {
-    hooks: {
-      async prePackage(_configuration, target) {
-        if (target !== platform) throw new Error('The signed target must match the build host.');
-      },
-      ...(osxSign ? { postMake: signDiskImages } : {}),
+  hooks: {
+    async generateAssets(configuration, target, arch) {
+      if (target !== 'win32') return;
+      if (process.platform !== 'win32' || arch !== 'x64') throw new Error('Bundled PDF OCR requires a Windows build host and an x64 Windows target.');
+      const interpreter = process.env.ZLIB_PDF_BUILD_PYTHON;
+      const script = path.resolve(__dirname, '..', 'scripts', 'build-pdf-runtime.py');
+      try {
+        await promisify(execFile)(interpreter || 'py', interpreter ? [script] : ['-3.11', script],
+          { windowsHide: true, timeout: 1_200_000, maxBuffer: 8 * 1024 * 1024 });
+      } catch (error) {
+        throw new Error(`Could not build bundled PDF OCR. Verify that 64-bit Python 3.11 is available to the builder.\n${error.stderr || error.message}`, { cause: error });
+      }
+      const modelBuild = path.resolve(__dirname, '..', 'scripts', 'build-llama-runtime.mjs');
+      try {
+        await promisify(execFile)(process.execPath, [modelBuild], { windowsHide: true, timeout: 540_000 });
+      } catch (error) {
+        throw new Error(`Could not bundle the Windows llama.cpp runtime.\n${error.stderr || error.message}`, { cause: error });
+      }
+      configuration.packagerConfig.extraResource = [pdfRuntime, llamaRuntime];
     },
-  } : {}),
+    ...(platform ? { async prePackage(_configuration, target) {
+      if (target !== platform) throw new Error('The signed target must match the build host.');
+    } } : {}),
+    ...(osxSign ? { postMake: signDiskImages } : {}),
+  },
 };

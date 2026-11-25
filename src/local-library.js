@@ -2,8 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { copyFile, lstat, open, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { atomicJson, bookCoverUrl } from './utils.js';
+import { atomicJson, bookCoverUrl, safeFilename } from './utils.js';
 import { coverVersion, createCoverCache } from './cover-cache.js';
+import { matchesFb2Signature } from './convert-fb2.js';
 
 const formats = new Set(['EPUB', 'PDF', 'MOBI', 'AZW3', 'TXT', 'DJVU', 'FB2', 'DEMO']);
 const pageSize = 32;
@@ -91,7 +92,7 @@ function matchesFormat(data, format) {
     case 'MOBI':
     case 'AZW3': return data.subarray(60, 68).toString('ascii') === 'BOOKMOBI';
     case 'DJVU': return data.subarray(0, 8).toString('ascii') === 'AT&TFORM' && /^DJV[UM]/.test(data.subarray(12, 16).toString('ascii'));
-    case 'FB2': return /^(?:\s|<\?xml[^>]*>|<!--[\s\S]*?-->)*<FictionBook(?:\s|>)/u.test(decodedText(data));
+    case 'FB2': return matchesFb2Signature(data);
     case 'TXT': return !!decodedText(data);
     case 'DEMO': return decodedText(data).startsWith('演示下载占位文件（不是电子书）');
     default: return false;
@@ -121,14 +122,31 @@ async function inspectFile(file, format, demo) {
   }
 }
 
+export async function inspectLocalConversionSource(file) {
+  if (!nativePath(file)) return null;
+  const format = fileFormat(path.basename(file), false);
+  if (!['TXT', 'EPUB', 'PDF', 'FB2'].includes(format)) return null;
+  const inspected = await inspectFile(file, format, false);
+  if (inspected.availability !== 'available') return null;
+  const title = safeFilename(path.parse(inspected.filename).name.trim() || '本地文件');
+  return { ...inspected, title, author: '', year: '', language: '' };
+}
+
+function jobIdForConversion(entry) {
+  // Older builds can still read picker results as ordinary library entries.
+  return entry.conversionJobId ?? entry.localConversionJobId;
+}
+
 function isStoredEntry(entry) {
   return entry && validId(entry.id) && (entry.file === null || typeof entry.file === 'string')
     && ['filename', 'title', 'author', 'format', 'year', 'language', 'completedAt'].every(key => typeof entry[key] === 'string')
     && (formats.has(entry.format) || entry.format === '')
     && Array.isArray(entry.jobs) && entry.jobs.every(job => typeof job === 'string')
     && Array.isArray(entry.editions) && entry.editions.every(edition => typeof edition?.key === 'string' && typeof edition.format === 'string')
-    && ((entry.derivedFrom === undefined && entry.conversionJobId === undefined)
-      || (validId(entry.derivedFrom) && entry.derivedFrom !== entry.id && validId(entry.conversionJobId)));
+    && ((entry.derivedFrom === undefined && entry.conversionJobId === undefined
+        && (entry.localConversionJobId === undefined || validId(entry.localConversionJobId)))
+      || (validId(entry.derivedFrom) && entry.derivedFrom !== entry.id
+        && validId(entry.conversionJobId) && entry.localConversionJobId === undefined));
 }
 
 async function readIndex(file) {
@@ -136,7 +154,7 @@ async function readIndex(file) {
     const parsed = JSON.parse(await readFile(file, 'utf8'));
     if (parsed?.version !== 1 || !Array.isArray(parsed.entries) || !parsed.entries.every(isStoredEntry)
         || new Set(parsed.entries.map(entry => entry.id)).size !== parsed.entries.length) return { invalid: true };
-    const conversionJobs = parsed.entries.flatMap(entry => entry.conversionJobId ? [entry.conversionJobId] : []);
+    const conversionJobs = parsed.entries.map(jobIdForConversion).filter(Boolean);
     if (new Set(conversionJobs).size !== conversionJobs.length) return { invalid: true };
     return { entries: parsed.entries };
   } catch (error) {
@@ -261,7 +279,7 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
       const source = demo ? '' : bookCoverUrl(entry.coverSource);
       const cover = embedded || source ? { cover: `/api/library/covers/${id}?v=${coverVersion(embedded, source)}` } : {};
       return { id, title, author, format, year, language, filename, availability: file.availability, canRelink: !!format,
-        ...(derivedFrom && { derivedFrom }), ...cover };
+        ...(derivedFrom && { derivedFrom }), ...(entry.localConversionJobId && { converted: true }), ...cover };
     }));
     return { items, query, format, page: current, total: matching.length, pages, warning };
   }
@@ -329,19 +347,23 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
   async function derivedIdForJob(jobId) {
     if (demo || !validId(jobId)) return null;
     await serialized;
-    return entries.find(entry => entry.conversionJobId === jobId)?.id || null;
+    return entries.find(entry => jobIdForConversion(entry) === jobId)?.id || null;
   }
 
-  async function addDerived({ sourceId, jobId, file, format }) {
+  async function addDerived({ sourceId, sourceTitle, jobId, file, format }) {
     if (demo) throw new Error('演示模式下无法保存转换结果');
-    if (!validId(sourceId) || !validId(jobId)) throw new Error('转换任务或原书籍无效');
+    const fromLocalFile = sourceId === undefined;
+    const localTitle = normalized(sourceTitle, 500);
+    if (!validId(jobId) || (fromLocalFile ? !localTitle : !validId(sourceId))) throw new Error('转换任务或原书籍无效');
     return change(async () => {
-      const existing = entries.find(entry => entry.conversionJobId === jobId);
+      const existing = entries.find(entry => jobIdForConversion(entry) === jobId);
       if (existing) {
-        if (existing.derivedFrom !== sourceId || existing.format !== format) throw new Error('转换任务与已登记结果不匹配');
+        if (existing.derivedFrom !== sourceId || existing.format !== format || (fromLocalFile && existing.title !== localTitle)) {
+          throw new Error('转换任务与已登记结果不匹配');
+        }
         return existing.id;
       }
-      const source = entries.find(entry => entry.id === sourceId);
+      const source = fromLocalFile ? { title: localTitle, author: '', year: '', language: '' } : entries.find(entry => entry.id === sourceId);
       if (!source) throw new Error('找不到转换来源书籍');
       const output = await inspectFile(file, format, false);
       if (output.availability !== 'available') throw new Error('无法读取转换结果或转换文件格式不匹配');
@@ -353,7 +375,7 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
         id: randomUUID(), title, author, year, language, coverSource,
         filename: output.filename, format: output.format, file: output.file,
         jobs: [], editions: [], completedAt: new Date().toISOString(),
-        derivedFrom: sourceId, conversionJobId: jobId,
+        ...(fromLocalFile ? { localConversionJobId: jobId } : { derivedFrom: sourceId, conversionJobId: jobId }),
       };
       await save([...entries, derived]);
       return derived.id;

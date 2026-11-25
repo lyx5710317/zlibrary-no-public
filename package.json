@@ -41,18 +41,20 @@
     "electron-squirrel-startup": "1.0.1",
     "jpeg-js": "0.4.4",
     "nodemailer": "10.6.1",
+    "parse5": "8.0.1",
     "playwright-core": "^1.58.0",
     "pngjs": "7.0.0",
-    "yauzl": "3.4.0"
+    "yauzl": "3.4.0",
+    "yazl": "3.3.1"
   },
   "engines": {
     "node": ">=22"
   },
   "devDependencies": {
-    "@electron/asar": "4.3.2",
     "@electron-forge/cli": "8.0.1",
     "@electron-forge/maker-base": "8.0.1",
     "@electron-forge/maker-squirrel": "8.0.1",
+    "@electron/asar": "4.3.2",
     "debug": "4.4.3",
     "electron": "45.4.1"
   }

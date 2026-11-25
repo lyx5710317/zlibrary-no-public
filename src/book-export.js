@@ -1,0 +1,307 @@
+import { createWriteStream } from 'node:fs';
+import { mkdir, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
+import { bookLanguage, readTextForConversion } from './convert-ebook.js';
+import { validPageDetails } from './convert-pdf.js';
+import { readEpubForExport } from './read-epub-export.js';
+
+export const exportFileNames = Object.freeze({ markdown: 'book.md', jsonl: 'corpus.jsonl' });
+const schemaVersion = 1;
+const chunkSize = 1200;
+const maxChunkBlocks = 24;
+const maxTextBlocks = 100_000;
+const chapterHeading = /^(?:第\s*[零〇一二三四五六七八九十百千萬万兩两\d]+\s*[章节節卷部篇回]|chapter\s+(?:\d+|[ivxlcdm]+))(?=$|[\s:：.．])/iu;
+
+function escapeMarkdown(text) {
+  return text.replace(/[\\\u0060*_{}\[\]<>#~|&]/gu, '\\$&');
+}
+
+function plainParagraph(text) {
+  return escapeMarkdown(text)
+    .replace(/^( {0,3}\d{1,9})([.)])(?=[\t ])/gmu, '$1\\$2')
+    .replace(/^( {0,3})([-+=])/gmu, '$1\\$2')
+    .replace(/^(?: {0,3}\t| {4})[\t ]*/gmu, space => space.replaceAll(' ', '&#32;').replaceAll('\t', '&#9;'));
+}
+
+function metadataText(value) {
+  if (typeof value !== 'string') return '';
+  return value.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ').trim().slice(0, 500).replace(/[\ud800-\udbff]$/u, '');
+}
+
+async function readTxtForExport(input, signal) {
+  const text = await readTextForConversion(input, signal);
+  const sections = [{ title: '', blocks: [] }];
+  let paragraph, section = sections[0], blockCount = 0;
+
+  function flushParagraph() {
+    if (!paragraph) return;
+    if (++blockCount > maxTextBlocks) throw new Error('TXT 段落过多，请拆分为多个文件后导出。');
+    const { offset, end, lineStart, lineEnd } = paragraph;
+    section.blocks.push({
+      type: 'paragraph',
+      text: text.slice(offset, end).trim(),
+      locator: { line_start: lineStart, line_end: lineEnd },
+    });
+    paragraph = undefined;
+  }
+
+  for (let offset = 0, line = 1; offset < text.length; line++) {
+    signal?.throwIfAborted();
+    const next = text.indexOf('\n', offset);
+    const end = next < 0 ? text.length : next;
+    const content = text.slice(offset, end).trim();
+    if (!content) flushParagraph();
+    else if (content.length <= 120 && chapterHeading.test(content.normalize('NFKC'))) {
+      flushParagraph();
+      if (sections.length >= maxTextBlocks) throw new Error('TXT 章节过多，请拆分为多个文件后导出。');
+      section = { title: content, line, blocks: [] };
+      sections.push(section);
+    } else {
+      paragraph ??= { offset, lineStart: line };
+      paragraph.end = end;
+      paragraph.lineEnd = line;
+    }
+    offset = end + 1;
+  }
+  flushParagraph();
+
+  // A short TXT may consist solely of lines that resemble chapter headings.
+  if (!blockCount) {
+    return { sections: [{ title: '', blocks: sections.slice(1).map(({ title, line }) => ({
+      type: 'paragraph', text: title, locator: { line_start: line, line_end: line },
+    })) }], assets: [] };
+  }
+  return { sections: sections[0].blocks.length ? sections : sections.slice(1), assets: [] };
+}
+
+function pdfDocumentForExport(pages, signal) {
+  if (!Array.isArray(pages) || !pages.length || pages.length !== pages[0]?.total) {
+    throw new Error('PDF 页级结果不完整，请先完成全文分析。');
+  }
+  const sections = [];
+  let blockCount = 0;
+  for (const [index, frame] of pages.entries()) {
+    signal?.throwIfAborted();
+    if (!validPageDetails(frame) || frame.page !== index + 1 || frame.total !== pages.length) {
+      throw new Error('PDF 页级结果不完整，请先完成全文分析。');
+    }
+    const { page, text: extractedText, ocr, warning, ai, lowConfidence = [] } = frame;
+    const text = extractedText.trim();
+    const needsReview = Boolean(lowConfidence.length || warning === 'PAGE_READ' || ai === 'fallback');
+    const notes = [];
+    if (warning === 'PAGE_READ') notes.push('读取或识别此页失败。');
+    else if (!text || warning === 'EMPTY') notes.push('本页未提取到可用文字。');
+    if (lowConfidence.length) notes.push('OCR 有 ' + lowConfidence.length + ' 处低置信片段。');
+    if (ai === 'fallback') notes.push('AI 分段未完成，保留提取后的原断行。');
+    const blocks = [];
+    if (notes.length) blocks.push({
+      type: 'quality', text: '', markdown: '> ' + (needsReview ? '待复核 · ' : '') + notes.join(''),
+      excludeFromCorpus: true,
+    });
+    if (text) {
+      const paragraphs = text.split(/\n(?:[\t ]*\n)+/u, maxTextBlocks - blockCount + 1);
+      blockCount += paragraphs.length;
+      if (blockCount > maxTextBlocks) throw new Error('PDF 正文段落过多，请拆分后导出。');
+      for (const [index, text] of paragraphs.entries()) {
+        blocks.push({ type: 'paragraph', text, locator: { page, block: index + 1 } });
+      }
+    }
+    sections.push({
+      title: '第 ' + page + ' 页',
+      blocks,
+      pdfPage: {
+        page,
+        extraction: ocr ? 'ocr' : 'text',
+        review_status: needsReview ? 'needs_review' : 'unreviewed',
+        quality: {
+          low_confidence_count: lowConfidence.length, ...(warning && { warning }), ...(ai && { ai }),
+        },
+      },
+    });
+  }
+  return { sections, assets: [] };
+}
+
+function* markdownLines(document, metadata, signal) {
+  yield '---\n' + Object.entries(metadata).map(([key, value]) => key + ': ' + JSON.stringify(value)).join('\n') + '\n---\n\n';
+  yield '# ' + escapeMarkdown(metadata.title) + '\n\n';
+
+  const sectionAnchors = document.sections.map((section, index) => section.target || 'book-export-chapter-' + (index + 1));
+  const tableOfContents = document.toc?.length
+    ? document.toc
+    : document.sections.map((section, index) => ({ title: section.title, target: sectionAnchors[index], depth: 1 }));
+  const links = tableOfContents.filter(({ title, target }) => title && /^[a-z0-9_-]+$/iu.test(target || ''));
+  if (links.length > 1 || (links.length && document.toc?.length)) {
+    yield '## 目录\n\n';
+    for (const { title, target, depth } of links) {
+      const indentation = '  '.repeat(Math.max(0, Math.min(8, (depth ?? 1) - 1)));
+      yield indentation + '- [' + escapeMarkdown(metadataText(title)) + '](#' + target + ')\n';
+    }
+    yield '\n';
+  }
+  for (const [index, section] of document.sections.entries()) {
+    signal?.throwIfAborted();
+    const title = metadataText(section.title);
+    if (title && !section.target && links.length > 1) {
+      yield '<a id="' + sectionAnchors[index] + '"></a>\n\n';
+    }
+    const first = section.blocks.find(block => block.type !== 'anchor');
+    if (title && (first?.type !== 'heading' || metadataText(first.text) !== title)) {
+      yield '## ' + escapeMarkdown(title) + '\n\n';
+    }
+    for (const block of section.blocks) {
+      signal?.throwIfAborted();
+      const value = block.markdown ?? plainParagraph(block.text);
+      if (value.trim()) yield value.trimEnd() + '\n\n';
+    }
+  }
+}
+
+function lastBreak(text, pattern) {
+  let offset = 0;
+  for (const match of text.matchAll(pattern)) offset = match.index + match[0].length;
+  return offset >= Math.floor(chunkSize / 2) ? offset : 0;
+}
+
+function* splitBlock(block) {
+  const text = block.text.trim();
+  if (text.length <= chunkSize) {
+    if (text) yield { text, locator: block.locator };
+    return;
+  }
+
+  let start = 0, part = 1;
+  while (start < text.length) {
+    let end = Math.min(text.length, start + chunkSize);
+    if (end < text.length) {
+      if (/[\udc00-\udfff]/u.test(text[end])) end--;
+      const window = text.slice(start, end);
+      const sentence = lastBreak(window, /(?:[。！？!?…]+[」』”’】）)]*|\.+["')\]]*(?=\s|$))/gu);
+      const whitespace = lastBreak(window, /\s+/gu);
+      end = start + (sentence || whitespace || window.length);
+    }
+    const segment = text.slice(start, end).trim();
+    if (segment) yield { text: segment, locator: { ...block.locator, part } };
+    start = end;
+    part++;
+  }
+}
+
+function* sectionChunks(section, signal) {
+  let pieces = [], length = 0, heading = '';
+  for (const block of section.blocks) {
+    signal?.throwIfAborted();
+    if (block.excludeFromCorpus || ['anchor', 'image', 'footnote', 'navigation'].includes(block.type)) continue;
+    if (block.type === 'heading') {
+      if (pieces.length) yield { pieces, heading };
+      pieces = [];
+      length = 0;
+      heading = metadataText(block.text);
+      continue;
+    }
+    for (const piece of splitBlock(block)) {
+      signal?.throwIfAborted();
+      if (pieces.length === maxChunkBlocks || (pieces.length && length + piece.text.length + 2 > chunkSize)) {
+        yield { pieces, heading };
+        pieces = [];
+        length = 0;
+      }
+      length += piece.text.length + (pieces.length ? 2 : 0);
+      pieces.push(piece);
+    }
+  }
+  if (pieces.length) yield { pieces, heading };
+}
+
+function corpusLocator(locator, sourceFormat) {
+  const { part } = locator;
+  if (sourceFormat === 'TXT') {
+    const { line_start, line_end } = locator;
+    return { line_start, line_end, ...(part && { part }) };
+  }
+  if (sourceFormat === 'PDF') {
+    const { page, block } = locator;
+    return { page, block, ...(part && { part }) };
+  }
+  const { href, fragment, block } = locator;
+  if (typeof href !== 'string' || /^(?:\/|[a-z][a-z0-9+.-]*:)|[\\\0]/iu.test(href)
+      || href.split('/').some(segment => !segment || segment === '.' || segment === '..')) {
+    throw new Error('EPUB 正文定位包含无效的资源路径。');
+  }
+  return { href, ...(fragment && { fragment }), block, ...(part && { part }) };
+}
+
+function* jsonlLines(document, metadata, stats, signal) {
+  const { document_id, title, author, language, source_format } = metadata;
+  for (const section of document.sections) {
+    const chapter = metadataText(section.title);
+    const { page, extraction = 'text', review_status, quality } = section.pdfPage || {};
+    let pageChunk = 0;
+    for (const { pieces, heading } of sectionChunks(section, signal)) {
+      stats.records++;
+      const suffix = page ? 'page-' + page + ':' + (++pageChunk) : stats.records;
+      const chunk_id = document_id + ':' + suffix;
+      const row = {
+        schema_version: schemaVersion, document_id, chunk_id, title, author, language,
+        chapter, ...(heading && heading !== chapter && { heading }),
+        text: pieces.map(piece => piece.text).join('\n\n'),
+        source: {
+          format: source_format,
+          locators: pieces.map(piece => corpusLocator(piece.locator, source_format)),
+        },
+        extraction, ...(review_status && { review_status, quality }),
+      };
+      yield JSON.stringify(row) + '\n';
+    }
+  }
+  if (!stats.records) throw new Error('没有可导出的正文语料。');
+}
+
+async function writeAssets(directory, assets, signal) {
+  if (!assets.length) return;
+  const subdirectory = path.join(directory, 'assets');
+  const names = new Set();
+  await mkdir(subdirectory);
+  for (const { name, data } of assets) {
+    signal?.throwIfAborted();
+    if (typeof name !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,119}\.(?:avif|gif|jpe?g|png|webp)$/iu.test(name)
+        || /^(?:con|prn|aux|nul|com\d|lpt\d)\./iu.test(name) || names.has(name.toLowerCase()) || !Buffer.isBuffer(data)) {
+      throw new Error('EPUB 包含无法安全导出的图片。');
+    }
+    names.add(name.toLowerCase());
+    await writeFile(path.join(subdirectory, name), data, { flag: 'wx', signal });
+  }
+}
+
+export async function writeBookExport({ input, sourceFormat, sourceDigest, title, author, language, formats, directory, signal, pdfPages }) {
+  signal?.throwIfAborted();
+  if (!['TXT', 'EPUB', 'PDF'].includes(sourceFormat)) throw new Error('仅支持导出 EPUB、TXT 和已完成全文分析的 PDF。');
+  if (!/^[a-f0-9]{64}$/iu.test(sourceDigest)) throw new Error('书籍内容标识无效。');
+  if (!Array.isArray(formats) || !formats.length || new Set(formats).size !== formats.length
+      || !formats.every(format => Object.hasOwn(exportFileNames, format))) throw new Error('请选择需要的导出格式。');
+
+  const withMarkdown = formats.includes('markdown');
+  let document;
+  if (sourceFormat === 'EPUB') document = await readEpubForExport(input, { title, author, language, signal, includeAssets: withMarkdown });
+  else if (sourceFormat === 'TXT') document = await readTxtForExport(input, signal);
+  else document = pdfDocumentForExport(pdfPages, signal);
+  const fileTitle = typeof input === 'string' ? path.parse(input).name : '';
+  const metadata = {
+    title: metadataText(document.title) || metadataText(title) || metadataText(fileTitle) || '电子书',
+    author: metadataText(document.author) || metadataText(author),
+    language: bookLanguage(metadataText(document.language) || metadataText(language)),
+    source_format: sourceFormat,
+    document_id: 'sha256:' + sourceDigest.toLowerCase(),
+  };
+  const stats = { records: 0 };
+  const files = [];
+  if (withMarkdown) await writeAssets(directory, document.assets, signal);
+  for (const format of formats) {
+    const name = exportFileNames[format];
+    const lines = format === 'markdown' ? markdownLines(document, metadata, signal) : jsonlLines(document, metadata, stats, signal);
+    await pipeline(lines, createWriteStream(path.join(directory, name), { flags: 'wx' }), { signal });
+    files.push({ format, name });
+  }
+  return { files, ...(formats.includes('jsonl') && { records: stats.records }) };
+}

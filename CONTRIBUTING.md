@@ -24,6 +24,8 @@ npm run test:download
 
 这些测试使用本地模拟资源与临时目录，不需要网站账号。生成公开示例截图：`npm run screenshots:public`，同样不连接真实服务。
 
+验证 Windows 随包 OCR 时，先构建桌面版，再运行 `node scripts/check-offline-conversion.mjs <打包后的应用路径>`。PDF 工作区与 Markdown／JSONL 写入器的独立回归可运行 `node --test test/pdf-workspace.test.js test/book-export.test.js`。 [桌面验收](docs/RELEASING.md)
+
 ## 不要误操作生产队列
 
 - `test:queue-controls` 自带独立模拟服务，是队列展示的首选测试。
@@ -42,4 +44,4 @@ npm run test:download
 
 ## 提交与 PR
 
-说明修改目的、实际运行的测试及未验证部分。PR 不附 Cookie、登录会话、电子书或原始生产日志。尚未指定仓库 URL，请发布后补充项目的真实反馈入口，不使用占位链接冒充有效地址。
+说明修改目的、实际运行的测试及未验证部分。提交问题时使用脱敏信息和可分享的合成样本。 [问题反馈](https://github.com/lyx5710317/zlibrary-no-public/issues/new/choose)

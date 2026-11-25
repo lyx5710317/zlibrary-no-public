@@ -196,7 +196,7 @@ try {
     assert.equal(await page.locator('#mode, #session-state').count(), 0);
     assert.equal(await status.evaluate(button => Boolean(button.closest('[role="status"], [aria-live="polite"]'))), true);
     assert.equal(await dot.getAttribute('aria-hidden'), 'true');
-    assert.equal((await footer.textContent()).trim(), '@Z-LibraryNo');
+    assert.equal((await footer.textContent()).trim(), '@ZlibraryNo');
     const shortFooter = await footerLayout();
     assert.ok(shortFooter.rightGap <= 1, 'Signature must align with the right edge of the footer');
     assert.ok(shortFooter.bottomGap >= -1 && shortFooter.bottomGap <= 64, 'Short-page footer must stay near the window bottom');

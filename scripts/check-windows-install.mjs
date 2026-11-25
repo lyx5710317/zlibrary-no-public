@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { lstat, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 const env = process.env;
@@ -114,7 +115,7 @@ async function api(origin, name, body) {
   return result;
 }
 
-const [baselineManifest, baselineSetup, candidateManifest, candidateSetup] = process.argv.slice(2);
+const [baselineManifest, baselineSetup, candidateManifest, candidateSetup, verifyConversion] = process.argv.slice(2);
 const baseline = await readBuild(baselineManifest, baselineSetup);
 const candidate = await readBuild(candidateManifest, candidateSetup);
 assert.ok(baseline.version.localeCompare(candidate.version, 'en', { numeric: true }) < 0, 'The candidate should be newer than the baseline.');
@@ -160,6 +161,11 @@ try {
     assert.ok(Buffer.from(await response.arrayBuffer()).equals(original.contents), 'The original downloaded bytes survive the upgrade.');
   });
   console.log(`PASS: per-user Setup ${baseline.version} → ${candidate.version} preserves demo settings, queue and original downloaded bytes.`);
+  if (verifyConversion === '--offline-conversion') {
+    const smoke = fileURLToPath(new URL('./check-offline-conversion.mjs', import.meta.url));
+    const { stdout } = await exec(process.execPath, [smoke, candidate.executable], { timeout: 180_000, windowsHide: true });
+    console.log(stdout.trim());
+  }
 
   await exec(updater, ['--uninstall', '--silent'], { timeout: 120000, windowsHide: true });
   await waitFor('removal of installed application and Windows uninstall entry', async () => (

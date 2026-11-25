@@ -10,6 +10,7 @@ import { downloadDirectoryPath } from '../src/utils.js';
 
 const desktopDirectory = path.dirname(fileURLToPath(import.meta.url));
 const windowIconPath = path.join(desktopDirectory, process.platform === 'win32' ? 'app-icon.png' : 'tray.png');
+const displayName = 'ZlibraryNo';
 const installedWindowsAppId = 'com.squirrel.zlibrary_local_library.Z-Library';
 const demo = process.argv.includes('--demo');
 const selectionChannel = 'desktop-library:choose-directory';
@@ -46,6 +47,36 @@ function defaultDownloadDirectory() {
   return demo ? path.join(desktopDataDirectory(), 'books') : path.join(app.getPath('downloads'), 'Z-Library');
 }
 
+function bundledPdfWorker() {
+  if (process.platform !== 'win32') return undefined;
+  const resources = app.isPackaged ? process.resourcesPath : path.join(app.getAppPath(), '.local', 'pdf-runtime', 'dist');
+  return path.join(resources, 'pdf-ocr', 'pdf-ocr.exe');
+}
+
+function bundledLocalModelRuntime() {
+  if (process.platform !== 'win32' || process.arch !== 'x64') return undefined;
+  const resources = app.isPackaged ? process.resourcesPath : path.join(app.getAppPath(), '.local', 'llama-runtime', 'dist');
+  return path.join(resources, 'llama-runtime', 'llama-server.exe');
+}
+
+const desktopCredentials = {
+  async seal(secret) {
+    try {
+      if (!await safeStorage.isAsyncEncryptionAvailable()) throw new Error();
+      return (await safeStorage.encryptStringAsync(secret)).toString('base64');
+    } catch {
+      throw new Error('系统凭证存储暂不可用，请检查系统密钥服务后重试');
+    }
+  },
+  async open(secret) {
+    try {
+      return (await safeStorage.decryptStringAsync(Buffer.from(secret, 'base64'))).result;
+    } catch {
+      throw new Error('无法读取保存的凭证，请重新配置');
+    }
+  },
+};
+
 function startService() {
   startingService = (async () => {
     const dataDir = desktopDataDirectory();
@@ -55,22 +86,15 @@ function startService() {
       defaultDirectory: defaultDownloadDirectory(),
       demo,
       port: 0,
-      transferCredentials: {
-        async seal(secret) {
-          try {
-            if (!await safeStorage.isAsyncEncryptionAvailable()) throw new Error();
-            return (await safeStorage.encryptStringAsync(secret)).toString('base64');
-          } catch {
-            throw new Error('系统凭证存储暂不可用，请检查系统密钥服务后重试');
-          }
-        },
-        async open(secret) {
-          try {
-            return (await safeStorage.decryptStringAsync(Buffer.from(secret, 'base64'))).result;
-          } catch {
-            throw new Error('无法读取保存的邮箱授权码，请重新配置');
-          }
-        },
+      pdfWorkerPath: bundledPdfWorker(),
+      localModelRuntime: bundledLocalModelRuntime(),
+      allowExports: true,
+      transferCredentials: desktopCredentials,
+      aiCredentials: desktopCredentials,
+      mcpLauncher: {
+        command: process.execPath,
+        args: [path.join(app.getAppPath(), 'src', 'mcp-stdio.js')],
+        env: { ELECTRON_RUN_AS_NODE: '1' },
       },
       onBooklistCompletion: showCompletionNotification,
       onThemeChange(theme) { nativeTheme.themeSource = theme; },
@@ -129,7 +153,7 @@ function hideForBackground() {
   if (!tray) {
     const icon = nativeImage.createFromPath(windowIconPath).resize({ width: 18, height: 18 });
     tray = new Tray(icon);
-    tray.setToolTip('Z-Library 本地书房');
+    tray.setToolTip(displayName);
     tray.setContextMenu(Menu.buildFromTemplate([
       { label: '显示主窗口', click: restoreWindow },
       { label: '暂停并退出', click: () => void quit('desktop-tray-quit') },
@@ -272,6 +296,42 @@ function installDirectoryActions() {
     if (result.canceled || !result.filePaths[0] || !libraryRequest(event, id)) return false;
     return service.relinkLibraryFile(id, result.filePaths[0]);
   });
+  const canSelectConversionFile = event => !demo && service && trustedRenderer(event) && !importing && !quitting;
+  ipcMain.handle('desktop-library:choose-conversion-file', async event => {
+    if (!canSelectConversionFile(event)) return null;
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: '选择要转换的本地文件',
+      properties: ['openFile'],
+      filters: [{ name: '可转换的书籍', extensions: ['txt', 'epub', 'pdf', 'fb2'] }],
+    });
+    if (result.canceled || !result.filePaths[0] || !canSelectConversionFile(event)) return null;
+    return service.selectLocalConversionFile(result.filePaths[0]);
+  });
+  ipcMain.handle('desktop-library:choose-export-directory', async event => {
+    if (!canSelectConversionFile(event)) return null;
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: '选择导出目录',
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (result.canceled || !result.filePaths[0] || !canSelectConversionFile(event)) return null;
+    return service.selectExportDirectory(result.filePaths[0]);
+  });
+  ipcMain.handle('desktop-library:open-export-directory', async (event, id) => {
+    if (!libraryRequest(event, id) || demo) return false;
+    const directory = await service.resolveExportDirectory(id);
+    if (!directory || !libraryRequest(event, id)) return false;
+    return await shell.openPath(directory) === '';
+  });
+  ipcMain.handle('desktop-library:install-local-model', async event => {
+    if (!canSelectConversionFile(event)) return null;
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: '选择离线 GGUF 模型',
+      properties: ['openFile'],
+      filters: [{ name: 'GGUF 模型', extensions: ['gguf'] }],
+    });
+    if (result.canceled || !result.filePaths[0] || !canSelectConversionFile(event)) return null;
+    return service.installLocalModel(result.filePaths[0]);
+  });
 }
 
 async function openDownloads() {
@@ -330,7 +390,7 @@ async function importLegacyData() {
         await startService();
         await mainWindow.loadURL(service.origin);
       } catch (error) {
-        dialog.showErrorBox('无法重新启动本地书房', error.message);
+        dialog.showErrorBox(`无法重新启动 ${displayName}`, error.message);
         importing = false;
         void quit('desktop-restart-failed');
       }
@@ -363,12 +423,12 @@ function installMenu() {
       { type: 'separator' },
       process.platform === 'darwin'
         ? { label: '关闭窗口', role: 'close' }
-        : { label: '退出本地书房', role: 'quit' },
+        : { label: `退出 ${displayName}`, role: 'quit' },
     ] },
     { role: 'editMenu', label: '编辑' },
     { role: 'windowMenu', label: '窗口' },
   ];
-  if (process.platform === 'darwin') template.unshift({ role: 'appMenu' });
+  if (process.platform === 'darwin') template.unshift({ label: displayName, role: 'appMenu' });
   const menu = Menu.buildFromTemplate(template);
   const labels = new Map([
     ['undo', '撤销'],
@@ -406,7 +466,7 @@ function installMenu() {
 
 async function openWindow(appId) {
   mainWindow = new BrowserWindow({
-    title: 'Z-Library · 本地书房',
+    title: displayName,
     width: 1200,
     height: 820,
     minWidth: 700,
@@ -427,7 +487,7 @@ async function openWindow(appId) {
       appId,
       appIconPath: app.isPackaged ? process.execPath : path.join(desktopDirectory, 'app-icon.ico'),
       relaunchCommand: `"${process.execPath}"${projectArgument}${demo ? ' --demo' : ''}`,
-      relaunchDisplayName: 'Z-Library',
+      relaunchDisplayName: displayName,
     });
   }
   setupWindowAccess(mainWindow);
@@ -464,7 +524,8 @@ else {
       await startService();
       if (!quitting) await openWindow(appId);
     }).catch(error => {
-      dialog.showErrorBox('无法启动本地书房', error.message);
+      if (quitting) return;
+      dialog.showErrorBox(`无法启动 ${displayName}`, error.message);
       void quit('desktop-start-failed');
     });
   }

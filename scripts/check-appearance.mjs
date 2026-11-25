@@ -98,7 +98,7 @@ async function selectTheme(page, theme) {
 }
 
 async function checkBrand(page, theme) {
-  const image = page.getByRole('img', { name: 'Z-Library', exact: true });
+  const image = page.getByRole('img', { name: 'ZlibraryNo', exact: true });
   await image.waitFor();
   await image.evaluate(image => image.decode());
   const tagline = page.locator('.brand small em');

@@ -150,7 +150,7 @@ export function createKindleTransfer({ getSecret, createTransport = nodemailer.c
             to: target.recipient,
             envelope: { from: target.sender, to: [target.recipient] },
             subject: 'Send to Kindle',
-            text: 'Sent from Z-Library Local Library.',
+            text: 'Sent from ZlibraryNo.',
             attachments: [{ filename, content: attachment, contentType }],
             signal: sendSignal,
           });

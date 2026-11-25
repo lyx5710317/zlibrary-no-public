@@ -113,7 +113,7 @@ function diagnosticReport(version, checks, failureStages) {
   const system = { darwin: 'macOS (Darwin)', win32: 'Windows', linux: 'Linux' }[process.platform] || '其他系统';
   const systemVersion = /^\d+(?:\.\d+){0,3}/.exec(release())?.[0] || '未知';
   return [
-    `本地书房 ${safeVersion} · ${system} ${systemVersion}`,
+    `ZlibraryNo ${safeVersion} · ${system} ${systemVersion}`,
     ...checks.map(({ label, statusLabel, code }) => `${label} · ${statusLabel} · ${code}`),
     ...(stageNames.length ? [`失败发生阶段 · ${stageNames.join('、')}`] : []),
   ].join('\n');

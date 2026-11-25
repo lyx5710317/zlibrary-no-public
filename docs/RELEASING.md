@@ -1,5 +1,13 @@
 # GitHub 发布指南
 
+## 当前验证版本
+
+Windows x64 1.1.8 本地验证版已生成未签名安装包，并通过安装包完整性和桌面演示冒烟检查。当前源码共运行 267 项单元测试，其中 266 项通过，1 项跳过。正式签名、全新机器安装及覆盖升级以各自的发布验收记录为准。
+
+- 转换支持 TXT 与 EPUB 互转、可重排 EPUB 横竖排切换和普通 FB2 转 EPUB。Windows 随包提供 PDF 文字层提取与离线 OCR。
+- 已在阻断外网的 Windows 打包版中验证从书库和本地文件处理混合 PDF，覆盖逐页保存、单页重跑、重启后的原页查看，以及 Markdown 与带物理页码的 JSONL 同时导出。EPUB 和 TXT 的双格式导出也已回归检查。
+- 本地 MCP 提供书库查询、试转、提交转换、查询进度和取消。已用独立客户端验证工具调用，并验证了 VS Code 的只读查询和智谱 ZCode 的工具发现。Windows 包内带本地 GGUF 推理运行时，模型权重由用户导入。 [转换、AI 与 MCP 验收记录](CONVERSION_AI_MCP_DEVELOPMENT.md)
+
 ## 已整理的范围
 
 源码、MIT 许可证、公开使用说明、安全与贡献指南、依赖说明、模拟截图、离线 CI 配置，以及允许清单式发布工具。个人交接历史与实测记录保留在本机忽略的 `.local/private-docs/`，不进入发布包。
@@ -38,10 +46,10 @@ prepare 会在忽略的 `release/` 中创建一个新的唯一目录和对应 ZI
    git push -u origin main
    ```
    尖括号是说明占位符，不要原样执行。推送前核对账号、仓库和公开范围。
-5. 上传后检查 Actions。配置存在不等于 CI 已通过；本轮未创建远程仓库、推送代码或运行远程 CI。
-6. 需要正式 Release 时，再由维护者决定版本和 tag；本轮未自动创建 Git tag、GitHub Release 或更改版本号。
+5. 上传后检查对应提交的 Actions 结果，保留构建和验收记录。
+6. 正式 Release 使用经维护者确认的版本与 tag，说明已验收的平台、功能和分发文件。
 
-若必须保留本地完整历史，应先进行专门的历史审查与必要脱敏；本轮没有重写历史、强制推送或删除原提交。旧本机备份与现有登录/队列均保留。
+若必须保留本地完整历史，应先进行专门的历史审查与必要脱敏。
 
 ## 发布前手工检查
 
@@ -55,16 +63,16 @@ prepare 会在忽略的 `release/` 中创建一个新的唯一目录和对应 ZI
 
 ## 桌面构建验收与正式签名
 
-从 Windows x64 或 macOS Apple Silicon 主机发起对应构建，使用 Node.js 24 与 npm 10.9 或更新版本。默认构建用于内部验证。 [桌面打包工作流](../.github/workflows/desktop.yml)
+从 Windows x64 或 macOS Apple Silicon 主机发起对应构建，使用 Node.js 24 与 npm 10.9 或更新版本。Windows 构建使用 64 位 Python 3.11 打包随应用分发的 OCR 运行时，并校验随包提供的 llama.cpp。可用 `ZLIB_PDF_BUILD_PYTHON` 指向构建机上的 Python 解释器。默认构建用于内部验证。 [桌面打包工作流](../.github/workflows/desktop.yml) · [OCR 构建脚本](../scripts/build-pdf-runtime.py) · [llama.cpp 构建脚本](../scripts/build-llama-runtime.mjs)
 
 | 构建平台 | 构建命令 | 验证产物 |
 | --- | --- | --- |
 | Windows x64 | `npm run desktop:make -- --arch=x64` | `Z-Library-Setup.exe` |
 | macOS Apple Silicon | `npm run desktop:make -- --arch=arm64` | `.dmg` |
 
-「Desktop validation builds」工作流验证打包应用、版本与目标架构，将安装包、`SHA256SUMS.txt` 和机器可读的验收记录作为私有仓库的 Actions 产物保存。要检查正式签名构建，使用 `scripts/check-desktop-artifacts.mjs` 的 `--require-signed`。该模式要求 Windows 信任签名，以及 macOS 签名和公证验证通过。
+「Desktop validation builds」由维护者从 Actions 手动触发，验证打包应用、版本与目标架构，并在 Windows 构建中回归检查离线转换。安装包、`SHA256SUMS.txt` 和机器可读的验收记录作为 Actions 产物保存。要检查正式签名构建，使用 `scripts/check-desktop-artifacts.mjs` 的 `--require-signed`。该模式要求 Windows 信任签名，以及 macOS 签名和公证验证通过。
 
-「Windows install acceptance」在专用的 GitHub 托管临时主机上运行。默认固定 1.1.0 源码基线，构建两个版本并执行新装、覆盖升级与卸载。测试文件和设置来自隔离的演示目录。 [Windows 安装验收工作流](../.github/workflows/windows-install.yml)
+「Windows install acceptance」在专用的 GitHub 托管临时主机上运行。默认固定 1.1.0 源码基线，构建两个版本，依次验证新装、覆盖升级、候选版离线转换与卸载。测试文件和设置来自隔离的验收目录。 [Windows 安装验收工作流](../.github/workflows/windows-install.yml)
 
 正式签名时设置 `ZLIB_DESKTOP_SIGN=1`，并在构建进程环境中提供对应平台的完整配置。证书、私钥和密码单独保存在受控位置，签名文件放在仓库以外。
 

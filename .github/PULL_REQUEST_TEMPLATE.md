@@ -4,6 +4,7 @@
 - [ ] 运行 npm run check
 - [ ] 运行 npm test 和相关 fixture
 - [ ] 运行 npm run release:check
+- [ ] 涉及 PDF、导出或 MCP 时，核对本地离线流程、原文定位或客户端调用
 - [ ] 不包含私人运行数据、会话、电子书或凭据
 
 实际通过的测试：

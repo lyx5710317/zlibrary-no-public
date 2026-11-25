@@ -45,7 +45,8 @@ test('desktop validation builds omit distribution signing by default', () => {
       assert.equal(config.packagerConfig.osxSign, undefined);
       assert.equal(config.packagerConfig.osxNotarize, undefined);
       assert.equal(config.makers[0].config.windowsSign, undefined);
-      assert.equal(config.hooks, undefined);
+      assert.equal(config.hooks.prePackage, undefined);
+      assert.equal(config.hooks.postMake, undefined);
       assert.equal(config.packagerConfig.ignore('/desktop/forge.config.cjs'), false);
       for (const file of ['/desktop/a.pfx', '/desktop/a.P12', '/src/keys/a.p8', '/.local/a.pfx']) {
         assert.equal(config.packagerConfig.ignore(file), true);

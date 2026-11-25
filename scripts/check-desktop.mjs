@@ -36,12 +36,46 @@ try {
   assert.equal(await page.locator('#breadcrumb').count(), 0);
   assert.equal(await page.locator('#exit-app').count(), 0);
   const brandImage = page.locator('.brand img');
-  assert.equal(await brandImage.getAttribute('alt'), 'Z-Library');
+  assert.equal(await brandImage.getAttribute('alt'), 'ZlibraryNo');
+  assert.equal(await page.title(), 'ZlibraryNo');
+  assert.equal(await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getTitle()), 'ZlibraryNo');
+  assert.equal((await page.locator('.page-footer').textContent()).trim(), '@ZlibraryNo');
   await brandImage.evaluate(image => image.decode());
   const tagline = await page.locator('.brand small em').innerText();
   assert.equal(tagline, '通往知识和文化的门户\n每个人都可以使用');
   const initialUrl = page.url();
   assert.match(initialUrl, /^http:\/\/127\.0\.0\.1:\d+\/$/);
+  const launcher = {
+    command: String.raw`C:\程序 目录\Z-Library.exe`,
+    args: [String.raw`D:\书库 目录\mcp-stdio.js`, '--registration', String.raw`D:\账号 配置\mcp-connection.json`],
+    env: { ELECTRON_RUN_AS_NODE: '1' },
+  };
+  await page.route('**/api/mcp', route => route.fulfill({ json: {
+    available: true, enabled: true, ready: true, configuration: { mcpServers: { zlibrary: launcher } },
+  } }));
+  await page.getByRole('button', { name: 'AI配置', exact: true }).click();
+  await page.getByRole('heading', { name: 'AI配置', exact: true }).waitFor();
+  await page.getByRole('heading', { name: '自定义API Key', exact: true }).waitFor();
+  const clientType = page.locator('#mcp-config-type');
+  const clientConfig = page.locator('#mcp-config');
+  const clientHint = page.locator('#mcp-client-hint');
+  await clientType.waitFor();
+  assert.deepEqual(JSON.parse(await clientConfig.inputValue()), { mcpServers: { zlibrary: launcher } });
+  await clientType.selectOption('codex');
+  const codexConfig = await clientConfig.inputValue();
+  assert.ok(codexConfig.startsWith('[mcp_servers.zlibrary]\n'));
+  assert.ok(codexConfig.includes('command = ' + JSON.stringify(launcher.command)));
+  assert.ok(codexConfig.includes('args = [' + launcher.args.map(value => JSON.stringify(value)).join(', ') + ']'));
+  assert.match(codexConfig, /\[mcp_servers\.zlibrary\.env\]\n"ELECTRON_RUN_AS_NODE" = "1"/);
+  assert.match(await clientHint.textContent(), /\.codex\/config\.toml/);
+  await clientType.selectOption('ollama-codex');
+  assert.equal(await clientConfig.inputValue(), codexConfig);
+  assert.match(await clientHint.textContent(), /ollama launch codex/);
+  await clientType.selectOption('servers');
+  assert.deepEqual(JSON.parse(await clientConfig.inputValue()), { servers: { zlibrary: { type: 'stdio', ...launcher } } });
+  assert.equal(await clientHint.isVisible(), false);
+  await page.unroute('**/api/mcp');
+  await page.locator('.nav[data-view="search"]').click();
   const preferences = await application.evaluate(({ BrowserWindow }) => {
     const { contextIsolation, nodeIntegration, sandbox } = BrowserWindow.getAllWindows()[0].webContents.getLastWebPreferences();
     return { contextIsolation, nodeIntegration, sandbox };

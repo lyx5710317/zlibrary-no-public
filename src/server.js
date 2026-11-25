@@ -19,6 +19,10 @@ import { BooklistCompletions } from './booklist-completions.js';
 import { createLocalLibrary } from './local-library.js';
 import { createTransfers } from './transfers.js';
 import { createConversions } from './conversions.js';
+import { createAiSettings } from './ai-settings.js';
+import { createMcpConnection } from './mcp-connection.js';
+import { callMcpTool } from './mcp-tools.js';
+import { createLocalModel } from './local-model.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const bookLayouts = new Set(['cover', 'grid', 'list']);
@@ -38,6 +42,11 @@ export async function startLibrary({
   onBooklistCompletion = () => {},
   onThemeChange = () => {},
   transferCredentials,
+  aiCredentials,
+  mcpLauncher,
+  localModelRuntime,
+  pdfWorkerPath,
+  allowExports = false,
 } = {}) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('PORT 必须为 0–65535');
   let closing = null;
@@ -185,9 +194,13 @@ export async function startLibrary({
 
   let origin = `http://127.0.0.1:${port}`;
   const requests = new Set();
+  const aiRequest = new AbortController();
+  const aiSettings = createAiSettings({ dataDir, demo, credentials: aiCredentials });
+  const mcp = createMcpConnection({ dataDir, demo, launcher: mcpLauncher });
+  const localModel = createLocalModel({ dataDir, demo, runtimePath: localModelRuntime });
   const diagnostics = startRuntimeDiagnostics({ directory: path.join(dataDir, 'logs'), getStatus: () => ({ paused: queue.paused, busy: queue.busy, running: queue.controllers.size, jobs: queue.jobs.length }) });
   const conversions = createConversions({
-    dataDir, demo, library,
+    dataDir, demo, library, pdfWorkerPath, aiSettings, localModel, allowExports,
     onLibraryChange: () => { if (clients.size && !closing) broadcast('library', {}); },
     onError: error => diagnostics.record('conversion_state_save_failed', { code: error.code }),
   });
@@ -263,7 +276,49 @@ export async function startLibrary({
       if (req.method === 'GET' && url.pathname === '/api/library/layout') return json(res, 200, { layout: appearance.libraryLayout });
       if (req.method === 'GET' && url.pathname === '/api/search/layout') return json(res, 200, { layout: appearance.searchLayout ?? null });
       if (req.method === 'GET' && url.pathname === '/api/transfers') return json(res, 200, await transfers.snapshot());
+      if (req.method === 'GET' && url.pathname === '/api/ai') {
+        res.setHeader('Cache-Control', 'no-store');
+        return json(res, 200, await aiSettings.snapshot());
+      }
+      if (req.method === 'GET' && url.pathname === '/api/mcp') {
+        res.setHeader('Cache-Control', 'no-store');
+        return json(res, 200, mcp.snapshot());
+      }
+      if (req.method === 'GET' && url.pathname === '/api/local-model') return json(res, 200, await localModel.snapshot());
+      if (req.method === 'POST' && url.pathname === '/api/mcp/call') {
+        if (!mcp.authorized(req.headers.authorization)) return json(res, 403, { error: '本地 MCP 连接未启用或凭证无效。' });
+        const input = await body(req);
+        if (!mcp.authorized(req.headers.authorization) || closing) return json(res, 403, { error: '本地 MCP 连接已停止。' });
+        return json(res, 200, await callMcpTool(input, { library, conversions }));
+      }
       if (req.method === 'GET' && url.pathname === '/api/conversions') return json(res, 200, await conversions.snapshot());
+      const pdfPath = /^\/api\/conversions\/pdf\/([a-f0-9-]{36})(?:\/(\d{1,4})(\.jpg)?)?$/i.exec(url.pathname);
+      if (req.method === 'GET' && pdfPath) {
+        const [, id, page, image] = pdfPath;
+        if (image) {
+          const bytes = await conversions.pdfPageImage(id, Number(page));
+          if (!bytes) return json(res, 404, { error: '原 PDF 页面暂时无法打开。' });
+          res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': bytes.length, 'Cache-Control': 'no-store' });
+          res.end(bytes);
+          return;
+        }
+        const result = page ? await conversions.pdfPage(id, Number(page)) : await conversions.pdfWorkspace(id);
+        return result ? json(res, 200, result) : json(res, 404, { error: '找不到该 PDF 工作区或页面。' });
+      }
+      const previewPath = /^\/api\/conversions\/previews\/([a-f0-9-]{36})(?:\/(\d{1,4})\.jpg)?$/i.exec(url.pathname);
+      if (req.method === 'GET' && previewPath) {
+        const [, id, page] = previewPath;
+        res.setHeader('Cache-Control', 'no-store');
+        if (page) {
+          const image = await conversions.previewImage(id, Number(page));
+          if (!image) return json(res, 404, { error: '找不到该页的原图。' });
+          res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': image.bytes });
+          await pipeline(createReadStream(image.file), res);
+          return;
+        }
+        const preview = await conversions.previewResult(id);
+        return preview ? json(res, 200, preview) : json(res, 404, { error: '找不到已完成的 PDF 试转。' });
+      }
       if (req.method === 'GET' && url.pathname === '/api/events') {
         res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', 'Connection': 'keep-alive' });
         res.write(`event: queue\ndata: ${JSON.stringify(queueSnapshot())}\n\n`);
@@ -306,8 +361,16 @@ export async function startLibrary({
           case '/api/transfers/book': return json(res, 200, await transfers.preview(input));
           case '/api/transfers/send': return json(res, 200, await transfers.send(input));
           case '/api/transfers/confirm': return json(res, 200, await transfers.confirmImport(input.id));
+          case '/api/ai/settings': return json(res, 200, await aiSettings.save(input));
+          case '/api/ai/test': return json(res, 200, await aiSettings.test({ signal: aiRequest.signal }));
+          case '/api/mcp/settings': return json(res, 200, await mcp.save(input));
+          case '/api/mcp/test': return json(res, 200, await mcp.test(aiRequest.signal));
+          case '/api/local-model/test': return json(res, 200, await localModel.test({ signal: aiRequest.signal }));
+          case '/api/local-model/remove': return json(res, 200, await localModel.remove());
           case '/api/conversions/start': return json(res, 200, await conversions.start(input));
           case '/api/conversions/cancel': return json(res, 200, await conversions.cancel(input));
+          case '/api/conversions/pdf/rerun': return json(res, 200, await conversions.rerunPdfPage(input));
+          case '/api/conversions/pdf/relink': return json(res, 200, await conversions.relinkPdfSource(input));
           case '/api/search': {
             const query = String(input.query || '').trim();
             if (!query || query.length > 300) throw new Error('请输入 1–300 字的书名、作者或 ISBN');
@@ -388,7 +451,7 @@ export async function startLibrary({
           }
           case '/api/shutdown': {
             res.once('finish', () => void close('api').then(() => onShutdown(), onShutdown));
-            json(res, 200, { message: '正在安全退出，任务记录会保留。需要使用时请重新打开本地书房。' });
+            json(res, 200, { message: '正在安全退出，任务记录会保留。需要使用时请重新打开 ZlibraryNo。' });
             return;
           }
           case '/api/booklist/parse': return json(res, 200, { entries: parseBooklist(input.text || '') });
@@ -475,6 +538,8 @@ export async function startLibrary({
         '/library.js': ['library.js', 'text/javascript; charset=utf-8'],
         '/transfer.js': ['transfer.js', 'text/javascript; charset=utf-8'],
         '/conversion.js': ['conversion.js', 'text/javascript; charset=utf-8'],
+        '/ai.js': ['ai.js', 'text/javascript; charset=utf-8'],
+        '/ai-local.js': ['ai-local.js', 'text/javascript; charset=utf-8'],
         '/style.css': ['style.css', 'text/css; charset=utf-8'],
         '/favicon.svg': ['favicon.svg', 'image/svg+xml'],
         '/brand-logo.png': ['brand-logo.png', 'image/png'],
@@ -514,6 +579,7 @@ export async function startLibrary({
   }
   if (started.reused) diagnostics.close();
   else {
+    await mcp.start(origin);
     quotaRecovery.start();
     if (!demo && settings.restoreSessionOnStart && !accountCheckBusy() && !settingsDependentRequests) {
       startupSessionTask = provider.restoreSession(startupSessionController.signal).catch(() => {}).finally(() => {
@@ -531,11 +597,13 @@ export async function startLibrary({
       queue.paused = true;
       if (matching) matching.cancelled = true;
       importController?.abort();
+      aiRequest.abort();
       clearTimeout(queueEventTimer);
       for (const client of clients.keys()) client.end();
       const stopped = new Promise(resolve => server.close(() => resolve()));
       server.closeAllConnections();
-      const results = await Promise.allSettled([quotaRecovery.close(), transfers.close(), conversions.close(), stopStartupSessionCheck(), ...requests]);
+      const results = await Promise.allSettled([quotaRecovery.close(), transfers.close(), conversions.close(), mcp.close(), localModel.close(),
+        stopStartupSessionCheck(), ...requests]);
       results.push(...await Promise.allSettled([queue.close()]));
       results.push(...await Promise.allSettled([provider.close()]));
       results.push(...await Promise.allSettled([importTask, matchingTask, stopped]));
@@ -556,6 +624,10 @@ export async function startLibrary({
   return {
     origin, reused: started.reused, get directory() { return directory; }, networkMessage: downloadNetwork.message, close, findCompletedFile,
     resolveLibraryFile: id => library.resolve(id),
+    selectLocalConversionFile: file => conversions.selectLocalFile(file),
+    selectExportDirectory: directory => conversions.selectExportDirectory(directory),
+    resolveExportDirectory: id => conversions.openableExportDirectory(id),
+    installLocalModel: file => localModel.install(file, { signal: aiRequest.signal }),
     booxTransferPage: () => transfers.booxPage(),
     async relinkLibraryFile(id, file) {
       const linked = await library.relink(id, file);
@@ -575,8 +647,8 @@ async function runCli() {
     process.exit(error ? 1 : 0);
   };
   const service = await startLibrary({ demo, port, onShutdown: exit });
-  if (service.reused) console.log(`\n  本地书房已在运行，直接使用现有服务：${service.origin}\n`);
-  else console.log(`\n  Z-Library 本地书房${demo ? ' · 演示模式' : ''}\n  ${service.origin}\n  下载目录: ${service.directory}\n  ${service.networkMessage}\n  按 Ctrl+C 停止\n`);
+  if (service.reused) console.log(`\n  ZlibraryNo 已在运行，直接使用现有服务：${service.origin}\n`);
+  else console.log(`\n  ZlibraryNo${demo ? ' · 演示模式' : ''}\n  ${service.origin}\n  下载目录: ${service.directory}\n  ${service.networkMessage}\n  按 Ctrl+C 停止\n`);
   if (process.env.OPEN_BROWSER === '1') openBrowser(service.origin);
   if (!service.reused) {
     for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => void service.close(signal).then(() => exit(), exit));

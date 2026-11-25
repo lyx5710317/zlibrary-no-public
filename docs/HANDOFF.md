@@ -1,6 +1,6 @@
 # 技术交接与维护说明
 
-更新：2026-11-06。本文是可公开的维护说明，不包含个人机器路径、账号会话、实际书单记录或实时任务数量。
+本文记录 ZlibraryNo 1.1.8 桌面验证版的维护边界。下载链路小节保留原先的诊断日期。 [当前验证记录](RELEASING.md)
 
 ## 架构
 
@@ -15,7 +15,7 @@
        └─ 隔离的 Chrome 响应文件流（回退）
 ```
 
-数据在项目相对的 `.data/live` / `.data/demo` 保存；默认下载目录为 `downloads/books` / `downloads/demo`。不要假设别人的配置路径与你相同。服务只绑定 loopback，不提供远程账号体系。
+源码运行把数据写到项目的 `.data/live` 或 `.data/demo`。桌面版使用 Electron 用户数据目录，真实与演示模式各有独立目录。下载目录可在设置里调整。本地服务绑定回环地址。
 
 ## 文件职责
 
@@ -38,6 +38,16 @@
 | `src/background-start.js`、`scripts/start-background.mjs` | 独立后台进程、健康检查、日志重定向 |
 | `src/runtime-diagnostics.js` | 启动、内存/队列快照、警告与退出日志 |
 | `public/app.js` | 页面交互、全局和书单暂停原因展示 |
+| `src/local-library.js`、`src/transfers.js` | 本地书库、派生版本和三种传书入口 |
+| `src/conversions.js`、`src/pdf-workspace.js` | 转换与导出队列、PDF 逐页保存和单页重跑 |
+| `src/read-epub-export.js`、`src/book-export.js` | EPUB 结构提取、Markdown 和 JSONL 生成 |
+| `src/ai-settings.js`、`src/local-model.js`、`src/mcp-stdio.js` | AI 配置、应用内 GGUF 和本机 Agent 桥接 |
+
+## 转换、导出与 AI
+
+PDF 识别由 Windows 随包的 OCR 工作进程完成。初次处理时按实际页码落盘，单页重跑成功后更新该页，其他页面保留原有记录。PDF、EPUB 和 TXT 的文档导出复用同一转换队列，导出文件先写入临时目录，校验后整组发布。JSONL 的来源定位来自 PDF 物理页、EPUB 书内锚点或 TXT 行号。 [转换开发说明](CONVERSION_AI_MCP_DEVELOPMENT.md)
+
+转换任务的中断语义与下载队列独立。应用退出后，未完成的转换保留任务记录为「中断」。已保存的 PDF 页面可继续查看并单页重跑。MCP 桥接通过当前桌面服务访问转换队列，测试时使用隔离数据目录和合成书库。 [安全与隐私](../SECURITY.md)
 
 ## 必须维持的语义
 

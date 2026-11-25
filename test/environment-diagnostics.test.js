@@ -34,7 +34,7 @@ test('checks each component independently and exports only approved diagnostics'
     'BROWSER_NOT_FOUND', 'SITE_TIMEOUT', 'SESSION_LOGIN_REQUIRED', 'DIRECTORY_READ_ONLY', 'DISK_SPACE_LOW',
   ]);
   assert.ok(checks.every(({ status, action }) => status === 'issue' && action));
-  assert.match(report, /本地书房 1\.0\.0/);
+  assert.match(report, /ZlibraryNo 1\.0\.0/);
   assert.match(report, /搜索、下载启动、文件传输、文件保存/);
   assert.doesNotMatch(JSON.stringify({ checks, report }), /private|account|ticket|library\.example\.test/i);
 });

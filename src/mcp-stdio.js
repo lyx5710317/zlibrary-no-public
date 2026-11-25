@@ -1,0 +1,310 @@
+import { open } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const { version } = createRequire(import.meta.url)('../package.json');
+const legacyVersions = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
+const modernVersion = '2026-07-28';
+const supportedVersions = [modernVersion, ...legacyVersions];
+const protocolVersionKey = 'io.modelcontextprotocol/protocolVersion';
+const clientCapabilitiesKey = 'io.modelcontextprotocol/clientCapabilities';
+const clientInfoKey = 'io.modelcontextprotocol/clientInfo';
+const serverInfoKey = 'io.modelcontextprotocol/serverInfo';
+const serverInfo = { name: 'zlibrary-local-library', version };
+const capabilities = { tools: {} };
+const publicCache = { ttlMs: 60_000, cacheScope: 'public' };
+const maxActiveToolCalls = 8;
+const maxFrameBytes = 64 * 1024;
+const maxResultBytes = 256 * 1024;
+const maxRegistrationBytes = 4096;
+const fixedUuid = '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$';
+const uuid = { type: 'string', pattern: fixedUuid };
+const layout = { type: 'string', enum: ['horizontal', 'vertical-rtl'] };
+const originalPdfOptions = {
+  layout,
+  language: { type: 'string', enum: ['auto', 'zh-Hant', 'ja'] },
+  ocr: { type: 'boolean' },
+};
+const desktopUnavailable = '无法连接 ZlibraryNo。请启动桌面版并在「AI配置 → MCP 连接」启用本地服务。';
+
+function tool(name, description, properties, required = [], constraint = {}) {
+  return { name, description, inputSchema: { type: 'object', properties, required, additionalProperties: false, ...constraint } };
+}
+
+export const mcpTools = [
+  tool('search_library', '按书名、作者或格式查询本地书库，返回书籍 ID 和可用状态。', {
+    query: { type: 'string', maxLength: 300 },
+    format: { type: 'string', enum: ['EPUB', 'PDF', 'MOBI', 'AZW3', 'TXT', 'DJVU', 'FB2'] },
+    page: { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
+  }),
+  tool('preview_conversion', '用离线规则试转书库内 PDF 的指定页，返回任务 ID。', {
+    libraryId: uuid, requestId: uuid, pages: { type: 'string', minLength: 1, maxLength: 200 }, ...originalPdfOptions,
+  }, ['libraryId', 'pages']),
+  tool('submit_conversion', '提交本地离线转换。使用书库 ID 和输出格式，或使用已完成的 PDF 试转 ID 转换全书。', {
+    libraryId: uuid, previewJobId: uuid, requestId: uuid,
+    format: { type: 'string', enum: ['EPUB', 'TXT'] },
+    outputLayout: layout, ...originalPdfOptions,
+  }, [], {
+    oneOf: [
+      { required: ['libraryId', 'format'], not: { required: ['previewJobId'] } },
+      {
+        required: ['previewJobId'],
+        properties: { format: { const: 'EPUB' } },
+        not: { anyOf: ['libraryId', 'layout', 'language', 'ocr', 'outputLayout'].map(key => ({ required: [key] })) },
+      },
+    ],
+  }),
+  tool('get_conversion_job', '查询指定转换任务的状态和进度。只有请求 previewText 时才返回有限的试转文字。', {
+    id: uuid, previewText: { type: 'boolean' },
+  }, ['id']),
+  tool('cancel_conversion', '取消指定的排队或运行中的转换任务。', { id: uuid }, ['id']),
+];
+
+const definitions = new Map(mcpTools.map(item => [item.name, item.inputSchema]));
+
+function isObject(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function matchesType(value, rules) {
+  if (rules.type === 'boolean') return typeof value === 'boolean';
+  if (rules.type === 'integer') return Number.isSafeInteger(value) && value >= rules.minimum && value <= rules.maximum;
+  return typeof value === 'string' && value.length >= (rules.minLength ?? 0) && value.length <= (rules.maxLength ?? 300)
+    && (!rules.enum || rules.enum.includes(value)) && (!rules.pattern || new RegExp(rules.pattern, 'u').test(value));
+}
+
+export function validMcpArguments(name, args) {
+  const rules = definitions.get(name);
+  if (!rules || !isObject(args) || !rules.required.every(key => Object.hasOwn(args, key))) return false;
+  if (!Object.entries(args).every(([key, value]) =>
+    Object.hasOwn(rules.properties, key) && matchesType(value, rules.properties[key]))) return false;
+  if (name !== 'submit_conversion') return true;
+  if (!args.previewJobId) return Boolean(args.libraryId && args.format);
+  return !args.libraryId && (!args.format || args.format === 'EPUB')
+    && ['layout', 'language', 'ocr', 'outputLayout'].every(key => !Object.hasOwn(args, key));
+}
+
+async function loadRegistration(registrationPath) {
+  const handle = await open(registrationPath, 'r');
+  try {
+    const info = await handle.stat();
+    if (!info.isFile() || info.size > maxRegistrationBytes) throw new Error();
+    const buffer = Buffer.alloc(maxRegistrationBytes + 1);
+    let size = 0;
+    while (size < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, size, buffer.length - size, size);
+      if (bytesRead === 0) break;
+      size += bytesRead;
+    }
+    if (size > maxRegistrationBytes) throw new Error();
+    const data = JSON.parse(new TextDecoder('utf8', { fatal: true }).decode(buffer.subarray(0, size)));
+    const { origin, token } = data ?? {};
+    const match = typeof origin === 'string' && /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})$/.exec(origin);
+    if (data?.version !== 1 || !match || Number(match[1]) > 65535
+        || typeof token !== 'string' || !/^[0-9a-f]{64}$/i.test(token)) throw new Error();
+    return { origin, token };
+  } finally {
+    await handle.close();
+  }
+}
+
+async function limitedJson(response) {
+  if (Number(response.headers.get('content-length')) > maxResultBytes) {
+    await response.body?.cancel();
+    throw new Error();
+  }
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of response.body) {
+    size += chunk.byteLength;
+    if (size > maxResultBytes) throw new Error();
+    chunks.push(chunk);
+  }
+  return JSON.parse(new TextDecoder('utf8', { fatal: true }).decode(Buffer.concat(chunks, size)));
+}
+
+function toolError(text) {
+  return { isError: true, content: [{ type: 'text', text }] };
+}
+
+async function callDesktop(registrationPath, name, args, cancellation) {
+  let response;
+  try {
+    const { origin, token } = await loadRegistration(registrationPath);
+    const timeout = AbortSignal.timeout(5000);
+    response = await fetch(origin + '/api/mcp/call', {
+      method: 'POST', redirect: 'error', signal: cancellation ? AbortSignal.any([timeout, cancellation]) : timeout,
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+      body: JSON.stringify({ name, arguments: args }),
+    });
+  } catch {
+    return toolError(desktopUnavailable);
+  }
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
+    if ([401, 403, 503].includes(response.status)) return toolError(desktopUnavailable);
+    if (response.status === 404) return toolError('找不到所选书籍或转换任务。请核对 ID。');
+    if (response.status === 400 || response.status === 409) return toolError('桌面服务无法执行此次操作。请核对参数、书籍状态和转换任务。');
+    return toolError('ZlibraryNo 处理操作失败。请在桌面版查看任务状态。');
+  }
+  try {
+    const structuredContent = await limitedJson(response);
+    if (!isObject(structuredContent)) throw new Error();
+    return { content: [{ type: 'text', text: JSON.stringify(structuredContent) }], structuredContent };
+  } catch {
+    return toolError('ZlibraryNo 返回的结果无法读取或超过大小限制。');
+  }
+}
+
+async function* frames(input) {
+  let parts = [], size = 0, overflow = false;
+  for await (const incoming of input) {
+    const chunk = Buffer.isBuffer(incoming) ? incoming : Buffer.from(incoming);
+    for (let start = 0; start < chunk.length;) {
+      const newline = chunk.indexOf(10, start);
+      const end = newline < 0 ? chunk.length : newline;
+      if (!overflow) {
+        size += end - start;
+        if (size > maxFrameBytes) { overflow = true; parts = []; }
+        else if (end > start) parts.push(chunk.subarray(start, end));
+      }
+      if (newline < 0) break;
+      yield overflow ? null : Buffer.concat(parts, size);
+      parts = []; size = 0; overflow = false;
+      start = end + 1;
+    }
+  }
+  if (size) yield overflow ? null : Buffer.concat(parts, size);
+}
+
+function rpcError(id, code, message, data) {
+  return { jsonrpc: '2.0', id, error: { code, message, ...(data === undefined ? {} : { data }) } };
+}
+
+function rpcResult(id, result) {
+  return { jsonrpc: '2.0', id, result };
+}
+
+function modernResult(id, result) {
+  return rpcResult(id, { ...result, resultType: 'complete', _meta: { [serverInfoKey]: serverInfo } });
+}
+
+function invalidParams(id) {
+  return rpcError(id, -32602, '无效的 MCP 参数。');
+}
+
+function unsupportedMethod(id) {
+  return rpcError(id, -32601, '不支持此 MCP 方法。');
+}
+
+function invalidModernMetadata(meta) {
+  if (!isObject(meta) || typeof meta[protocolVersionKey] !== 'string' || !isObject(meta[clientCapabilitiesKey])) return true;
+  const client = meta[clientInfoKey];
+  return client !== undefined && (!isObject(client) || typeof client.name !== 'string' || typeof client.version !== 'string');
+}
+
+export async function runMcpStdio({ registrationPath, input = process.stdin, output = process.stdout }) {
+  const decoder = new TextDecoder('utf8', { fatal: true });
+  let legacyVersion;
+  let modern = false;
+  let writeError;
+  const active = new Map();
+  const write = reply => new Promise((resolve, reject) => {
+    output.write(JSON.stringify(reply) + '\n', error => error ? reject(error) : resolve());
+  });
+  function beginModernToolCall(id, { name, arguments: args = {} }) {
+    if (!definitions.has(name) || !isObject(args)) return invalidParams(id);
+    if (!validMcpArguments(name, args)) return modernResult(id, toolError('工具参数无效。请通过 tools/list 查询工具定义。'));
+    if (active.size >= maxActiveToolCalls) return modernResult(id, toolError('ZlibraryNo 正在处理其他请求。请稍后重试。'));
+    const controller = new AbortController();
+    const pending = callDesktop(registrationPath, name, args, controller.signal)
+      .then(result => {
+        if (!controller.signal.aborted) return write(modernResult(id, result));
+      })
+      .catch(error => { writeError = error; })
+      .finally(() => active.delete(id));
+    active.set(id, { controller, pending });
+  }
+
+  for await (const frame of frames(input)) {
+    if (writeError) throw writeError;
+    let reply;
+    let request;
+    if (frame?.length === 0) continue;
+    try {
+      if (!frame) throw new Error();
+      const text = decoder.decode(frame);
+      if (!text.trim()) continue;
+      request = JSON.parse(text);
+    } catch {
+      reply = rpcError(null, -32700, '无法解析 MCP 消息。');
+    }
+    if (!reply) {
+      const id = request?.id;
+      const notification = isObject(request) && !Object.hasOwn(request, 'id');
+      if (!isObject(request) || request.jsonrpc !== '2.0' || typeof request.method !== 'string'
+          || (!notification && typeof id !== 'string' && !Number.isSafeInteger(id))) {
+        reply = rpcError(null, -32600, '无效的 MCP 请求。');
+      } else if (notification) {
+        if (modern && request.method === 'notifications/cancelled') active.get(request.params?.requestId)?.controller.abort();
+        continue;
+      } else if (active.has(id)) {
+        reply = rpcError(null, -32600, 'MCP 请求 ID 已在使用。');
+      } else if (modern || request.method === 'server/discover' || Object.hasOwn(request.params?._meta ?? {}, protocolVersionKey)) {
+        const meta = request.params?._meta;
+        const requested = meta?.[protocolVersionKey];
+        if (invalidModernMetadata(meta)) reply = invalidParams(id);
+        else if (legacyVersion || requested !== modernVersion) {
+          reply = rpcError(id, -32022, 'Unsupported protocol version', {
+            supported: legacyVersion || modern ? [legacyVersion ?? modernVersion] : supportedVersions,
+            requested,
+          });
+        } else {
+          modern = true;
+          if (request.method === 'server/discover') {
+            reply = modernResult(id, { supportedVersions: [modernVersion], capabilities, ...publicCache });
+          } else if (request.method === 'tools/list') {
+            reply = request.params.cursor === undefined
+              ? modernResult(id, { tools: mcpTools, ...publicCache }) : invalidParams(id);
+          } else if (request.method === 'tools/call') {
+            reply = beginModernToolCall(id, request.params);
+            if (!reply) continue;
+          } else reply = unsupportedMethod(id);
+        }
+      } else if (request.method === 'ping') reply = rpcResult(id, {});
+      else if (request.method === 'initialize') {
+        const requested = request.params?.protocolVersion;
+        if (legacyVersion || typeof requested !== 'string') reply = rpcError(id, -32602, 'MCP 初始化参数无效。');
+        else {
+          legacyVersion = legacyVersions.includes(requested) ? requested : legacyVersions[0];
+          reply = rpcResult(id, { protocolVersion: legacyVersion, serverInfo, capabilities });
+        }
+      } else if (!legacyVersion) reply = rpcError(id, -32002, '请先初始化 MCP。');
+      else if (request.method === 'tools/list') reply = rpcResult(id, { tools: mcpTools });
+      else if (request.method === 'tools/call') {
+        const { name, arguments: args = {} } = request.params ?? {};
+        const result = validMcpArguments(name, args)
+          ? await callDesktop(registrationPath, name, args)
+          : toolError('工具名称或参数无效。请通过 tools/list 查询工具定义。');
+        if (legacyVersion < '2025-06-18') delete result.structuredContent;
+        reply = rpcResult(id, result);
+      } else reply = unsupportedMethod(id);
+    }
+    await write(reply);
+  }
+  await Promise.all([...active.values()].map(({ pending }) => pending));
+  if (writeError) throw writeError;
+}
+
+if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
+  const [, , flag, registrationPath, ...extra] = process.argv;
+  if (flag !== '--registration' || !registrationPath || !path.isAbsolute(registrationPath) || extra.length) {
+    process.stderr.write('请从桌面版「AI配置 → MCP 连接」复制完整配置。\n');
+    process.exitCode = 1;
+  } else {
+    const reportTransportFailure = () => { process.exitCode = 1; };
+    process.stdout.on('error', reportTransportFailure);
+    await runMcpStdio({ registrationPath }).catch(reportTransportFailure);
+  }
+}

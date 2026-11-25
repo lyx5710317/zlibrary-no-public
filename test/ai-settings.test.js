@@ -1,0 +1,123 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { createAiSettings } from '../src/ai-settings.js';
+
+const cloud = { baseUrl: 'https://first.example/api/v1', model: 'example-model' };
+const local = { baseUrl: 'http://127.0.0.1:11434/v1', model: 'local-model' };
+const messages = [{ role: 'user', content: '繁體・日本語' }];
+
+function success(text = 'OK') {
+  return Response.json({ choices: [{ message: { content: text } }] });
+}
+
+async function fixture(t) {
+  const dataDir = await mkdtemp(path.join(tmpdir(), 'zlib-ai-config-'));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  const secrets = new Map();
+  const calls = [];
+  const credentials = {
+    async seal(secret) {
+      const id = randomUUID();
+      secrets.set(id, secret);
+      return id;
+    },
+    async open(id) { return secrets.get(id); },
+  };
+  const settings = { dataDir, credentials, fetchImpl: async (url, init) => { calls.push({ url, init }); return success(); } };
+  return { dataDir, calls, create: overrides => createAiSettings({ ...settings, ...overrides }) };
+}
+
+test('saved credentials stay opaque, survive restart and never follow a changed API address', async t => {
+  const { dataDir, calls, create } = await fixture(t);
+  let config = create();
+  assert.equal(await config.profile(), null);
+  const first = await config.save({ ...cloud, baseUrl: cloud.baseUrl + '/chat/completions/', apiKey: 'private-fixture-key' });
+  assert.deepEqual(first, { available: true, configured: true, ...cloud, hasApiKey: true });
+  const saved = await readFile(path.join(dataDir, 'ai-settings.json'), 'utf8');
+  assert.ok(!saved.includes('private-fixture-key'));
+  assert.equal(calls.length, 0);
+  const oldRevision = await config.profile();
+
+  config = create();
+  assert.deepEqual(await config.profile(), oldRevision);
+  assert.deepEqual(await config.snapshot(), first);
+  assert.deepEqual(await config.test(), { ok: true });
+  assert.equal(calls[0].url, cloud.baseUrl + '/chat/completions');
+  assert.equal(calls[0].init.headers.authorization, 'Bearer private-fixture-key');
+  assert.deepEqual(JSON.parse(calls[0].init.body).messages, [{ role: 'user', content: '连接测试。请回复 OK。' }]);
+  assert.equal(calls[0].init.redirect, 'error');
+
+  const snapshot = await config.save({ ...cloud, baseUrl: cloud.baseUrl + '/', apiKey: '' });
+  assert.equal(snapshot.hasApiKey, true);
+  assert.deepEqual(await config.profile(), oldRevision);
+  const changed = await config.save({ ...cloud, baseUrl: 'https://second.example/v1' });
+  assert.equal(changed.hasApiKey, false);
+  await assert.rejects(config.formatter(oldRevision.id), /配置已变化/);
+  await config.test();
+  assert.equal(calls[1].init.headers.authorization, undefined);
+});
+
+test('a task formatter holds its own profile and saved keys can be explicitly removed', async t => {
+  const { calls, create } = await fixture(t);
+  const config = create();
+  await config.save({ ...local, apiKey: 'previous-fixture-key' });
+  const old = await config.profile();
+  const formatter = await config.formatter(old.id);
+
+  const [changed, removed] = await Promise.all([
+    config.save({ model: 'new-local-model' }),
+    config.save({ clearApiKey: true }),
+  ]);
+  assert.equal(changed.hasApiKey, true);
+  assert.equal(removed.hasApiKey, false);
+  assert.equal((await config.snapshot()).model, 'new-local-model');
+
+  assert.equal(await formatter.complete({ messages, maxTokens: 128 }), 'OK');
+  assert.equal(calls[0].init.headers.authorization, 'Bearer previous-fixture-key');
+  assert.deepEqual(JSON.parse(calls[0].init.body), {
+    model: 'local-model', messages, stream: false, max_tokens: 128,
+  });
+  const newest = await config.formatter((await config.profile()).id);
+  await newest.complete({ messages });
+  assert.equal(calls[1].init.headers.authorization, undefined);
+});
+
+test('only secure URLs and literal HTTP loopback URLs are accepted, with no settings in demo mode', async t => {
+  const { calls, create } = await fixture(t);
+  const config = create();
+  for (const baseUrl of ['http://example.com/v1', 'http://localhost/v1', 'http://127.1/v1', 'http://2130706433/v1',
+    'https://account@host.example/v1', 'https://host.example/v1?query=secret', 'file:///v1']) {
+    await assert.rejects(config.save({ ...cloud, baseUrl }), /HTTPS API 地址/);
+  }
+  await assert.rejects(config.save({ ...local, apiKey: 'bad\r\nkey' }), /API Key 格式无效/);
+  await assert.rejects(config.save({ baseUrl: local.baseUrl }), /同时填写/);
+  assert.equal((await config.save({ ...local, baseUrl: 'http://[::1]:8080/v1' })).configured, true);
+  assert.equal(calls.length, 0);
+  const demo = create({ demo: true });
+  assert.deepEqual(await demo.snapshot(), { available: false, configured: false, baseUrl: '', model: '', hasApiKey: false });
+  assert.equal(await demo.profile(), null);
+  await assert.rejects(demo.test(), /桌面版/);
+  await assert.rejects(demo.save(local), /桌面版/);
+});
+
+test('response limits and error mapping hide raw provider messages, and aborted work sends no request', async t => {
+  const { create } = await fixture(t);
+  let response = new Response('private server output', { status: 401 });
+  let requests = 0;
+  const config = create({ fetchImpl: async () => { requests++; return response; } });
+  await config.save(cloud);
+  const formatter = await config.formatter((await config.profile()).id);
+  await assert.rejects(formatter.complete({ messages }), error => /拒绝访问/.test(error.message) && !/private/.test(error.message));
+  response = success('x'.repeat(262145));
+  await assert.rejects(formatter.complete({ messages }), /内容为空、超长或格式不正确/);
+  response = Response.json({ choices: [{ message: { content: null } }] });
+  await assert.rejects(formatter.complete({ messages }), /格式不正确/);
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(formatter.complete({ messages, signal: controller.signal }), { name: 'AbortError' });
+  assert.equal(requests, 3);
+});

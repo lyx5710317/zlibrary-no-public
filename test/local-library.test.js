@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, readdir, realpath, rename, rm, writeFile } fr
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { createLocalLibrary } from '../src/local-library.js';
+import { createLocalLibrary, inspectLocalConversionSource } from '../src/local-library.js';
 
 const pdf = '%PDF-1.7\n演示用书页\n%%EOF\n';
 const rootUrl = 'https://books.example';
@@ -117,6 +117,48 @@ test('registers a validated conversion once without treating it as the original 
   assert.equal(await demo.conversionSource(sourceId), null);
   assert.equal(await demo.derivedIdForJob(registration.jobId), null);
   await assert.rejects(demo.addDerived(registration), /演示模式/);
+});
+
+test('reads unindexed local conversion sources and only registers the validated output', async t => {
+  const { dataDir, options } = await fixture();
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  const input = path.join(dataDir, '我的书 扫描件.PDF');
+  const disguising = path.join(dataDir, '不是 EPUB.epub');
+  const unrecognized = path.join(dataDir, '只支持部分格式.mobi');
+  const fb2 = path.join(dataDir, '书稿.fb2');
+  const output = path.join(dataDir, '我的书 - 转换.txt');
+  await Promise.all([writeFile(input, pdf), writeFile(disguising, '内容有误'),
+    writeFile(unrecognized, '<FictionBook></FictionBook>'), writeFile(fb2, '<FictionBook></FictionBook>'),
+    writeFile(output, '转换后的正文。')]);
+
+  assert.equal(await inspectLocalConversionSource('relative.pdf'), null);
+  assert.equal(await inspectLocalConversionSource(disguising), null);
+  assert.equal(await inspectLocalConversionSource(unrecognized), null);
+  assert.equal((await inspectLocalConversionSource(fb2)).format, 'FB2');
+  const source = await inspectLocalConversionSource(input);
+  assert.equal(source.file, await realpath(input));
+  assert.equal(source.format, 'PDF');
+  assert.equal(source.title, '我的书 扫描件');
+  assert.equal(source.bytes, Buffer.byteLength(pdf));
+  assert.equal((await inspectLocalConversionSource(output)).format, 'TXT');
+
+  const library = await createLocalLibrary(options);
+  assert.equal((await library.list()).total, 0);
+  const request = { sourceTitle: source.title, jobId: randomUUID(), file: output, format: 'TXT' };
+  const [id, repeated] = await Promise.all([library.addDerived(request), library.addDerived(request)]);
+  assert.equal(id, repeated);
+  assert.equal(await readFile(input, 'utf8'), pdf);
+  const saved = JSON.parse(await readFile(path.join(dataDir, 'local-library.json'), 'utf8'));
+  assert.equal(saved.entries.length, 1);
+  assert.equal(saved.entries[0].localConversionJobId, request.jobId);
+  assert.equal(Object.hasOwn(saved.entries[0], 'conversionJobId'), false);
+  assert.equal(Object.hasOwn(saved.entries[0], 'derivedFrom'), false);
+
+  const restarted = await createLocalLibrary(options);
+  assert.deepEqual((await restarted.list()).items.map(({ id, title, converted }) => ({ id, title, converted })),
+    [{ id, title: source.title, converted: true }]);
+  assert.equal(await restarted.derivedIdForJob(request.jobId), id);
+  assert.equal((await restarted.resolve(id)).file, await realpath(output));
 });
 
 test('uses the successful-save snapshot and treats demo placeholders as their requested edition only in demo mode', async () => {

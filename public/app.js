@@ -1278,7 +1278,7 @@ async function readState() {
       serviceConnected = false;
       invalidateSessionStatus();
     }
-    notice('#connection-error', `无法连接本地服务：${e.message}。请确认服务仍在运行；可重新打开本地书房。`, true);
+    notice('#connection-error', `无法连接本地服务：${e.message}。请确认服务仍在运行，或重新打开 ZlibraryNo。`, true);
   }
 }
 

@@ -7,6 +7,10 @@ contextBridge.exposeInMainWorld('desktopLibrary', {
   revealLibraryFile: id => ipcRenderer.invoke('desktop-library:reveal-library-file', id),
   openBooxTransferPage: () => ipcRenderer.invoke('desktop-library:open-boox-transfer'),
   relinkLibraryFile: id => ipcRenderer.invoke('desktop-library:relink-library-file', id),
+  chooseConversionFile: () => ipcRenderer.invoke('desktop-library:choose-conversion-file'),
+  chooseExportDirectory: () => ipcRenderer.invoke('desktop-library:choose-export-directory'),
+  openExportDirectory: id => ipcRenderer.invoke('desktop-library:open-export-directory', id),
+  installLocalModel: () => ipcRenderer.invoke('desktop-library:install-local-model'),
   onShowCompletion(callback) {
     if (typeof callback !== 'function') return;
     ipcRenderer.on('desktop-library:show-completion', (_event, id) => callback(id));

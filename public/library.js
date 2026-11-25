@@ -1,4 +1,4 @@
-import { conversionOutputFormat, openConversion } from './conversion.js';
+import { conversionOutputFormat, openConversion, supportsBookExport } from './conversion.js';
 
 const libraryView = document.querySelector('#view-library');
 const searchForm = document.querySelector('#local-library-search');
@@ -38,7 +38,7 @@ function notice(message, error = false, target = status) {
 
 function formatLabel(item) {
   const label = item.format === 'DEMO' ? '演示' : (item.format || '未知');
-  return item.derivedFrom ? label + ' · 转换版' : label;
+  return item.derivedFrom || item.converted ? label + ' · 转换版' : label;
 }
 
 function metadata(item) {
@@ -72,6 +72,7 @@ function fileActions(item, compact = false) {
     if (!compact && bridge?.revealLibraryFile) actions += '<button type="button" class="button small" data-library-action="reveal">打开所在目录</button>';
     actions += '<button type="button" class="button small" data-transfer-library="' + id + '">发送到…</button>';
     if (!compact && conversionOutputFormat(item.format)) actions += '<button type="button" class="button small" data-library-action="convert">转换…</button>';
+    if (!compact && supportsBookExport(item.format)) actions += '<button type="button" class="button small" data-library-action="export">导出…</button>';
   } else if (item.canRelink && bridge?.relinkLibraryFile) {
     actions = '<button type="button" class="button small" data-library-action="relink">重新关联</button>';
   }
@@ -215,10 +216,10 @@ async function handleBookAction(event) {
   const card = button.closest('[data-library-id]');
   const id = card.dataset.libraryId;
   const action = button.dataset.libraryAction;
-  if (action === 'details' || action === 'convert') {
+  if (action === 'details' || action === 'convert' || action === 'export') {
     const book = items.find(item => item.id === id);
-    if (action === 'convert') {
-      if (book?.availability === 'available') openConversion(book);
+    if (action !== 'details') {
+      if (book?.availability === 'available') openConversion(book, action);
       return;
     }
     if (!book || bookDialog.open) return;

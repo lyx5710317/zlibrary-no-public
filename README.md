@@ -1,6 +1,6 @@
-# Z-Library 本地书房
+# ZlibraryNo
 
-在电脑上搜索电子书、导入书单、管理下载，并从本地书库查找已经保存的文件。支持桌面安装验证版和本地网页版。
+在电脑上搜索电子书、导入书单、管理下载和整理本地书库。Windows 桌面版内置电子书转换、离线 PDF OCR 和逐页重跑，可将 EPUB、TXT 与处理后的 PDF 导出为 Markdown 和 JSONL。桌面版也可通过本机 MCP 连接 Agent。
 
 > 这是独立的非官方项目。请只下载你有权获取的内容，登录和验证由你在专用浏览器窗口里完成。程序按网站权限和额度工作。
 
@@ -10,11 +10,11 @@
 
 | 平台 | 验证包 | 当前状态 |
 | --- | --- | --- |
-| Windows x64 | `Z-Library-Setup.exe` | 1.1.8 在桌面工作流构建验证包 |
-| macOS Apple Silicon | `.dmg` | 1.1.8 在桌面工作流构建 arm64 验证包 |
+| Windows x64 | `Z-Library-Setup.exe` | 1.1.8 验证构建，随包提供离线 PDF OCR 和 GGUF 推理运行时 |
+| macOS Apple Silicon | `.dmg` | 1.1.8 arm64 验证构建目标 |
 | Android | — | 处于规划阶段 |
 
-从对应提交的 **Desktop validation builds** 工作流运行中下载 `desktop-validation-windows-x64` 或 `desktop-validation-macos-arm64`，解压后打开安装器。若对应提交还没有产物，可通过工作流发起构建，或按下方开发说明自行打包。验证包自带运行时，可直接启动。真实站点需要本机已安装 Chrome 或 Edge。Windows 验证包未签名，macOS 正式签名和公证属于后续发布流程。 [桌面验证构建](https://github.com/lyx5710317/zlibrary-no-public/actions/workflows/desktop.yml) · [发布指南](docs/RELEASING.md#桌面构建验收与正式签名)
+从对应提交的 **Desktop validation builds** 工作流运行中下载 `desktop-validation-windows-x64` 或 `desktop-validation-macos-arm64`，解压后打开安装器。若对应提交还没有产物，可通过工作流发起构建，或按下方开发说明自行打包。访问真实站点需要本机已安装 Chrome 或 Edge。Windows 验证包未签名，macOS 的签名和公证按正式发布流程执行。本文的 PDF 逐页处理、离线 OCR 和应用内模型验收以 Windows x64 为准。 [桌面验证构建](https://github.com/lyx5710317/zlibrary-no-public/actions/workflows/desktop.yml) · [发布指南](docs/RELEASING.md#桌面构建验收与正式签名)
 
 ### 本地网页版
 
@@ -35,11 +35,11 @@ Windows 也可以双击 `start.bat`。默认打开 [http://127.0.0.1:3210](http:
 2. 在「设置 → 账号与站点」确认 HTTPS 站点地址和浏览器运行方式，在「设置 → 下载」选择下载目录和同时下载数（1–3 本）。排查问题时可以切换为显示浏览器窗口。
 3. 搜索书籍或读取书单，确认版本后加入队列。如果总队列处于暂停状态，到「下载管理」点「开始 / 继续下载」。
 4. 到「下载管理」看进度和暂停原因，或处理失败条目。已保存的文件可在「我的书库」里查找。
-5. Windows 桌面版可通过「文件 → 退出本地书房」安全结束程序。有任务运行时关闭窗口，可以选择继续后台运行或暂停并退出。网页版通过停止命令结束后台服务，关闭浏览器标签页后服务仍会运行。
+5. Windows 桌面版可通过「文件 → 退出 ZlibraryNo」安全结束程序。有任务运行时关闭窗口，可以选择继续后台运行或暂停并退出。网页版通过停止命令结束后台服务，关闭浏览器标签页后服务仍会运行。
 
 ## 当前功能与界面
 
-以下为 1.1.6 实际应用界面，书籍、书单、任务和额度状态均来自隔离演示数据。
+以下截图来自 1.1.6，书籍、书单、任务和额度状态均为隔离演示数据。
 
 ### 搜索书籍与比较版本
 
@@ -70,6 +70,29 @@ Windows 也可以双击 `start.bat`。默认打开 [http://127.0.0.1:3210](http:
 
 ![我的书库中的书籍查找及文件操作](docs/images/readme-library.png)
 
+### 离线转换与 PDF 逐页处理
+
+从「我的书库」选择一本书后点「转换…」，也可在「转换与导出 → 选择本地文件…」选择书库外的 TXT、EPUB、PDF 或 FB2。转换结果以新版本加入书库。Windows x64 安装包自带转换引擎和 OCR 模型，以下功能在断网时也可以使用。
+
+- **电子书格式。** 支持 TXT 与 EPUB 互转及普通 `.fb2` 转 EPUB。可重排 EPUB 可选择「EPUB 横排」或「EPUB 右起竖排」，保留章节、目录和资源。
+- **PDF 识别与试转。** 优先提取文字层，扫描页自动用本机 OCR，也可强制 OCR。试转按 PDF 文件的实际页码填写 `5, 12-15` 等范围，单次最多 20 页。可放大原页核对文字，再沿用设置「转全书」。繁体或日文的右起竖排原件可转换成横排 EPUB。
+- **全书逐页保存与重跑。** 在全书任务记录中点「查看逐页结果」，可对照原页、原始识别文字和整理后文字。更改当前页的语言、阅读方向或 OCR 设置后，点「重跑本页」。重启后仍可查看已保存的文字。查看原图或重跑时需要原 PDF，本地文件可重新关联。单页结果用于后续 PDF 文档导出。 [PDF 逐页处理与双格式导出](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#pdf-逐页处理与双格式导出)
+
+### Markdown 与 JSONL 导出
+
+在书库中对 EPUB 或 TXT 点「导出…」，也可选择本地文件后把操作切换到「导出文档」。PDF 在全书逐页结果齐全后，从任务中的「查看逐页结果」进入，点击「导出 Markdown / JSONL」。两种格式都可单选或一次导出到同一目录，任务完成后可直接打开结果目录。
+
+- **Markdown。** `book.md` 可用于笔记与知识库。EPUB 保留可提取的目录、脚注和图片链接，PDF 正文按物理页码组织。
+- **JSONL。** `corpus.jsonl` 包含逐条正文和原文定位。EPUB 保留章节与正文块，TXT 保留源文件行号，PDF 用 `source.locators[].page` 标记文件实际页码，同时记录提取方式和复核状态。已保存的 PDF 逐页文字可以在原件移动后继续导出。 [知识库与语料导出](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#8-知识库与语料导出)
+
+### 可选 AI 分段
+
+在「AI配置 → 自定义API Key」填写支持 OpenAI 兼容接口的模型服务地址和模型名，也可以在 Windows x64 的「应用内小模型」导入自备的 GGUF 文件并测试。随后在 PDF 任务里勾选「使用 AI 整理断行和分段」，选择 API 或应用内离线模型。安装包随附 GGUF 推理引擎，权重由用户导入。 [AI 配置与 PDF 任务](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#4-ai-配置页)
+
+### 本机 Agent 和 MCP
+
+在「AI配置 → MCP 连接」点击「启用本地 MCP」。点「测试连接」可验证工具发现和一次只读书库查询。选择「通用 JSON」「VS Code」或「Codex（TOML）」后复制配置。使用 Ollama 模型时，可选择「Ollama + Codex」，并按提示通过 Codex 连接书库。连接期间保持 ZlibraryNo 运行。Agent 可以查询书库、提交 PDF 试转和转换任务，以及查询或取消任务。Windows 验收覆盖 MCP SDK 的实际工具调用、VS Code 的中文搜索和智谱 ZCode 的工具发现。 [MCP 工具与客户端验收范围](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#6-本地-mcp-接入)
+
 ### 发送到阅读器
 
 在「我的书库」或「下载管理」的已完成书籍旁点击「发送到…」。连接配置和最近传书记录在「设置 → 传书」。
@@ -92,7 +115,7 @@ Windows 也可以双击 `start.bat`。默认打开 [http://127.0.0.1:3210](http:
 
 ## 本地数据与使用限制
 
-- **数据留在本机。** 桌面版把设置、队列、日志和独立浏览器会话保存在系统应用数据目录下的 `Z-Library Local Library`。真实模式使用 `live`，演示模式使用 `demo`。正式下载默认保存在系统下载文件夹中的 `Z-Library` 子目录。
+- **本地数据。** 桌面版把设置、队列、日志、独立浏览器会话和 PDF 逐页记录保存在系统应用数据目录下的 `Z-Library Local Library`。真实模式使用 `live`，演示模式使用 `demo`。正式下载默认保存在系统下载文件夹中的 `Z-Library` 子目录。Markdown 和 JSONL 保存到用户选择的目录。PDF 分段选用「自定义API Key」时，应用向所配置的模型服务提交待判断的书页文字。
 - **网页版目录。** 项目目录的 `.data/live/` 和 `.data/demo/` 分别保存状态，默认下载目录为 `downloads/books/` 和 `downloads/demo/`。服务仅监听 `127.0.0.1`。分享诊断信息前请核对脱敏内容，并妥善保管登录会话。 [安全说明](SECURITY.md)
 - **可恢复的队列记录。** 退出时保存任务，重启后的待处理任务可以继续。队列文件有备份，从备份恢复后会暂停等待确认。暂停或退出会中断相关传输，恢复任务时可能从头传输该文件。
 - **旧版数据迁移。** 先安全停止旧版服务，再通过桌面菜单「文件 → 导入旧版数据」选择旧项目目录。已保存的书籍保留原位置，迁移后请重新登录。
@@ -115,11 +138,16 @@ node scripts/check-appearance.mjs
 
 桌面测试使用隔离演示数据。浏览器界面及浏览器传输测试需要本机 Chrome。`npm run test:ui` 会修改它连接的演示队列，请使用 `TEST_ORIGIN` 指向单独启动的演示服务。 [贡献指南](CONTRIBUTING.md) · [本地检查流程](.github/workflows/ci.yml)
 
-Windows x64 上运行 `npm run desktop:make -- --arch=x64`。Mac Apple Silicon 上运行 `npm run desktop:make -- --arch=arm64`。验证安装包输出到 `out/make/`。若 Windows 的 Squirrel 在写入图标时报告 `Fatal error: Unable to load file`，请使用纯 ASCII 的项目路径，并将当前终端的 `TEMP`、`TMP` 指向已存在的纯 ASCII 路径后重试。 [Windows 新装、升级与卸载验收](https://github.com/lyx5710317/zlibrary-no-public/actions/workflows/windows-install.yml)
+Windows x64 上准备 64 位 Python 3.11，再运行 `npm run desktop:make -- --arch=x64`。安装包随附 PDF 识别组件、OCR 模型和固定版本的 `llama.cpp` CPU 运行时。已有官方 `llama-b12683-bin-win-cpu-x64.zip` 时，可将构建环境变量 `ZLIB_LLAMA_ARCHIVE` 指向该文件。构建脚本校验归档大小和 SHA-256 后再解包。 [构建脚本](scripts/build-llama-runtime.mjs) · [llama.cpp b12683](https://github.com/ggml-org/llama.cpp/releases/tag/b12683)
+
+Mac Apple Silicon 上运行 `npm run desktop:make -- --arch=arm64`。验证安装包输出到 `out/make/`。若 Windows 的 Squirrel 在写入图标时报告 `Fatal error: Unable to load file`，请使用纯 ASCII 的项目路径，并将当前终端的 `TEMP`、`TMP` 指向已存在的纯 ASCII 路径后重试。 [Windows 新装、升级与卸载验收](https://github.com/lyx5710317/zlibrary-no-public/actions/workflows/windows-install.yml)
+
+Windows x64 打包版已使用隔离样本验收断网 OCR、单页重跑、重启恢复和双格式导出。繁体与日文竖排样张已核对列顺序，复杂古籍仍需用实际样书验收。 [转换与导出验收记录](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#pdf-逐页处理与双格式导出)
 
 ## 项目文档
 
 - [桌面开发与 Android 路线](docs/DESKTOP_DEVELOPMENT.md)
+- [电子书转换、AI 与 MCP 开发计划](docs/CONVERSION_AI_MCP_DEVELOPMENT.md)
 - [技术交接与维护](docs/HANDOFF.md)
 - [技术设计复盘](docs/TECHNICAL_BLOG.md) · [实现细节](docs/TECHNICAL_BLOG_DEEP_DIVE.md)
 - [发布、签名与隐私审查](docs/RELEASING.md)
