@@ -44,6 +44,7 @@ Object.assign(state, { websiteId: null, websiteSelected: new Set(), websiteKnown
 let websiteSignature = '', eventsConnected = false;
 let queueRevision = 0, websiteRevision = 0, matchingRevision = 0, searchRevision = 0;
 const pendingButtons = new WeakSet();
+const pendingQueueActions = new Set();
 const searchLayouts = ['cover', 'grid', 'list'];
 const searchLayoutButtons = $$('#results-toolbar [data-layout]');
 const searchLayoutKey = 'zlibrary.resultLayout';
@@ -835,16 +836,25 @@ function renderProgress(updates) {
   }
 }
 
+function queueActionKey(action, id) {
+  return `${action}:${id}`;
+}
+
+function queueJobButton(job, action, label) {
+  const disabled = pendingQueueActions.has(queueActionKey(action, job.id)) ? ' disabled' : '';
+  return `<button type="button" class="text-button" data-action="${action}" data-id="${escapeHtml(job.id)}"${disabled}>${label}</button>`;
+}
+
 function jobControls(job, batch) {
   if (job.status === 'completed' && job.foreignDownloadRoot) return '<span>文件保存在原系统</span>';
   if (job.status === 'completed') {
     const reveal = window.desktopLibrary?.revealDownloadedFile
-      ? `<button class="text-button" data-action="reveal-file" data-id="${escapeHtml(job.id)}">在文件夹中显示</button>`
+      ? queueJobButton(job, 'reveal-file', '在文件夹中显示')
       : '';
     return `<a class="text-button" href="/api/files/${job.id}">另存文件 ↗</a>${reveal}<button type="button" class="text-button" data-transfer-job="${escapeHtml(job.id)}">发送到…</button>`;
   }
-  if (['queued', 'running'].includes(job.status)) return `<button class="text-button" data-action="cancel" data-id="${job.id}">取消本书</button>`;
-  const retry = batch.state === 'active' ? `<button class="text-button" data-action="retry" data-id="${job.id}">重试</button>` : '';
+  if (['queued', 'running'].includes(job.status)) return queueJobButton(job, 'cancel', '取消本书');
+  const retry = batch.state === 'active' ? queueJobButton(job, 'retry', '重试') : '';
   return `<a class="text-button" href="${escapeHtml(job.book.url)}" target="_blank" rel="noopener noreferrer">查看原页面 ↗</a><button class="text-button" data-search-title="${escapeHtml(job.book.title)}">搜索同名</button>${retry}`;
 }
 
@@ -1081,6 +1091,20 @@ async function queueAction(action, id) {
   await api('queue/action', { action, id });
   await refresh();
 }
+async function runQueueJobAction(button) {
+  const { action, id } = button.dataset;
+  const key = queueActionKey(action, id);
+  if (pendingQueueActions.has(key)) return;
+  const selector = `button[data-action="${CSS.escape(action)}"][data-id="${CSS.escape(id)}"]`;
+  pendingQueueActions.add(key);
+  for (const control of $$(selector)) control.disabled = true;
+  try {
+    await task(button, () => queueAction(action, id));
+  } finally {
+    pendingQueueActions.delete(key);
+    for (const control of $$(selector)) control.disabled = false;
+  }
+}
 $('#queue-attention').onclick = event => {
   const searchButton = event.target.closest('[data-search-title]');
   if (searchButton) {
@@ -1090,16 +1114,16 @@ $('#queue-attention').onclick = event => {
     return;
   }
   const button = event.target.closest('[data-action]');
-  if (button) task(button, () => queueAction(button.dataset.action, button.dataset.id));
+  if (button) void runQueueJobAction(button);
 };
-$('#queue-list').onclick = event => { const searchButton = event.target.closest('[data-search-title]'); if (searchButton) { $('#query').value = searchButton.dataset.searchTitle; view('search'); search(1, true); return; } const button = event.target.closest('[data-action]'); if (button) task(button, () => queueAction(button.dataset.action, button.dataset.id)); };
+$('#queue-list').onclick = event => { const searchButton = event.target.closest('[data-search-title]'); if (searchButton) { $('#query').value = searchButton.dataset.searchTitle; view('search'); search(1, true); return; } const button = event.target.closest('[data-action]'); if (button) void runQueueJobAction(button); };
 $('#queue-list').onchange = event => { const checkbox = event.target.closest('[data-queue-select]'); if (!checkbox) return; if (checkbox.checked) state.queueSelected.add(checkbox.dataset.queueSelect); else state.queueSelected.delete(checkbox.dataset.queueSelect); $('#queue-selected-count').textContent = state.queueSelected.size; setDisabled('#clear-selected-queue', !state.queueSelected.size); };
 $('#booklist-queue-list').addEventListener('toggle', event => { const details = event.target.closest('[data-batch-details]'); if (!details) return; if (details.open) state.batchExpanded.add(details.dataset.batchDetails); else state.batchExpanded.delete(details.dataset.batchDetails); }, true);
 $('#booklist-queue-list').onclick = event => {
   const selection = event.target.closest('[data-batch-select]'); if (selection) { event.stopPropagation(); return; }
   const searchButton = event.target.closest('[data-search-title]'); if (searchButton) { event.preventDefault(); $('#query').value = searchButton.dataset.searchTitle; view('search'); search(1, true); return; }
   const batchButton = event.target.closest('[data-batch-action]'); if (batchButton) { event.preventDefault(); event.stopPropagation(); task(batchButton, async () => { await queueAction(batchButton.dataset.batchAction, batchButton.dataset.batchId); toast(batchActionMessage(batchButton.dataset.batchAction)); }); return; }
-  const button = event.target.closest('[data-action]'); if (button) task(button, () => queueAction(button.dataset.action, button.dataset.id));
+  const button = event.target.closest('[data-action]'); if (button) void runQueueJobAction(button);
 };
 $('#booklist-queue-list').onchange = event => { const checkbox = event.target.closest('[data-batch-select]'); if (!checkbox) return; if (checkbox.checked) state.batchSelected.add(checkbox.dataset.batchSelect); else state.batchSelected.delete(checkbox.dataset.batchSelect); $('#batch-selected-count').textContent = state.batchSelected.size; setDisabled('#delete-selected-batches', !state.batchSelected.size); };
 $('#select-all-batches').onchange = event => {

@@ -29,6 +29,7 @@ const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, mark => ({
 let request, updateTimer, page = 1, pageCount = 1, requestedPage = 1;
 let criteria = { query: '', format: '' };
 let items = [], layout = 'cover', savedLayout, layoutRevision = 0, layoutWrites = Promise.resolve();
+let detailBook;
 
 function notice(message, error = false, target = status) {
   target.textContent = message || '';
@@ -153,6 +154,7 @@ function saveLayout(nextLayout) {
 }
 
 function renderDetails(item) {
+  detailBook = item;
   const details = metadata(item);
   bookDetails.dataset.libraryId = item.id;
   bookDetails.innerHTML = `<div class="library-book-summary">${coverArt(item)}<div class="library-book">
@@ -208,6 +210,9 @@ refresh.addEventListener('click', () => void loadLibrary());
 previous.addEventListener('click', () => void loadLibrary(page - 1));
 next.addEventListener('click', () => void loadLibrary(page + 1));
 for (const button of layoutButtons) button.addEventListener('click', () => saveLayout(button.dataset.libraryLayout));
+bookDialog.addEventListener('close', () => {
+  if (!bookDialog.open) detailBook = undefined;
+});
 void readLayout();
 
 async function handleBookAction(event) {
@@ -216,8 +221,9 @@ async function handleBookAction(event) {
   const card = button.closest('[data-library-id]');
   const id = card.dataset.libraryId;
   const action = button.dataset.libraryAction;
+  const insideDialog = bookDialog.contains(button);
   if (action === 'details' || action === 'convert' || action === 'export') {
-    const book = items.find(item => item.id === id);
+    const book = insideDialog ? detailBook : items.find(item => item.id === id);
     if (action !== 'details') {
       if (book?.availability === 'available') openConversion(book, action);
       return;
@@ -229,7 +235,6 @@ async function handleBookAction(event) {
     return;
   }
   const bridge = window.desktopLibrary;
-  const insideDialog = bookDialog.contains(button);
   const messageTarget = insideDialog ? bookNotice : status;
   button.disabled = true;
   try {

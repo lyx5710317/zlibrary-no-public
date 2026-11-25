@@ -24,6 +24,9 @@ const statuses = { sending: '正在传书', sent: '已发送', imported: '已导
 let state;
 let selected;
 let settingsBusy = false;
+let settingsRevision = 0;
+const editedFields = new WeakSet();
+const pendingConfirmations = new Set();
 
 function notice(node, message, error = false) {
   node.textContent = message;
@@ -61,17 +64,24 @@ function renderHistory(history) {
       button.className = 'button small transfer-confirm';
       button.textContent = '确认已导入';
       button.setAttribute('aria-label', `确认《${item.filename}》已导入微信读书`);
+      button.disabled = pendingConfirmations.has(item.id);
       button.addEventListener('click', async () => {
+        if (pendingConfirmations.has(item.id)) return;
+        pendingConfirmations.add(item.id);
         button.disabled = true;
         try {
           const { record } = await api('confirm', { id: item.id });
+          settingsRevision++;
           state.history = state.history.map(entry => entry.id === record.id ? record : entry);
           renderHistory(state.history);
           notice(settingsStatus, `已确认《${record.filename}》导入微信读书`);
           $(`[data-transfer-record="${CSS.escape(record.id)}"]`)?.focus({ preventScroll: true });
         } catch (error) {
           notice(settingsStatus, error.message, true);
-          button.disabled = false;
+        } finally {
+          pendingConfirmations.delete(item.id);
+          const currentButton = $(`[data-transfer-record="${CSS.escape(item.id)}"] .transfer-confirm`);
+          if (currentButton) currentButton.disabled = false;
         }
       });
       row.append(button);
@@ -80,7 +90,7 @@ function renderHistory(history) {
   }));
 }
 
-function renderSettings(next) {
+function renderSettings(next, saved) {
   state = next;
   const desktopCredentials = state.credentials === 'system';
   $('#kindle-secret-field').hidden = !desktopCredentials;
@@ -91,7 +101,11 @@ function renderSettings(next) {
     const form = $(`#${target.id}-transfer-settings`);
     if (!form) continue;
     for (const input of form.querySelectorAll('input, select')) {
-      input.value = target.settings?.[input.name] ?? (input.name === 'port' ? '465' : '');
+      const submitted = saved?.target === target.id && (saved.remove || input.value === saved[input.name]);
+      if (submitted || !editedFields.has(input)) {
+        input.value = target.settings?.[input.name] ?? (input.name === 'port' ? '465' : '');
+        editedFields.delete(input);
+      }
       input.disabled = state.demo || (input.name === 'secret' && !desktopCredentials);
     }
     form.querySelector('[type="submit"]').disabled = state.demo;
@@ -102,11 +116,14 @@ function renderSettings(next) {
 }
 
 async function refreshSettings() {
+  const revision = ++settingsRevision;
   try {
-    renderSettings(await api());
+    const snapshot = await api();
+    if (revision !== settingsRevision) return;
+    renderSettings(snapshot);
     if (state.demo) notice(settingsStatus, '演示模式只模拟传书。');
   } catch (error) {
-    notice(settingsStatus, error.message, true);
+    if (revision === settingsRevision) notice(settingsStatus, error.message, true);
   }
 }
 
@@ -117,7 +134,10 @@ async function settingsAction(button, action, input) {
   notice(settingsStatus, action === 'test' ? '正在检查连接…' : '正在保存…');
   try {
     const response = await api(action, input);
-    if (action === 'settings') renderSettings(response);
+    if (action === 'settings') {
+      settingsRevision++;
+      renderSettings(response, input);
+    }
     notice(settingsStatus, response.message || (input.remove ? '已清除传书设置' : '已保存传书设置'));
   } catch (error) {
     notice(settingsStatus, error.message, true);
@@ -126,6 +146,10 @@ async function settingsAction(button, action, input) {
     button.disabled = false;
   }
 }
+
+settingsSection.addEventListener('input', event => {
+  if (event.target.matches('[data-transfer-target] :is(input, select)')) editedFields.add(event.target);
+});
 
 settingsSection.addEventListener('submit', event => {
   const form = event.target.closest('[data-transfer-target]');

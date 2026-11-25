@@ -83,3 +83,25 @@ test('rejects the actual file size even when library metadata is stale', async t
   });
   await assert.rejects(transfer.send(input, file), /小于 50 MB/);
 });
+
+test('does not submit a changed or truncated Kindle attachment as a completed transfer', async t => {
+  const file = await localBook(t);
+  let attempted = 0;
+  const transfer = createKindleTransfer({
+    getSecret: () => 'app-password',
+    createTransport: () => ({
+      async sendMail(message) {
+        attempted++;
+        await truncate(file.file, 3);
+        await readAttachment(message);
+        return { accepted: [input.recipient] };
+      },
+    }),
+  });
+  await writeFile(file.file, 'Already changed.');
+  await assert.rejects(transfer.send(input, file), /文件已变化/);
+  assert.equal(attempted, 0);
+  await writeFile(file.file, contents);
+  await assert.rejects(transfer.send(input, file), /读取书籍文件失败/);
+  assert.equal(attempted, 1);
+});

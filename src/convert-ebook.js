@@ -7,6 +7,7 @@ import { DOMParser } from '@xmldom/xmldom';
 import { parse } from 'parse5';
 import yauzl from 'yauzl';
 import yazl from 'yazl';
+import { epubCrc32 } from './epub-crc.js';
 
 const textLimit = 64 * 1024 * 1024;
 const chapterLimit = 8 * 1024 * 1024;
@@ -55,16 +56,42 @@ async function readEntry(archive, entry, limit, signal) {
   if (!entry || entry.uncompressedSize > limit || entry.isEncrypted()) throw new Error('EPUB 缺少可读取的章节，或章节超过大小限制。');
   const stream = await archive.openReadStreamPromise(entry);
   const chunks = [];
-  for await (const chunk of stream) {
+  let bytes = 0, checksum = 0;
+  const abort = () => stream.destroy(signal.reason);
+  signal?.addEventListener('abort', abort, { once: true });
+  try {
     signal?.throwIfAborted();
-    chunks.push(chunk);
+    for await (const chunk of stream) {
+      bytes += chunk.length;
+      if (bytes > limit) throw new Error('EPUB 的章节超过大小限制。');
+      checksum = epubCrc32(chunk, checksum);
+      chunks.push(chunk);
+    }
+    if (checksum !== entry.crc32) throw new Error('EPUB 的章节数据校验失败，文件可能已损坏。');
+    return Buffer.concat(chunks, bytes);
+  } finally {
+    signal?.removeEventListener('abort', abort);
+    stream.destroy();
   }
-  return Buffer.concat(chunks);
 }
 
-function chapterText(data) {
-  const pieces = [];
-  function visit(node, preformatted = false) {
+function chapterText(data, signal) {
+  const source = decode(data);
+  let tokens = 0;
+  for (let position = source.indexOf('<'); position >= 0; position = source.indexOf('<', position + 1)) {
+    if (++tokens > 120000) throw new Error('EPUB 的章节结构过于复杂。');
+  }
+  const parts = [];
+  let pieces = [];
+  function flush(preformatted = false) {
+    const text = pieces.join('');
+    const part = preformatted ? text.replace(/\n$/u, '') : text.replace(/[\t ]+\n|\n[\t ]+/gu, '\n').replace(/\n{3,}/gu, '\n\n').trim();
+    if (part) parts.push(part);
+    pieces = [];
+  }
+  function visit(node, depth = 0, preformatted = false) {
+    signal?.throwIfAborted();
+    if (depth > 160) throw new Error('EPUB 的章节结构过深，无法转换。');
     const tag = node.tagName;
     if (ignoredTags.has(tag) || node.attrs?.some(entry => entry.name === 'hidden')) return;
     if (node.nodeName === '#text') {
@@ -72,14 +99,21 @@ function chapterText(data) {
       return;
     }
     if (tag === 'br') { pieces.push('\n'); return; }
-    const block = blockTags.has(tag);
+    if (tag === 'pre' && !preformatted) {
+      flush();
+      for (const child of node.childNodes || []) visit(child, depth + 1, true);
+      flush(true);
+      return;
+    }
+    const block = !preformatted && blockTags.has(tag);
     if (block) pieces.push('\n\n');
-    for (const child of node.childNodes || []) visit(child, preformatted || tag === 'pre');
-    if (tag === 'td' || tag === 'th') pieces.push('\t');
+    for (const child of node.childNodes || []) visit(child, depth + 1, preformatted);
+    if (!preformatted && (tag === 'td' || tag === 'th')) pieces.push('\t');
     if (block) pieces.push('\n\n');
   }
-  visit(parse(decode(data)));
-  return pieces.join('').replace(/[\t ]+\n|\n[\t ]+/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  visit(parse(source));
+  flush();
+  return parts.join('\n\n');
 }
 
 async function readEpub(input, signal) {
@@ -111,7 +145,7 @@ async function readEpub(input, signal) {
       if (!['application/xhtml+xml', 'text/html'].includes(item.getAttribute('media-type'))) continue;
       const file = await read(entryPath(opf, item.getAttribute('href')), Math.min(chapterLimit, textLimit - bytes));
       bytes += file.length;
-      const text = chapterText(file);
+      const text = chapterText(file, signal);
       if (text) chapters.push(text);
     }
     if (!chapters.length) throw new Error('EPUB 中没有可提取的正文，可能是图片版或受保护的文件。');
@@ -171,11 +205,21 @@ function textSections(text) {
 
 export async function readTextForConversion(input, signal) {
   signal?.throwIfAborted();
-  const handle = await open(input, constants.O_RDONLY | (constants.O_NOFOLLOW || 0));
+  const handle = await open(input, constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0));
   try {
-    if ((await handle.stat()).size > textLimit) throw new Error('TXT 文件超过 64 MB，无法一次转换。');
+    const source = await handle.stat();
+    if (!source.isFile()) throw new Error('TXT 来源不是可读取的文件。');
+    if (source.size > textLimit) throw new Error('TXT 文件超过 64 MB，无法一次转换。');
+    let bytes = 0;
+    const chunks = [];
+    const stream = handle.createReadStream({ autoClose: false, start: 0, end: textLimit, signal });
+    for await (const chunk of stream) {
+      bytes += chunk.length;
+      if (bytes > textLimit) throw new Error('TXT 文件超过 64 MB，无法一次转换。');
+      chunks.push(chunk);
+    }
     let text;
-    try { text = decode(await handle.readFile({ signal }), true).replace(/\r\n?/g, '\n'); }
+    try { text = decode(Buffer.concat(chunks, bytes), true).replace(/\r\n?/g, '\n'); }
     catch (error) {
       signal?.throwIfAborted();
       throw new Error('无法读取 TXT 编码，请保存为 UTF-8 后重试。', { cause: error });

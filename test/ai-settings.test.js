@@ -90,7 +90,8 @@ test('only secure URLs and literal HTTP loopback URLs are accepted, with no sett
   const { calls, create } = await fixture(t);
   const config = create();
   for (const baseUrl of ['http://example.com/v1', 'http://localhost/v1', 'http://127.1/v1', 'http://2130706433/v1',
-    'https://account@host.example/v1', 'https://host.example/v1?query=secret', 'file:///v1']) {
+    'https://account@host.example/v1', 'https://host.example/v1?query=secret', 'file:///v1',
+    'https://host.example/' + '文'.repeat(250)]) {
     await assert.rejects(config.save({ ...cloud, baseUrl }), /HTTPS API 地址/);
   }
   await assert.rejects(config.save({ ...local, apiKey: 'bad\r\nkey' }), /API Key 格式无效/);

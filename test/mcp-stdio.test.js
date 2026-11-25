@@ -122,8 +122,8 @@ test('MCP rejects invalid frames and arguments while retaining legacy handshake 
   assert.equal(replies[3].result.protocolVersion, '2024-11-05');
   assert.match(replies[4].result.content[0].text, /参数无效/);
   assert.match(replies[5].result.content[0].text, /参数无效/);
-  assert.match(replies[6].result.content[0].text, /无法连接 ZlibraryNo/);
-  assert.equal(replies[7].error.code, -32601);
+  assert.match(replies.find(reply => reply.id === 5).result.content[0].text, /无法连接 ZlibraryNo/);
+  assert.equal(replies.find(reply => reply.id === 6).error.code, -32601);
   const [fallback] = await harness('', [request(1, 'initialize', { protocolVersion: '2099-12-12' })]);
   assert.equal(fallback.result.protocolVersion, '2025-11-25');
 });
@@ -166,7 +166,7 @@ test('MCP supports direct modern requests and discovery with per-request validat
   }
 });
 
-test('modern MCP forwards tool calls and suppresses replies for cancelled requests', { timeout: 10_000 }, async t => {
+for (const mode of ['modern', 'legacy']) test(`${mode} MCP forwards tool calls and suppresses replies for cancelled requests`, { timeout: 10_000 }, async t => {
   const dir = await mkdtemp(path.join(tmpdir(), 'zlib-mcp-modern-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const registrationPath = path.join(dir, 'mcp.json');
@@ -195,18 +195,21 @@ test('modern MCP forwards tool calls and suppresses replies for cancelled reques
   await writeFile(registrationPath, JSON.stringify({ version: 1, origin: 'http://127.0.0.1:' + server.address().port, token }));
 
   async function* input() {
-    yield modernRequest(1, 'tools/call', { name: 'search_library', arguments: { query: 'cancel' } });
+    const frame = mode === 'modern' ? modernRequest : request;
+    if (mode === 'legacy') yield request(0, 'initialize', { protocolVersion: '2025-11-25' });
+    yield frame(1, 'tools/call', { name: 'search_library', arguments: { query: 'cancel' } });
     await started;
     yield request(undefined, 'notifications/cancelled', { requestId: 1 });
-    yield modernRequest(2, 'tools/call', { name: 'search_library', arguments: { query: '繁體と日本語' } });
+    yield frame(2, 'tools/call', { name: 'search_library', arguments: { query: '繁體と日本語' } });
   }
 
   const replies = await harness(registrationPath, input());
   await closed;
-  assert.deepEqual(replies.map(reply => reply.id), [2]);
-  assert.equal(replies[0].result.resultType, 'complete');
-  assert.deepEqual(replies[0].result.structuredContent, library);
-  assert.deepEqual(JSON.parse(replies[0].result.content[0].text), library);
+  assert.deepEqual(replies.map(reply => reply.id), mode === 'modern' ? [2] : [0, 2]);
+  const response = replies.at(-1).result;
+  assert.equal(response.resultType, mode === 'modern' ? 'complete' : undefined);
+  assert.deepEqual(response.structuredContent, library);
+  assert.deepEqual(JSON.parse(response.content[0].text), library);
   assert.deepEqual(calls, ['cancel', '繁體と日本語'].map(query => ({
     authorization: 'Bearer ' + token, name: 'search_library', arguments: { query },
   })));

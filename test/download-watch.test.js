@@ -63,3 +63,22 @@ test('ignores unrelated tabs and subresources, reports a download popup HTTP 504
   assert.equal(closed, true);
   assert.equal(context.listenerCount('response'), 0);
 });
+
+test('attributes an early popup navigation failure to its own document when concurrent tabs share a URL', async t => {
+  const { context, page, watch } = setup(t);
+  const url = 'https://download.example/file';
+  const unrelated = {};
+  unrelated.page = () => ({ mainFrame: () => unrelated, opener: async () => null });
+  const response = frame => ({ url: () => url, status: () => 504,
+    request: () => ({ isNavigationRequest: () => true }), frame });
+  const popup = status => ({ opener: async () => page, url: () => url, waitForLoadState: async () => {},
+    evaluate: async () => status, close: async () => {} });
+  context.emit('response', response(() => unrelated));
+  context.emit('page', popup(200));
+  await watch.race(delay(10));
+  assert.equal(watch.error, undefined);
+
+  context.emit('response', response(() => { throw new Error('Frame not yet available'); }));
+  context.emit('page', popup(504));
+  await assert.rejects(watch.race(delay(100)), error => error.httpStatus === 504);
+});

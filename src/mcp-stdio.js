@@ -1,3 +1,4 @@
+import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -86,7 +87,7 @@ export function validMcpArguments(name, args) {
 }
 
 async function loadRegistration(registrationPath) {
-  const handle = await open(registrationPath, 'r');
+  const handle = await open(registrationPath, constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0));
   try {
     const info = await handle.stat();
     if (!info.isFile() || info.size > maxRegistrationBytes) throw new Error();
@@ -213,14 +214,21 @@ export async function runMcpStdio({ registrationPath, input = process.stdin, out
   const write = reply => new Promise((resolve, reject) => {
     output.write(JSON.stringify(reply) + '\n', error => error ? reject(error) : resolve());
   });
-  function beginModernToolCall(id, { name, arguments: args = {} }) {
-    if (!definitions.has(name) || !isObject(args)) return invalidParams(id);
-    if (!validMcpArguments(name, args)) return modernResult(id, toolError('工具参数无效。请通过 tools/list 查询工具定义。'));
-    if (active.size >= maxActiveToolCalls) return modernResult(id, toolError('ZlibraryNo 正在处理其他请求。请稍后重试。'));
+  function beginToolCall(id, { name, arguments: args = {} }) {
+    const respond = modern ? result => modernResult(id, result) : result => {
+      if (legacyVersion < '2025-06-18') delete result.structuredContent;
+      return rpcResult(id, result);
+    };
+    if (modern && (!definitions.has(name) || !isObject(args))) return invalidParams(id);
+    if (!validMcpArguments(name, args)) {
+      return respond(toolError(modern ? '工具参数无效。请通过 tools/list 查询工具定义。'
+        : '工具名称或参数无效。请通过 tools/list 查询工具定义。'));
+    }
+    if (active.size >= maxActiveToolCalls) return respond(toolError('ZlibraryNo 正在处理其他请求。请稍后重试。'));
     const controller = new AbortController();
     const pending = callDesktop(registrationPath, name, args, controller.signal)
       .then(result => {
-        if (!controller.signal.aborted) return write(modernResult(id, result));
+        if (!controller.signal.aborted) return write(respond(result));
       })
       .catch(error => { writeError = error; })
       .finally(() => active.delete(id));
@@ -247,7 +255,7 @@ export async function runMcpStdio({ registrationPath, input = process.stdin, out
           || (!notification && typeof id !== 'string' && !Number.isSafeInteger(id))) {
         reply = rpcError(null, -32600, '无效的 MCP 请求。');
       } else if (notification) {
-        if (modern && request.method === 'notifications/cancelled') active.get(request.params?.requestId)?.controller.abort();
+        if (request.method === 'notifications/cancelled') active.get(request.params?.requestId)?.controller.abort();
         continue;
       } else if (active.has(id)) {
         reply = rpcError(null, -32600, 'MCP 请求 ID 已在使用。');
@@ -268,7 +276,7 @@ export async function runMcpStdio({ registrationPath, input = process.stdin, out
             reply = request.params.cursor === undefined
               ? modernResult(id, { tools: mcpTools, ...publicCache }) : invalidParams(id);
           } else if (request.method === 'tools/call') {
-            reply = beginModernToolCall(id, request.params);
+            reply = beginToolCall(id, request.params);
             if (!reply) continue;
           } else reply = unsupportedMethod(id);
         }
@@ -283,12 +291,8 @@ export async function runMcpStdio({ registrationPath, input = process.stdin, out
       } else if (!legacyVersion) reply = rpcError(id, -32002, '请先初始化 MCP。');
       else if (request.method === 'tools/list') reply = rpcResult(id, { tools: mcpTools });
       else if (request.method === 'tools/call') {
-        const { name, arguments: args = {} } = request.params ?? {};
-        const result = validMcpArguments(name, args)
-          ? await callDesktop(registrationPath, name, args)
-          : toolError('工具名称或参数无效。请通过 tools/list 查询工具定义。');
-        if (legacyVersion < '2025-06-18') delete result.structuredContent;
-        reply = rpcResult(id, result);
+        reply = beginToolCall(id, request.params ?? {});
+        if (!reply) continue;
       } else reply = unsupportedMethod(id);
     }
     await write(reply);

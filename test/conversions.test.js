@@ -8,6 +8,7 @@ import { setTimeout } from 'node:timers/promises';
 import { createConversions } from '../src/conversions.js';
 import { createLocalLibrary } from '../src/local-library.js';
 import { parsePdfPages } from '../src/convert-pdf.js';
+import { exportChapterPath } from '../src/export-chapter-paths.js';
 import { exportLocations } from '../src/export-destination.js';
 
 async function fixture(t, convert) {
@@ -206,6 +207,53 @@ test('export cancellation and restart remove staging while a complete published 
   assert.equal((await restarted.job(job.id)).status, 'completed');
   assert.equal((await restarted.job(second.id)).status, 'interrupted');
   assert.deepEqual(await readdir(destination), [published.name]);
+});
+
+test('chapter exports validate the selected formats and recover only complete published chapter sets', async t => {
+  const { open, libraryId, dataDir } = await fixture(t);
+  const destination = path.join(dataDir, '分章');
+  await mkdir(destination);
+  const markdownChapters = [exportChapterPath(1), exportChapterPath(2)];
+  const service = open({ allowExports: true, exportBook: async ({ directory, markdownLayout }) => {
+    assert.equal(markdownLayout, 'chapters');
+    await mkdir(path.join(directory, 'chapters'));
+    for (const file of ['index.md', ...markdownChapters]) await writeFile(path.join(directory, file), '正文');
+    return { files: [{ format: 'markdown', name: 'index.md' }], markdownChapters };
+  } });
+  const { selectionId } = await service.selectExportDirectory(destination);
+  const request = { libraryId, format: 'EXPORT', requestId: randomUUID(), exportFormats: ['markdown'],
+    destinationId: selectionId, markdownLayout: 'chapters' };
+  await assert.rejects(service.start({ ...request, exportFormats: ['jsonl'] }), /转换参数无效/);
+  await assert.rejects(service.start({ ...request, markdownLayout: 'invalid' }), /转换参数无效/);
+  const { job } = await service.start(request);
+  assert.equal((await service.start(request)).job.id, job.id);
+  await assert.rejects(service.start({ ...request, markdownLayout: undefined }), /已用于其他书籍或格式/);
+  const completed = await waitFor(service, job.id, 'completed');
+  assert.equal(completed.markdownLayout, 'chapters');
+  assert.deepEqual(completed.exportFiles, [{ format: 'markdown', name: 'index.md' }]);
+  const directory = await service.openableExportDirectory(job.id);
+  assert.equal(await readFile(path.join(directory, markdownChapters[1]), 'utf8'), '正文');
+  await service.close();
+
+  const history = path.join(dataDir, 'conversions.json');
+  const state = JSON.parse(await readFile(history, 'utf8'));
+  const published = state.jobs[0];
+  assert.equal(published.exportChapterCount, 2);
+  published.status = 'running';
+  delete published.exportFiles;
+  const partial = { ...published, id: randomUUID(), requestId: randomUUID() };
+  const partialDirectory = exportLocations(partial).final;
+  await mkdir(path.join(partialDirectory, 'chapters'), { recursive: true });
+  await writeFile(path.join(partialDirectory, 'index.md'), '目录');
+  await writeFile(path.join(partialDirectory, markdownChapters[0]), '正文');
+  state.jobs.push(partial);
+  await writeFile(history, JSON.stringify(state));
+
+  const restarted = open({ allowExports: true });
+  assert.equal((await restarted.job(job.id)).status, 'completed');
+  assert.equal(await restarted.openableExportDirectory(job.id), directory);
+  assert.equal((await restarted.job(partial.id)).status, 'interrupted');
+  assert.equal(await restarted.openableExportDirectory(partial.id), null);
 });
 
 test('only a native selection can queue an unindexed file and its path stays out of conversion history', async t => {

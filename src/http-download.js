@@ -64,7 +64,10 @@ export async function downloadHttp({ url, destination, headers = {}, signal, onP
     armIdle(idleTimeoutMs, idleMessage);
     stage = 'transferring';
 
-    const totalBytes = Number(response.headers.get('content-length')) || 0;
+    const contentLength = Number(response.headers.get('content-length'));
+    const encoding = response.headers.get('content-encoding')?.trim().toLowerCase();
+    // Fetch decodes compressed bodies, so their wire length cannot measure or validate the output.
+    const totalBytes = (!encoding || encoding === 'identity') && Number.isSafeInteger(contentLength) && contentLength > 0 ? contentLength : 0;
     let receivedBytes = 0;
     let lastPercent = -1;
     let lastReport = 0;
@@ -83,6 +86,8 @@ export async function downloadHttp({ url, destination, headers = {}, signal, onP
     });
     await pipeline(Readable.fromWeb(response.body), meter, createWriteStream(temporary, { flags: 'wx' }), { signal: transferSignal });
     if (!receivedBytes) throw new Error('下载的文件为空');
+    if (totalBytes && receivedBytes !== totalBytes) throw new Error('直连文件传输中断：接收字节数与文件大小不符，请稍后重试');
+    transferSignal.throwIfAborted();
     stage = 'saving';
     await rename(temporary, destination);
     return await stat(destination);

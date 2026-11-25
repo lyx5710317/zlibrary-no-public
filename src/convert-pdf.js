@@ -6,7 +6,7 @@ import { writeEpub } from './convert-ebook.js';
 import { reflowPdfPages } from './pdf-ai.js';
 
 export const pdfUnavailable = '缺少内置 PDF 识别组件，请检查 Windows 安装。';
-const maxText = 64 * 1024 * 1024;
+export const maxPdfTextBytes = 64 * 1024 * 1024;
 const maxFrame = 4 * 1024 * 1024;
 export const maxPdfPages = 3000;
 export const maxPreviewPages = 20;
@@ -82,7 +82,7 @@ async function readPdf({ executable, input, signal = new AbortController().signa
     cwd: path.dirname(executable), windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'],
   });
   const allPages = [];
-  const textLimit = previewDirectory ? 8 * 1024 * 1024 : maxText;
+  const textLimit = previewDirectory ? 8 * 1024 * 1024 : maxPdfTextBytes;
   let total = 0, textSize = 0, workerError;
   let buffer = '';
   const decoder = new StringDecoder('utf8');
@@ -124,12 +124,12 @@ async function readPdf({ executable, input, signal = new AbortController().signa
       if (workerError) throw workerError;
       buffer += decoder.write(chunk);
       for (let end; (end = buffer.indexOf('\n')) !== -1;) {
-        if (end > maxFrame) throw invalidFrame();
         const line = buffer.slice(0, end);
+        if (Buffer.byteLength(line) > maxFrame) throw invalidFrame();
         buffer = buffer.slice(end + 1);
         await accept(line);
       }
-      if (buffer.length > maxFrame) throw invalidFrame();
+      if (Buffer.byteLength(buffer) > maxFrame) throw invalidFrame();
     }
     const code = await completed;
     signal.throwIfAborted();

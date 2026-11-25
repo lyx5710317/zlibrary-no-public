@@ -41,12 +41,13 @@ test('EPUB text uses the package spine, resolves local paths and preserves base 
     'META-INF/container.xml': '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OPS/content.opf"/></rootfiles></container>',
     'OPS/content.opf': '<package xmlns="http://www.idpf.org/2007/opf"><manifest><item id="second" href="second.xhtml" media-type="application/xhtml+xml"/><item id="first" href="../第一章.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="first"/><itemref idref="second"/></spine></package>',
     'OPS/second.xhtml': '<html><body><p>Second chapter.</p></body></html>',
-    '第一章.xhtml': '<html><body><nav>Menu</nav><p><ruby>日本<rt>にほん</rt></ruby>語 &amp; 中文<br/>下一行</p><script>ignored</script></body></html>',
+    '第一章.xhtml': '<html><body><nav>Menu</nav><p><ruby>日本<rt>にほん</rt></ruby>語 &amp; 中文<br/>下一行</p>'
+      + '<pre><code>    indented\n\n\n\ttabbed</code></pre><p>Return to prose.</p><script>ignored</script></body></html>',
   };
   const zipBytes = buffer(zip.outputStream);
   for (const [name, data] of Object.entries(documents)) zip.addBuffer(Buffer.from(data), name);
   zip.end();
   await writeFile(input, await zipBytes);
   await convertEbook({ input, output });
-  assert.equal(await readFile(output, 'utf8'), '日本語 & 中文\n下一行\n\nSecond chapter.\n');
+  assert.equal(await readFile(output, 'utf8'), '日本語 & 中文\n下一行\n\n    indented\n\n\n\ttabbed\n\nReturn to prose.\n\nSecond chapter.\n');
 });

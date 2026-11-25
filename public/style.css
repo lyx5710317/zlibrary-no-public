@@ -67,6 +67,7 @@
 .conversion-force-ocr input{margin:0}
 .conversion-export-formats{min-width:0;display:flex;flex-wrap:wrap;gap:0 14px;margin:14px 0;padding:3px 10px 10px;border:1px solid var(--line);border-radius:6px}
 .conversion-export-formats legend,.conversion-export-destination{color:var(--muted);font-size:12px}
+.conversion-markdown-layout{margin:0 0 12px}
 .conversion-export-destination{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .conversion-export-destination span{min-width:0;overflow-wrap:anywhere}
 .conversion-jobs{list-style:none;padding:0;margin:14px 0 0;display:grid;gap:8px}
@@ -95,9 +96,11 @@ figure.conversion-preview-card figcaption{margin:0}
 #conversion-pdf-workspace-controls,.conversion-pdf-workspace-export{margin:12px 0;padding:10px 12px;border:1px solid var(--line);border-radius:6px}
 #conversion-pdf-workspace-controls .conversion-pdf-fields{margin-top:0}
 #conversion-pdf-workspace-controls .conversion-submit-actions{margin-top:10px}
-#conversion-pdf-workspace-progress{color:var(--muted);font-size:12px}
+#conversion-pdf-workspace-progress{min-width:0;overflow-wrap:anywhere;color:var(--muted);font-size:12px}
+#conversion-pdf-workspace-progress.danger-text{color:var(--danger)}
 .conversion-pdf-workspace-export{display:grid;gap:10px}
 .conversion-pdf-workspace-export .conversion-export-formats{margin:0}
+.conversion-export-help{margin:5px 0 0;color:var(--muted);font-size:12px}
 .conversion-pdf-workspace-export>button{justify-self:end}
 #conversion-preview-low-lines{max-height:12lh;overflow:auto;margin:5px 0 0;padding-left:20px;overflow-wrap:anywhere;font-size:12px}
 .transfer-settings{margin-bottom:22px}

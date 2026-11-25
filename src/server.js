@@ -370,6 +370,7 @@ export async function startLibrary({
           case '/api/conversions/start': return json(res, 200, await conversions.start(input));
           case '/api/conversions/cancel': return json(res, 200, await conversions.cancel(input));
           case '/api/conversions/pdf/rerun': return json(res, 200, await conversions.rerunPdfPage(input));
+          case '/api/conversions/pdf/resume': return json(res, 200, await conversions.resumePdf(input));
           case '/api/conversions/pdf/relink': return json(res, 200, await conversions.relinkPdfSource(input));
           case '/api/search': {
             const query = String(input.query || '').trim();

@@ -8,11 +8,12 @@ import test from 'node:test';
 import { createConversions } from '../src/conversions.js';
 import { createLocalLibrary } from '../src/local-library.js';
 
-async function waitFor(service, id, status) {
+async function waitFor(service, id, status, { canResume = false } = {}) {
   for (let attempt = 0; attempt < 200; attempt++) {
     const job = await service.job(id);
-    if (job.status === status) return job;
-    assert.ok(['queued', 'running'].includes(job.status), `${job.status}: ${job.error || ''}`);
+    if (job.status === status) {
+      if (!canResume || job.pdfCanResume) return job;
+    } else assert.ok(['queued', 'running'].includes(job.status), `${job.status}: ${job.error || ''}`);
     await pause(10);
   }
   assert.fail(`PDF job never reached ${status}`);
@@ -34,12 +35,13 @@ async function fixture(t, extractPdf) {
   ]);
   const library = await createLocalLibrary({ dataDir: root, getJobs: () => [] });
   const opened = [];
-  const open = () => {
+  const open = (overrides = {}) => {
     const service = createConversions({ dataDir: root, library, allowExports: true, pdfWorkerPath, extractPdf,
       async renderPdf({ page, previewDirectory }) { await writeFile(path.join(previewDirectory, `page-${page}.jpg`), 'original preview'); return true; },
       aiSettings: { profile: async () => ({ id: randomUUID(), model: 'fixture' }), formatter: async () => ({
         complete: async () => '{"joins":[{"after":1,"separator":"space"}]}',
       }) },
+      ...overrides,
     });
     opened.push(service);
     return service;
@@ -113,6 +115,215 @@ test('PDF workspaces keep raw text, replace one page, verify a reselected file a
   assert.equal(corpus[1].text, '改用 OCR 的第二頁。');
   assert.equal(calls.length, 2);
   assert.ok(!JSON.stringify(corpus).includes(root));
+});
+
+test('whole-book continuation queues the same job and extracts only absent, corrupt, or failed PDF pages', async t => {
+  const frames = Array.from({ length: 5 }, (_, index) => ({ page: index + 1, total: 5, text: `Text page ${index + 1}.`,
+    ocr: false, lowConfidence: [] }));
+  frames[3] = { ...frames[3], text: '', warning: 'EMPTY' };
+  const calls = [];
+  const { source, originalBytes, open, root } = await fixture(t, async ({ pages, onPage }) => {
+    calls.push(pages);
+    if (!pages) {
+      for (const frame of frames.slice(0, 4)) {
+        await onPage(frame.page === 2 ? { ...frame, text: '', warning: 'PAGE_READ' } : frame);
+      }
+      throw new Error('fixture stop after four physical pages');
+    }
+    if (!onPage) return [{ ...frames[0], text: '保留单页修正结果。', ocr: true }];
+    const extracted = frames.filter(frame => pages.includes(frame.page));
+    for (const frame of extracted) await onPage(frame);
+    return extracted;
+  });
+  const first = open();
+  const original = await first.selectLocalFile(source);
+  const start = { selectionId: original.selectionId, format: 'EPUB', requestId: randomUUID() };
+  const initiated = await first.start(start);
+  const id = initiated.job.id;
+  await waitFor(first, id, 'failed');
+  await first.close();
+
+  const service = open();
+  assert.equal((await service.pdfWorkspace(id)).canResume, true);
+  assert.equal((await service.pdfWorkspace(id)).canRerun, false);
+  assert.equal((await service.job(id)).pdfCanResume, true);
+  await assert.rejects(service.resumePdf({ id, requestId: randomUUID() }), /重新选择原 PDF/u);
+  const wrong = path.join(root, 'wrong.pdf');
+  await writeFile(wrong, '%PDF-1.4\nDifferent fiction source');
+  const invalid = await service.selectLocalFile(wrong);
+  await assert.rejects(service.resumePdf({ id, requestId: randomUUID(), selectionId: invalid.selectionId }), /不一致/u);
+  assert.equal((await service.job(id)).status, 'failed');
+
+  const moved = path.join(root, 'moved.pdf');
+  await writeFile(moved, originalBytes);
+  const same = await service.selectLocalFile(moved);
+  const { job: edited } = await service.rerunPdfPage({ id, page: 1, requestId: randomUUID(), selectionId: same.selectionId,
+    layout: 'vertical-rtl', language: 'zh-Hant', ocr: true });
+  await waitFor(service, edited.id, 'completed');
+  const fixedPage = await service.pdfPage(id, 1);
+  await writeFile(path.join(root, 'pdf-pages', id, 'page-3.json'), '{ invalid page record');
+
+  const request = { id, requestId: randomUUID() };
+  const continued = await service.resumePdf(request);
+  assert.equal(continued.job.id, id);
+  assert.equal((await service.resumePdf(request)).job.id, id);
+  const completed = await waitFor(service, id, 'completed');
+  assert.ok(completed.resultLibraryId);
+  assert.deepEqual(calls, [undefined, [1], [2, 3, 5]]);
+  assert.deepEqual(await service.pdfPage(id, 1), fixedPage);
+  assert.equal((await service.pdfPage(id, 4)).warning, 'EMPTY');
+  assert.equal((await service.pdfWorkspace(id)).canExport, true);
+  assert.equal((await service.pdfWorkspace(id)).canResume, false);
+  assert.equal(await readFile(moved, 'utf8'), originalBytes);
+  assert.equal((await service.start(start)).job.id, id);
+  await service.close();
+  assert.equal((await open().resumePdf(request)).job.resultLibraryId, completed.resultLibraryId);
+});
+
+test('continuation finishes EPUB from saved pages and keeps the original AI profile even if its configuration changes', async t => {
+  const originalProfile = { id: randomUUID(), model: 'original-fixture' };
+  const stop = Promise.withResolvers();
+  let recognized = 0;
+  const { source, open } = await fixture(t, async ({ onPage }) => {
+    recognized++;
+    const frames = [1, 2].map(page => ({ page, total: 2, text: `First line on page ${page}\ncontinues here.`,
+      ocr: false, lowConfidence: [] }));
+    for (const frame of frames) await onPage(frame);
+    return frames;
+  });
+  let requests = 0;
+  const first = open({ aiSettings: { profile: async () => originalProfile, formatter: async id => {
+    assert.equal(id, originalProfile.id);
+    return { async complete({ signal }) {
+      if (++requests === 1) return '{"joins":[{"after":1,"separator":"space"}]}';
+      stop.resolve();
+      return pause(2000, undefined, { signal });
+    } };
+  } } });
+  const original = await first.selectLocalFile(source);
+  const started = await first.start({ selectionId: original.selectionId, format: 'EPUB', ai: true, requestId: randomUUID() });
+  await stop.promise;
+  await first.close();
+
+  const attempted = [];
+  const second = open({ aiSettings: { profile: async () => ({ id: randomUUID(), model: 'new-profile' }),
+    async formatter(id) { attempted.push(id); throw new Error('配置已变更'); } } });
+  const id = started.job.id;
+  assert.equal((await second.job(id)).status, 'interrupted');
+  const saved = await second.pdfPage(id, 1);
+  assert.equal(saved.ai, 'checked');
+  assert.equal(saved.text, 'First line on page 1 continues here.');
+  const same = await second.selectLocalFile(source);
+  await second.resumePdf({ id, requestId: randomUUID(), selectionId: same.selectionId });
+  const completed = await waitFor(second, id, 'completed');
+  assert.equal(recognized, 1);
+  assert.deepEqual(attempted, [originalProfile.id]);
+  assert.deepEqual(completed.aiSummary, { checked: 1, fallback: 1 });
+  assert.equal((await second.pdfPage(id, 1)).text, saved.text);
+  assert.equal((await second.pdfPage(id, 2)).ai, 'fallback');
+});
+
+test('continuing a PDF keeps older queued reruns and same-request retries in order', async t => {
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const calls = [];
+  const { source, open, exportRoot } = await fixture(t, async ({ pages, onPage }) => {
+    calls.push(pages);
+    if (!pages) {
+      for (const frame of initialPages) await onPage(frame);
+      throw new Error('fixture stopped after saving all physical pages');
+    }
+    if (pages[0] === 1) {
+      entered.resolve();
+      await release.promise;
+    }
+    return [{ ...initialPages[pages[0] - 1], text: `Rechecked page ${pages[0]}.` }];
+  });
+  const service = open();
+  const picked = await service.selectLocalFile(source);
+  const { job: full } = await service.start({ selectionId: picked.selectionId, format: 'EPUB', requestId: randomUUID() });
+  await waitFor(service, full.id, 'failed');
+  const { job: first } = await service.rerunPdfPage({ id: full.id, page: 1, requestId: randomUUID() });
+  try {
+    await entered.promise;
+    const rerun = { id: full.id, page: 2, requestId: randomUUID() };
+    const { job: second } = await service.rerunPdfPage(rerun);
+    const destination = await service.selectExportDirectory(exportRoot);
+    const exportRequest = { pdfJobId: full.id, format: 'EXPORT', exportFormats: ['jsonl'],
+      destinationId: destination.selectionId, requestId: randomUUID() };
+    const { job: exported } = await service.start(exportRequest);
+    await service.resumePdf({ id: full.id, requestId: randomUUID() });
+    assert.equal((await service.rerunPdfPage(rerun)).job.id, second.id);
+    assert.equal((await service.start(exportRequest)).job.id, exported.id);
+    release.resolve();
+    await waitFor(service, first.id, 'completed');
+    await waitFor(service, second.id, 'completed');
+    await waitFor(service, exported.id, 'completed');
+    await waitFor(service, full.id, 'completed');
+    assert.deepEqual(calls, [undefined, [1], [2]]);
+    assert.match((await service.pdfPage(full.id, 2)).text, /Rechecked page 2/u);
+  } finally {
+    release.resolve();
+  }
+});
+
+test('a blank page rerun preserves existing text and can save an untouched blank page', async t => {
+  const { source, open } = await fixture(t, async ({ pages, onPage }) => {
+    if (!pages) {
+      await onPage(initialPages[0]);
+      throw new Error('fixture stopped at page one');
+    }
+    return [{ ...initialPages[2], page: pages[0] }];
+  });
+  const service = open();
+  const picked = await service.selectLocalFile(source);
+  const { job: full } = await service.start({ selectionId: picked.selectionId, format: 'EPUB', requestId: randomUUID() });
+  await waitFor(service, full.id, 'failed');
+  const original = await service.pdfPage(full.id, 1);
+  const { job: blank } = await service.rerunPdfPage({ id: full.id, page: 1, requestId: randomUUID() });
+  const failed = await waitFor(service, blank.id, 'failed');
+  assert.match(failed.error, /保留此前的结果/u);
+  assert.deepEqual(await service.pdfPage(full.id, 1), original);
+  const { job: untouched } = await service.rerunPdfPage({ id: full.id, page: 3, requestId: randomUUID() });
+  await waitFor(service, untouched.id, 'completed');
+  assert.equal((await service.pdfPage(full.id, 3)).warning, 'EMPTY');
+});
+
+test('a source change during continuation preserves earlier PDF checkpoints', async t => {
+  let mutate = true;
+  const calls = [];
+  const { source, originalBytes, open } = await fixture(t, async ({ pages, onPage }) => {
+    calls.push(pages);
+    if (!pages) {
+      await onPage(initialPages[0]);
+      throw new Error('fixture ended after page one');
+    }
+    const extracted = initialPages.filter(frame => pages.includes(frame.page));
+    for (const frame of extracted) await onPage(frame);
+    if (mutate) await writeFile(source, '%PDF-1.4\nA different document replaced the file during its continuation.');
+    return extracted;
+  });
+  const service = open();
+  const input = await service.selectLocalFile(source);
+  const { job: full } = await service.start({ selectionId: input.selectionId, format: 'EPUB', requestId: randomUUID() });
+  await waitFor(service, full.id, 'failed', { canResume: true });
+  const original = await service.pdfPage(full.id, 1);
+  await service.resumePdf({ id: full.id, requestId: randomUUID() });
+  const failed = await waitFor(service, full.id, 'failed', { canResume: true });
+  assert.match(failed.error, /识别期间原 PDF 已变更/u);
+  assert.deepEqual((await service.pdfWorkspace(full.id)).savedPages, [1]);
+  const retained = await service.pdfPage(full.id, 1);
+  assert.equal(retained.rawText, original.rawText);
+  assert.equal(retained.text, original.text);
+  assert.equal(retained.imageAvailable, false);
+
+  mutate = false;
+  await writeFile(source, originalBytes);
+  const restored = await service.selectLocalFile(source);
+  await service.resumePdf({ id: full.id, requestId: randomUUID(), selectionId: restored.selectionId });
+  await waitFor(service, full.id, 'completed');
+  assert.deepEqual(calls, [undefined, [2, 3], [2, 3]]);
+  assert.deepEqual(await service.pdfPage(full.id, 1), original);
 });
 
 test('an interrupted full extraction keeps prior pages and can fill an absent page without restarting the book', async t => {

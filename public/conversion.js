@@ -8,6 +8,8 @@ const operation = form.querySelector('#conversion-operation');
 const exportOptions = form.querySelector('#conversion-export-options');
 const exportFormats = form.querySelector('#conversion-export-formats');
 const exportInputs = [...exportFormats.querySelectorAll('input[type="checkbox"]')];
+const markdownLayoutLabel = form.querySelector('#conversion-markdown-layout-label');
+const markdownLayout = form.querySelector('#conversion-markdown-layout');
 const chooseDestination = form.querySelector('#conversion-export-directory');
 const destinationLabel = form.querySelector('#conversion-export-destination');
 const pdfOptions = form.querySelector('#conversion-pdf-options');
@@ -57,6 +59,7 @@ const workspaceLanguage = previewPane.querySelector('#conversion-pdf-workspace-l
 const workspaceOcr = previewPane.querySelector('#conversion-pdf-workspace-ocr');
 const workspaceReselect = previewPane.querySelector('#conversion-pdf-workspace-reselect');
 const workspaceRerun = previewPane.querySelector('#conversion-pdf-workspace-rerun');
+const workspaceResume = previewPane.querySelector('#conversion-pdf-workspace-resume');
 const workspaceCancel = previewPane.querySelector('#conversion-pdf-workspace-cancel');
 const workspaceProgress = previewPane.querySelector('#conversion-pdf-workspace-progress');
 const workspaceRaw = previewPane.querySelector('#conversion-pdf-workspace-raw');
@@ -65,13 +68,17 @@ const workspaceExportToggle = previewPane.querySelector('#conversion-pdf-workspa
 const workspaceExportForm = previewPane.querySelector('#conversion-pdf-workspace-export-form');
 const workspaceExportFormats = workspaceExportForm.querySelector('#conversion-pdf-workspace-export-formats');
 const workspaceExportInputs = [...workspaceExportFormats.querySelectorAll('input[type="checkbox"]')];
+const workspaceMerge = workspaceExportForm.querySelector('#conversion-pdf-workspace-merge');
 const workspaceDirectory = workspaceExportForm.querySelector('#conversion-pdf-workspace-directory');
 const workspaceDestination = workspaceExportForm.querySelector('#conversion-pdf-workspace-destination');
 const workspaceExport = workspaceExportForm.querySelector('#conversion-pdf-workspace-export');
 
 const outputs = new Map([['EPUB', 'TXT'], ['TXT', 'EPUB'], ['PDF', 'EPUB'], ['FB2', 'EPUB']]);
+const exportableBooks = new Set(['EPUB', 'TXT', 'FB2']);
 const exportNames = new Map([['markdown', 'Markdown'], ['jsonl', 'JSONL']]);
 const active = new Set(['queued', 'running']);
+const activeRefreshDelay = 1200;
+const idleRefreshDelay = 5000;
 const statusLabels = new Map([
   ['queued', '等待转换'], ['running', '正在转换'], ['completed', '已加入书库'],
   ['failed', '转换失败'], ['cancelled', '已取消'], ['interrupted', '已中断'],
@@ -84,6 +91,9 @@ const exportLabels = new Map([
 ]);
 const rerunLabels = new Map([
   ['queued', '等待重跑'], ['running', '正在重跑'], ['completed', '重跑完成'], ['failed', '重跑失败'],
+]);
+const resumeLabels = new Map([
+  ['queued', '等待续转'], ['running', '正在续转'], ['completed', '续转完成，已加入书库'], ['failed', '续转失败'],
 ]);
 const previewWarnings = new Map([
   ['EMPTY', '此页未识别到文字。'], ['PAGE_READ', '此页无法读取或识别。'],
@@ -100,7 +110,7 @@ export function conversionOutputFormat(format) {
 }
 
 export function supportsBookExport(format) {
-  return Boolean(chooseExportDirectory) && (format === 'EPUB' || format === 'TXT');
+  return Boolean(chooseExportDirectory) && exportableBooks.has(format);
 }
 
 function selectedExports(inputs = exportInputs) {
@@ -293,6 +303,7 @@ async function openPreview(view, job) {
   previewBack.focus();
   if (workspace) {
     for (const input of workspaceExportInputs) input.checked = true;
+    workspaceMerge.checked = false;
     await readWorkspace(view, preview, 1);
     return;
   }
@@ -325,7 +336,8 @@ function renderJob(view, job) {
   const exported = job.format === 'EXPORT';
   const rerun = job.format === 'PDF_PAGE';
   const arrangement = job.outputLayout === 'vertical-rtl' ? ' · 竖排' : job.outputLayout === 'horizontal' ? ' · 横排' : '';
-  const target = exported ? job.exportFormats?.map(format => exportNames.get(format)).join(' + ') || '文档' : job.format;
+  const target = exported ? job.exportFormats?.map(format => format === 'markdown' && job.markdownLayout === 'chapters'
+    ? 'Markdown（按章）' : exportNames.get(format)).join(' + ') || '文档' : job.format;
   const formats = rerun ? `PDF · 第 ${job.page} 页`
     : `${job.sourceFormat} → ${target}${arrangement}${job.preview ? ' · 选页试转' : ''}`;
   info.append(createNode('strong', '', job.sourceTitle || '书库文件'),
@@ -383,49 +395,82 @@ function workspaceJob(view, preview) {
   return view.jobs.find(job => job.format === 'PDF_PAGE' && job.pdfJobId === preview.job.id && job.page === preview.pageNumber);
 }
 
+function workspaceParent(view, preview) {
+  return view.jobs.find(job => job.id === preview.job.id);
+}
+
 function renderWorkspace(view) {
   const preview = view.preview;
   const workspace = preview?.workspace;
   const metadata = workspace ? preview.metadata : null;
+  const parent = workspace && workspaceParent(view, preview);
+  const resuming = Boolean(parent && active.has(parent.status));
   workspaceControls.hidden = !workspace;
   workspacePrevious.hidden = workspaceNext.hidden = !workspace;
-  workspacePrevious.disabled = !metadata || preview.pageNumber <= 1;
-  workspaceNext.disabled = !metadata || preview.pageNumber >= metadata.pageCount;
+  previewPage.disabled = resuming;
+  workspacePrevious.disabled = resuming || !metadata || preview.pageNumber <= 1;
+  workspaceNext.disabled = resuming || !metadata || preview.pageNumber >= metadata.pageCount;
   previewColumns.hidden = Boolean(workspace && !preview.page);
   if (!workspace) workspaceRaw.hidden = true;
 
   const job = metadata && workspaceJob(view, preview);
-  const pending = job && active.has(job.status);
+  const pagePending = Boolean(job && active.has(job.status));
+  const pending = resuming || pagePending;
   const canRerun = metadata?.canRerun === true;
-  const disallowRerun = !metadata || !preview.page || !view.available || !view.pdfAvailable || view.busy || Boolean(pending);
+  const canWork = Boolean(metadata && view.available && view.pdfAvailable && !view.busy && !resuming);
+  const disallowRerun = !canWork || !preview.page || pagePending;
   workspaceLayout.disabled = workspaceLanguage.disabled = workspaceOcr.disabled = disallowRerun;
   workspaceRerun.disabled = disallowRerun || !canRerun;
+  workspaceResume.hidden = metadata?.canResume !== true;
+  workspaceResume.disabled = workspaceResume.hidden || !canWork || !canRerun
+    || view.jobs.some(item => item.format === 'PDF_PAGE' && item.pdfJobId === preview.job.id && active.has(item.status));
   workspaceReselect.hidden = metadata?.canReselect !== true || canRerun || !chooseLocalFile;
-  workspaceReselect.disabled = view.busy || Boolean(pending);
+  workspaceReselect.disabled = view.busy || pending;
   workspaceCancel.hidden = !pending;
   workspaceCancel.disabled = view.busy;
-  workspaceProgress.textContent = job
-    ? job.error || rerunLabels.get(job.status) || statusLabels.get(job.status) || ''
-    : metadata && !canRerun ? '原 PDF 不可用，仍可查看已保存的文字。' : '';
+  workspaceCancel.textContent = resuming ? '取消续转' : '取消重跑';
+  const resumeStatus = parent && (resuming || preview.resumeRequested);
+  const statusJob = resumeStatus ? parent : job;
+  const labels = resumeStatus ? resumeLabels : rerunLabels;
+  const progress = resumeStatus && parent.progress;
+  const pages = progress ? ` · ${progress.phase === 'ai' ? 'AI 重排' : '已处理'} ${progress.page} / ${progress.total} 页` : '';
+  workspaceProgress.textContent = statusJob
+    ? statusJob.error || ((labels.get(statusJob.status) || statusLabels.get(statusJob.status) || '') + pages)
+    : metadata?.canResume && !canRerun && metadata.canReselect ? '重新选择原 PDF 后可继续转换全书。'
+      : metadata && !canRerun ? '原 PDF 不可用，仍可查看已保存的文字。' : '';
+  workspaceProgress.classList.toggle('danger-text', Boolean(statusJob?.error));
 
   const canExport = metadata?.canExport === true && view.exportAvailable;
   const showingExport = canExport && preview.exportOpen;
   workspaceExportToggle.hidden = !canExport;
-  workspaceExportToggle.disabled = view.busy;
+  workspaceExportToggle.disabled = view.busy || resuming;
   workspaceExportToggle.setAttribute('aria-expanded', String(Boolean(showingExport)));
   workspaceExportForm.hidden = !showingExport;
-  workspaceExportFormats.disabled = workspaceDirectory.disabled = view.busy;
+  workspaceExportFormats.disabled = workspaceDirectory.disabled = workspaceMerge.disabled = view.busy || resuming;
   const destination = workspace ? preview.destination : null;
   workspaceDirectory.textContent = destination ? '更改保存目录…' : '选择保存目录…';
   workspaceDestination.textContent = destination?.label || '请选择保存目录';
-  workspaceExport.disabled = !showingExport || !destination || view.busy || !selectedExports(workspaceExportInputs).length;
+  workspaceExport.disabled = !showingExport || !destination || view.busy || resuming || !selectedExports(workspaceExportInputs).length;
 }
 
 function replaceJobs(view, jobs) {
   const previous = view.jobs;
   view.jobs = jobs;
   const preview = view.preview;
-  if (!preview?.workspace || !preview.metadata) return;
+  if (!preview?.workspace) return;
+  const parent = workspaceParent(view, preview);
+  const prior = previous.find(job => job.id === preview.job.id);
+  if (parent && active.has(prior?.status) && !active.has(parent.status)) {
+    preview.resumeRequested = true;
+    if (preview.metadata) preview.metadata.canResume = false;
+    void readWorkspace(view, preview, preview.pageNumber);
+    return;
+  }
+  if (parent?.pdfCanResume && !prior?.pdfCanResume && !preview.metadata?.canResume) {
+    void readWorkspace(view, preview, preview.pageNumber);
+    return;
+  }
+  if (!preview.metadata) return;
   const updated = jobs.filter(job => job.format === 'PDF_PAGE' && job.pdfJobId === preview.job.id && job.status === 'completed'
     && !previous.some(old => old.id === job.id && old.status === 'completed'));
   if (updated.length) {
@@ -445,6 +490,8 @@ function render(view) {
   operation.disabled = view.busy;
   exportOptions.hidden = !exporting;
   exportFormats.disabled = !view.exportAvailable || view.busy;
+  markdownLayoutLabel.hidden = !exporting || !selected.includes('markdown');
+  markdownLayout.disabled = markdownLayoutLabel.hidden || !view.exportAvailable || view.busy;
   chooseDestination.disabled = !view.exportAvailable || view.busy;
   chooseDestination.textContent = view.destination ? '更改保存目录…' : '选择保存目录…';
   destinationLabel.textContent = view.destination?.label || '请选择保存目录';
@@ -525,8 +572,9 @@ async function refresh(view) {
     view.readFailed = retry = true;
     notice(actionNotice, error.message, true);
   } finally {
-    if (current === view && view.read === read && (retry || view.jobs.some(job => active.has(job.status)))) {
-      view.timer = setTimeout(() => void refresh(view), 1200);
+    if (current === view && view.read === read && (retry || view.available)) {
+      const working = retry || view.jobs.some(job => active.has(job.status));
+      view.timer = setTimeout(() => void refresh(view), working ? activeRefreshDelay : idleRefreshDelay);
     }
   }
 }
@@ -547,16 +595,24 @@ async function write(view, action, input, button) {
       if (view.preview && view.preview.job.id === (input.previewJobId || input.pdfJobId)) clearPreview(view);
     }
     if (action === '/pdf/rerun') view.requests.delete('pdf-rerun');
+    if (action === '/pdf/resume') {
+      view.requests.delete('pdf-resume');
+      if (view.preview?.job.id === job.id) view.preview.resumeRequested = true;
+    }
     replaceJobs(view, [job, ...view.jobs.filter(previous => previous.id !== job.id)]);
     const exported = job.format === 'EXPORT';
     const rerun = job.format === 'PDF_PAGE';
     const message = action === '/start'
       ? (exported ? '已提交导出任务。' : job.preview ? '已提交试转任务。' : '已提交转换任务。')
       : action === '/pdf/rerun' ? '已提交单页重跑任务。'
+      : action === '/pdf/resume' ? '已提交全书续转任务。'
       : exported ? '已请求取消导出。' : rerun ? '已请求取消重跑。' : '已请求取消转换。';
     notice(actionNotice, message);
     render(view);
     if (action === '/start') jobsList.querySelector(`[data-conversion-job="${CSS.escape(job.id)}"]`)?.focus({ preventScroll: true });
+    if (action === '/pdf/resume' && view.preview?.job.id === job.id && !active.has(job.status)) {
+      void readWorkspace(view, view.preview, view.preview.pageNumber);
+    }
     void refresh(view);
   } catch (error) {
     if (current === view) notice(actionNotice, error.message, true);
@@ -577,6 +633,7 @@ function setSource(view, book, mode = 'convert') {
   view.destination = null;
   operation.value = supportsBookExport(book?.format) ? mode : 'convert';
   for (const input of exportInputs) input.checked = true;
+  markdownLayout.value = 'single';
   forceOcr.checked = false;
   aiReflow.checked = false;
   aiProvider.value = 'api';
@@ -672,8 +729,10 @@ function submitSource(asPreview) {
   const { book } = view;
   const source = book.selectionId ? { selectionId: book.selectionId } : { libraryId: book.id };
   if (operation.value === 'export') {
+    const formats = selectedExports();
     if (!asPreview && view.destination) submit(view, 'export', {
-      ...source, format: 'EXPORT', exportFormats: selectedExports(), destinationId: view.destination.selectionId,
+      ...source, format: 'EXPORT', exportFormats: formats, destinationId: view.destination.selectionId,
+      ...(formats.includes('markdown') && markdownLayout.value === 'chapters' && { markdownLayout: 'chapters' }),
     }, button);
     return;
   }
@@ -730,16 +789,24 @@ workspaceRerun.addEventListener('click', () => {
   const view = current;
   const preview = view?.preview;
   if (!preview?.workspace || !preview.page || workspaceRerun.disabled) return;
+  preview.resumeRequested = false;
   submit(view, 'pdf-rerun', {
     id: preview.job.id, page: preview.pageNumber,
     ocr: workspaceOcr.value === 'force', layout: workspaceLayout.value, language: workspaceLanguage.value,
   }, workspaceRerun, '/pdf/rerun');
 });
+workspaceResume.addEventListener('click', () => {
+  const view = current;
+  const preview = view?.preview;
+  if (!preview?.workspace || workspaceResume.disabled) return;
+  submit(view, 'pdf-resume', { id: preview.job.id }, workspaceResume, '/pdf/resume');
+});
 workspaceCancel.addEventListener('click', () => {
   const view = current;
   const preview = view?.preview;
   if (!preview?.workspace || workspaceCancel.disabled) return;
-  const job = workspaceJob(view, preview);
+  const parent = workspaceParent(view, preview);
+  const job = active.has(parent?.status) ? parent : workspaceJob(view, preview);
   if (job && active.has(job.status)) void write(view, '/cancel', { id: job.id }, workspaceCancel);
 });
 workspaceReselect.addEventListener('click', async () => {
@@ -767,7 +834,10 @@ workspaceReselect.addEventListener('click', async () => {
     if (current === view) {
       view.busy = false;
       render(view);
-      if (view.preview === preview && relinked && !workspaceRerun.disabled) workspaceRerun.focus();
+      if (view.preview === preview && relinked) {
+        if (!workspaceResume.disabled) workspaceResume.focus();
+        else if (!workspaceRerun.disabled) workspaceRerun.focus();
+      }
     }
   }
 });
@@ -792,6 +862,7 @@ workspaceExportForm.addEventListener('submit', event => {
   submit(view, 'pdf-export', {
     pdfJobId: preview.job.id, format: 'EXPORT', exportFormats: selectedExports(workspaceExportInputs),
     destinationId: preview.destination.selectionId,
+    ...(workspaceMerge.checked && { pdfMergeAcrossPages: true }),
   }, workspaceExport);
 });
 previewZoom.addEventListener('click', () => zoomPreviewImage(!previewImageViewport.classList.contains('zoomed')));

@@ -55,7 +55,7 @@ function getJoins(response, count) {
   return result;
 }
 
-export async function reflowPdfPages(pages, { formatter, language, signal, onProgress = () => {} }) {
+export async function reflowPdfPages(pages, { formatter, language, signal, onProgress = () => {}, onPage }) {
   if (!formatter) return { pages };
   const result = [];
   const aiSummary = { checked: 0, fallback: 0 };
@@ -95,6 +95,8 @@ export async function reflowPdfPages(pages, { formatter, language, signal, onPro
         aiSummary.fallback++;
       }
     }
+    await onPage?.(updated, page);
+    signal.throwIfAborted();
     result.push(updated);
     onProgress({ page: result.length, total: pages.length, phase: 'ai' });
   }

@@ -6,7 +6,6 @@ export function watchDownload(context, page, { idleTimeoutMs = 120000, totalTime
   let rejectFailure, failureError, idleTimer, totalTimer, disposed = false;
   let received = -1, transferring = false, sawProgress = false, completed = false;
   const popups = new Set();
-  const navigationErrors = new Map();
   let limitTimer;
   const failure = new Promise((_, reject) => { rejectFailure = reject; });
   failure.catch(() => {});
@@ -29,15 +28,15 @@ export function watchDownload(context, page, { idleTimeoutMs = 120000, totalTime
       popups.add(popup);
       await popup.waitForLoadState('domcontentloaded', { timeout: 15000 });
       if (checkLimit) { const limit = await checkLimit(popup); if (limit && !disposed) { fail(limit); return; } }
-      const status = navigationErrors.get(popup.url());
-      if (status && !disposed) failHttp(status);
+      // The first popup response can arrive before Playwright assigns its frame.
+      // Read the popup's own navigation status so another tab at the same URL cannot fail this download.
+      const status = await popup.evaluate(() => performance.getEntriesByType('navigation')[0]?.responseStatus);
+      if (status >= 400 && !disposed) failHttp(status);
     } catch { /* Closing or attachment-download popups need no document check. */ }
   }
   async function onResponse(response) {
     try {
       if (disposed || !response.request().isNavigationRequest()) return;
-      // The first popup response can arrive before Playwright has assigned its frame.
-      if (response.status() >= 400) navigationErrors.set(response.url(), response.status());
       const frame = response.frame(), responsePage = frame.page();
       if (frame !== responsePage.mainFrame()) return;
       if (responsePage !== page && await responsePage.opener() !== page) return;

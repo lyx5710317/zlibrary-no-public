@@ -41,7 +41,9 @@ function normalizeBaseUrl(value) {
   }
   let pathname = url.pathname.replace(/\/+$/u, '');
   if (pathname.endsWith(completionPath)) pathname = pathname.slice(0, -completionPath.length).replace(/\/+$/u, '');
-  return url.origin + pathname;
+  const normalized = url.origin + pathname;
+  if (normalized.length > 2048) throw new Error(error);
+  return normalized;
 }
 
 function present(data, available) {

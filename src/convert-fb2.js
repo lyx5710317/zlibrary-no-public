@@ -264,7 +264,7 @@ function document(title, content, language) {
   return `<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="${language}" lang="${language}"><head><title>${escape(title)}</title><link href="layout.css" rel="stylesheet" type="text/css"/></head><body>${content}</body></html>`;
 }
 
-async function writeBook(root, { input, output, signal, title, author, language }) {
+function publication(root, { input, signal, title, author, language }) {
   const info = elements(elements(root, 'description')[0], 'title-info')[0];
   const bookTitle = value(elements(info, 'book-title')[0]) || title || path.parse(input).name;
   const creators = elements(info, 'author').map(node => ['first-name', 'middle-name', 'last-name'].map(part =>
@@ -276,10 +276,21 @@ async function writeBook(root, { input, output, signal, title, author, language 
   const targets = buildTargets(chapters, signal);
   const { images, imageFor } = imageReader(root);
   const coverNode = elements(elements(info, 'coverpage')[0], 'image')[0];
+  return { bookTitle, creators, lang, description, chapters, targets, images, imageFor, coverNode, namespace: root.namespaceURI };
+}
+
+export async function readFb2Publication(input, options = {}) {
+  const root = await readBook(input, options.signal);
+  return publication(root, { ...options, input });
+}
+
+async function writeBook(root, { input, output, signal, title, author, language }) {
+  const { bookTitle, creators, lang, description, chapters, targets, images, imageFor, coverNode, namespace } =
+    publication(root, { input, signal, title, author, language });
   const cover = coverNode && imageFor(coverNode);
   let textBytes = 0;
   const documents = chapters.map(chapter => {
-    const context = { ...targets, imageFor, notes: chapter.notes, namespace: root.namespaceURI, signal };
+    const context = { ...targets, imageFor, notes: chapter.notes, namespace, signal };
     const content = chapter.content.map(node => renderNode(node, context)).join('');
     const text = document(chapter.label, content, languageTag(chapter.body.getAttributeNS(xml, 'lang')) || lang);
     textBytes += Buffer.byteLength(text);

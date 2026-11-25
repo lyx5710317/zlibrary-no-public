@@ -70,3 +70,11 @@ test('PDF image-only rendering runs separately without recognizing text', async 
   assert.equal(await readFile(path.join(previewDirectory, 'page-2.jpg'), 'utf8'), 'fixture image');
   await assert.rejects(renderPdfPage({ executable, input, page: 0, previewDirectory }), /页码超出/);
 });
+
+test('PDF rejects an oversized multibyte worker frame before persisting its page', async t => {
+  const { executable, input } = await fakePdfWorker(t);
+  await writeFile(input, "process.stdout.write(JSON.stringify({page:1,total:1,text:'界'.repeat(1500000),ocr:true}) + '\\n');");
+  const saved = [];
+  await assert.rejects(extractPdfPages({ executable, input, onPage: frame => saved.push(frame.page) }), /无法读取的页面结果/u);
+  assert.deepEqual(saved, []);
+});

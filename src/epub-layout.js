@@ -1,10 +1,10 @@
 import { open, unlink } from 'node:fs/promises';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import * as zlib from 'node:zlib';
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
 import yauzl from 'yauzl';
 import yazl from 'yazl';
+import { epubCrc32 } from './epub-crc.js';
 
 const mime = 'application/epub+zip';
 const zipOrigin = 'https://epub.invalid';
@@ -24,17 +24,6 @@ const layoutModes = new Map([
 ]);
 const nonText = new Set(['canvas', 'nav', 'noscript', 'script', 'style', 'svg', 'template']);
 const fontAlgorithms = new Set(['http://www.idpf.org/2008/embedding', 'http://ns.adobe.com/pdf/enc#RC']);
-const crcTable = zlib.crc32 ? undefined : Uint32Array.from({ length: 256 }, (_, value) => {
-  for (let bit = 0; bit < 8; bit++) value = (value >>> 1) ^ (value & 1 ? 0xedb88320 : 0);
-  return value;
-});
-
-function checksum(data, previous) {
-  if (zlib.crc32) return zlib.crc32(data, previous);
-  let crc = previous ^ -1;
-  for (const byte of data) crc = (crc >>> 8) ^ crcTable[(crc ^ byte) & 255];
-  return (crc ^ -1) >>> 0;
-}
 
 function children(node, name) {
   return Array.from(node?.childNodes || []).filter(child =>
@@ -111,7 +100,7 @@ async function verifiedStream(archive, entry) {
   let crc = 0;
   const stream = new Transform({
     transform(chunk, _encoding, done) {
-      crc = checksum(chunk, crc);
+      crc = epubCrc32(chunk, crc);
       done(null, chunk);
     },
     flush(done) {

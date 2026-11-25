@@ -74,6 +74,24 @@ test('downloadHttp discards an unsolicited partial response', async () => {
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
+test('downloadHttp checks decoded length only when a response declares an unencoded length', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'zlib-http-length-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const destination = path.join(directory, 'book.pdf');
+  const content = '%PDF-1.7\n';
+  const options = { url: 'https://fixture.example/book', destination };
+  const headers = { 'content-type': 'application/pdf', 'content-length': '20' };
+  await assert.rejects(downloadHttp({ ...options, fetchImpl: async () => new Response(content, { headers }) }), /字节数.*不符/);
+  assert.deepEqual(await readdir(directory), []);
+
+  const updates = [];
+  await downloadHttp({ ...options, onProgress: update => updates.push(update),
+    fetchImpl: async () => new Response(content, { headers: { ...headers, 'content-encoding': 'gzip' } }) });
+  assert.equal(await readFile(destination, 'utf8'), content);
+  assert.equal(updates.at(-1).totalBytes, 0);
+  assert.equal(updates.at(-1).percent, null);
+});
+
 test('downloadHttp explains system certificate failures instead of returning generic fetch failed', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'zlib-http-cert-'));
   try {

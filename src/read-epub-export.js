@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import * as zlib from 'node:zlib';
 import { DOMParser } from '@xmldom/xmldom';
 import { parse } from 'parse5';
 import yauzl from 'yauzl';
+import { epubCrc32 } from './epub-crc.js';
 
 const origin = 'https://epub.invalid';
 const xmlNamespace = 'http://www.w3.org/XML/1998/namespace';
@@ -15,6 +15,7 @@ const sourceLimit = 48 * 1024 * 1024;
 const assetLimit = 32 * 1024 * 1024;
 const imageLimit = 8 * 1024 * 1024;
 const htmlTypes = new Set(['application/xhtml+xml', 'text/html']);
+const tableRowGroups = new Set(['thead', 'tbody', 'tfoot']);
 const imageTypes = new Map([
   ['image/jpeg', { ext: 'jpg', signature: /^ffd8ff/ }],
   ['image/png', { ext: 'png', signature: /^89504e470d0a1a0a/ }],
@@ -104,10 +105,10 @@ async function readEntry(archive, entry, limit, signal) {
     for await (const chunk of stream) {
       size += chunk.length;
       if (size > limit) throw new Error('EPUB 的资源超过导出大小限制。');
-      if (zlib.crc32) crc = zlib.crc32(chunk, crc);
+      crc = epubCrc32(chunk, crc);
       chunks.push(chunk);
     }
-    if (zlib.crc32 && crc !== entry.crc32) throw new Error('EPUB 的资源校验失败，文件可能已损坏。');
+    if (crc !== entry.crc32) throw new Error('EPUB 的资源校验失败，文件可能已损坏。');
     return Buffer.concat(chunks);
   } finally {
     signal?.removeEventListener('abort', abort);
@@ -275,7 +276,8 @@ function inline(node, context, chapter) {
     const alt = cleanText(attr(node, 'alt') || attr(node, 'title')).slice(0, 500);
     const href = chapter && resource(resolveLocal(attr(node, 'src') || attr(node, 'href') || attr(node, 'xlink:href'), chapter.base))?.href;
     const asset = context.assets?.get(href);
-    return { text: '', markdown: asset ? `![${markdownText(alt)}](assets/${asset.name})` : (alt ? markdownText(alt) : '') };
+    const destination = asset && (context.markdownReferences?.asset(asset.name) || `assets/${asset.name}`);
+    return { text: '', markdown: destination ? `![${markdownText(alt)}](${destination})` : (alt ? markdownText(alt) : '') };
   }
   const content = attach((node.childNodes || []).map(child => inline(child, context, chapter)), /^(?:table|tbody|tr|td|th)$/u.test(name || '') ? ' ' : '');
   const text = content.text;
@@ -299,8 +301,11 @@ function inline(node, context, chapter) {
     const href = attr(node, 'href').trim();
     const location = resource(resolveLocal(href, chapter.base));
     const target = location && context.targets.get(location.href)?.get(location.fragment);
-    if (target?.note) return { text: '', markdown: `[^${target.id}]` };
-    if (target && markdown.trim()) markdown = `[${markdown.trim()}](#${target.id})`;
+    if (target?.note) return { text: '', markdown: context.markdownReferences?.note(target.id) || `[^${target.id}]` };
+    if (target && markdown.trim()) {
+      const destination = context.markdownReferences?.anchor(target.id) || `#${target.id}`;
+      markdown = `[${markdown.trim()}](${destination})`;
+    }
     else if (!location && /^(?:https?:\/\/|mailto:)/i.test(href) && !/[\s<>\u0000-\u001f]/u.test(href) && URL.canParse(href) && markdown.trim()) {
       markdown = `[${markdown.trim()}](<${new URL(href).href}>)`;
     }
@@ -342,6 +347,11 @@ function buildBlocks(chapter, noteTargets) {
     if (isNote(node)) { add('note', [node], node); return; }
     if (heading(node)) { add('heading', [node], node); return; }
     const type = blockTypes.get(node.tagName);
+    if (node.tagName === 'p') {
+      const first = node.childNodes.find(child => !omit(child)
+        && (child.tagName || (child.nodeName === '#text' && child.value.trim())));
+      if (first?.tagName === 'a' && isNote(first)) { add('note', [node], node); return; }
+    }
     if (type && (type !== 'list' || !descendants(node).some(isNote))) { add(type, [node], node); return; }
     pending.push(...fragments(node));
     let inline = [];
@@ -381,7 +391,10 @@ function formatList(node, context, chapter, depth = 0) {
 }
 
 function formatTable(node, context, chapter) {
-  const rows = descendants(node).filter(item => item.tagName === 'tr').map(row => row.childNodes.filter(cell => ['td', 'th'].includes(cell.tagName) && !omit(cell))
+  const isVisibleRow = child => child.tagName === 'tr' && !omit(child);
+  const tableRows = node.childNodes.flatMap(child => tableRowGroups.has(child.tagName) && !omit(child)
+    ? child.childNodes.filter(isVisibleRow) : (isVisibleRow(child) ? [child] : []));
+  const rows = tableRows.map(row => row.childNodes.filter(cell => ['td', 'th'].includes(cell.tagName) && !omit(cell))
     .map(cell => inline(cell, context, chapter)));
   const width = rows.reduce((largest, row) => Math.max(largest, row.length), 0);
   if (!width || width > 60 || rows.length > 2000 || width * rows.length > 10000) return inline(node, context, chapter);
@@ -411,9 +424,14 @@ function renderBlock(block, chapter, index, context) {
   let markdown = value.markdown.trim();
   const text = value.text.trim();
   if (block.note && markdown) markdown = `[^${block.id}]: ${markdown.replace(/\n/g, '\n    ')}`;
-  if (!block.note && (block.fragments.length || index === 0)) markdown = `<a id="${block.id}"></a>${markdown ? '\n\n' + markdown : ''}`;
+  const anchored = !block.note && (block.fragments.length || index === 0);
+  if (anchored) markdown = `<a id="${block.id}"></a>${markdown ? '\n\n' + markdown : ''}`;
   if (!text && !markdown) return undefined;
   return { type: block.type, text, markdown, locator: { href: chapter.href, ...(block.fragment && { fragment: block.fragment }), block: index + 1 },
+    ...(context.markdownReferences && (block.note ? { markdownNote: block.id } : {
+      ...(anchored && { markdownAnchors: [block.id] }),
+      ...(block.type === 'heading' && { markdownHeadingLevel: Number(block.node.tagName.slice(1)) }),
+    })),
     ...(chapter.exclude || block.note || ['image', 'separator'].includes(block.type) ? { excludeFromCorpus: true } : {}) };
 }
 
@@ -427,7 +445,7 @@ async function encryptedResources(entries, read) {
   return locations;
 }
 
-export async function readEpubForExport(input, { signal, title, author, language, includeAssets = true } = {}) {
+export async function readEpubForExport(input, { signal, title, author, language, includeAssets = true, markdownReferences } = {}) {
   signal?.throwIfAborted();
   let archive;
   try {
@@ -504,7 +522,7 @@ export async function readEpubForExport(input, { signal, title, author, language
     let outputBytes = 0;
     for (const chapter of chapters.values()) {
       signal?.throwIfAborted();
-      const context = { assets, targets };
+      const context = { assets, targets, markdownReferences };
       const headingBlock = chapter.blocks.find(block => block.type === 'heading');
       const firstHeading = headingBlock && inline(headingBlock.node, context, chapter).text.trim().slice(0, 300);
       const label = titles.get(chapter.href) || firstHeading || chapter.fallbackTitle || `第 ${sections.length + 1} 节`;
@@ -513,7 +531,8 @@ export async function readEpubForExport(input, { signal, title, author, language
       if (!blocks.some(block => block.text || /!\[/.test(block.markdown))) continue;
       outputBytes += blocks.reduce((bytes, block) => bytes + Buffer.byteLength(block.text) + Buffer.byteLength(block.markdown), 0);
       if (outputBytes > 96 * 1024 * 1024) throw new Error('EPUB 的正文超过导出大小限制。');
-      sections.push({ id: chapter.href, target: targets.get(chapter.href)?.get('')?.id, title: label, blocks });
+      sections.push({ id: chapter.href, target: targets.get(chapter.href)?.get('')?.id, title: label, blocks,
+        ...(markdownReferences && chapter.fallbackTitle && { markdownDocumentTitle: chapter.fallbackTitle }) });
     }
     if (!sections.some(section => section.blocks.some(block => block.text && !block.excludeFromCorpus))) {
       throw new Error('EPUB 中没有可提取的正文，可能是图片版或受保护的文件。');
@@ -522,7 +541,7 @@ export async function readEpubForExport(input, { signal, title, author, language
     const toc = tocItems.flatMap(({ href, fragment, title, depth }) => {
       if (!outputHrefs.has(href)) return [];
       const ids = targets.get(href);
-      const anchor = ids?.get(fragment) || ids?.get('');
+      const anchor = ids?.get(fragment) || (!markdownReferences && ids?.get(''));
       return anchor && !anchor.note ? [{ href, title, depth, target: anchor.id }] : [];
     });
     return { title: book.title || title || path.parse(input).name, author: book.author || author || '',

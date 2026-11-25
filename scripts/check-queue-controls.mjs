@@ -6,7 +6,10 @@ import { summarizeJobs, summarizeBatches } from '../src/booklist.js';
 
 // All API requests are intercepted. This server serves only local UI assets:
 // no production port, queue files, website account or downloaded files are used.
-const assets = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/library.js': ['library.js', 'text/javascript'], '/transfer.js': ['transfer.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'], '/favicon.svg': ['favicon.svg', 'image/svg+xml'], '/brand-logo.png': ['brand-logo.png', 'image/png'] };
+const assets = { '/': ['index.html', 'text/html'], '/style.css': ['style.css', 'text/css'],
+  '/favicon.svg': ['favicon.svg', 'image/svg+xml'], '/brand-logo.png': ['brand-logo.png', 'image/png'],
+  ...Object.fromEntries(['app.js', 'library.js', 'transfer.js', 'conversion.js', 'ai.js', 'ai-local.js']
+    .map(file => ['/' + file, [file, 'text/javascript']])) };
 const server = createServer(async (req, res) => {
   const asset = assets[new URL(req.url, 'http://localhost').pathname];
   if (!asset) { res.writeHead(404); res.end(); return; }
@@ -28,6 +31,8 @@ try {
     { id: 'b1', book: book('b1'), status: 'queued', message: '书单已暂停', sources: [{ id: 'b', title: 'Graphic Design · AI Art', state: 'paused' }] },
     { id: 'single', book: book('single'), status: 'queued', message: '等待下载', sources: [] },
   ];
+  let cancelCalls = 0;
+  const cancellation = Promise.withResolvers();
   const fixture = {
     demo: true, directory: 'D:\\示例书库',
     settings: { site: 'https://example.test/', browser: 'chrome', browserMode: 'background', downloadDirectory: 'D:\\示例书库', downloadConcurrency: 3 },
@@ -51,6 +56,7 @@ try {
     const pathname = new URL(route.request().url()).pathname;
     if (pathname === '/api/state') return route.fulfill({ json: fixture });
     if (pathname === '/api/events') return route.fulfill({ contentType: 'text/event-stream', body: ': fixture\n\n' });
+    if (pathname === '/api/search/layout') return route.fulfill({ json: { layout: 'grid' } });
     if (pathname === '/api/library/layout') return route.fulfill({ json: { layout: 'cover' } });
     if (pathname === '/api/transfers') return route.fulfill({ json: { demo: true, credentials: 'environment', targets: [], history: [] } });
     if (pathname === '/api/queue/action') {
@@ -61,6 +67,11 @@ try {
         jobs.filter(job => job.status === 'running').forEach(job => job.status = 'queued');
       } else if (action === 'resume') {
         fixture.queue.paused = false; fixture.queue.autoPause = null; fixture.queue.error = null; startEligible();
+      } else if (action === 'cancel') {
+        cancelCalls++;
+        await cancellation.promise;
+        const cancelled = jobs.find(job => job.id === id);
+        cancelled.status = 'cancelled'; cancelled.message = '已取消';
       } else if (action === 'retry') {
         const retried = jobs.find(job => job.id === id && job.status === 'failed');
         assert.ok(retried);
@@ -119,7 +130,7 @@ try {
   const panel = await page.locator('#queue-control-panel').boundingBox();
   const stats = await page.locator('#queue-stats').boundingBox();
   assert.ok(panel.y + panel.height <= stats.y, 'Master control must precede the statistics and booklist records');
-  await mkdir(new URL('../test-results/', import.meta.url), { recursive: true });
+  await mkdir('test-results', { recursive: true });
   await page.screenshot({ path: 'test-results/queue-controls-desktop.png', fullPage: false });
   // Booklist import page links directly to the master control.
   await page.locator('.nav[data-view="booklist"]').click();
@@ -298,8 +309,30 @@ try {
   await page.keyboard.press('Escape');
   assert.equal(await popover.isVisible(), false);
   assert.equal(await page.locator('#completion-notices-button').evaluate(button => document.activeElement === button), true);
+
+  // A single download appears in both the overview and the history list.
+  jobs.find(job => job.id === 'single').status = 'queued';
+  update();
+  await page.reload();
+  await page.locator('.nav[data-view="queue"]').click();
+  const cancelSelector = '[data-action="cancel"][data-id="single"]';
+  const cancelOverview = page.locator(`#queue-attention ${cancelSelector}`);
+  const cancelHistory = page.locator(`#queue-list ${cancelSelector}`);
+  await cancelOverview.click();
+  assert.equal(await cancelHistory.isDisabled(), true);
+  const oldButton = await cancelHistory.elementHandle();
+  await page.locator('#queue-status-filter').selectOption('queued');
+  assert.equal(await oldButton.evaluate(button => button.isConnected), false);
+  assert.equal(await cancelHistory.isDisabled(), true);
+  await cancelHistory.evaluate(button => button.click());
+  await page.waitForFunction(selector => document.querySelectorAll(selector).length === 2 &&
+    [...document.querySelectorAll(selector)].every(button => button.disabled), cancelSelector);
+  assert.equal(cancelCalls, 1);
+  cancellation.resolve();
+  await cancelHistory.waitFor({ state: 'detached' });
+
   assert.deepEqual(errors, []);
-  console.log('PASS: queue controls, progress, quota, desktop/mobile layout, completion notices, drill-down and retry. Isolated fixtures only; no production mutations or downloads.');
+  console.log('PASS: queue controls, progress, quota, desktop/mobile layout, completion notices, drill-down, retry and duplicate cancellation guards. Isolated fixtures only; no production mutations or downloads.');
 } finally {
   if (browser) await browser.close();
   await new Promise(resolve => server.close(resolve));

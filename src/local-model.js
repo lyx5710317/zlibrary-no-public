@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { createWriteStream } from 'node:fs';
+import { constants, createWriteStream } from 'node:fs';
 import { lstat, mkdir, open, readFile, readdir, rename, statfs, unlink } from 'node:fs/promises';
 import http from 'node:http';
 import { createServer } from 'node:net';
@@ -13,6 +13,9 @@ const loopback = '127.0.0.1';
 const modelId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
 const maxMessageBytes = 256 * 1024;
 const ggufHeaderBytes = 24;
+// Minimum encoded metadata and tensor records, excluding variable-length names and dimensions.
+const minGgufMetadataBytes = 13n;
+const minGgufTensorInfoBytes = 24n;
 const loadTimeout = 120_000;
 const idleTimeout = 60_000;
 const jsonSchema = {
@@ -77,9 +80,11 @@ async function checkGguf(handle, file) {
   const info = await handle.stat();
   const header = Buffer.alloc(ggufHeaderBytes);
   const { bytesRead } = await handle.read(header, 0, header.length, 0);
+  const tensors = header.readBigUInt64LE(8), metadata = header.readBigUInt64LE(16);
+  const minBytes = BigInt(header.length) + tensors * minGgufTensorInfoBytes + metadata * minGgufMetadataBytes;
   if (!info.isFile() || !Number.isSafeInteger(info.size) || info.size <= header.length || bytesRead !== header.length
       || header.toString('ascii', 0, 4) !== 'GGUF' || ![2, 3].includes(header.readUInt32LE(4))
-      || header.readBigUInt64LE(8) === 0n || header.readBigUInt64LE(16) === 0n) {
+      || tensors === 0n || metadata === 0n || BigInt(info.size) <= minBytes) {
     throw new Error('请选择完整的 GGUF v2 或 v3 模型文件。');
   }
   return {
@@ -215,17 +220,18 @@ export function createLocalModel({ dataDir, demo, runtimePath, startProcess = sp
       let committed;
       try {
         if (!(await lstat(file)).isFile()) throw new Error('请选择可读的本地 GGUF 模型文件。');
-        handle = await open(file, 'r');
+        handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0));
         const { record, info } = await checkGguf(handle, file);
         const filesystem = await statfs(directory, { bigint: true });
         if (filesystem.bavail * filesystem.bsize < BigInt(record.bytes)) throw new Error('磁盘空间不足，无法复制模型。');
         temp = path.join(directory, record.id + '.part');
-        const stream = handle.createReadStream({ start: 0, autoClose: false });
+        const stream = handle.createReadStream({ start: 0, end: record.bytes, autoClose: false });
         copying = { stream, bytes: record.bytes };
         await pipeline(stream, createWriteStream(temp, { flags: 'wx' }), { signal: combined });
         combined.throwIfAborted();
         const current = await handle.stat();
-        if ((await lstat(temp)).size !== record.bytes || info.mtimeMs !== current.mtimeMs || info.ctimeMs !== current.ctimeMs) {
+        if ((await lstat(temp)).size !== record.bytes || current.size !== record.bytes
+            || info.mtimeMs !== current.mtimeMs || info.ctimeMs !== current.ctimeMs) {
           throw new Error('模型文件在复制期间发生变化。');
         }
         committed = modelPath(record.id);
@@ -282,7 +288,8 @@ export function createLocalModel({ dataDir, demo, runtimePath, startProcess = sp
       try {
         while (!startup.aborted) {
           const status = await requestJson(active.port, '/v1/models', { key, signal: startup }).catch(() => null);
-          if (status?.status === 200 && status.data?.data?.some(item => item.id === alias)) {
+          const models = status?.data?.data;
+          if (status?.status === 200 && Array.isArray(models) && models.some(item => item?.id === alias)) {
             active.loaded = true;
             return;
           }

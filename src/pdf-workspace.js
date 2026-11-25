@@ -80,6 +80,30 @@ export function createPdfWorkspaces(dataDir) {
     return pages;
   }
 
-  return { directory, initialize, metadata, loadPage, savePage, overview, loadPages,
+  async function checkpoints(id, info, signal) {
+    const saved = [];
+    const missing = [];
+    let bytes = 0;
+    for (let page = 1; page <= info.total; page++) {
+      signal.throwIfAborted();
+      const record = await loadPage(id, page, info.total).catch(() => null);
+      if (!record || record.warning === 'PAGE_READ') {
+        missing.push(page);
+        continue;
+      }
+      bytes += Buffer.byteLength(record.rawText) + Buffer.byteLength(record.text);
+      if (bytes > maxWorkspaceText) throw new Error('PDF 的逐页文字超过导出大小限制，请拆分原文件。');
+      saved.push(record);
+    }
+    return { saved, missing };
+  }
+
+  async function discardPages(id, pages) {
+    for (const page of pages) {
+      await unlink(pagePath(id, page)).catch(error => { if (error.code !== 'ENOENT') throw error; });
+    }
+  }
+
+  return { directory, initialize, metadata, loadPage, savePage, overview, loadPages, checkpoints, discardPages,
     invalidate: id => unlink(index(id)) };
 }

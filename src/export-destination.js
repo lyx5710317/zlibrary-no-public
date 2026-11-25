@@ -1,6 +1,7 @@
-import { lstat, realpath, rename, rm } from 'node:fs/promises';
+import { lstat, readdir, realpath, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { exportFileNames } from './book-export.js';
+import { chapterIndexFile, exportChapterPath, maxExportChapters } from './export-chapter-paths.js';
 import { safeFilename } from './utils.js';
 
 async function inspect(file) {
@@ -30,22 +31,32 @@ export async function verifyExportRoot({ root }) {
   }
 }
 
-export function plannedExportFiles(formats) {
-  return formats.map(format => ({ format, name: exportFileNames[format] }));
+export function plannedExportFiles(formats, markdownLayout) {
+  return formats.map(format => ({ format, name: format === 'markdown' && markdownLayout === 'chapters'
+    ? chapterIndexFile : exportFileNames[format] }));
 }
 
-export async function hasExportFiles(directory, files) {
+export async function hasExportFiles(directory, files, chapterCount) {
   if (!(await inspect(directory))?.isDirectory()) return false;
   for (const { name } of files) {
     const entry = await inspect(path.join(directory, name));
     if (!entry?.isFile() || entry.size === 0) return false;
   }
+  if (chapterCount !== undefined) {
+    if (!Number.isSafeInteger(chapterCount) || chapterCount < 1 || chapterCount > maxExportChapters) return false;
+    const chapters = path.join(directory, 'chapters');
+    if (!(await inspect(chapters))?.isDirectory() || (await readdir(chapters)).length !== chapterCount) return false;
+    for (let number = 1; number <= chapterCount; number++) {
+      const entry = await inspect(path.join(directory, exportChapterPath(number)));
+      if (!entry?.isFile() || entry.size === 0) return false;
+    }
+  }
   return true;
 }
 
-export async function publishExport(locations, files) {
+export async function publishExport(locations, files, chapterCount) {
   await verifyExportRoot(locations);
-  if (!await hasExportFiles(locations.staged, files)) throw new Error('导出结果不完整，请重新提交。');
+  if (!await hasExportFiles(locations.staged, files, chapterCount)) throw new Error('导出结果不完整，请重新提交。');
   if (await inspect(locations.final)) throw new Error('导出结果目录已存在，请重新提交新任务。');
   await rename(locations.staged, locations.final);
 }

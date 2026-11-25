@@ -86,6 +86,31 @@ test('reads EPUB 2 NCX labels and keeps non-linear spine content out of corpus',
   await assert.rejects(readEpubForExport(input, { signal: AbortSignal.abort() }), { name: 'AbortError' });
 });
 
+test('reads EPUB notes that begin with a separate HTML anchor inside the note paragraph', async t => {
+  const input = await fixture(t, opf(manifestItem('body', 'body.xhtml'), itemref('body')), {
+    'OPS/body.xhtml': xhtml('章节', '<p id="body">正文<a class="noteref" href="#foot">1</a>。</p>'
+      + '<p>\n<!-- Legacy named anchors occur in EPUB 2 notes. --><a name="foot"></a>注释文字。</p><p>后文。</p>'),
+  });
+  const [{ blocks }] = (await readEpubForExport(input)).sections;
+  const note = blocks.find(block => block.type === 'note');
+  assert.deepEqual([note.text, note.locator.fragment, note.excludeFromCorpus], ['注释文字。', 'foot', true]);
+  const id = /^\[\^(epub-[a-f0-9]+)\]: 注释文字。$/u.exec(note.markdown)?.[1];
+  assert.ok(id && blocks[0].markdown.includes(`正文[^${id}]。`));
+  assert.deepEqual(blocks.filter(block => !block.excludeFromCorpus).map(block => block.text), ['正文。', '后文。']);
+});
+
+test('a nested EPUB table keeps the inner text once inside its parent cell', async t => {
+  const input = await fixture(t, opf(manifestItem('body', 'body.xhtml'), itemref('body')), {
+    'OPS/body.xhtml': xhtml('章节', '<table><thead><tr><th>明细</th><th>数字</th></tr></thead>'
+      + '<tbody><tr><td>总计<table><tr><td>内表文字</td></tr></table></td><td>42</td></tr></tbody></table>'),
+  });
+  const [{ blocks }] = (await readEpubForExport(input)).sections;
+  const table = blocks.find(block => block.type === 'table');
+  assert.equal(table.text, '明细\t数字\n总计 内表文字\t42');
+  assert.equal(table.markdown.match(/内表文字/gu).length, 1);
+  assert.match(table.markdown, /\| 总计 内表文字 \| 42 \|/u);
+});
+
 test('skips encrypted font data and rejects content marked as encrypted', async t => {
   const text = xhtml('正文', '<p>正文。</p>');
   const encrypted = target => `<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container" xmlns:e="http://www.w3.org/2001/04/xmlenc#"><e:EncryptedData><e:CipherData><e:CipherReference URI="${target}"/></e:CipherData></e:EncryptedData></encryption>`;

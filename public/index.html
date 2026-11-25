@@ -405,6 +405,12 @@
             <label class="conversion-force-ocr"><input type="checkbox" value="markdown" checked> Markdown（知识库）</label>
             <label class="conversion-force-ocr"><input type="checkbox" value="jsonl" checked> JSONL（正文语料）</label>
           </fieldset>
+          <label class="conversion-force-ocr conversion-markdown-layout" id="conversion-markdown-layout-label" hidden>Markdown 文件
+            <select id="conversion-markdown-layout">
+              <option value="single">单文件</option>
+              <option value="chapters">按章拆分</option>
+            </select>
+          </label>
           <div class="conversion-export-destination">
             <button type="button" class="button small" id="conversion-export-directory" aria-describedby="conversion-export-destination">选择保存目录…</button>
             <span id="conversion-export-destination" role="status">请选择保存目录</span>
@@ -462,8 +468,11 @@
           <button type="button" class="button small" id="conversion-preview-back">返回任务</button>
           <h3 id="conversion-preview-title">试转结果</h3>
         </div>
-        <button type="button" class="button primary" id="conversion-preview-full" disabled>转全书</button>
-        <button type="button" class="button" id="conversion-pdf-workspace-export-toggle" aria-expanded="false" aria-controls="conversion-pdf-workspace-export-form" hidden>导出 Markdown / JSONL</button>
+        <div>
+          <button type="button" class="button primary" id="conversion-preview-full" disabled>转全书</button>
+          <button type="button" class="button primary" id="conversion-pdf-workspace-resume" hidden disabled>继续转换全书</button>
+          <button type="button" class="button" id="conversion-pdf-workspace-export-toggle" aria-expanded="false" aria-controls="conversion-pdf-workspace-export-form" hidden>导出 Markdown / JSONL</button>
+        </div>
       </header>
       <p id="conversion-preview-status" class="notice" role="status" hidden></p>
       <p id="conversion-preview-ai" class="notice" hidden>点击「转全书」会将整本 PDF 提取的文字发送给当前配置的 AI 服务。</p>
@@ -473,6 +482,10 @@
           <label class="conversion-force-ocr"><input type="checkbox" value="markdown" checked> Markdown（知识库）</label>
           <label class="conversion-force-ocr"><input type="checkbox" value="jsonl" checked> JSONL（正文语料）</label>
         </fieldset>
+        <div>
+          <label class="conversion-force-ocr"><input type="checkbox" id="conversion-pdf-workspace-merge" aria-describedby="conversion-pdf-workspace-merge-help"> 跨页合段</label>
+          <p id="conversion-pdf-workspace-merge-help" class="conversion-export-help">导出时尝试合并明显接续的相邻页段落，并记录涉及的原始页码。</p>
+        </div>
         <div class="conversion-export-destination">
           <button type="button" class="button small" id="conversion-pdf-workspace-directory" aria-describedby="conversion-pdf-workspace-destination">选择保存目录…</button>
           <span id="conversion-pdf-workspace-destination" role="status">请选择保存目录</span>

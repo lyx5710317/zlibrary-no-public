@@ -63,7 +63,7 @@ async function fixture(t) {
   function source(name) {
     return path.join(base, name + '.gguf');
   }
-  const model = Buffer.alloc(48);
+  const model = Buffer.alloc(128);
   model.write('GGUF');
   model.writeUInt32LE(3, 4);
   model.writeBigUInt64LE(1n, 8);
@@ -75,8 +75,10 @@ test('managed model imports GGUF atomically, preserves source, and reloads its m
   const { service, model, source, dataDir } = await fixture(t);
   const file = source('中文模型');
   const malformed = source('invalid');
+  const truncated = source('truncated');
   await writeFile(file, model);
   await writeFile(malformed, 'not a GGUF');
+  await writeFile(truncated, model.subarray(0, 48));
   const app = service();
   assert.deepEqual(await app.snapshot(), {
     available: true, configured: false, model: '', bytes: 0, busy: false, running: false,
@@ -87,6 +89,7 @@ test('managed model imports GGUF atomically, preserves source, and reloads its m
   assert.equal(installed.bytes, model.length);
   const profile = await app.profile();
   await assert.rejects(app.install(malformed), /GGUF/);
+  await assert.rejects(app.install(truncated), /GGUF/);
   assert.deepEqual(await app.profile(), profile);
   assert.deepEqual(await service().profile(), profile);
   const registry = await readFile(path.join(dataDir, 'local-model', 'model.json'), 'utf8');

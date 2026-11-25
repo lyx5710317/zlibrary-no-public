@@ -128,12 +128,24 @@ export function createKindleTransfer({ getSecret, createTransport = nodemailer.c
         const info = await handle.stat().catch(() => { throw new Error('本地书籍文件不可读取。'); });
         if (!info.isFile()) throw new Error('本地书籍文件不可读取。');
         checkAttachmentSize(info.size);
+        if (info.size !== file.bytes || (Number.isFinite(file.mtime) && info.mtimeMs !== file.mtime)
+            || (Number.isFinite(file.ctime) && info.ctimeMs !== file.ctime)) {
+          throw new Error('本地书籍文件已变化，请重新选择后发送。');
+        }
 
         async function* readAttachment() {
           transmissionStarted = true;
-          source = handle.createReadStream({ end: info.size - 1, autoClose: false });
+          source = handle.createReadStream({ start: 0, end: info.size - 1, autoClose: false });
           try {
-            yield* source;
+            let bytesRead = 0;
+            for await (const chunk of source) {
+              bytesRead += chunk.length;
+              yield chunk;
+            }
+            const after = await handle.stat();
+            if (bytesRead !== info.size || after.size !== info.size || after.mtimeMs !== info.mtimeMs || after.ctimeMs !== info.ctimeMs) {
+              throw new Error('传书期间本地书籍文件已变化。');
+            }
           } catch (error) {
             readFailed = true;
             throw error;
