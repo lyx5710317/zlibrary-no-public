@@ -2,12 +2,18 @@
 
 ## 当前验证版本
 
-Windows x64 1.1.8 本地验证版已生成未签名安装包，并通过安装包完整性和桌面演示冒烟检查。当前源码共运行 290 项单元测试，其中 289 项通过，1 项跳过。正式签名、全新机器安装及覆盖升级以各自的发布验收记录为准。
+Windows x64 1.1.8 本地验证版已生成未签名安装包，并通过安装包完整性和桌面演示冒烟检查。当前源码共运行 313 项自动化测试，其中 312 项通过，1 项跳过。正式签名、全新机器安装及覆盖升级以各自的发布验收记录为准。
 
 - 转换支持 TXT 与 EPUB 互转、可重排 EPUB 横竖排切换和普通 FB2 转 EPUB。Windows 随包提供 PDF 文字层提取与离线 OCR。
+- Windows 打包版已验证从书库和本地文件断网将 EPUB 转为 PDF。中日混排样本输出四页 A4，PDF 中可找到两套随包字体、可提取的正文和可见插图。已核对固定版式文件的失败提示，以及重启后重新打开成品。源码桌面版另以《こころ》四页 EPUB 样本核对 2,971 个非空白字符，逐页与输入一致，并以独立样本验证振假名和脚注往返链接。 [打包版回归](../scripts/check-epub-pdf.mjs)
+- Windows 打包版可将无 DRM 的 MOBI 和 AZW3 离线转成 EPUB。已验证书库与本地文件入口、目录跳转、封面、字体、失败提示以及重启后打开结果。6 份输出通过 EPUBCheck。 [验收脚本](../scripts/check-kindle-conversion.mjs)
+- Windows 打包版已验证 EPUB 2 和 EPUB 3 离线转 AZW3。覆盖书库与本地选择、中文路径、封面、两级目录、加密输入、版式错误及带警告的结果在重启后的恢复。MCP 可对书库 EPUB 提交转换并查询生成的 AZW3。 [验收脚本](../scripts/check-epub-azw3.mjs)
 - 已在阻断外网的 Windows 打包版中验证从书库和本地文件处理混合 PDF，覆盖逐页保存、单页重跑、缺页续跑、重启后的原页查看，以及 Markdown 与带物理页码的 JSONL 同时导出。EPUB、TXT 和普通 FB2 已通过双格式导出回归，包含整本 Markdown 和索引式按章导出。
 - 本地 MCP 提供书库查询、试转、提交转换、查询进度和取消。已用独立客户端验证工具调用，并验证了 VS Code 的只读查询和智谱 ZCode 的工具发现。Windows 包内带本地 GGUF 推理运行时，模型权重由用户导入。 [转换、AI 与 MCP 验收记录](CONVERSION_AI_MCP_DEVELOPMENT.md)
+- PDF 默认处理方式已验证重启保留、任务覆盖、模型绑定、API 回退和真实 GGUF 推理。Windows MCP 验收覆盖分项授权、外部调用状态、任务历史和入库结果定位。智谱 ZCode 已对照默认和完整权限验证新版工具发现。 [打包版验收脚本](../scripts/check-ai-agent-workflows.mjs)
 - 本轮审计回归覆盖并行下载错误归属、文件完整性、传书表单状态、PDF 续跑与结果保留、EPUB 脚注、章节文件完整性、旧版 MCP 取消及 GGUF 导入。Windows 打包版复验了断网转换、按章导出、PDF 续跑、新旧 MCP 协议与真实 GGUF 本地推理。
+- PDF 多页重跑验收覆盖同批部分失败、取消、退出恢复、待复核页和重跑后双格式导出的原页定位。Windows 导出目录发布通过短时文件锁和已有目标目录保护验证。 [PDF 多页重跑](CONVERSION_AI_MCP_DEVELOPMENT.md#pdf-多页重跑)
+- Windows 打包版验证了多书批量语料导出，覆盖 EPUB、普通 FB2、TXT 和已处理 PDF、质量筛选、去重、按作品分集与原文定位。已完成的任务可在重启后查看。 [多书批量语料导出](CONVERSION_AI_MCP_DEVELOPMENT.md#多书批量语料导出)
 
 ## 已整理的范围
 
@@ -64,7 +70,7 @@ prepare 会在忽略的 `release/` 中创建一个新的唯一目录和对应 ZI
 
 ## 桌面构建验收与正式签名
 
-从 Windows x64 或 macOS Apple Silicon 主机发起对应构建，使用 Node.js 24 与 npm 10.9 或更新版本。Windows 构建使用 64 位 Python 3.11 打包随应用分发的 OCR 运行时，并校验随包提供的 llama.cpp。可用 `ZLIB_PDF_BUILD_PYTHON` 指向构建机上的 Python 解释器。默认构建用于内部验证。 [桌面打包工作流](../.github/workflows/desktop.yml) · [OCR 构建脚本](../scripts/build-pdf-runtime.py) · [llama.cpp 构建脚本](../scripts/build-llama-runtime.mjs)
+从 Windows x64 或 macOS Apple Silicon 主机发起对应构建，使用 Node.js 24 与 npm 10.9 或更新版本。Windows 构建使用 64 位 Python 3.11 打包随应用分发的 OCR 运行时，可用 `ZLIB_PDF_BUILD_PYTHON` 指向构建机上的 Python 解释器。构建时校验随包提供的 llama.cpp 和 Epub3-Kindle 官方归档，并用固定版本的 Zig 和 libmobi 源码构建 Kindle 格式读取组件。默认构建用于内部验证。 [桌面打包工作流](../.github/workflows/desktop.yml) · [OCR 构建脚本](../scripts/build-pdf-runtime.py) · [llama.cpp 构建脚本](../scripts/build-llama-runtime.mjs) · [libmobi 构建脚本](../scripts/build-kindle-runtime.mjs) · [Epub3-Kindle 打包脚本](../scripts/build-epub3-kindle-runtime.mjs)
 
 | 构建平台 | 构建命令 | 验证产物 |
 | --- | --- | --- |

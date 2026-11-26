@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -20,8 +20,9 @@ function pdfStream(options, payload) {
   ]);
 }
 
-function examplePdf(jpeg, includeTextPage = true) {
-  const pages = includeTextPage ? '/Count 2 /Kids [3 0 R 4 0 R]' : '/Count 1 /Kids [4 0 R]';
+function examplePdf(jpeg, { includeTextPage = true, includeBatchPages = false } = {}) {
+  const pages = includeBatchPages ? '/Count 4 /Kids [3 0 R 4 0 R 9 0 R 10 0 R]'
+    : includeTextPage ? '/Count 2 /Kids [3 0 R 4 0 R]' : '/Count 1 /Kids [4 0 R]';
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     `<< /Type /Pages ${pages} >>`,
@@ -32,6 +33,10 @@ function examplePdf(jpeg, includeTextPage = true) {
     pdfStream('/Type /XObject /Subtype /Image /Width 1200 /Height 600 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode', jpeg),
     pdfStream('', 'q 600 0 0 300 0 0 cm /Scan Do Q'),
   ];
+  if (includeBatchPages) objects.push(
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 300] >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 300] /Resources << /Font << /F1 5 0 R >> >> /Contents 6 0 R >>',
+  );
   const chunks = [Buffer.from('%PDF-1.4\n')];
   let offset = chunks[0].length;
   const offsets = ['0000000000 65535 f \n'];
@@ -106,13 +111,15 @@ try {
 
   const conversionDialog = page.locator('#conversion-dialog');
   function conversionRow(id) {
-    return conversionDialog.locator(`[data-conversion-job="${id}"]`);
+    return page.locator('#conversion-dialog').locator(`[data-conversion-job="${id}"]`);
   }
 
-  async function waitForConversion(button, target, expected = 'completed') {
-    const accepted = page.waitForResponse(response => response.url() === api('conversions/start') && response.ok());
+  async function waitForConversion(button, target, expected = 'completed', action = 'start') {
+    const accepted = page.waitForResponse(response => response.url() === api('conversions/' + action));
     await button.click();
-    const { job } = await (await accepted).json();
+    const response = await accepted;
+    const { job, error } = await response.json();
+    assert.ok(response.ok(), error);
     assert.equal(job.format, target);
     await conversionRow(job.id).locator('.status-completed, .status-failed, .status-cancelled, .status-interrupted').waitFor({ timeout: 90_000 });
     const result = (await snapshot()).jobs.find(item => item.id === job.id);
@@ -172,7 +179,7 @@ try {
   const externalTxt = path.join(externalDir, '待转 TXT.txt');
   const externalEpub = path.join(externalDir, '待转 EPUB.epub');
   const externalPdf = path.join(externalDir, '纯扫描 PDF.pdf');
-  const externalScan = examplePdf(scan, false);
+  const externalScan = examplePdf(scan, { includeTextPage: false });
   await writeFile(externalTxt, externalText);
   await writeFile(externalPdf, externalScan);
 
@@ -257,6 +264,109 @@ try {
   assert.deepEqual(await libraryEntries(), entriesBeforeRangeError);
   await conversionDialog.getByRole('button', { name: '关闭' }).click();
 
+  const batchFile = path.join(externalDir, '多页重跑 测试.pdf');
+  const batchSource = examplePdf(scan, { includeBatchPages: true });
+  await writeFile(batchFile, batchSource);
+  await chooseLocalFile(batchFile);
+  const batchParent = await waitForConversion(conversionDialog.getByRole('button', { name: '开始转换' }), 'EPUB');
+  const originalEpub = await downloadBook(batchParent.resultLibraryId);
+  const checkpoint = number => path.join(dataDir, 'pdf-pages', batchParent.id, `page-${number}.json`);
+  const readCheckpoint = async number => JSON.parse(await readFile(checkpoint(number), 'utf8'));
+  const blank = await readCheckpoint(3);
+  assert.equal(blank.warning, 'EMPTY');
+  // Simulate an older nonempty checkpoint that the new OCR result must never erase.
+  const retainedText = 'Previously reviewed text for page three.';
+  const { warning: _blankWarning, ...previous } = blank;
+  const retained = { ...previous, text: retainedText, rawText: retainedText, lowConfidence: ['review'] };
+  const retainedBytes = JSON.stringify(retained);
+  await writeFile(checkpoint(3), retainedBytes);
+  const unselected = await readFile(checkpoint(4));
+
+  await conversionRow(batchParent.id).getByRole('button', { name: '查看逐页结果' }).click();
+  const batchPages = previewPane.locator('#conversion-pdf-workspace-batch-pages');
+  await previewPane.locator('#conversion-pdf-workspace-batch-review').click();
+  assert.match(await batchPages.inputValue(), /\b3\b/u);
+  await batchPages.fill('1–3');
+  const [acceptedBatch] = await Promise.all([
+    page.waitForResponse(response => response.url() === api('conversions/pdf/rerun-batch')),
+    previewPane.locator('#conversion-pdf-workspace-batch-submit').click(),
+  ]);
+  const { job: batch, error: batchError } = await acceptedBatch.json();
+  assert.ok(acceptedBatch.ok(), batchError);
+  assert.equal(batch.format, 'PDF_PAGES');
+  assert.equal(batch.pdfJobId, batchParent.id);
+  assert.deepEqual(batch.pages, [1, 2, 3]);
+  await previewPane.locator('#conversion-pdf-workspace-batch-status').filter({ hasText: '失败 1 页' }).waitFor({ timeout: 90_000 });
+  const completedBatch = (await snapshot()).jobs.find(item => item.id === batch.id);
+  assert.equal(completedBatch.status, 'completed', completedBatch.error);
+  assert.deepEqual(completedBatch.succeededPages, [1, 2]);
+  assert.deepEqual(completedBatch.failedPages, [3]);
+  await previewPane.locator('#conversion-pdf-workspace-batch-failed').click();
+  assert.equal((await batchPages.inputValue()).trim(), '3');
+  for (const number of completedBatch.succeededPages) assert.equal((await readCheckpoint(number)).updatedBy, batch.id);
+  assert.equal(await readFile(checkpoint(3), 'utf8'), retainedBytes);
+  assert.deepEqual(await readFile(checkpoint(4)), unselected);
+  assert.deepEqual(await readFile(batchFile), batchSource);
+  assert.deepEqual(await downloadBook(batchParent.resultLibraryId), originalEpub);
+
+  const exportDirectory = path.join(userData, 'PDF 语料');
+  await mkdir(exportDirectory);
+  await application.evaluate(({ dialog }, folder) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] });
+  }, exportDirectory);
+  await previewPane.locator('#conversion-pdf-workspace-export-toggle').click();
+  await previewPane.locator('#conversion-pdf-workspace-directory').click();
+  const afterBatch = await waitForConversion(previewPane.locator('#conversion-pdf-workspace-export'), 'EXPORT');
+  const batchOutput = path.join(exportDirectory, afterBatch.exportFolder);
+  const corpus = (await readFile(path.join(batchOutput, 'corpus.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse);
+  const documentId = 'sha256:' + createHash('sha256').update(batchSource).digest('hex');
+  assert.ok(corpus.every(row => row.document_id === documentId));
+  assert.deepEqual([...new Set(corpus.flatMap(row => row.source.locators.map(location => location.page)))], [1, 2, 3, 4]);
+  assert.ok(corpus.some(row => row.text.includes(retainedText) && row.source.locators.some(location => location.page === 3)));
+  assert.match(await readFile(path.join(batchOutput, 'book.md'), 'utf8'), /第 3 页[\s\S]*Previously reviewed text/);
+
+  await conversionDialog.locator('#conversion-open-corpus').click();
+  const corpusForm = conversionDialog.locator('#conversion-corpus-form');
+  await corpusForm.locator(`input[data-corpus-source][value="${txt.id}"]`).check();
+  await corpusForm.locator('#conversion-corpus-source-kind').selectOption('pdf');
+  await corpusForm.locator(`input[data-corpus-source][value="${batchParent.id}"]`).check();
+  await corpusForm.locator('#conversion-corpus-exclude-review').check();
+  assert.equal(await corpusForm.locator('#conversion-corpus-deduplicate').isChecked(), true);
+  await corpusForm.locator('#conversion-corpus-validation').selectOption('20');
+  await corpusForm.locator('#conversion-corpus-directory').click();
+  const dataset = await waitForConversion(corpusForm.locator('#conversion-corpus-submit'), 'CORPUS', 'completed', 'corpus');
+  assert.equal(dataset.sourceCount, 2);
+  assert.ok(dataset.corpusStats.filtered >= 1);
+  assert.ok(dataset.corpusStats.duplicates >= 1);
+  const datasetOutput = path.join(exportDirectory, dataset.exportFolder);
+  async function datasetRows(name) {
+    const content = (await readFile(path.join(datasetOutput, name), 'utf8')).trim();
+    assert.ok(content, `${name} must have a row when two works have retained text`);
+    return content.split('\n').map(JSON.parse);
+  }
+  const train = await datasetRows('train.jsonl');
+  const validation = await datasetRows('validation.jsonl');
+  const datasetRowsAll = [...train, ...validation];
+  const datasetManifest = await readFile(path.join(datasetOutput, 'manifest.json'), 'utf8');
+  const manifest = JSON.parse(datasetManifest);
+  assert.equal(manifest.schema_version, 1);
+  assert.deepEqual(manifest.stats, dataset.corpusStats);
+  assert.ok(!datasetManifest.includes(JSON.stringify(userData).slice(1, -1)));
+  const worksByDocument = new Map(manifest.works.flatMap(work => work.documents.map(document => [document.document_id, work])));
+  const trainingWorks = new Set(train.map(row => worksByDocument.get(row.document_id)?.work_id));
+  assert.ok(trainingWorks.size > 0 && !trainingWorks.has(undefined));
+  assert.ok(train.every(row => worksByDocument.get(row.document_id)?.split === 'train'));
+  assert.ok(validation.every(row => {
+    const work = worksByDocument.get(row.document_id);
+    return work?.split === 'validation' && !trainingWorks.has(work.work_id);
+  }));
+  assert.equal(datasetRowsAll.length, dataset.corpusStats.records);
+  assert.ok(datasetRowsAll.some(row => row.source.format === 'TXT' && row.source.locators.some(location => location.line_start === 1)));
+  const pdfCorpusRows = datasetRowsAll.filter(row => row.source.format === 'PDF');
+  assert.ok(pdfCorpusRows.some(row => row.source.locators.some(location => location.page === 1)));
+  assert.ok(pdfCorpusRows.every(row => row.source.locators.every(location => ![3, 4].includes(location.page))));
+  assert.ok(pdfCorpusRows.every(row => row.document_id === documentId));
+
   assert.equal(await readFile(externalTxt, 'utf8'), externalText);
   assert.deepEqual(await readFile(externalEpub), epubBytes);
   assert.deepEqual(await readFile(externalPdf), externalScan);
@@ -276,7 +386,25 @@ try {
   const reopenedImage = await page.request.get(new URL(reopenedPreview.pages[0].image, page.url()).href);
   assert.ok(reopenedImage.ok());
   assert.deepEqual(await reopenedImage.body(), jpeg);
-  console.log('PASS: offline library and file-picker conversion, TXT/EPUB round-trips, scanned PDF OCR, selected-page preview and restart, preview to full conversion, invalid ranges, picker cancellation and source preservation.');
+  const reopenedBatch = (await snapshot()).jobs.find(job => job.id === batch.id);
+  assert.deepEqual(reopenedBatch.succeededPages, [1, 2]);
+  assert.deepEqual(reopenedBatch.failedPages, [3]);
+  assert.equal(await readFile(checkpoint(3), 'utf8'), retainedBytes);
+  const reopenedDataset = (await snapshot()).jobs.find(job => job.id === dataset.id);
+  assert.equal(reopenedDataset.status, 'completed');
+  assert.deepEqual(reopenedDataset.corpusStats, dataset.corpusStats);
+  await application.evaluate(({ shell }) => {
+    globalThis.corpusOpenedPath = new Promise(resolve => {
+      shell.openPath = async target => { resolve(target); return ''; };
+    });
+  });
+  await page.locator('.nav[data-view="library"]').click();
+  await page.locator('#open-conversions').click();
+  await conversionRow(dataset.id).getByRole('button', { name: '打开导出目录' }).click();
+  const opened = await application.evaluate(() => Promise.race([globalThis.corpusOpenedPath,
+    new Promise(resolve => setTimeout(resolve, 5000))]));
+  assert.equal(opened, datasetOutput);
+  console.log('PASS: offline conversions, PDF recognition and batch rerun, and multibook corpus filtering, deduplication, work-based split, original locators and restart recovery.');
 } finally {
   await application?.close();
   await rm(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

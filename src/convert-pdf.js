@@ -21,8 +21,11 @@ const messages = {
   PAGE_RANGE: '指定页码超出 PDF 的实际页数，请重新填写。',
 };
 
-export function parsePdfPages(input) {
-  if (typeof input !== 'string' || !input.trim() || input.length > 200) throw new Error('请输入要试转的页码，例如 5, 12-15。');
+export class PdfWorkerError extends Error {}
+
+export function parsePdfPages(input, { rerun = false } = {}) {
+  const action = rerun ? '重跑' : '试转';
+  if (typeof input !== 'string' || !input.trim() || input.length > 200) throw new Error(`请输入要${action}的页码，例如 5, 12-15。`);
   const pages = new Set();
   for (const part of input.normalize('NFKC').trim().split(/[,、]/u)) {
     const range = /^(\d{1,4})(?:\s*[-–—−]\s*(\d{1,4}))?$/u.exec(part.trim());
@@ -31,7 +34,7 @@ export function parsePdfPages(input) {
     if (first < 1 || last < first || last > maxPdfPages) throw new Error('请输入有效的 PDF 页码，范围起始页应小于或等于结束页。');
     for (let page = first; page <= last; page++) {
       pages.add(page);
-      if (pages.size > maxPreviewPages) throw new Error(`每次最多试转 ${maxPreviewPages} 页，请缩小页码范围。`);
+      if (pages.size > maxPreviewPages) throw new Error(`每次最多${action} ${maxPreviewPages} 页，请缩小页码范围。`);
     }
   }
   return [...pages].sort((a, b) => a - b);
@@ -53,6 +56,7 @@ export function validPageDetails(frame) {
     && (frame.warning === undefined || pageWarnings.has(frame.warning))
     && (frame.image === undefined || typeof frame.image === 'boolean')
     && (frame.ai === undefined || frame.ai === 'checked' || frame.ai === 'fallback')
+    && (frame.aiFallback === undefined || (frame.ai === 'fallback' && ['PROVIDER', 'RESPONSE'].includes(frame.aiFallback)))
     && (frame.lowConfidence === undefined || (Array.isArray(frame.lowConfidence) && frame.lowConfidence.length <= 25
       && frame.lowConfidence.every(item => typeof item === 'string' && item.length <= 200)));
 }
@@ -87,20 +91,20 @@ async function readPdf({ executable, input, signal = new AbortController().signa
   let buffer = '';
   const decoder = new StringDecoder('utf8');
   const completed = new Promise(resolve => child.once('close', resolve));
-  child.once('error', () => { workerError ??= new Error('无法启动内置 PDF 识别组件，请检查应用安装。'); });
-  const invalidFrame = () => new Error('内置 PDF 组件返回了无法读取的页面结果。');
+  child.once('error', () => { workerError ??= new PdfWorkerError('无法启动内置 PDF 识别组件，请检查应用安装。'); });
+  const invalidFrame = () => new PdfWorkerError('内置 PDF 组件返回了无法读取的页面结果。');
 
   async function accept(line) {
     let frame;
     try { frame = JSON.parse(line); } catch { throw invalidFrame(); }
-    if (Object.hasOwn(messages, frame?.error)) throw new Error(messages[frame.error]);
+    if (Object.hasOwn(messages, frame?.error)) throw new PdfWorkerError(messages[frame.error]);
     const processed = allPages.length;
     if (!validPageDetails(frame) || (total && total !== frame.total)
         || frame.page !== (pages ? pages[processed] : processed + 1)) throw invalidFrame();
     total = frame.total;
     textSize += Buffer.byteLength(frame.text);
     if (textSize > textLimit) {
-      throw new Error(previewDirectory ? '试转文字过多，请缩小页码范围。' : 'PDF 提取的文字超过 64 MB，请拆分后转换。');
+      throw new PdfWorkerError(previewDirectory ? '试转文字过多，请缩小页码范围。' : 'PDF 提取的文字超过 64 MB，请拆分后转换。');
     }
     const text = frame.text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/gu, '').trim();
     const { page, ocr, lowConfidence = [], image, warning } = frame;
@@ -115,7 +119,7 @@ async function readPdf({ executable, input, signal = new AbortController().signa
   const abort = () => child.kill();
   signal.addEventListener('abort', abort, { once: true });
   const timer = setTimeout(() => {
-    workerError ??= new Error(imageOnly ? '读取 PDF 原页超时，请重试。' : 'PDF 转换超过 30 分钟，请拆分后重试。');
+    workerError ??= new PdfWorkerError(imageOnly ? '读取 PDF 原页超时，请重试。' : 'PDF 转换超过 30 分钟，请拆分后重试。');
     child.kill();
   }, (imageOnly ? 1 : 30) * 60 * 1000);
   try {
@@ -135,7 +139,7 @@ async function readPdf({ executable, input, signal = new AbortController().signa
     signal.throwIfAborted();
     if (workerError) throw workerError;
     if (code !== 0 || !total || allPages.length !== (pages?.length ?? total) || buffer || decoder.end()) {
-      throw new Error('内置 PDF 组件未能完成所有页面，请检查文件或应用安装。');
+      throw new PdfWorkerError('内置 PDF 组件未能完成所有页面，请检查文件或应用安装。');
     }
     return allPages;
   } catch (error) {
@@ -151,7 +155,7 @@ async function readPdf({ executable, input, signal = new AbortController().signa
 }
 
 export async function extractPdfPages({ pdfLanguage, ...options }) {
-  if (!await pdfWorkerAvailable(options.executable)) throw new Error(pdfUnavailable);
+  if (!await pdfWorkerAvailable(options.executable)) throw new PdfWorkerError(pdfUnavailable);
   return readPdf({ ...options, language: pdfLanguage });
 }
 

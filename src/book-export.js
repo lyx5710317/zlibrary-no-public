@@ -341,17 +341,18 @@ function corpusLocator(locator, sourceFormat) {
   return { href, ...(fragment && { fragment }), block, ...(part && { part }) };
 }
 
-function* jsonlLines(document, metadata, stats, signal) {
+function* corpusRecords(document, metadata, signal) {
   const { document_id, title, author, language, source_format } = metadata;
+  let records = 0;
   for (const section of document.sections) {
     const chapter = metadataText(section.chapterTitle || section.title);
     const { page, extraction = 'text', review_status, quality } = section.pdfPage || {};
     let pageChunk = 0;
     for (const { pieces, heading, crossPage } of sectionChunks(section, signal)) {
-      stats.records++;
-      const suffix = page ? 'page-' + page + ':' + (++pageChunk) : stats.records;
+      records++;
+      const suffix = page ? 'page-' + page + ':' + (++pageChunk) : records;
       const chunk_id = document_id + ':' + suffix;
-      const row = {
+      yield {
         schema_version: schemaVersion, document_id, chunk_id, title, author, language,
         chapter, ...(heading && heading !== chapter && { heading }),
         text: pieces.map(piece => piece.text).join('\n\n'),
@@ -362,8 +363,14 @@ function* jsonlLines(document, metadata, stats, signal) {
         },
         extraction, ...(review_status && { review_status, quality }),
       };
-      yield JSON.stringify(row) + '\n';
     }
+  }
+}
+
+function* jsonlLines(document, metadata, stats, signal) {
+  for (const row of corpusRecords(document, metadata, signal)) {
+    stats.records++;
+    yield JSON.stringify(row) + '\n';
   }
   if (!stats.records) throw new Error('没有可导出的正文语料。');
 }
@@ -384,20 +391,15 @@ async function writeAssets(directory, assets, signal) {
   }
 }
 
-export async function writeBookExport({ input, sourceFormat, sourceDigest, title, author, language, formats, directory, signal, pdfPages,
-  pdfMergeAcrossPages = false, markdownLayout = 'single' }) {
+function validateBookSource({ sourceFormat, sourceDigest }, signal) {
   signal?.throwIfAborted();
   if (!['TXT', 'EPUB', 'FB2', 'PDF'].includes(sourceFormat)) throw new Error('仅支持导出 EPUB、TXT、FB2 和已完成全文分析的 PDF。');
-  if (!/^[a-f0-9]{64}$/iu.test(sourceDigest)) throw new Error('书籍内容标识无效。');
-  if (!Array.isArray(formats) || !formats.length || new Set(formats).size !== formats.length
-      || !formats.every(format => Object.hasOwn(exportFileNames, format))) throw new Error('请选择需要的导出格式。');
+  if (typeof sourceDigest !== 'string' || !/^[a-f0-9]{64}$/iu.test(sourceDigest)) throw new Error('书籍内容标识无效。');
+}
 
-  const withMarkdown = formats.includes('markdown');
-  const chaptered = markdownLayout === 'chapters';
-  if (markdownLayout !== 'single' && (!chaptered || !withMarkdown || sourceFormat === 'PDF')) {
-    throw new Error('按章 Markdown 导出仅适用于 EPUB、TXT 和 FB2。');
-  }
-  const readerOptions = { title, author, language, signal, includeAssets: withMarkdown,
+async function readBookDocument({ input, sourceFormat, sourceDigest, title, author, language, pdfPages, pdfMergeAcrossPages = false },
+  { signal, includeAssets = false, chaptered = false } = {}) {
+  const readerOptions = { title, author, language, signal, includeAssets,
     ...(chaptered && { markdownReferences: chapterMarkdownReferences }) };
   let document;
   if (sourceFormat === 'EPUB') document = await readEpubForExport(input, readerOptions);
@@ -412,6 +414,25 @@ export async function writeBookExport({ input, sourceFormat, sourceDigest, title
     source_format: sourceFormat,
     document_id: 'sha256:' + sourceDigest.toLowerCase(),
   };
+  return { document, metadata };
+}
+
+export async function readBookCorpus(source, signal) {
+  validateBookSource(source, signal);
+  const { document, metadata } = await readBookDocument(source, { signal });
+  return { metadata, records: corpusRecords(document, metadata, signal) };
+}
+
+export async function writeBookExport({ formats, directory, signal, markdownLayout = 'single', ...source }) {
+  validateBookSource(source, signal);
+  if (!Array.isArray(formats) || !formats.length || new Set(formats).size !== formats.length
+      || !formats.every(format => Object.hasOwn(exportFileNames, format))) throw new Error('请选择需要的导出格式。');
+  const withMarkdown = formats.includes('markdown');
+  const chaptered = markdownLayout === 'chapters';
+  if (markdownLayout !== 'single' && (!chaptered || !withMarkdown || source.sourceFormat === 'PDF')) {
+    throw new Error('按章 Markdown 导出仅适用于 EPUB、TXT 和 FB2。');
+  }
+  const { document, metadata } = await readBookDocument(source, { signal, includeAssets: withMarkdown, chaptered });
   const stats = { records: 0 };
   const files = [];
   let markdownChapters;

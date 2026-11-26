@@ -8,7 +8,7 @@ import { summarizeJobs, summarizeBatches } from '../src/booklist.js';
 // no production port, queue files, website account or downloaded files are used.
 const assets = { '/': ['index.html', 'text/html'], '/style.css': ['style.css', 'text/css'],
   '/favicon.svg': ['favicon.svg', 'image/svg+xml'], '/brand-logo.png': ['brand-logo.png', 'image/png'],
-  ...Object.fromEntries(['app.js', 'library.js', 'transfer.js', 'conversion.js', 'ai.js', 'ai-local.js']
+  ...Object.fromEntries(['app.js', 'library.js', 'transfer.js', 'conversion.js', 'corpus.js', 'ai.js', 'ai-local.js']
     .map(file => ['/' + file, [file, 'text/javascript']])) };
 const server = createServer(async (req, res) => {
   const asset = assets[new URL(req.url, 'http://localhost').pathname];

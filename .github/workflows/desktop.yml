@@ -58,6 +58,18 @@ jobs:
       - name: Check bundled offline conversions
         if: matrix.platform == 'win32'
         run: node scripts/check-offline-conversion.mjs "${{ matrix.app }}"
+      - name: Check offline EPUB printing from the library and local files
+        if: matrix.platform == 'win32'
+        run: node scripts/check-epub-pdf.mjs "${{ matrix.app }}"
+      - name: Check bundled MOBI and AZW3 conversion
+        if: matrix.platform == 'win32'
+        run: node scripts/check-kindle-conversion.mjs "${{ matrix.app }}" .local/kindle-runtime/libmobi-0.12/tests/samples
+      - name: Check offline EPUB to AZW3
+        if: matrix.platform == 'win32'
+        run: node scripts/check-epub-azw3.mjs "${{ matrix.app }}"
+      - name: Check AI preferences and local Agent workflows
+        if: matrix.platform == 'win32'
+        run: node scripts/check-ai-agent-workflows.mjs "${{ matrix.app }}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: desktop-validation-${{ matrix.target }}

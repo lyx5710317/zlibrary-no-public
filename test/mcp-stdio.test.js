@@ -13,7 +13,8 @@ import { fileURLToPath } from 'node:url';
 import { runMcpStdio, validMcpArguments } from '../src/mcp-stdio.js';
 
 const entry = fileURLToPath(new URL('../src/mcp-stdio.js', import.meta.url));
-const tools = ['search_library', 'preview_conversion', 'submit_conversion', 'get_conversion_job', 'cancel_conversion'];
+const tools = ['get_app_capabilities', 'search_library', 'preview_conversion', 'submit_conversion', 'get_conversion_job', 'list_conversion_jobs', 'cancel_conversion'];
+const readTools = ['get_app_capabilities', 'search_library', 'get_conversion_job', 'list_conversion_jobs'];
 
 function request(id, method, params) {
   return JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n';
@@ -77,12 +78,16 @@ test('MCP CLI discovers and forwards tools through the current desktop registrat
     assert.equal(reply.jsonrpc, '2.0');
     return reply.result;
   }
-  const init = await exchange(1, 'initialize', { protocolVersion: '2025-11-25' });
+  const clientInfo = { name: 'Agent 测试', version: '1' };
+  const init = await exchange(1, 'initialize', { protocolVersion: '2025-11-25', clientInfo });
   assert.equal(init.protocolVersion, '2025-11-25');
   assert.equal(init.serverInfo.name, 'zlibrary-local-library');
   child.stdin.write(request(undefined, 'notifications/initialized'));
   assert.deepEqual(await exchange('ping', 'ping'), {});
-  assert.deepEqual((await exchange(2, 'tools/list')).tools.map(tool => tool.name), tools);
+  const discovered = await exchange(2, 'tools/list');
+  assert.deepEqual(discovered.tools.map(tool => tool.name), tools);
+  assert.equal(discovered.ttlMs, undefined);
+  assert.equal(discovered.cacheScope, undefined);
   const cases = [
     ['search_library', { query: '繁體と日本語', format: 'PDF', page: 1 }],
     ['preview_conversion', { libraryId, pages: '20-24', language: 'ja', layout: 'vertical-rtl' }],
@@ -98,7 +103,7 @@ test('MCP CLI discovers and forwards tools through the current desktop registrat
     assert.deepEqual(JSON.parse(result.content[0].text), data);
     assert.deepEqual(calls[index], {
       method: 'POST', url: '/api/mcp/call',
-      authorization: 'Bearer ' + tokens[index ? 1 : 0], name, arguments: args,
+      authorization: 'Bearer ' + tokens[index ? 1 : 0], name, arguments: args, client: { name: clientInfo.name },
     });
   }
   child.stdin.end();
@@ -147,7 +152,7 @@ test('MCP supports direct modern requests and discovery with per-request validat
     data: { requested: '2099-12-12', supported: [modernVersion, '2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'] },
   });
   assert.deepEqual(pinned.error.data.supported, [modernVersion]);
-  assert.deepEqual(list.result.tools.map(tool => tool.name), tools);
+  assert.deepEqual(list.result.tools.map(tool => tool.name), readTools);
   assert.equal(missing.error.code, -32602);
   assert.deepEqual(discover.result.supportedVersions, [modernVersion]);
   assert.deepEqual(discover.result.capabilities, { tools: {} });
@@ -160,10 +165,10 @@ test('MCP supports direct modern requests and discovery with per-request validat
     assert.equal(result.resultType, 'complete');
     assert.equal(result._meta['io.modelcontextprotocol/serverInfo'].name, 'zlibrary-local-library');
   }
-  for (const { result } of [list, discover]) {
-    assert.equal(result.cacheScope, 'public');
-    assert.ok(result.ttlMs > 0);
-  }
+  assert.equal(discover.result.cacheScope, 'public');
+  assert.ok(discover.result.ttlMs > 0);
+  assert.equal(list.result.ttlMs, 0);
+  assert.equal(list.result.cacheScope, 'private');
 });
 
 for (const mode of ['modern', 'legacy']) test(`${mode} MCP forwards tool calls and suppresses replies for cancelled requests`, { timeout: 10_000 }, async t => {
@@ -211,7 +216,7 @@ for (const mode of ['modern', 'legacy']) test(`${mode} MCP forwards tool calls a
   assert.deepEqual(response.structuredContent, library);
   assert.deepEqual(JSON.parse(response.content[0].text), library);
   assert.deepEqual(calls, ['cancel', '繁體と日本語'].map(query => ({
-    authorization: 'Bearer ' + token, name: 'search_library', arguments: { query },
+    authorization: 'Bearer ' + token, name: 'search_library', arguments: { query }, client: {},
   })));
 });
 

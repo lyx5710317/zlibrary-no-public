@@ -62,7 +62,7 @@
 .conversion-source p,.conversion-job-info p{font-size:12px}
 .conversion-pdf-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,130px),1fr));gap:10px;margin:10px 0 5px}
 .conversion-pdf-fields label{display:grid;gap:5px;color:var(--muted);font-size:12px}
-.conversion-pdf-fields input,.conversion-dialog select{min-width:0;height:36px;border:1px solid var(--control-line);border-radius:6px;background:var(--field);padding:0 9px;color:var(--ink)}
+.conversion-pdf-fields input,.conversion-pdf-batch input,.conversion-dialog select{min-width:0;height:36px;border:1px solid var(--control-line);border-radius:6px;background:var(--field);padding:0 9px;color:var(--ink)}
 .conversion-force-ocr{display:flex;align-items:center;gap:6px;margin-top:8px;color:var(--muted);font-size:12px}
 .conversion-force-ocr input{margin:0}
 .conversion-export-formats{min-width:0;display:flex;flex-wrap:wrap;gap:0 14px;margin:14px 0;padding:3px 10px 10px;border:1px solid var(--line);border-radius:6px}
@@ -74,6 +74,30 @@
 .conversion-job{padding:10px 12px;border:1px solid var(--line);border-radius:7px}
 .conversion-job-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .conversion-empty{color:var(--muted);font-size:12px;padding:10px 0}
+.conversion-dialog:has(#conversion-corpus-form:not([hidden])){width:min(820px,calc(100% - 32px))}
+.conversion-corpus{display:grid;gap:12px;margin-top:14px}
+.conversion-corpus-controls{display:grid;min-width:0;gap:10px;margin:0;padding:10px 12px 12px;border:1px solid var(--line);border-radius:7px}
+.conversion-corpus-controls legend,.conversion-corpus-controls p,.conversion-corpus-navigation,.conversion-corpus>p{margin:0;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+.conversion-corpus-controls p.danger{color:var(--danger)}
+.conversion-corpus-search,.conversion-corpus-options,.conversion-corpus-footer{display:flex;align-items:end;flex-wrap:wrap;gap:8px}
+.conversion-corpus-search label,.conversion-corpus-options>label:last-child{display:grid;gap:5px;min-width:0;color:var(--muted);font-size:12px}
+.conversion-corpus-query{flex:1 1 160px}
+.conversion-corpus-query input{box-sizing:border-box;width:100%;min-width:0;height:36px;padding:0 9px;border:1px solid var(--control-line);border-radius:6px;background:var(--field);color:var(--ink);font:inherit}
+.conversion-corpus-lists{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:12px}
+.conversion-corpus-lists ul{display:grid;align-content:start;gap:0;max-height:min(32vh,240px);overflow:auto;margin:0;padding:0;list-style:none}
+.conversion-corpus-lists li{border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.conversion-corpus-lists li:last-child{border-bottom:0}
+.conversion-corpus-source-list label,.conversion-corpus-selection li{display:flex;align-items:center;gap:8px;padding:6px 3px}
+.conversion-corpus-source-list input{margin:0}
+.conversion-corpus-lists small{display:block;color:var(--muted)}
+.conversion-corpus-selection{padding:8px;border:1px solid var(--line);border-radius:6px}
+.conversion-corpus-selection li{justify-content:space-between}
+.conversion-corpus-selection button{flex-shrink:0}
+.conversion-corpus-navigation{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px}
+.conversion-corpus-options{align-items:center;column-gap:14px}
+.conversion-corpus-options .conversion-force-ocr{margin:0}
+.conversion-corpus-footer{justify-content:space-between;align-items:center}
+@media(max-width:620px){.conversion-corpus-lists{grid-template-columns:minmax(0,1fr)}.conversion-corpus-query{flex:1 1 100%}}
 #conversion-preview{margin-top:15px;padding-top:14px;border-top:1px solid var(--line)}
 .conversion-preview-header,.conversion-preview-header>div,.conversion-preview-page-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .conversion-preview-header{justify-content:space-between}
@@ -98,6 +122,10 @@ figure.conversion-preview-card figcaption{margin:0}
 #conversion-pdf-workspace-controls .conversion-submit-actions{margin-top:10px}
 #conversion-pdf-workspace-progress{min-width:0;overflow-wrap:anywhere;color:var(--muted);font-size:12px}
 #conversion-pdf-workspace-progress.danger-text{color:var(--danger)}
+.conversion-pdf-batch{display:grid;gap:5px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+.conversion-pdf-batch label,.conversion-pdf-batch p{margin:0;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+.conversion-pdf-batch .conversion-submit-actions{margin-left:0}
+.conversion-pdf-batch p.danger{color:var(--danger)}
 .conversion-pdf-workspace-export{display:grid;gap:10px}
 .conversion-pdf-workspace-export .conversion-export-formats{margin:0}
 .conversion-export-help{margin:5px 0 0;color:var(--muted);font-size:12px}
@@ -477,7 +505,14 @@ figure.conversion-preview-card figcaption{margin:0}
 .settings-panel #ai-api-notice { margin: 12px 0 0; }
 #mcp-setup:not([hidden]) { display: grid; gap: 10px; margin-top: 14px; }
 #mcp-config { width: 100%; resize: vertical; font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
-.ai-mcp-links { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 0; padding: 0; list-style: none; }
+#mcp-sample { width: 100%; resize: vertical; }
+#mcp-config-type, #mcp-sample-type { min-width: 0; max-width: 100%; }
+#mcp-activity { margin-block: 12px; }
+#mcp-activity p, #mcp-client-hint { margin: 0; overflow-wrap: anywhere; }
+#mcp-permissions { margin-top: 16px; }
+#mcp-permissions fieldset { min-width: 0; margin: 0; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+#mcp-permissions legend { padding-inline: 5px; font-weight: 600; }
+.mcp-permission-options { display: flex; flex-wrap: wrap; gap: 8px 16px; }
 @media (max-width: 640px) {
   .settings-fields { grid-template-columns: minmax(0, 1fr); }
 }

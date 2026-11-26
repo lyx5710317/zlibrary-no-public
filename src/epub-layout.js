@@ -15,7 +15,7 @@ const maxArchive = 2 * 1024 * 1024 * 1024;
 const xhtml = 'http://www.w3.org/1999/xhtml';
 const xml = 'http://www.w3.org/XML/1998/namespace';
 const rendition = 'http://www.idpf.org/vocab/rendition/#';
-const fixedLayout = '这本 EPUB 使用固定版式，无法转换横排或竖排。';
+const fixedLayout = '这本 EPUB 使用固定版式，无法进行重排转换。';
 const protectedBook = '这本 EPUB 包含加密或数字签名，无法转换排版。';
 const layoutStyleId = 'zlib-layout-override';
 const layoutModes = new Map([
@@ -113,7 +113,9 @@ async function verifiedStream(archive, entry) {
   return stream;
 }
 
-async function listEntries(archive, signal) {
+async function listEntries(archive, signal, {
+  limit = maxArchive, tooLarge = 'EPUB 解压后超过 2 GB，无法转换排版。', protectionError = protectedBook,
+} = {}) {
   if (archive.entryCount > 25000) throw new Error('EPUB 文件条目过多。');
   const entries = new Map();
   let size = 0;
@@ -121,32 +123,37 @@ async function listEntries(archive, signal) {
     signal?.throwIfAborted();
     if (/[\u0000-\u001f]/u.test(entry.fileName)) throw new Error('EPUB 包含无效的文件路径。');
     if (entries.has(entry.fileName)) throw new Error('EPUB 包含重复的文件条目。');
-    if (entry.isEncrypted()) throw new Error(protectedBook);
+    if (entry.isEncrypted()) throw new Error(protectionError);
     if (!entry.canDecodeFileData()) throw new Error('EPUB 使用了不受支持的 ZIP 压缩方式。');
     size += entry.uncompressedSize;
-    if (size > maxArchive) throw new Error('EPUB 解压后超过 2 GB，无法转换排版。');
+    if (size > limit) throw new Error(tooLarge);
     entries.set(entry.fileName, entry);
   }
   return entries;
 }
 
-async function checkProtection(entries, read) {
-  if (entries.has('META-INF/rights.xml') || entries.has('META-INF/signatures.xml')) throw new Error(protectedBook);
+async function checkEpubProtection(entries, read, protectionError = protectedBook) {
+  if (entries.has('META-INF/rights.xml') || entries.has('META-INF/signatures.xml')) throw new Error(protectionError);
   const fonts = new Set();
   if (entries.has('META-INF/encryption.xml')) {
     const document = parseXml(await read('META-INF/encryption.xml'));
     const blocks = [...document.getElementsByTagNameNS('http://www.w3.org/2001/04/xmlenc#', 'EncryptedData')];
-    if (!blocks.length) throw new Error(protectedBook);
+    if (!blocks.length) throw new Error(protectionError);
     for (const block of blocks) {
       const algorithm = children(block, 'EncryptionMethod')[0]?.getAttribute('Algorithm');
       const references = children(children(block, 'CipherData')[0], 'CipherReference');
       const uri = references[0]?.getAttribute('URI');
-      if (!fontAlgorithms.has(algorithm) || !uri || references.length !== 1) throw new Error(protectedBook);
+      if (!fontAlgorithms.has(algorithm) || !uri || references.length !== 1) throw new Error(protectionError);
       const file = entryLocation(resolveUrl(uri));
-      if (!entries.has(file) || !/\.(?:otf|ttf|ttc|woff2?)$/i.test(file)) throw new Error(protectedBook);
+      if (!entries.has(file) || !/\.(?:otf|ttf|ttc|woff2?)$/i.test(file)) throw new Error(protectionError);
       fonts.add(file);
     }
   }
+  return fonts;
+}
+
+export async function checkReflowProtection(entries, read) {
+  const fonts = await checkEpubProtection(entries, read);
   const appleOptions = 'META-INF/com.apple.ibooks.display-options.xml';
   if (entries.has(appleOptions)) {
     const document = parseXml(await read(appleOptions));
@@ -158,15 +165,23 @@ async function checkProtection(entries, read) {
   return fonts;
 }
 
-function packageInfo(document, filename, mode) {
-  const book = document.documentElement;
-  if (book.localName !== 'package') throw new Error('EPUB 的封装文档无效。');
-  const [opf] = children(book, 'metadata');
-  const [manifest] = children(book, 'manifest');
-  const [spine] = children(book, 'spine');
-  const refs = children(spine, 'itemref');
-  if (!manifest || !refs.length) throw new Error('EPUB 缺少资源清单或阅读顺序。');
+export async function validateEpubForAzw3(input, signal) {
+  signal?.throwIfAborted();
+  const archive = await yauzl.openPromise(input, { autoClose: false, strictFileNames: true });
+  try {
+    const protectionError = '这本 EPUB 包含加密或数字签名，无法转换为 AZW3。';
+    const entries = await listEntries(archive, signal, {
+      limit: 512 * 1024 * 1024,
+      tooLarge: 'EPUB 解压后超过 512 MB，无法转换为 AZW3。',
+      protectionError,
+    });
+    const read = (file, limit = maxMetadata) => readEntry(archive, entries.get(file), limit, signal);
+    if ((await read('mimetype', 64)).toString('ascii') !== mime) throw new Error('文件不是可转换的 EPUB。');
+    await checkEpubProtection(entries, read, protectionError);
+  } finally { archive.close(); }
+}
 
+export function checkReflowLayout(book, opf, refs) {
   const prefixes = ['rendition'];
   for (const [, prefix, vocabulary] of (book.getAttribute('prefix') || '').matchAll(/(?:^|\s)([\w.-]+):\s+(\S+)/g)) {
     if (vocabulary === rendition && !prefixes.includes(prefix)) prefixes.push(prefix);
@@ -178,7 +193,17 @@ function packageInfo(document, filename, mode) {
     prefixes.some(prefix => property === prefix + ':layout-pre-paginated')))) {
     throw new Error(fixedLayout);
   }
+}
 
+function packageInfo(document, filename, mode) {
+  const book = document.documentElement;
+  if (book.localName !== 'package') throw new Error('EPUB 的封装文档无效。');
+  const [opf] = children(book, 'metadata');
+  const [manifest] = children(book, 'manifest');
+  const [spine] = children(book, 'spine');
+  const refs = children(spine, 'itemref');
+  if (!manifest || !refs.length) throw new Error('EPUB 缺少资源清单或阅读顺序。');
+  checkReflowLayout(book, opf, refs);
   const version = book.getAttribute('version');
   if (version && !/^([23])(?:\.|$)/.test(version)) throw new Error('EPUB 版本不支持排版转换。');
   if (!/^2(?:\.|$)/.test(version)) {
@@ -243,7 +268,7 @@ function setChapterLayout(document, mode) {
 async function prepareEdits(entries, archive, mode, signal) {
   const read = (file, limit = maxMetadata) => readEntry(archive, entries.get(file), limit, signal);
   if ((await read('mimetype', 64)).toString('ascii') !== mime) throw new Error('文件不是可转换的 EPUB。');
-  const fonts = await checkProtection(entries, read);
+  const fonts = await checkReflowProtection(entries, read);
   const container = parseXml(await read('META-INF/container.xml'));
   const rootfiles = children(children(container.documentElement, 'rootfiles')[0], 'rootfile')
     .filter(file => ['', 'application/oebps-package+xml'].includes(file.getAttribute('media-type') || ''));

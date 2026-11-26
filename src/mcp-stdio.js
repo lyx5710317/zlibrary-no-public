@@ -3,6 +3,7 @@ import { open } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { defaultMcpPermissions, legacyMcpPermissions, mcpCanUseTool, mcpClientName, mcpErrorMessages, parseMcpPermissions } from './mcp-tool-access.js';
 
 const { version } = createRequire(import.meta.url)('../package.json');
 const legacyVersions = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
@@ -15,6 +16,7 @@ const serverInfoKey = 'io.modelcontextprotocol/serverInfo';
 const serverInfo = { name: 'zlibrary-local-library', version };
 const capabilities = { tools: {} };
 const publicCache = { ttlMs: 60_000, cacheScope: 'public' };
+const uncached = { ttlMs: 0, cacheScope: 'private' };
 const maxActiveToolCalls = 8;
 const maxFrameBytes = 64 * 1024;
 const maxResultBytes = 256 * 1024;
@@ -34,6 +36,7 @@ function tool(name, description, properties, required = [], constraint = {}) {
 }
 
 export const mcpTools = [
+  tool('get_app_capabilities', '查看已授权的本地书库操作、可转换格式及使用流程。可用来检查 Agent 连接。', {}),
   tool('search_library', '按书名、作者或格式查询本地书库，返回书籍 ID 和可用状态。', {
     query: { type: 'string', maxLength: 300 },
     format: { type: 'string', enum: ['EPUB', 'PDF', 'MOBI', 'AZW3', 'TXT', 'DJVU', 'FB2'] },
@@ -44,7 +47,7 @@ export const mcpTools = [
   }, ['libraryId', 'pages']),
   tool('submit_conversion', '提交本地离线转换。使用书库 ID 和输出格式，或使用已完成的 PDF 试转 ID 转换全书。', {
     libraryId: uuid, previewJobId: uuid, requestId: uuid,
-    format: { type: 'string', enum: ['EPUB', 'TXT'] },
+    format: { type: 'string', enum: ['EPUB', 'TXT', 'PDF', 'AZW3'] },
     outputLayout: layout, ...originalPdfOptions,
   }, [], {
     oneOf: [
@@ -59,8 +62,20 @@ export const mcpTools = [
   tool('get_conversion_job', '查询指定转换任务的状态和进度。只有请求 previewText 时才返回有限的试转文字。', {
     id: uuid, previewText: { type: 'boolean' },
   }, ['id']),
+  tool('list_conversion_jobs', '按书名、书籍 ID 或状态查找书库转换任务、试转和已生成版本。可用于换会话后继续跟进。', {
+    query: { type: 'string', maxLength: 300 }, libraryId: uuid,
+    status: { type: 'string', enum: ['queued', 'running', 'completed', 'failed', 'cancelled', 'interrupted'] },
+    page: { type: 'integer', minimum: 1, maximum: 10_000 },
+  }),
   tool('cancel_conversion', '取消指定的排队或运行中的转换任务。', { id: uuid }, ['id']),
 ];
+
+export function mcpToolsForPermissions(permissions) {
+  return mcpTools.filter(({ name }) => mcpCanUseTool(name, {}, permissions)).map(entry => {
+    if (entry.name !== 'get_conversion_job' || permissions.previewText) return entry;
+    return tool(entry.name, '查询指定转换任务的状态、进度及已生成版本。', { id: uuid }, ['id']);
+  });
+}
 
 const definitions = new Map(mcpTools.map(item => [item.name, item.inputSchema]));
 
@@ -101,10 +116,11 @@ async function loadRegistration(registrationPath) {
     if (size > maxRegistrationBytes) throw new Error();
     const data = JSON.parse(new TextDecoder('utf8', { fatal: true }).decode(buffer.subarray(0, size)));
     const { origin, token } = data ?? {};
+    const permissions = data?.permissions === undefined ? legacyMcpPermissions : parseMcpPermissions(data.permissions);
     const match = typeof origin === 'string' && /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})$/.exec(origin);
     if (data?.version !== 1 || !match || Number(match[1]) > 65535
-        || typeof token !== 'string' || !/^[0-9a-f]{64}$/i.test(token)) throw new Error();
-    return { origin, token };
+        || typeof token !== 'string' || !/^[0-9a-f]{64}$/i.test(token) || !permissions) throw new Error();
+    return { origin, token, permissions };
   } finally {
     await handle.close();
   }
@@ -129,7 +145,7 @@ function toolError(text) {
   return { isError: true, content: [{ type: 'text', text }] };
 }
 
-async function callDesktop(registrationPath, name, args, cancellation) {
+async function callDesktop(registrationPath, name, args, client, cancellation) {
   let response;
   try {
     const { origin, token } = await loadRegistration(registrationPath);
@@ -137,13 +153,14 @@ async function callDesktop(registrationPath, name, args, cancellation) {
     response = await fetch(origin + '/api/mcp/call', {
       method: 'POST', redirect: 'error', signal: cancellation ? AbortSignal.any([timeout, cancellation]) : timeout,
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-      body: JSON.stringify({ name, arguments: args }),
+      body: JSON.stringify({ name, arguments: args, client }),
     });
   } catch {
     return toolError(desktopUnavailable);
   }
   if (!response.ok) {
-    await response.body?.cancel().catch(() => {});
+    const failure = await limitedJson(response).catch(() => null);
+    if (Object.hasOwn(mcpErrorMessages, failure?.code)) return toolError(mcpErrorMessages[failure.code]);
     if ([401, 403, 503].includes(response.status)) return toolError(desktopUnavailable);
     if (response.status === 404) return toolError('找不到所选书籍或转换任务。请核对 ID。');
     if (response.status === 400 || response.status === 409) return toolError('桌面服务无法执行此次操作。请核对参数、书籍状态和转换任务。');
@@ -209,12 +226,17 @@ export async function runMcpStdio({ registrationPath, input = process.stdin, out
   const decoder = new TextDecoder('utf8', { fatal: true });
   let legacyVersion;
   let modern = false;
+  let legacyClientName;
   let writeError;
   const active = new Map();
   const write = reply => new Promise((resolve, reject) => {
     output.write(JSON.stringify(reply) + '\n', error => error ? reject(error) : resolve());
   });
-  function beginToolCall(id, { name, arguments: args = {} }) {
+  async function availableTools() {
+    const registration = await loadRegistration(registrationPath).catch(() => null);
+    return mcpToolsForPermissions(registration?.permissions ?? defaultMcpPermissions);
+  }
+  function beginToolCall(id, { name, arguments: args = {} }, clientName) {
     const respond = modern ? result => modernResult(id, result) : result => {
       if (legacyVersion < '2025-06-18') delete result.structuredContent;
       return rpcResult(id, result);
@@ -226,7 +248,9 @@ export async function runMcpStdio({ registrationPath, input = process.stdin, out
     }
     if (active.size >= maxActiveToolCalls) return respond(toolError('ZlibraryNo 正在处理其他请求。请稍后重试。'));
     const controller = new AbortController();
-    const pending = callDesktop(registrationPath, name, args, controller.signal)
+    const probe = process.env.ZLIBRARY_MCP_TEST_KEY;
+    const client = { ...(clientName && { name: clientName }), ...(probe && { probe }) };
+    const pending = callDesktop(registrationPath, name, args, client, controller.signal)
       .then(result => {
         if (!controller.signal.aborted) return write(respond(result));
       })
@@ -274,9 +298,9 @@ export async function runMcpStdio({ registrationPath, input = process.stdin, out
             reply = modernResult(id, { supportedVersions: [modernVersion], capabilities, ...publicCache });
           } else if (request.method === 'tools/list') {
             reply = request.params.cursor === undefined
-              ? modernResult(id, { tools: mcpTools, ...publicCache }) : invalidParams(id);
+              ? modernResult(id, { tools: await availableTools(), ...uncached }) : invalidParams(id);
           } else if (request.method === 'tools/call') {
-            reply = beginToolCall(id, request.params);
+            reply = beginToolCall(id, request.params, mcpClientName(meta?.[clientInfoKey]?.name));
             if (!reply) continue;
           } else reply = unsupportedMethod(id);
         }
@@ -286,12 +310,13 @@ export async function runMcpStdio({ registrationPath, input = process.stdin, out
         if (legacyVersion || typeof requested !== 'string') reply = rpcError(id, -32602, 'MCP 初始化参数无效。');
         else {
           legacyVersion = legacyVersions.includes(requested) ? requested : legacyVersions[0];
+          legacyClientName = mcpClientName(request.params?.clientInfo?.name);
           reply = rpcResult(id, { protocolVersion: legacyVersion, serverInfo, capabilities });
         }
       } else if (!legacyVersion) reply = rpcError(id, -32002, '请先初始化 MCP。');
-      else if (request.method === 'tools/list') reply = rpcResult(id, { tools: mcpTools });
+      else if (request.method === 'tools/list') reply = rpcResult(id, { tools: await availableTools() });
       else if (request.method === 'tools/call') {
-        reply = beginToolCall(id, request.params ?? {});
+        reply = beginToolCall(id, request.params ?? {}, legacyClientName);
         if (!reply) continue;
       } else reply = unsupportedMethod(id);
     }

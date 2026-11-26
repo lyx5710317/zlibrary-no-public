@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile, unlink } from 'node:fs/promises';
 import path from 'node:path';
+import { defaultMcpPermissions, legacyMcpPermissions, mcpClientName, parseMcpPermissions } from './mcp-tool-access.js';
 import { atomicJson } from './utils.js';
 
 function probe(command, args, env, signal) {
@@ -48,12 +49,11 @@ function probe(command, args, env, signal) {
             send('tools/list', {}, 2);
           } else if (message.id === 2) {
             const tools = message.result?.tools;
-            if (!Array.isArray(tools) || !tools.some(tool => tool.name === 'search_library')) return failed();
+            if (!Array.isArray(tools) || !tools.some(tool => tool.name === 'get_app_capabilities')) return failed();
             toolCount = tools.length;
-            send('tools/call', { name: 'search_library', arguments: { page: 1 } }, 3);
+            send('tools/call', { name: 'get_app_capabilities', arguments: {} }, 3);
           } else if (message.id === 3 && toolCount) {
-            const books = message.result?.structuredContent;
-            if (!Array.isArray(books?.items)) return failed();
+            if (!Array.isArray(message.result?.structuredContent?.tools)) return failed();
             finish(null, { ok: true, toolCount });
           }
         }
@@ -69,9 +69,13 @@ export function createMcpConnection({ dataDir, demo, launcher }) {
   const preferences = path.join(dataDir, 'mcp-preferences.json');
   const registration = path.join(dataDir, 'mcp-connection.json');
   const available = !demo && Boolean(launcher);
+  const probeKey = randomBytes(16).toString('hex');
   let origin;
   let token;
   let enabled = false;
+  let permissions = defaultMcpPermissions;
+  let lastAgentCall;
+  let lastBridgeTest;
   let error;
   let writes = Promise.resolve();
 
@@ -82,7 +86,8 @@ export function createMcpConnection({ dataDir, demo, launcher }) {
   function snapshot() {
     const ready = Boolean(token);
     return {
-      available, enabled, ready, ...(error && { error }),
+      available, enabled, ready, permissions: { ...permissions }, ...(error && { error }),
+      ...(lastAgentCall && { lastAgentCall: { ...lastAgentCall } }), ...(lastBridgeTest && { lastBridgeTest: { ...lastBridgeTest } }),
       ...(ready && { configuration: { mcpServers: { zlibrary: configuration() } } }),
     };
   }
@@ -92,8 +97,8 @@ export function createMcpConnection({ dataDir, demo, launcher }) {
     return task;
   }
   async function register() {
-    const secret = randomBytes(32).toString('hex');
-    await atomicJson(registration, { version: 1, origin, token: secret }, { mode: 0o600 });
+    const secret = token ?? randomBytes(32).toString('hex');
+    await atomicJson(registration, { version: 1, origin, token: secret, permissions }, { mode: 0o600 });
     token = secret;
   }
   async function unregister() {
@@ -110,6 +115,10 @@ export function createMcpConnection({ dataDir, demo, launcher }) {
           throw error;
         });
         enabled = saved.enabled === true;
+        const savedPermissions = saved.permissions === undefined ? enabled ? legacyMcpPermissions : defaultMcpPermissions
+          : parseMcpPermissions(saved.permissions);
+        if (!savedPermissions) throw new Error();
+        permissions = savedPermissions;
         if (enabled) await register();
         else await unregister();
       } catch { error = '无法读取或启用 MCP 配置，可保存新的连接设置。'; }
@@ -118,16 +127,23 @@ export function createMcpConnection({ dataDir, demo, launcher }) {
   function save(input) {
     if (!available || !origin) throw new Error('当前模式无法启用本地 MCP。');
     if (typeof input?.enabled !== 'boolean') throw new Error('请选择是否启用本地 MCP。');
+    const requested = input.permissions === undefined ? undefined : parseMcpPermissions(input.permissions);
+    if (requested === null) throw new Error('MCP 权限设置无效。');
     return change(async () => {
       try {
         const next = input.enabled;
+        const nextPermissions = requested ?? permissions;
+        const changed = next !== enabled || Object.keys(permissions).some(key => permissions[key] !== nextPermissions[key]);
         if (!next) await unregister();
-        await atomicJson(preferences, { enabled: next });
+        await atomicJson(preferences, { enabled: next, permissions: nextPermissions });
         enabled = next;
-        if (next && !token) await register();
+        permissions = nextPermissions;
+        if (next && (!token || changed)) await register();
+        if (changed) lastAgentCall = lastBridgeTest = undefined;
         error = undefined;
         return snapshot();
       } catch {
+        if (!token) lastAgentCall = lastBridgeTest = undefined;
         error = '无法保存 MCP 配置，请检查应用数据目录。';
         throw new Error(error);
       }
@@ -140,10 +156,24 @@ export function createMcpConnection({ dataDir, demo, launcher }) {
   function close() {
     return available ? change(() => unregister().catch(() => {})) : Promise.resolve();
   }
-  function test(signal) {
+  function recordCall(input) {
+    if (!token || !input?.client || typeof input.client !== 'object' || Array.isArray(input.client)
+        || input.client.probe === probeKey) return;
+    const clientName = mcpClientName(input.client.name);
+    lastAgentCall = { at: new Date().toISOString(), tool: input.name, ...(clientName && { clientName }) };
+  }
+  async function test(signal) {
     if (!token) throw new Error('请先启用本地 MCP。');
     const { command, args, env } = configuration();
-    return probe(command, args, env, signal);
+    const current = token;
+    try {
+      const result = await probe(command, args, { ...env, ZLIBRARY_MCP_TEST_KEY: probeKey }, signal);
+      if (current === token) lastBridgeTest = { at: new Date().toISOString(), ...result };
+      return result;
+    } catch (error) {
+      if (current === token) lastBridgeTest = { at: new Date().toISOString(), ok: false };
+      throw error;
+    }
   }
-  return { start, snapshot, save, authorized, close, test };
+  return { start, snapshot, save, authorized, recordCall, close, test };
 }

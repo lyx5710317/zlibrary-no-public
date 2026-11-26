@@ -21,7 +21,7 @@ import { createTransfers } from './transfers.js';
 import { createConversions } from './conversions.js';
 import { createAiSettings } from './ai-settings.js';
 import { createMcpConnection } from './mcp-connection.js';
-import { callMcpTool } from './mcp-tools.js';
+import { callMcpTool, mcpToolFailure } from './mcp-tools.js';
 import { createLocalModel } from './local-model.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -46,6 +46,9 @@ export async function startLibrary({
   mcpLauncher,
   localModelRuntime,
   pdfWorkerPath,
+  kindleWorkerPath,
+  kindleWriterPath,
+  epubPdfRenderer,
   allowExports = false,
 } = {}) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('PORT 必须为 0–65535');
@@ -200,7 +203,7 @@ export async function startLibrary({
   const localModel = createLocalModel({ dataDir, demo, runtimePath: localModelRuntime });
   const diagnostics = startRuntimeDiagnostics({ directory: path.join(dataDir, 'logs'), getStatus: () => ({ paused: queue.paused, busy: queue.busy, running: queue.controllers.size, jobs: queue.jobs.length }) });
   const conversions = createConversions({
-    dataDir, demo, library, pdfWorkerPath, aiSettings, localModel, allowExports,
+    dataDir, demo, library, pdfWorkerPath, kindleWorkerPath, kindleWriterPath, epubPdfRenderer, aiSettings, localModel, allowExports,
     onLibraryChange: () => { if (clients.size && !closing) broadcast('library', {}); },
     onError: error => diagnostics.record('conversion_state_save_failed', { code: error.code }),
   });
@@ -280,6 +283,10 @@ export async function startLibrary({
         res.setHeader('Cache-Control', 'no-store');
         return json(res, 200, await aiSettings.snapshot());
       }
+      if (req.method === 'GET' && url.pathname === '/api/ai/preference') {
+        res.setHeader('Cache-Control', 'no-store');
+        return json(res, 200, await conversions.pdfAiPreference());
+      }
       if (req.method === 'GET' && url.pathname === '/api/mcp') {
         res.setHeader('Cache-Control', 'no-store');
         return json(res, 200, mcp.snapshot());
@@ -289,9 +296,17 @@ export async function startLibrary({
         if (!mcp.authorized(req.headers.authorization)) return json(res, 403, { error: '本地 MCP 连接未启用或凭证无效。' });
         const input = await body(req);
         if (!mcp.authorized(req.headers.authorization) || closing) return json(res, 403, { error: '本地 MCP 连接已停止。' });
-        return json(res, 200, await callMcpTool(input, { library, conversions }));
+        try {
+          const result = await callMcpTool(input, { library, conversions, permissions: mcp.snapshot().permissions });
+          if (mcp.authorized(req.headers.authorization)) mcp.recordCall(input);
+          return json(res, 200, result);
+        } catch (error) {
+          const failure = mcpToolFailure(error);
+          return json(res, failure.status, { code: failure.code });
+        }
       }
       if (req.method === 'GET' && url.pathname === '/api/conversions') return json(res, 200, await conversions.snapshot());
+      if (req.method === 'GET' && url.pathname === '/api/conversions/corpus-pdfs') return json(res, 200, await conversions.corpusPdfs());
       const pdfPath = /^\/api\/conversions\/pdf\/([a-f0-9-]{36})(?:\/(\d{1,4})(\.jpg)?)?$/i.exec(url.pathname);
       if (req.method === 'GET' && pdfPath) {
         const [, id, page, image] = pdfPath;
@@ -362,14 +377,20 @@ export async function startLibrary({
           case '/api/transfers/send': return json(res, 200, await transfers.send(input));
           case '/api/transfers/confirm': return json(res, 200, await transfers.confirmImport(input.id));
           case '/api/ai/settings': return json(res, 200, await aiSettings.save(input));
+          case '/api/ai/preference': {
+            await aiSettings.savePreference(input);
+            return json(res, 200, await conversions.pdfAiPreference());
+          }
           case '/api/ai/test': return json(res, 200, await aiSettings.test({ signal: aiRequest.signal }));
           case '/api/mcp/settings': return json(res, 200, await mcp.save(input));
           case '/api/mcp/test': return json(res, 200, await mcp.test(aiRequest.signal));
           case '/api/local-model/test': return json(res, 200, await localModel.test({ signal: aiRequest.signal }));
           case '/api/local-model/remove': return json(res, 200, await localModel.remove());
           case '/api/conversions/start': return json(res, 200, await conversions.start(input));
+          case '/api/conversions/corpus': return json(res, 200, await conversions.startCorpus(input));
           case '/api/conversions/cancel': return json(res, 200, await conversions.cancel(input));
           case '/api/conversions/pdf/rerun': return json(res, 200, await conversions.rerunPdfPage(input));
+          case '/api/conversions/pdf/rerun-batch': return json(res, 200, await conversions.rerunPdfBatch(input));
           case '/api/conversions/pdf/resume': return json(res, 200, await conversions.resumePdf(input));
           case '/api/conversions/pdf/relink': return json(res, 200, await conversions.relinkPdfSource(input));
           case '/api/search': {
@@ -539,6 +560,7 @@ export async function startLibrary({
         '/library.js': ['library.js', 'text/javascript; charset=utf-8'],
         '/transfer.js': ['transfer.js', 'text/javascript; charset=utf-8'],
         '/conversion.js': ['conversion.js', 'text/javascript; charset=utf-8'],
+        '/corpus.js': ['corpus.js', 'text/javascript; charset=utf-8'],
         '/ai.js': ['ai.js', 'text/javascript; charset=utf-8'],
         '/ai-local.js': ['ai-local.js', 'text/javascript; charset=utf-8'],
         '/style.css': ['style.css', 'text/css; charset=utf-8'],

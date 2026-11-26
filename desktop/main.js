@@ -5,6 +5,7 @@ import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startLibrary } from '../src/server.js';
+import { epubPdfRenderer } from './epub-pdf.js';
 import { migrateLegacyData, recoverInterruptedLegacyImport } from '../src/desktop-migration.js';
 import { downloadDirectoryPath } from '../src/utils.js';
 
@@ -53,6 +54,18 @@ function bundledPdfWorker() {
   return path.join(resources, 'pdf-ocr', 'pdf-ocr.exe');
 }
 
+function bundledKindleWorker() {
+  if (process.platform !== 'win32' || process.arch !== 'x64') return undefined;
+  const resources = app.isPackaged ? process.resourcesPath : path.join(app.getAppPath(), '.local', 'kindle-runtime', 'dist');
+  return path.join(resources, 'kindle-runtime', 'mobitool.exe');
+}
+
+function bundledKindleWriter() {
+  if (process.platform !== 'win32' || process.arch !== 'x64') return undefined;
+  const resources = app.isPackaged ? process.resourcesPath : path.join(app.getAppPath(), '.local', 'epub3-kindle-runtime', 'dist');
+  return path.join(resources, 'epub3-kindle', 'epub3-kindle.exe');
+}
+
 function bundledLocalModelRuntime() {
   if (process.platform !== 'win32' || process.arch !== 'x64') return undefined;
   const resources = app.isPackaged ? process.resourcesPath : path.join(app.getAppPath(), '.local', 'llama-runtime', 'dist');
@@ -87,6 +100,9 @@ function startService() {
       demo,
       port: 0,
       pdfWorkerPath: bundledPdfWorker(),
+      epubPdfRenderer,
+      kindleWorkerPath: bundledKindleWorker(),
+      kindleWriterPath: bundledKindleWriter(),
       localModelRuntime: bundledLocalModelRuntime(),
       allowExports: true,
       transferCredentials: desktopCredentials,
@@ -302,7 +318,7 @@ function installDirectoryActions() {
     const result = await dialog.showOpenDialog(mainWindow, {
       title: '选择要转换的本地文件',
       properties: ['openFile'],
-      filters: [{ name: '可转换的书籍', extensions: ['txt', 'epub', 'pdf', 'fb2'] }],
+      filters: [{ name: '可转换的书籍', extensions: ['txt', 'epub', 'pdf', 'fb2', 'mobi', 'azw3'] }],
     });
     if (result.canceled || !result.filePaths[0] || !canSelectConversionFile(event)) return null;
     return service.selectLocalConversionFile(result.filePaths[0]);

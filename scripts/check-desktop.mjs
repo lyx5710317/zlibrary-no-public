@@ -50,9 +50,20 @@ try {
     args: [String.raw`D:\书库 目录\mcp-stdio.js`, '--registration', String.raw`D:\账号 配置\mcp-connection.json`],
     env: { ELECTRON_RUN_AS_NODE: '1' },
   };
-  await page.route('**/api/mcp', route => route.fulfill({ json: {
+  const mcpSnapshot = {
     available: true, enabled: true, ready: true, configuration: { mcpServers: { zlibrary: launcher } },
-  } }));
+    permissions: { libraryRead: true, taskRead: true, previewText: false, conversionWrite: false },
+  };
+  await page.route('**/api/mcp', route => route.fulfill({ json: mcpSnapshot }));
+  await page.route('**/api/mcp/settings', route => {
+    const { permissions } = route.request().postDataJSON();
+    mcpSnapshot.permissions = permissions;
+    return route.fulfill({ json: mcpSnapshot });
+  });
+  await page.route('**/api/mcp/test', route => {
+    mcpSnapshot.lastBridgeTest = { ok: true, toolCount: 4, at: '2026-11-26T00:00:00.000Z' };
+    return route.fulfill({ json: { ok: true, toolCount: 4 } });
+  });
   await page.getByRole('button', { name: 'AI配置', exact: true }).click();
   await page.getByRole('heading', { name: 'AI配置', exact: true }).waitFor();
   await page.getByRole('heading', { name: '自定义API Key', exact: true }).waitFor();
@@ -73,8 +84,44 @@ try {
   assert.match(await clientHint.textContent(), /ollama launch codex/);
   await clientType.selectOption('servers');
   assert.deepEqual(JSON.parse(await clientConfig.inputValue()), { servers: { zlibrary: { type: 'stdio', ...launcher } } });
-  assert.equal(await clientHint.isVisible(), false);
+  assert.match(await clientHint.textContent(), /MCP: Open User Configuration/);
+  await clientType.selectOption('copilot');
+  assert.deepEqual(JSON.parse(await clientConfig.inputValue()), {
+    mcpServers: { zlibrary: { type: 'stdio', ...launcher, tools: ['*'] } },
+  });
+  assert.match(await clientHint.textContent(), /\.copilot\/mcp-config\.json/);
+  await clientType.selectOption('qwenwork');
+  assert.deepEqual(JSON.parse(await clientConfig.inputValue()), { mcpServers: { zlibrary: { type: 'stdio', ...launcher } } });
+  assert.match(await clientHint.textContent(), /粘贴 JSON 配置/);
+  await clientType.selectOption('qoder-cn');
+  assert.deepEqual(JSON.parse(await clientConfig.inputValue()), { mcpServers: { zlibrary: launcher } });
+  assert.match(await clientHint.textContent(), /\.qoder-cn\/mcp\.json/);
+  await clientType.selectOption('kimi-code');
+  assert.match(await clientHint.textContent(), /\.kimi-code\/mcp\.json/);
+  await clientType.selectOption('zcode');
+  assert.match(await clientHint.textContent(), /完整配置/);
+  const agentCheck = page.locator('#mcp-agent-check');
+  const bridgeCheck = page.locator('#mcp-bridge-check');
+  const sampleType = page.locator('#mcp-sample-type');
+  const sample = page.locator('#mcp-sample');
+  assert.match(await sample.inputValue(), /get_app_capabilities/);
+  assert.ok(await sampleType.locator('[value="workflow"]').isDisabled());
+  await page.locator('#mcp-test').click();
+  await bridgeCheck.filter({ hasText: '本机桥接测试通过' }).waitFor();
+  assert.match(await agentCheck.innerText(), /尚未收到 Agent 调用/);
+  mcpSnapshot.lastAgentCall = { tool: 'get_app_capabilities', clientName: 'Windows 验收会话', at: '2026-11-26T00:01:00.000Z' };
+  await page.locator('#mcp-refresh').click();
+  await agentCheck.filter({ hasText: 'Windows 验收会话' }).waitFor();
+  await page.locator('#mcp-permissions input[name="conversionWrite"]').check();
+  await page.locator('#mcp-save-permissions').click();
+  await page.locator('#mcp-status').filter({ hasText: '已保存 Agent 权限' }).waitFor();
+  assert.equal(mcpSnapshot.permissions.conversionWrite, true);
+  assert.equal(mcpSnapshot.permissions.previewText, false);
+  await sampleType.selectOption('workflow');
+  assert.match(await sample.inputValue(), /等我确认后再转全书/);
   await page.unroute('**/api/mcp');
+  await page.unroute('**/api/mcp/settings');
+  await page.unroute('**/api/mcp/test');
   await page.locator('.nav[data-view="search"]').click();
   const preferences = await application.evaluate(({ BrowserWindow }) => {
     const { contextIsolation, nodeIntegration, sandbox } = BrowserWindow.getAllWindows()[0].webContents.getLastWebPreferences();

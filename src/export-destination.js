@@ -1,8 +1,11 @@
 import { lstat, readdir, realpath, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { exportFileNames } from './book-export.js';
 import { chapterIndexFile, exportChapterPath, maxExportChapters } from './export-chapter-paths.js';
 import { safeFilename } from './utils.js';
+
+const windowsPublishRetryDelays = [50, 125, 250, 500];
 
 async function inspect(file) {
   try { return await lstat(file); }
@@ -36,11 +39,11 @@ export function plannedExportFiles(formats, markdownLayout) {
     ? chapterIndexFile : exportFileNames[format] }));
 }
 
-export async function hasExportFiles(directory, files, chapterCount) {
+export async function hasExportFiles(directory, files, chapterCount, emptyFiles = []) {
   if (!(await inspect(directory))?.isDirectory()) return false;
   for (const { name } of files) {
     const entry = await inspect(path.join(directory, name));
-    if (!entry?.isFile() || entry.size === 0) return false;
+    if (!entry?.isFile() || (entry.size === 0) !== emptyFiles.includes(name)) return false;
   }
   if (chapterCount !== undefined) {
     if (!Number.isSafeInteger(chapterCount) || chapterCount < 1 || chapterCount > maxExportChapters) return false;
@@ -54,11 +57,21 @@ export async function hasExportFiles(directory, files, chapterCount) {
   return true;
 }
 
-export async function publishExport(locations, files, chapterCount) {
-  await verifyExportRoot(locations);
-  if (!await hasExportFiles(locations.staged, files, chapterCount)) throw new Error('导出结果不完整，请重新提交。');
-  if (await inspect(locations.final)) throw new Error('导出结果目录已存在，请重新提交新任务。');
-  await rename(locations.staged, locations.final);
+export async function publishExport(locations, files, chapterCount, emptyFiles) {
+  for (let attempt = 0; ; attempt++) {
+    await verifyExportRoot(locations);
+    if (!await hasExportFiles(locations.staged, files, chapterCount, emptyFiles)) throw new Error('导出结果不完整，请重新提交。');
+    if (await inspect(locations.final)) throw new Error('导出结果目录已存在，请重新提交新任务。');
+    try {
+      await rename(locations.staged, locations.final);
+      return;
+    } catch (error) {
+      const wait = windowsPublishRetryDelays[attempt];
+      if (process.platform !== 'win32' || wait === undefined || !['EPERM', 'EBUSY'].includes(error.code)) throw error;
+      // File indexing or antivirus can briefly hold a newly written Windows export open.
+      await delay(wait);
+    }
+  }
 }
 
 export async function discardStagedExport(locations) {

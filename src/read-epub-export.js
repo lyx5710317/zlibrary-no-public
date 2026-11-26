@@ -4,6 +4,7 @@ import { DOMParser } from '@xmldom/xmldom';
 import { parse } from 'parse5';
 import yauzl from 'yauzl';
 import { epubCrc32 } from './epub-crc.js';
+import { checkReflowLayout, checkReflowProtection } from './epub-layout.js';
 
 const origin = 'https://epub.invalid';
 const xmlNamespace = 'http://www.w3.org/XML/1998/namespace';
@@ -130,20 +131,21 @@ function footnote(node) {
 function referenceNote(node) {
   return node.tagName === 'a' && [...semantics(node), ...words(attr(node, 'class'))].some(value => /^(?:doc-)?(?:noteref|footnote-ref|footnote-reference|endnote-ref)$/iu.test(value));
 }
-function omit(node) {
-  return ignored.has(node.tagName) || node.attrs?.some(item => item.name === 'hidden') || attr(node, 'aria-hidden') === 'true'
+function omit(node, forPrint = false) {
+  return (ignored.has(node.tagName) && !(forPrint && node.tagName === 'nav'))
+    || node.attrs?.some(item => item.name === 'hidden') || attr(node, 'aria-hidden') === 'true'
     || /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\b/i.test(attr(node, 'style'))
-    || semantics(node).some(value => /^(?:doc-)?(?:toc|page-list|landmarks)$/u.test(value));
+    || (!forPrint && semantics(node).some(value => /^(?:doc-)?(?:toc|page-list|landmarks)$/u.test(value)));
 }
 function fragments(node) { return [attr(node, 'id'), attr(node, 'xml:id'), node.tagName === 'a' ? attr(node, 'name') : ''].filter(Boolean); }
 
-function descendants(node) {
+function descendants(node, forPrint = false) {
   const result = [];
   const visit = (current, depth) => {
     if (depth > 80) throw new Error('EPUB 的章节结构过深，无法导出。');
     result.push(current);
     for (const child of current.childNodes || []) {
-      if (!omit(child)) visit(child, depth + 1);
+      if (!omit(child, forPrint)) visit(child, depth + 1);
     }
   };
   visit(node, 0);
@@ -169,7 +171,7 @@ function documentTitle(document) {
   return title ? inline(title, {}, null).text.trim().slice(0, 300) : '';
 }
 
-function readPublication(container, book, opf) {
+function readPublication(container, book, opf, forPrint) {
   if (container.documentElement.localName !== 'container' || book.documentElement.localName !== 'package') {
     throw new Error('EPUB 的容器或封装文档无效。');
   }
@@ -181,6 +183,7 @@ function readPublication(container, book, opf) {
     .map(node => cleanText(node.textContent).slice(0, 500)).filter(Boolean);
   const refs = Array.from(spine?.childNodes || []).filter(node => node.localName === 'itemref');
   if (!manifest || !refs.length) throw new Error('EPUB 缺少资源清单或阅读顺序。');
+  if (forPrint) checkReflowLayout(pkg, metadata, refs);
   const baseOf = (node, base) => node.hasAttributeNS(xmlNamespace, 'base')
     ? resolveLocal(node.getAttributeNS(xmlNamespace, 'base'), base) : base;
   const base = baseOf(manifest, baseOf(pkg, entryUrl(opf)));
@@ -202,7 +205,8 @@ function readPublication(container, book, opf) {
       seen.add(item);
       item = items.get(item.fallback);
     }
-    if (!item?.href || item.nav) continue;
+    if (!item?.href && forPrint) throw new Error('EPUB 包含不支持 PDF 重排的正文格式。');
+    if (!item?.href || (item.nav && !forPrint)) continue;
     const exclude = ref.getAttribute('linear') === 'no';
     if (!chapters.has(item.href) || !exclude) chapters.set(item.href, exclude);
   }
@@ -326,13 +330,58 @@ function linkLocation(node, base) {
 
 function coordinate(href, fragment) { return `${href}\u0000${fragment}`; }
 
+const printElements = new Set(('article section nav aside header footer address p div span figure figcaption blockquote '
+  + 'h1 h2 h3 h4 h5 h6 br hr pre code kbd em strong b i u s del sub sup small mark ruby rb rt rp rtc '
+  + 'ol ul li dl dt dd table caption thead tfoot tbody tr th td bdi bdo a wbr').split(' '));
+
+// Rebuild book markup using only these elements and generated resource/anchor names.
+// No source element, style declaration or arbitrary URL reaches the print renderer.
+function printChapter(chapter, chapters, assets) {
+  const targetId = (href, fragment) => hashes(coordinate(href, fragment));
+  const languageAttribute = node => {
+    const language = attr(node, 'lang') || attr(node, 'xml:lang');
+    return /^[a-zA-Z][a-zA-Z0-9-]{0,40}$/u.test(language) ? ` lang="${language}"` : '';
+  };
+  const render = node => {
+    if (omit(node, true)) return '';
+    if (node.nodeName === '#text') return htmlText(node.value);
+    const id = fragments(node)[0];
+    let attributes = id ? ` id="${targetId(chapter.href, id)}"` : '';
+    if (node.tagName === 'img' || node.tagName === 'image') {
+      const asset = assets.get(imageLocation(node, chapter.base));
+      const alt = htmlText(attr(node, 'alt').slice(0, 500)).replace(/"/gu, '&quot;');
+      return asset ? `<img${attributes} src="./${asset.name}" alt="${alt}">` : alt;
+    }
+    if (!node.tagName) return '';
+    const tag = printElements.has(node.tagName) ? node.tagName : 'span';
+    attributes += languageAttribute(node);
+    const direction = attr(node, 'dir');
+    if (['auto', 'ltr', 'rtl'].includes(direction)) attributes += ` dir="${direction}"`;
+    if (tag === 'a') {
+      const location = linkLocation(node, chapter.base);
+      if (location && chapters.has(location.href)) attributes += ` href="#${targetId(location.href, location.fragment)}"`;
+    }
+    if (tag === 'td' || tag === 'th') {
+      for (const name of ['rowspan', 'colspan']) {
+        const value = attr(node, name);
+        if (/^[1-9]\d?$/u.test(value)) attributes += ` ${name}="${value}"`;
+      }
+    }
+    if (tag === 'ol' && /^-?\d{1,8}$/u.test(attr(node, 'start'))) attributes += ` start="${attr(node, 'start')}"`;
+    if (['br', 'hr', 'wbr'].includes(tag)) return `<${tag}${attributes}>`;
+    return `<${tag}${attributes}>${(node.childNodes || []).map(render).join('')}</${tag}>`;
+  };
+  const language = languageAttribute(chapter.body) || languageAttribute(chapter.body.parentNode);
+  return `<section class="chapter" id="${targetId(chapter.href, '')}"${language}>${chapter.body.childNodes.map(render).join('')}</section>`;
+}
+
 function buildBlocks(chapter, noteTargets) {
   const blocks = [];
   const usedIds = new Set();
   let pending = [];
   const isNote = node => footnote(node) || fragments(node).some(fragment => noteTargets.has(coordinate(chapter.href, fragment)));
   const add = (type, nodes, node) => {
-    const nested = nodes.flatMap(descendants);
+    const nested = nodes.flatMap(node => descendants(node));
     const ids = [...new Set([...pending, ...nested.flatMap(fragments)])];
     const fragment = (node && fragments(node)[0]) || ids[0];
     const note = type === 'note';
@@ -445,7 +494,15 @@ async function encryptedResources(entries, read) {
   return locations;
 }
 
-export async function readEpubForExport(input, { signal, title, author, language, includeAssets = true, markdownReferences } = {}) {
+export function readEpubForExport(input, options) {
+  return readEpub(input, options, false);
+}
+
+export function readEpubForPrint(input, options) {
+  return readEpub(input, options, true);
+}
+
+async function readEpub(input, { signal, title, author, language, includeAssets = true, markdownReferences } = {}, forPrint) {
   signal?.throwIfAborted();
   let archive;
   try {
@@ -457,13 +514,14 @@ export async function readEpubForExport(input, { signal, title, author, language
       return readEntry(archive, entries.get(href), limit, signal);
     };
     if ((await read('mimetype', 64)).toString() !== 'application/epub+zip') throw new Error('文件不是可读取的 EPUB。');
-    for (const href of await encryptedResources(entries, read)) protectedPaths.add(href);
+    const encrypted = forPrint ? await checkReflowProtection(entries, read) : await encryptedResources(entries, read);
+    for (const href of encrypted) protectedPaths.add(href);
     const container = packageXml(await read('META-INF/container.xml'));
     const roots = Array.from(container.getElementsByTagNameNS('*', 'rootfile'));
     const root = roots.find(node => node.getAttribute('media-type') === 'application/oebps-package+xml') || roots[0];
     const opf = resource(resolveLocal(root?.getAttribute('full-path'), entryUrl('')))?.href;
-    const book = readPublication(container, packageXml(await read(opf)), opf);
-    const { titles, tocItems } = await navigation(book, read);
+    const book = readPublication(container, packageXml(await read(opf)), opf, forPrint);
+    const navigationInfo = forPrint ? undefined : await navigation(book, read);
     const byHref = new Map([...book.items.values()].filter(item => item.href).map(item => [item.href, item]));
     const chapters = new Map();
     const noteTargets = new Set();
@@ -474,9 +532,16 @@ export async function readEpubForExport(input, { signal, title, author, language
       const bytes = await read(href, Math.min(chapterLimit, sourceLimit - sourceBytes));
       sourceBytes += bytes.length;
       const document = parseChapter(bytes);
+      if (forPrint) {
+        const head = document.childNodes.find(node => node.tagName === 'html')?.childNodes.find(node => node.tagName === 'head');
+        if (head?.childNodes.some(node => node.tagName === 'meta' && attr(node, 'name').toLowerCase() === 'viewport'
+            && /\bwidth\s*=\s*\d+/iu.test(attr(node, 'content')) && /\bheight\s*=\s*\d+/iu.test(attr(node, 'content')))) {
+          throw new Error('这本 EPUB 使用固定版式，无法重排为 PDF。');
+        }
+      }
       const body = bodyOf(document);
-      if (!body) continue;
-      const nodes = descendants(body);
+      if (!body || (forPrint && omit(body, true))) continue;
+      const nodes = descendants(body, forPrint);
       chapterNodes += nodes.length;
       if (chapterNodes > 300000) throw new Error('EPUB 的正文结构过于复杂。');
       const base = entryUrl(href);
@@ -508,6 +573,25 @@ export async function readEpubForExport(input, { signal, title, author, language
       assetBytes += data.length;
       assets.set(href, { name: `${hashes(href)}.${format.ext}`, data });
     }
+    if (forPrint) {
+      if (![...chapters.values()].some(chapter => chapter.nodes.some(node => node.nodeName === '#text' && node.value.trim()))) {
+        throw new Error('EPUB 中没有可重排为 PDF 的正文。');
+      }
+      const sections = [];
+      let bytes = 0;
+      for (const chapter of chapters.values()) {
+        signal?.throwIfAborted();
+        if (!chapter.nodes.some(node => (node.nodeName === '#text' && node.value.trim())
+            || (['image', 'img'].includes(node.tagName) && assets.has(imageLocation(node, chapter.base))))) continue;
+        const html = printChapter(chapter, chapters, assets);
+        bytes += Buffer.byteLength(html);
+        if (bytes > 96 * 1024 * 1024) throw new Error('EPUB 的排印正文超过大小限制。');
+        sections.push(html);
+      }
+      return { title: book.title || title || path.parse(input).name, language: book.language || language || '',
+        sections, assets: [...assets.values()] };
+    }
+    const { titles, tocItems } = navigationInfo;
     const targets = new Map();
     for (const chapter of chapters.values()) {
       signal?.throwIfAborted();

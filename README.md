@@ -72,11 +72,15 @@ Windows 也可以双击 `start.bat`。默认打开 [http://127.0.0.1:3210](http:
 
 ### 离线转换与 PDF 逐页处理
 
-从「我的书库」选择一本书后点「转换…」，也可在「转换与导出 → 选择本地文件…」选择书库外的 TXT、EPUB、PDF 或 FB2。转换结果以新版本加入书库。Windows x64 安装包自带转换引擎和 OCR 模型，以下功能在断网时也可以使用。
+从「我的书库」选择一本书后点「转换…」，也可在「转换与导出 → 选择本地文件…」选择书库外的 TXT、EPUB、PDF、FB2、MOBI 或 AZW3。转换结果以新版本加入书库。Windows x64 安装包自带转换引擎和 OCR 模型，以下功能在断网时也可以使用。
 
 - **电子书格式。** 支持 TXT 与 EPUB 互转及普通 `.fb2` 转 EPUB。可重排 EPUB 可选择「EPUB 横排」或「EPUB 右起竖排」，保留章节、目录和资源。
+- **EPUB 转 PDF。** 在桌面版选择可重排 EPUB，在「转换成」中选 PDF。应用按原书阅读顺序生成 A4 纵向、横排的 PDF，正文可选取和搜索，每个正文文件另起一页。可从书库或本地文件开始，完成后在书库打开 PDF。 [格式与验收](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#普通电子书转换)
+- **MOBI 和 AZW3。** Windows x64 可将无 DRM 的 MOBI 和 AZW3 转成 EPUB，保留可读取的书名、作者、章节目录、封面和插图。 [格式与验收](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#普通电子书转换)
+- **EPUB 转 AZW3。** Windows x64 可从书库或本地文件选择无 DRM 的 EPUB，在「转换成」中选「AZW3（Kindle）」。转换完成后从书库点「打开所在目录」，通过 USB 将 AZW3 复制到支持 KF8 的 Kindle。使用 Send to Kindle 邮件时选择 EPUB 或 PDF。部分互动内容、媒体或排版有变化时，转换记录会提醒检查成品。 [格式与验收](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#普通电子书转换)
 - **PDF 识别与试转。** 优先提取文字层，扫描页自动用本机 OCR，也可强制 OCR。试转按 PDF 文件的实际页码填写 `5, 12-15` 等范围，单次最多 20 页。可放大原页核对文字，再沿用设置「转全书」。繁体或日文的右起竖排原件可转换成横排 EPUB。
 - **全书逐页保存与重跑。** 在全书任务记录中点「查看逐页结果」，可对照原页、原始识别文字和整理后文字。更改当前页的语言、阅读方向或 OCR 设置后，点「重跑本页」。重启后仍可查看已保存的文字。查看原图或重跑时需要原 PDF，本地文件可重新关联。单页结果用于后续 PDF 文档导出。 [PDF 逐页处理与双格式导出](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#pdf-逐页处理与双格式导出)
+- **多页重跑。** 在逐页结果填入实际页码或范围，例如 `2, 5-8`，也可以点「填入待复核页」。设置本批的语言、阅读方向和识别方式后，点「重跑指定页」，每批最多 20 页。成功页逐页保存，失败页保留已有记录。任务结果可将失败页填入下一批。 [PDF 多页重跑](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#pdf-多页重跑)
 - **全书续跑。** 中断后从逐页结果点「继续转换全书」，应用用同一份原件继续处理缺失或此前读取失败的页，并从已保存的结果生成 EPUB。重启后的本地 PDF 需要重新选择原件。
 
 ### Markdown 与 JSONL 导出
@@ -85,14 +89,15 @@ Windows 也可以双击 `start.bat`。默认打开 [http://127.0.0.1:3210](http:
 
 - **Markdown。** 默认生成全书 `book.md`。EPUB、TXT 和普通 FB2 可在「Markdown 文件」中选择「按章拆分」，打开 `index.md` 即可进入各章。章节之间使用相对链接，保留可提取的脚注和图片，可与 JSONL 同次导出。PDF 正文按物理页码组织，勾选「跨页合段」后，合并段落会标明涉及的原页。
 - **JSONL。** `corpus.jsonl` 包含逐条正文和原文定位。EPUB 保留书内锚点，TXT 保留源文件行号，FB2 使用章节 ID，PDF 使用 `source.locators[].page`。PDF 跨页片段包含两个原页的定位，已保存的 PDF 逐页文字可以在原件移动后继续导出。 [知识库与语料导出](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#8-知识库与语料导出)
+- **批量语料。** 在「转换与导出 → 批量语料导出」选取 2–20 个书库 EPUB、TXT、普通 FB2 或已处理的 PDF。可跳过待复核片段、检查正文重复，以及按作品划分训练集和验证集。输出包含 JSONL 和统计清单 `manifest.json`。 [多书批量语料导出](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#多书批量语料导出)
 
 ### 可选 AI 分段
 
-在「AI配置 → 自定义API Key」填写支持 OpenAI 兼容接口的模型服务地址和模型名，也可以在 Windows x64 的「应用内小模型」导入自备的 GGUF 文件并测试。随后在 PDF 任务里勾选「使用 AI 整理断行和分段」，选择 API 或应用内离线模型。安装包随附 GGUF 推理引擎，权重由用户导入。 [AI 配置与 PDF 任务](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#4-ai-配置页)
+在「AI配置 → PDF 默认处理方式」可保存本地规则、自定义 API 或应用内离线模型。新建 PDF 任务可以临时改选，并查看模型名称和处理位置。自定义 API 在同页填写兼容 OpenAI 的地址、模型名和密钥。Windows x64 自带 GGUF 推理引擎，可在「应用内小模型」导入自备权重。 [AI 配置与 PDF 任务](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#4-ai-配置页)
 
 ### 本机 Agent 和 MCP
 
-在「AI配置 → MCP 连接」点击「启用本地 MCP」。点「测试连接」可验证工具发现和一次只读书库查询。选择「通用 JSON」「VS Code」或「Codex（TOML）」后复制配置。使用 Ollama 模型时，可选择「Ollama + Codex」，并按提示通过 Codex 连接书库。连接期间保持 ZlibraryNo 运行。Agent 可以查询书库、提交 PDF 试转和转换任务，以及查询或取消任务。Windows 验收覆盖 MCP SDK 的实际工具调用、VS Code 的中文搜索和智谱 ZCode 的工具发现。 [MCP 工具与客户端验收范围](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#6-本地-mcp-接入)
+在「AI配置 → MCP 连接」启用本地 MCP，选择客户端并按提示复制配置和试用指令。连接期间保持 ZlibraryNo 运行。首次启用可查询书库和任务，提交、取消及读取试转正文可分别授权。Agent 可按书名或状态找回转换任务，查看进度并定位书库结果。页面分别显示桥接自检和最近一次外部客户端的成功调用。 [MCP 工具与客户端验收范围](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#6-本地-mcp-接入)
 
 ### 发送到阅读器
 

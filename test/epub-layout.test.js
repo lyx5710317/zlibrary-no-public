@@ -8,6 +8,7 @@ import { DOMParser } from '@xmldom/xmldom';
 import yauzl from 'yauzl';
 import yazl from 'yazl';
 import { convertEpubLayout } from '../src/epub-layout.js';
+import { convertEpubToAzw3, kindleWriterUnavailable } from '../src/convert-kindle.js';
 
 const cover = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x0a, 0xff, 0x0d]);
 const nav = '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>目次</title></head><body><nav epub:type="toc"><ol><li><a href="../文本/第一章.xhtml#opening">第一章</a></li></ol></nav></body></html>';
@@ -55,6 +56,17 @@ async function unzip(file) {
   } finally { archive.close(); }
   return data;
 }
+
+test('AZW3 conversion rejects a missing writer, cancellation, and a protected EPUB without publishing anything', async t => {
+  const { input, vertical: output } = await fixture(t, publication({ extras: { 'META-INF/rights.xml': '<rights/>' } }));
+  const original = await readFile(input);
+  await assert.rejects(convertEpubToAzw3({ input, output }), { message: kindleWriterUnavailable });
+  const signal = AbortSignal.abort(new Error('cancelled'));
+  await assert.rejects(convertEpubToAzw3({ input, output, signal }), { message: 'cancelled' });
+  await assert.rejects(convertEpubToAzw3({ input, output, workerPath: process.execPath }), /包含加密或数字签名/);
+  await assert.rejects(readFile(output), { code: 'ENOENT' });
+  assert.deepEqual(await readFile(input), original);
+});
 
 function checkChapters(data, mode, progression) {
   const opf = data.get('OPS/book.opf').toString();

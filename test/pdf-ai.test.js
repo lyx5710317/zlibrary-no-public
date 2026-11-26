@@ -36,7 +36,8 @@ test('a page with an invalid or rewritten response retains its source lines and 
     formatter: { complete: async () => replies.shift() },
   });
   assert.deepEqual(result, [
-    { text: pages[0].text, ai: 'fallback' }, { text: pages[1].text, ai: 'fallback' },
+    { text: pages[0].text, ai: 'fallback', aiFallback: 'RESPONSE' },
+    { text: pages[1].text, ai: 'fallback', aiFallback: 'RESPONSE' },
     { text: 'Third page', ai: 'checked' },
   ]);
   assert.deepEqual(aiSummary, { checked: 1, fallback: 2 });
@@ -52,7 +53,7 @@ test('a failed connection keeps remaining source lines and cancellation stops th
   });
   assert.equal(calls, 1);
   assert.deepEqual(result, {
-    pages: pages.map(page => ({ ...page, ai: 'fallback' })), aiSummary: { checked: 0, fallback: 2 },
+    pages: pages.map(page => ({ ...page, ai: 'fallback', aiFallback: 'PROVIDER' })), aiSummary: { checked: 0, fallback: 2 },
   });
   await assert.rejects(reflowPdfPages(pages, {
     signal: controller.signal,

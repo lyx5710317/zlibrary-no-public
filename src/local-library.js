@@ -125,7 +125,7 @@ async function inspectFile(file, format, demo) {
 export async function inspectLocalConversionSource(file) {
   if (!nativePath(file)) return null;
   const format = fileFormat(path.basename(file), false);
-  if (!['TXT', 'EPUB', 'PDF', 'FB2'].includes(format)) return null;
+  if (!['TXT', 'EPUB', 'PDF', 'FB2', 'MOBI', 'AZW3'].includes(format)) return null;
   const inspected = await inspectFile(file, format, false);
   if (inspected.availability !== 'available') return null;
   const title = safeFilename(path.parse(inspected.filename).name.trim() || '本地文件');
@@ -344,6 +344,20 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
     return { ...resolved.file, title, author, year, language };
   }
 
+  async function conversionWorkKey(id) {
+    if (demo || !validId(id)) return undefined;
+    await serialized;
+    const seen = new Set();
+    let entry = entries.find(item => item.id === id);
+    while (entry?.derivedFrom && !seen.has(id)) {
+      seen.add(id);
+      id = entry.derivedFrom;
+      entry = entries.find(item => item.id === id);
+    }
+    if (entry?.localConversionJobId) return `conversion:${entry.localConversionJobId}`;
+    return `library:${seen.has(id) ? [...seen].sort()[0] : id}`;
+  }
+
   async function derivedIdForJob(jobId) {
     if (demo || !validId(jobId)) return null;
     await serialized;
@@ -419,5 +433,5 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
   }
 
   await sync();
-  return { sync, list, known, findExisting, resolve, cover, idForJob, relink, conversionSource, addDerived, derivedIdForJob };
+  return { sync, list, known, findExisting, resolve, cover, idForJob, relink, conversionSource, conversionWorkKey, addDerived, derivedIdForJob };
 }

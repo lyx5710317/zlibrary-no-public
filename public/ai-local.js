@@ -1,25 +1,61 @@
 const mcpStatus = document.querySelector('#mcp-status');
 const mcpToggle = document.querySelector('#mcp-toggle');
 const mcpTest = document.querySelector('#mcp-test');
+const mcpRefresh = document.querySelector('#mcp-refresh');
+const mcpActivity = document.querySelector('#mcp-activity');
+const mcpBridgeCheck = document.querySelector('#mcp-bridge-check');
+const mcpAgentCheck = document.querySelector('#mcp-agent-check');
+const mcpPermissions = document.querySelector('#mcp-permissions');
+const permissionInputs = [...mcpPermissions.querySelectorAll('input[type="checkbox"]')];
+const mcpSavePermissions = document.querySelector('#mcp-save-permissions');
 const mcpSetup = document.querySelector('#mcp-setup');
 const mcpType = document.querySelector('#mcp-config-type');
 const mcpConfig = document.querySelector('#mcp-config');
 const mcpClientHint = document.querySelector('#mcp-client-hint');
+const mcpClientDocs = document.querySelector('#mcp-client-docs');
 const mcpCopy = document.querySelector('#mcp-copy');
+const mcpSampleType = document.querySelector('#mcp-sample-type');
+const mcpSample = document.querySelector('#mcp-sample');
+const mcpCopySample = document.querySelector('#mcp-copy-sample');
 const modelStatus = document.querySelector('#local-model-status');
 const modelImport = document.querySelector('#local-model-import');
 const modelTest = document.querySelector('#local-model-test');
 const modelRemove = document.querySelector('#local-model-remove');
 const modelPicker = window.desktopLibrary?.installLocalModel;
 const mib = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 });
-const mcpClientHints = {
-  codex: '将配置加入 ~/.codex/config.toml。同名服务已有配置时，请更新该段。保持 ZlibraryNo 运行，再在 Codex 中查看 MCP 连接。',
-  'ollama-codex': '将配置加入 ~/.codex/config.toml，再运行 ollama launch codex。保持 ZlibraryNo 运行，Ollama 提供模型，Codex 连接书库工具。',
+const mcpTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium' });
+const mcpClients = {
+  qwenwork: { format: 'stdio', docs: 'https://qwenwork.cn/docs/features/connectors',
+    hint: '在千问办公桌面端打开「连接器 → 添加 → 粘贴 JSON 配置」，导入后在「已安装」中启用 zlibrary。' },
+  'qoder-cn': { docs: 'https://docs.qoder.cn/user-guide/guide-for-using-mcp',
+    hint: '在 Qoder 中国版打开「设置 → MCP 服务 → 我的服务 → 添加」。将 zlibrary 条目合并到 ~/.qoder-cn/mcp.json 的 mcpServers 对象。' },
+  'kimi-code': { docs: 'https://github.com/MoonshotAI/kimi-code/blob/main/docs/zh/customization/mcp.md',
+    hint: '将 zlibrary 条目合并到 ~/.kimi-code/mcp.json 的 mcpServers 对象，开启新会话并用 /mcp 查看。' },
+  zcode: { docs: 'https://zcode.z.ai/cn/docs/mcp-services',
+    hint: '在智谱 ZCode 打开「设置 → MCP 服务器 → 新建 → JSON」。将配置粘贴到「完整配置」，保存后开启新会话。' },
+  'trae-cn': { docs: 'https://docs.trae.cn/ide_add-mcp-servers',
+    hint: '在 TRAE 中国版打开「设置 → MCP → 添加 → 手动添加」，选择本地并粘贴配置。' },
+  codebuddy: { format: 'stdio', docs: 'https://www.tencentcloud.com/zh/document/product/1316/84438',
+    hint: '将 zlibrary 条目合并到 ~/.codebuddy/.mcp.json 的 mcpServers 对象，再运行 codebuddy mcp get zlibrary 查看。' },
+  'qwen-code': { docs: 'https://github.com/QwenLM/qwen-code/blob/main/docs/users/features/mcp.md',
+    hint: '将 zlibrary 条目合并到 ~/.qwen/settings.json 的 mcpServers 对象，再在 Qwen Code 输入 /mcp 查看。' },
+  servers: { format: 'servers', docs: 'https://code.visualstudio.com/docs/agents/reference/mcp-configuration',
+    hint: '在 VS Code 的命令面板运行「MCP: Open User Configuration」。将 zlibrary 条目合并到 mcp.json 的 servers 对象。' },
+  copilot: { format: 'stdio', extra: { tools: ['*'] }, docs: 'https://code.visualstudio.com/docs/agents/reference/mcp-configuration',
+    hint: '将 zlibrary 条目合并到 ~/.copilot/mcp-config.json 的 mcpServers 对象。若已设置 COPILOT_HOME，则使用该目录下的 mcp-config.json。' },
+  codex: { format: 'toml', docs: 'https://learn.chatgpt.com/docs/extend/mcp?surface=app',
+    hint: '将配置加入 ~/.codex/config.toml。同名服务已有配置时，请更新该段。保持 ZlibraryNo 运行，再在 Codex 中查看 MCP 连接。' },
+  'claude-code': { format: 'stdio', docs: 'https://code.claude.com/docs/en/mcp',
+    hint: '在本机保存为 zlibrary-mcp.json，用 claude --mcp-config zlibrary-mcp.json 启动 Claude Code，再输入 /mcp 查看。' },
+  'ollama-codex': { format: 'toml', docs: 'https://docs.ollama.com/integrations/codex',
+    hint: '将配置加入 ~/.codex/config.toml，再运行 ollama launch codex。保持 ZlibraryNo 运行，Ollama 提供模型，Codex 连接书库工具。' },
 };
 let mcp;
 let model;
 let testingMcp = false;
 let testingModel = false;
+let permissionsEdited = false;
+let mcpReadNumber = 0;
 
 async function request(url, payload) {
   const result = await fetch(url, payload === undefined ? {} : {
@@ -51,25 +87,82 @@ function codexConfiguration({ command, args, env }) {
 
 function renderConfiguration() {
   const server = mcp?.configuration?.mcpServers?.zlibrary;
-  const hint = server && mcpClientHints[mcpType.value];
-  mcpClientHint.textContent = hint || '';
-  mcpClientHint.hidden = !hint;
+  const type = mcpType.value;
+  const client = server && mcpClients[type];
+  mcpClientHint.textContent = (client?.hint || '') + (client && type === 'trae-cn' && /\s/u.test(server.command)
+    ? ' TRAE 的本地命令路径要求无空格，请使用安装路径无空格的桌面版配置。' : '');
+  mcpClientHint.hidden = !client;
+  mcpClientDocs.hidden = !client;
+  if (client) mcpClientDocs.href = client.docs;
   if (!server) mcpConfig.value = '';
-  else if (hint) mcpConfig.value = codexConfiguration(server);
-  else mcpConfig.value = JSON.stringify(mcpType.value === 'servers'
-    ? { servers: { zlibrary: { type: 'stdio', ...server } } }
-    : { mcpServers: { zlibrary: server } }, null, 2);
+  else if (client?.format === 'toml') mcpConfig.value = codexConfiguration(server);
+  else {
+    const typed = client?.format === 'stdio' || client?.format === 'servers';
+    const root = client?.format === 'servers' ? 'servers' : 'mcpServers';
+    mcpConfig.value = JSON.stringify({ [root]: { zlibrary: typed ? { type: 'stdio', ...server, ...client.extra } : server } }, null, 2);
+  }
+  mcpCopy.disabled = !server;
+}
+
+function renderSamples() {
+  const { libraryRead, taskRead, previewText, conversionWrite } = mcp?.permissions || {};
+  const prompts = {
+    capabilities: '请调用 ZlibraryNo 的 get_app_capabilities 工具，告诉我当前可以使用哪些书库和转换操作。',
+    search: libraryRead && '请在我的 ZlibraryNo 书库查找《论语》，列出匹配的书名、作者和格式。',
+    workflow: libraryRead && taskRead && conversionWrite && ('请在我的 ZlibraryNo 书库查找《论语》的 PDF。找到后按本地规则试转第 2 到 4 页，'
+      + (previewText ? '读出试转摘要，' : '告诉我任务状态和桌面上的查看位置，') + '等我确认后再转全书。'),
+    history: taskRead && '请找出 ZlibraryNo 最近的转换任务，告诉我书名、当前进度和桌面队列中的任务编号。任务完成后告诉我输出结果在哪里。',
+  };
+  for (const option of mcpSampleType.options) option.disabled = !prompts[option.value];
+  if (!prompts[mcpSampleType.value]) mcpSampleType.value = 'capabilities';
+  mcpSample.value = prompts[mcpSampleType.value];
+}
+
+function permissionsValue() {
+  const values = Object.fromEntries(permissionInputs.map(input => [input.name, input.checked]));
+  if (!values.taskRead) values.previewText = false;
+  return values;
+}
+
+function renderPermissions() {
+  mcpPermissions.hidden = !mcp?.available || !mcp.permissions;
+  if (mcpPermissions.hidden) return;
+  if (!permissionsEdited) for (const input of permissionInputs) input.checked = mcp.permissions[input.name] === true;
+  const taskRead = permissionsValue().taskRead;
+  for (const input of permissionInputs) {
+    const needsTaskRead = input.name === 'previewText' && !taskRead;
+    if (needsTaskRead) input.checked = false;
+    input.disabled = testingMcp || needsTaskRead;
+  }
+  mcpSavePermissions.disabled = testingMcp || !permissionsEdited;
+}
+
+function checkedTime(value) {
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? ` · ${mcpTime.format(date)}` : '';
 }
 
 function renderMcp(message) {
   mcpStatus.textContent = message || mcp?.error || (mcp?.ready
-    ? '本地 MCP 已启用。连接时请保持本应用运行。'
-    : mcp?.available ? '本机 Agent 可在启用后访问书库和转换任务。' : '本地 MCP 由桌面版提供。');
+    ? '本地 MCP 已启用。使用 Agent 时请保持本应用运行。'
+    : mcp?.available ? '启用后可让本机 Agent 使用已授权的书库和转换工具。' : '本地 MCP 由桌面版提供。');
   mcpToggle.textContent = mcp?.enabled ? '关闭本地 MCP' : '启用本地 MCP';
   mcpToggle.disabled = testingMcp || !mcp?.available;
   mcpTest.disabled = testingMcp || !mcp?.ready;
+  mcpRefresh.disabled = testingMcp || !mcp?.ready;
+  mcpActivity.hidden = !mcp?.ready;
   mcpSetup.hidden = !mcp?.ready;
+  const bridge = mcp?.lastBridgeTest;
+  mcpBridgeCheck.textContent = bridge
+    ? `${bridge.ok ? `本机桥接测试通过 · ${bridge.toolCount} 项工具` : '本机桥接测试失败'}${checkedTime(bridge.at)}`
+    : '本机桥接尚未测试。';
+  const agent = mcp?.lastAgentCall;
+  mcpAgentCheck.textContent = agent
+    ? `最近 Agent 调用成功 · ${agent.clientName || '未报告客户端名称'} · ${agent.tool}${checkedTime(agent.at)}`
+    : '本次启动尚未收到 Agent 调用。在客户端运行试用指令后可刷新查看。';
+  renderPermissions();
   renderConfiguration();
+  renderSamples();
 }
 
 function renderModel(message) {
@@ -85,20 +178,25 @@ function renderModel(message) {
   modelRemove.disabled = Boolean(busy || !model?.model);
 }
 
+async function refreshMcp() {
+  if (testingMcp) return;
+  const read = ++mcpReadNumber;
+  try {
+    const result = await request('/api/mcp');
+    if (read === mcpReadNumber) { mcp = result; renderMcp(); }
+  } catch (error) { if (read === mcpReadNumber) renderMcp(error.message); }
+}
+
 async function load() {
-  await Promise.all([
-    request('/api/mcp').then(result => {
-      if (!testingMcp) { mcp = result; renderMcp(); }
-    }).catch(error => { if (!testingMcp) renderMcp(error.message); }),
-    request('/api/local-model').then(result => {
-      if (!testingModel) { model = result; renderModel(); }
-    }).catch(error => { if (!testingModel) renderModel(error.message); }),
-  ]);
+  await Promise.all([refreshMcp(), request('/api/local-model').then(result => {
+    if (!testingModel) { model = result; renderModel(); }
+  }).catch(error => { if (!testingModel) renderModel(error.message); })]);
 }
 
 async function actMcp(message, action) {
   if (testingMcp) return;
   testingMcp = true;
+  mcpReadNumber++;
   renderMcp(message);
   let nextMessage;
   try { nextMessage = await action(); }
@@ -117,24 +215,49 @@ async function actModel(message, action) {
 }
 
 document.querySelector('.nav[data-view="ai"]').addEventListener('click', () => void load());
-mcpType.addEventListener('change', renderConfiguration);
-mcpToggle.addEventListener('click', () => void actMcp('正在保存 MCP 设置…', async () => {
-  mcp = await request('/api/mcp/settings', { enabled: !mcp.enabled });
-}));
-mcpTest.addEventListener('click', () => void actMcp('正在检查本地桥接和书库…', async () => {
-  const result = await request('/api/mcp/test', {});
-  return `连接成功，已发现 ${result.toolCount} 项工具并完成书库查询。`;
-}));
-mcpCopy.addEventListener('click', async () => {
-  try {
-    await navigator.clipboard.writeText(mcpConfig.value);
-    renderMcp('已复制 MCP 配置。');
-  } catch {
-    mcpConfig.focus();
-    mcpConfig.select();
-    mcpStatus.textContent = '已选中配置，可以直接复制。';
-  }
+window.addEventListener('focus', () => {
+  if (mcp?.ready && !document.querySelector('#view-ai').hidden) void refreshMcp();
 });
+mcpType.addEventListener('change', renderConfiguration);
+mcpSampleType.addEventListener('change', renderSamples);
+mcpRefresh.addEventListener('click', () => void refreshMcp());
+mcpToggle.addEventListener('click', () => void actMcp('正在保存 MCP 设置…', async () => {
+  const enabled = !mcp.enabled;
+  const withPermissions = enabled && permissionsEdited;
+  mcp = await request('/api/mcp/settings', { enabled, ...(withPermissions && { permissions: permissionsValue() }) });
+  if (withPermissions) permissionsEdited = false;
+}));
+mcpPermissions.addEventListener('change', () => {
+  permissionsEdited = true;
+  renderPermissions();
+});
+mcpPermissions.addEventListener('submit', event => {
+  event.preventDefault();
+  if (!permissionsEdited) return;
+  void actMcp('正在保存 Agent 权限…', async () => {
+    mcp = await request('/api/mcp/settings', { enabled: mcp.enabled, permissions: permissionsValue() });
+    permissionsEdited = false;
+    return '已保存 Agent 权限。需要时可在客户端刷新工具列表。';
+  });
+});
+mcpTest.addEventListener('click', () => void actMcp('正在测试本机桥接…', async () => {
+  try {
+    const result = await request('/api/mcp/test', {});
+    return `本机桥接连接成功，已发现 ${result.toolCount} 项工具。`;
+  } finally { mcp = await request('/api/mcp').catch(() => mcp); }
+}));
+async function copyMcpText(field, label) {
+  try {
+    await navigator.clipboard.writeText(field.value);
+    mcpStatus.textContent = `已复制${label}。`;
+  } catch {
+    field.focus();
+    field.select();
+    mcpStatus.textContent = `已选中${label}，可以直接复制。`;
+  }
+}
+mcpCopy.addEventListener('click', () => void copyMcpText(mcpConfig, ' MCP 配置'));
+mcpCopySample.addEventListener('click', () => void copyMcpText(mcpSample, '试用指令'));
 modelImport.addEventListener('click', () => void actModel('请选择 GGUF 文件。导入期间请保持本应用运行。', async () => {
   const timer = setInterval(async () => {
     try {
@@ -144,7 +267,10 @@ modelImport.addEventListener('click', () => void actModel('请选择 GGUF 文件
   }, 600);
   try {
     const result = await modelPicker();
-    if (result) model = await request('/api/local-model');
+    if (result) {
+      model = await request('/api/local-model');
+      document.dispatchEvent(new Event('zlib:local-model-change'));
+    }
   } finally { clearInterval(timer); }
 }));
 modelTest.addEventListener('click', () => void actModel('正在加载离线模型并测试推理…', async () => {
@@ -155,5 +281,6 @@ modelTest.addEventListener('click', () => void actModel('正在加载离线模�
 modelRemove.addEventListener('click', () => void actModel('正在移除应用内的模型副本…', async () => {
   await request('/api/local-model/remove', {});
   model = await request('/api/local-model');
+  document.dispatchEvent(new Event('zlib:local-model-change'));
   return '已移除应用内模型副本。';
 }));

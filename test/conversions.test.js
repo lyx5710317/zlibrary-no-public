@@ -6,7 +6,9 @@ import path from 'node:path';
 import test from 'node:test';
 import { setTimeout } from 'node:timers/promises';
 import { createConversions } from '../src/conversions.js';
+import { writeEpub } from '../src/convert-ebook.js';
 import { createLocalLibrary } from '../src/local-library.js';
+import { callMcpTool } from '../src/mcp-tools.js';
 import { parsePdfPages } from '../src/convert-pdf.js';
 import { exportChapterPath } from '../src/export-chapter-paths.js';
 import { exportLocations } from '../src/export-destination.js';
@@ -132,10 +134,158 @@ test('TXT and EPUB are available without an external worker and missing PDF OCR 
   const request = { libraryId, format: 'EPUB', requestId: randomUUID() };
   const service = open();
   await assert.rejects(service.start(request), /缺少内置 PDF 识别组件/);
-  assert.deepEqual(await service.snapshot(), { available: true, pdfAvailable: false, exportAvailable: false, jobs: [] });
+  const pdfAi = { available: false, source: 'rules', sources: {
+    rules: { available: false, location: 'local' },
+    api: { available: false, model: '', location: 'remote' },
+    local: { available: false, model: '', location: 'local' },
+  } };
+  assert.deepEqual(await service.snapshot(), { available: true, pdfAvailable: false, epubPdfAvailable: false,
+    kindleAvailable: false, epubAzw3Available: false, exportAvailable: false, pdfAi, jobs: [] });
   const demo = open({ demo: true });
   await assert.rejects(demo.start(request), /演示书籍无法转换/);
-  assert.deepEqual(await demo.snapshot(), { available: false, pdfAvailable: false, exportAvailable: false, jobs: [] });
+  assert.deepEqual(await demo.snapshot(), { available: false, pdfAvailable: false, epubPdfAvailable: false,
+    kindleAvailable: false, epubAzw3Available: false, exportAvailable: false, pdfAi, jobs: [] });
+});
+
+test('EPUB print jobs require the desktop renderer, keep their library result after restart and exclude local files from MCP', async t => {
+  const { open, dataDir } = await fixture(t);
+  const file = path.join(dataDir, '本地样书.epub');
+  await writeEpub(file, [{ text: '离线分页样书。' }]);
+  const original = await readFile(file);
+  const library = await createLocalLibrary({ dataDir, getJobs: () => [] });
+  const libraryId = await library.addDerived({ sourceTitle: '本地样书', jobId: randomUUID(), file, format: 'EPUB' });
+  const request = { libraryId, format: 'PDF', requestId: randomUUID() };
+  const standalone = open({ library });
+  await assert.rejects(standalone.start(request), /桌面版/);
+  await standalone.close();
+  const service = open({ library, epubPdfRenderer: async ({ input, output, signal }) => {
+    assert.equal(input, file);
+    signal.throwIfAborted();
+    await writeFile(output, '%PDF-1.7');
+  } });
+  assert.equal((await service.snapshot()).epubPdfAvailable, true);
+  const capabilities = await callMcpTool({ name: 'get_app_capabilities' }, { conversions: service });
+  assert.ok(capabilities.conversion.formats.EPUB.includes('PDF'));
+  await assert.rejects(service.start({ ...request, outputLayout: 'horizontal' }), /不支持/);
+  const { job } = await callMcpTool({ name: 'submit_conversion', arguments: request }, { conversions: service });
+  await waitFor(service, job.id, 'completed');
+  const { selectionId } = await service.selectLocalFile(file);
+  const local = await service.start({ selectionId, format: 'PDF', requestId: randomUUID() });
+  await waitFor(service, local.job.id, 'completed');
+  assert.deepEqual(await readFile(file), original);
+  await service.close();
+  const reopened = open({ library });
+  for (const id of [job.id, local.job.id]) {
+    const result = await library.conversionSource((await reopened.job(id)).resultLibraryId);
+    assert.equal(result.format, 'PDF');
+    assert.equal(await readFile(result.file, 'utf8'), '%PDF-1.7');
+  }
+  const mcp = { conversions: reopened };
+  const history = await callMcpTool({ name: 'list_conversion_jobs' }, mcp);
+  assert.deepEqual(history.jobs.map(item => item.id), [job.id]);
+  const queried = await callMcpTool({ name: 'get_conversion_job', arguments: { id: job.id } }, mcp);
+  assert.equal(queried.job.result.format, 'PDF');
+  await assert.rejects(callMcpTool({ name: 'get_conversion_job', arguments: { id: local.job.id } }, mcp), /找不到书库转换任务/);
+});
+
+test('AZW3 output is independent from the Kindle reader and preserves job history across restart', async t => {
+  const { open, dataDir } = await fixture(t);
+  const file = path.join(dataDir, '書店.epub');
+  const kindleWriterPath = path.join(dataDir, 'writer.exe');
+  await writeFile(kindleWriterPath, 'test worker');
+  await writeEpub(file, [{ text: '繁體中文與日本語。' }]);
+  const original = await readFile(file);
+  const library = await createLocalLibrary({ dataDir, getJobs: () => [] });
+  const libraryId = await library.addDerived({ sourceTitle: '書店', jobId: randomUUID(), file, format: 'EPUB' });
+  const azw3 = Buffer.alloc(68);
+  azw3.write('BOOKMOBI', 60, 'ascii');
+  const cancelling = Promise.withResolvers();
+  let attempts = 0;
+  const service = open({ library, kindleWriterPath, convertAzw3: async ({ input, output, workerPath, signal }) => {
+    assert.equal(input, file);
+    assert.equal(workerPath, kindleWriterPath);
+    signal.throwIfAborted();
+    attempts++;
+    await writeFile(output, azw3);
+    if (attempts === 3) {
+      cancelling.resolve(output);
+      await setTimeout(3000, null, { signal });
+    }
+    return { hasWarnings: attempts === 1 };
+  } });
+  const snapshot = await service.snapshot();
+  assert.equal(snapshot.epubAzw3Available, true);
+  assert.equal(snapshot.kindleAvailable, false);
+  const mcp = { conversions: service };
+  const { conversion } = await callMcpTool({ name: 'get_app_capabilities' }, mcp);
+  assert.deepEqual(conversion.formats.EPUB, ['TXT', 'EPUB', 'AZW3']);
+  assert.equal(conversion.formats.AZW3, undefined);
+  const request = { libraryId, format: 'AZW3', requestId: randomUUID() };
+  await assert.rejects(service.start({ ...request, outputLayout: 'horizontal' }), /不支持/);
+  const submitted = { name: 'submit_conversion', arguments: request };
+  const { job } = await callMcpTool(submitted, mcp);
+  const completed = await waitFor(service, job.id, 'completed');
+  assert.match(completed.warning, /排版、链接或媒体/);
+  const { selectionId } = await service.selectLocalFile(file);
+  const local = await service.start({ selectionId, format: 'AZW3', requestId: randomUUID() });
+  assert.equal((await waitFor(service, local.job.id, 'completed')).warning, undefined);
+  const running = await callMcpTool({ name: 'submit_conversion', arguments: { ...request, requestId: randomUUID() } }, mcp);
+  const staged = await cancelling.promise;
+  await callMcpTool({ name: 'cancel_conversion', arguments: { id: running.job.id } }, mcp);
+  const cancelled = await waitFor(service, running.job.id, 'cancelled');
+  assert.equal(cancelled.resultLibraryId, undefined);
+  await service.close();
+  await assert.rejects(readFile(staged), { code: 'ENOENT' });
+  await rm(kindleWriterPath);
+  const queuePath = path.join(dataDir, 'conversions.json');
+  const stored = JSON.parse(await readFile(queuePath, 'utf8'));
+  const published = stored.jobs.find(item => item.id === completed.id);
+  // Simulate a shutdown after the library update and before the final queue write.
+  published.status = 'running';
+  delete published.resultLibraryId;
+  await writeFile(queuePath, JSON.stringify(stored));
+  const reopened = open({ library });
+  assert.equal((await reopened.snapshot()).epubAzw3Available, false);
+  assert.equal((await reopened.start(request)).job.id, completed.id, 'Retry with the same request ID returns the existing result');
+  assert.equal(attempts, 3);
+  for (const id of [completed.id, local.job.id]) {
+    const result = await library.conversionSource((await reopened.job(id)).resultLibraryId);
+    assert.equal(result.format, 'AZW3');
+    assert.deepEqual(await readFile(result.file), azw3);
+  }
+  const history = await callMcpTool({ name: 'list_conversion_jobs', arguments: { status: 'completed' } }, { conversions: reopened });
+  assert.deepEqual(history.jobs.map(item => item.id), [completed.id]);
+  assert.equal(history.jobs[0].result.format, 'AZW3');
+  const queried = await callMcpTool({ name: 'get_conversion_job', arguments: { id: completed.id } }, { conversions: reopened });
+  assert.equal(queried.job.result.libraryId, completed.resultLibraryId);
+  assert.equal(queried.job.warning, completed.warning);
+  await assert.rejects(callMcpTool({ name: 'get_conversion_job', arguments: { id: local.job.id } }, { conversions: reopened }),
+    /找不到书库转换任务/);
+  await assert.rejects(reopened.start({ libraryId: completed.resultLibraryId, format: 'AZW3', requestId: randomUUID() }), /不支持/);
+  assert.deepEqual(await readFile(file), original);
+});
+
+test('Kindle books can be selected locally but queuing requires the bundled worker and desktop scope', async t => {
+  const { open, dataDir, libraryId, source } = await fixture(t);
+  const service = open();
+  const header = Buffer.alloc(68);
+  header.write('BOOKMOBI', 60, 'ascii');
+  for (const format of ['MOBI', 'AZW3']) {
+    const book = path.join(dataDir, `離線样书.${format.toLowerCase()}`);
+    await writeFile(book, header);
+    const selected = await service.selectLocalFile(book);
+    assert.equal(selected.format, format);
+    assert.equal(selected.title, '離線样书');
+    await assert.rejects(service.start({ selectionId: selected.selectionId, format: 'EPUB', requestId: randomUUID() }),
+      /缺少内置 MOBI／AZW3 转换组件/);
+    source.format = format;
+    const request = { libraryId, format: 'EPUB', requestId: randomUUID() };
+    await assert.rejects(service.start(request), /缺少内置 MOBI／AZW3 转换组件/);
+  }
+  const invalid = path.join(dataDir, 'broken.mobi');
+  await writeFile(invalid, 'invalid');
+  await assert.rejects(service.selectLocalFile(invalid), /无法读取所选文件/);
+  assert.deepEqual((await service.snapshot()).jobs, []);
 });
 
 test('one native TXT export publishes paired files out of the library and remains openable after restart', async t => {

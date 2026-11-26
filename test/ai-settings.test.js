@@ -86,6 +86,29 @@ test('a task formatter holds its own profile and saved keys can be explicitly re
   assert.equal(calls[1].init.headers.authorization, undefined);
 });
 
+test('the PDF default survives restart independently of the API configuration revision', async t => {
+  const { create } = await fixture(t);
+  const config = create();
+  assert.equal(await config.getPreference(), 'rules');
+  await config.save(local);
+  const profile = await config.profile();
+  assert.equal(profile.location, 'local');
+  await config.savePreference({ source: 'api' });
+  assert.deepEqual(await config.profile(), profile);
+  assert.equal(await create().getPreference(), 'api');
+
+  const reopened = create();
+  await reopened.save(cloud);
+  assert.equal((await reopened.profile()).location, 'remote');
+  assert.equal(await reopened.getPreference(), 'api');
+  await reopened.savePreference({ source: 'local' });
+  await assert.rejects(reopened.savePreference({ source: 'auto' }), /有效的 PDF 默认处理方式/);
+  assert.equal(await create().getPreference(), 'local');
+  const demo = create({ demo: true });
+  assert.equal(await demo.getPreference(), 'rules');
+  await assert.rejects(demo.savePreference({ source: 'api' }), /真实模式/);
+});
+
 test('only secure URLs and literal HTTP loopback URLs are accepted, with no settings in demo mode', async t => {
   const { calls, create } = await fixture(t);
   const config = create();

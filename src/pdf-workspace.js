@@ -7,6 +7,10 @@ const maxPageBytes = 12 * 1024 * 1024;
 const maxWorkspaceText = 128 * 1024 * 1024;
 const revision = 1;
 
+function needsReview(record) {
+  return !record || record.warning === 'PAGE_READ' || Boolean(record.lowConfidence?.length) || record.ai === 'fallback';
+}
+
 async function readRecord(file, limit) {
   try {
     const info = await lstat(file);
@@ -24,6 +28,11 @@ export function createPdfWorkspaces(dataDir) {
   const directory = id => path.join(root, id);
   const index = id => path.join(directory(id), 'document.json');
   const pagePath = (id, page) => path.join(directory(id), `page-${page}.json`);
+  const reviewCache = new Map();
+
+  function markReview(id, page, review) {
+    void reviewCache.get(id)?.then(flags => { if (review) flags.add(page); else flags.delete(page); });
+  }
 
   async function metadata(id) {
     const record = await readRecord(index(id), 4096);
@@ -36,6 +45,7 @@ export function createPdfWorkspaces(dataDir) {
   async function initialize(id, sourceDigest, total, { author = '', language = '' } = {}) {
     await mkdir(directory(id), { recursive: true });
     await atomicJson(index(id), { version: revision, sourceDigest, total, author: author.slice(0, 500), language: language.slice(0, 80) });
+    reviewCache.delete(id);
   }
 
   async function loadPage(id, page, total) {
@@ -49,13 +59,25 @@ export function createPdfWorkspaces(dataDir) {
   }
 
   async function savePage(id, frame, { layout, language, ocr }, rawText = frame.text, updatedBy) {
-    const { page, total, text, ocr: usedOcr, lowConfidence = [], warning, ai } = frame;
+    const { page, total, text, ocr: usedOcr, lowConfidence = [], warning, ai, aiFallback } = frame;
     const value = { page, total, rawText, text, ocr: usedOcr, layout, language, forceOcr: ocr, lowConfidence,
-      ...(warning && { warning }), ...(ai && { ai }), ...(updatedBy && { updatedBy }) };
+      ...(warning && { warning }), ...(ai && { ai }), ...(aiFallback && { aiFallback }), ...(updatedBy && { updatedBy }) };
     await atomicJson(pagePath(id, page), value);
+    markReview(id, page, needsReview(value));
   }
 
-  async function overview(id) {
+  async function scanReview(id, total, saved) {
+    const flags = new Set();
+    for (let offset = 0; offset < saved.length; offset += 8) {
+      await Promise.all(saved.slice(offset, offset + 8).map(async page => {
+        const record = await loadPage(id, page, total).catch(() => null);
+        if (needsReview(record)) flags.add(page);
+      }));
+    }
+    return flags;
+  }
+
+  async function overview(id, { includeReview = false } = {}) {
     const info = await metadata(id);
     if (!info) return null;
     const files = await readdir(directory(id), { withFileTypes: true });
@@ -63,7 +85,18 @@ export function createPdfWorkspaces(dataDir) {
       const number = item.isFile() && Number(/^page-([1-9]\d*)\.json$/u.exec(item.name)?.[1]);
       return number && number <= info.total ? [number] : [];
     }).sort((a, b) => a - b);
-    return { ...info, saved };
+    if (!includeReview) return { ...info, saved };
+    let pending = reviewCache.get(id);
+    if (!pending) {
+      pending = scanReview(id, info.total, saved);
+      if (reviewCache.size >= 32) reviewCache.delete(reviewCache.keys().next().value);
+      reviewCache.set(id, pending);
+    }
+    const flags = await pending;
+    const filesByPage = new Set(saved);
+    const reviewPages = Array.from({ length: info.total }, (_, index) => index + 1)
+      .filter(page => !filesByPage.has(page) || flags.has(page));
+    return { ...info, saved, reviewPages };
   }
 
   async function loadPages(id, info, signal) {
@@ -101,9 +134,14 @@ export function createPdfWorkspaces(dataDir) {
   async function discardPages(id, pages) {
     for (const page of pages) {
       await unlink(pagePath(id, page)).catch(error => { if (error.code !== 'ENOENT') throw error; });
+      markReview(id, page, true);
     }
   }
 
-  return { directory, initialize, metadata, loadPage, savePage, overview, loadPages, checkpoints, discardPages,
-    invalidate: id => unlink(index(id)) };
+  async function invalidate(id) {
+    reviewCache.delete(id);
+    await unlink(index(id));
+  }
+
+  return { directory, initialize, metadata, loadPage, savePage, overview, loadPages, checkpoints, discardPages, invalidate };
 }

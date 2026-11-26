@@ -91,7 +91,7 @@ export async function reflowPdfPages(pages, { formatter, language, signal, onPro
         aiSummary.checked++;
       } catch {
         signal.throwIfAborted();
-        updated = { ...page, ai: 'fallback' };
+        updated = { ...page, ai: 'fallback', aiFallback: providerFailed ? 'PROVIDER' : 'RESPONSE' };
         aiSummary.fallback++;
       }
     }

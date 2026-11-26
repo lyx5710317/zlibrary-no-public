@@ -11,6 +11,8 @@ const electronChecksums = require('electron/checksums.json');
 const windowsIcon = path.join(__dirname, 'app-icon.ico');
 const pdfRuntime = path.resolve(__dirname, '..', '.local', 'pdf-runtime', 'dist', 'pdf-ocr');
 const llamaRuntime = path.resolve(__dirname, '..', '.local', 'llama-runtime', 'dist', 'llama-runtime');
+const kindleRuntime = path.resolve(__dirname, '..', '.local', 'kindle-runtime', 'dist', 'kindle-runtime');
+const kindleWriterRuntime = path.resolve(__dirname, '..', '.local', 'epub3-kindle-runtime', 'dist', 'epub3-kindle');
 const signingExtensions = new Set(['.pfx', '.p12', '.p8']);
 const windowsCredentials = ['ZLIB_WINDOWS_CERTIFICATE_FILE', 'ZLIB_WINDOWS_CERTIFICATE_PASSWORD'];
 const macCredentials = [
@@ -144,7 +146,19 @@ module.exports = {
       } catch (error) {
         throw new Error(`Could not bundle the Windows llama.cpp runtime.\n${error.stderr || error.message}`, { cause: error });
       }
-      configuration.packagerConfig.extraResource = [pdfRuntime, llamaRuntime];
+      const kindleBuild = path.resolve(__dirname, '..', 'scripts', 'build-kindle-runtime.mjs');
+      try {
+        await promisify(execFile)(process.execPath, [kindleBuild], { windowsHide: true, timeout: 960_000 });
+      } catch (error) {
+        throw new Error(`Could not build the Windows MOBI and AZW3 runtime.\n${error.stderr || error.message}`, { cause: error });
+      }
+      const kindleWriterBuild = path.resolve(__dirname, '..', 'scripts', 'build-epub3-kindle-runtime.mjs');
+      try {
+        await promisify(execFile)(process.execPath, [kindleWriterBuild], { windowsHide: true, timeout: 120_000 });
+      } catch (error) {
+        throw new Error(`Could not bundle the Windows EPUB to AZW3 runtime.\n${error.stderr || error.message}`, { cause: error });
+      }
+      configuration.packagerConfig.extraResource = [pdfRuntime, llamaRuntime, kindleRuntime, kindleWriterRuntime];
     },
     ...(platform ? { async prePackage(_configuration, target) {
       if (target !== platform) throw new Error('The signed target must match the build host.');

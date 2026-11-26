@@ -5,7 +5,7 @@ import path from 'node:path';
 import { buffer } from 'node:stream/consumers';
 import { test } from 'node:test';
 import yazl from 'yazl';
-import { readEpubForExport } from '../src/read-epub-export.js';
+import { readEpubForExport, readEpubForPrint } from '../src/read-epub-export.js';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aHo8AAAAASUVORK5CYII=', 'base64');
 const xhtml = (title, body) => `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>${title}</title></head><body>${body}</body></html>`;
@@ -28,6 +28,66 @@ async function fixture(t, packageXml, files) {
   await writeFile(input, await completed);
   return input;
 }
+
+test('rebuilds printable EPUB content from reading order with local images, ruby and internal links', async t => {
+  const manifest = manifestItem('end', 'end.xhtml') + manifestItem('first', 'first.xhtml')
+    + manifestItem('img', 'pic.png', 'image/png');
+  const input = await fixture(t, opf(manifest, itemref('first') + itemref('end')), {
+    'OPS/first.xhtml': xhtml('初', '<p id="top" lang="ja">初章 <ruby>漢字<rt>かんじ</rt></ruby></p>'
+      + '<img src="pic.png" alt="扉繪" onload="invalid"/><a href="end.xhtml">後記</a>'
+      + '<a href="https://example.invalid/">外部</a><img src="file:///private-file" alt="外圖"/>'
+      + '<style>@import "https://example.invalid/css";</style><script>bad()</script>'
+      + '<iframe src="https://example.invalid/"></iframe><div style="display:none">隱藏</div>'),
+    'OPS/end.xhtml': xhtml('終', '<p><a href="first.xhtml#top">回到初章</a> 最終頁。</p>'),
+    'OPS/pic.png': png,
+  });
+  const original = await readFile(input);
+  const book = await readEpubForPrint(input);
+  assert.equal(book.language, 'ja');
+  assert.equal(book.assets.length, 1);
+  assert.equal(book.sections.length, 2);
+  const [first, last] = book.sections;
+  assert.match(first, /<ruby>漢字<rt>かんじ<\/rt><\/ruby>/u);
+  assert.match(first, /<img src="\.\/epub-[a-f\d]+\.png" alt="扉繪">/u);
+  assert.match(last, /最終頁/u);
+  const sectionId = /id="([^"]+)"/u.exec(last)[1];
+  assert.ok(first.includes(`href="#${sectionId}"`));
+  const paragraphId = /<p id="([^"]+)"/u.exec(first)[1];
+  assert.ok(last.includes(`href="#${paragraphId}"`));
+  assert.doesNotMatch(first, /script|onload|private-file|example\.invalid|bad\(\)|隱藏|iframe|@import/u);
+  assert.deepEqual(await readFile(input), original);
+});
+
+test('declines fixed-layout, protected, and unsupported EPUB spine formats before printing', async t => {
+  const manifest = manifestItem('text', 'text.xhtml');
+  const spec = opf(manifest, itemref('text'));
+  const body = { 'OPS/text.xhtml': xhtml('題', '<p>正文</p>') };
+  for (const [xml, files, reason] of [
+    [spec.replace('</metadata>', '<meta property="rendition:layout">pre-paginated</meta></metadata>'), body, /固定版式/u],
+    [spec.replace('<itemref ', '<itemref properties="rendition:layout-pre-paginated" '), body, /固定版式/u],
+    [spec, { 'OPS/text.xhtml': body['OPS/text.xhtml'].replace('</head>', '<meta name="viewport" content="width=800,height=600"/></head>') }, /固定版式/u],
+    [spec, { ...body, 'META-INF/rights.xml': '<rights/>' }, /加密|保护/u],
+    [spec, { ...body, 'META-INF/encryption.xml': '<encryption/>' }, /加密/u],
+    [spec.replace('application/xhtml+xml', 'application/octet-stream'), body, /正文格式/u],
+  ]) {
+    await assert.rejects(readEpubForPrint(await fixture(t, xml, files)), reason);
+  }
+});
+
+test('prints visible navigation documents in the spine, including editorial matter sharing the same file', async t => {
+  const manifest = manifestItem('nav', 'toc.xhtml', 'application/xhtml+xml', ' properties="nav"') + manifestItem('ch', 'ch.xhtml');
+  const input = await fixture(t, opf(manifest, itemref('nav') + itemref('ch')), {
+    'OPS/toc.xhtml': xhtml('目錄', '<nav epub:type="toc"><ol><li><a href="ch.xhtml">正文</a></li></ol></nav>'
+      + '<nav hidden="hidden">隱藏清單</nav><p>出版者前言</p>'),
+    'OPS/ch.xhtml': xhtml('章', '<p>紙本內容。</p>'),
+  });
+  const book = await readEpubForPrint(input);
+  assert.equal(book.sections.length, 2);
+  assert.match(book.sections[0], /<nav><ol><li><a href="#epub-[a-f\d]+">正文/u);
+  assert.match(book.sections[0], /出版者前言/u);
+  assert.doesNotMatch(book.sections[0], /隱藏清單/u);
+  assert.equal((await readEpubForExport(input)).sections.length, 1);
+});
 
 test('extracts EPUB reading order, nested navigation, notes, images and Markdown from the original archive', async t => {
   const manifest = manifestItem('later', 'details.xhtml') + manifestItem('c1', 'text/章.xhtml')

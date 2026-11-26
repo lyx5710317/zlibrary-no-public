@@ -10,6 +10,7 @@ const maxResponseBytes = 256 * 1024;
 const timeoutMs = 60_000;
 const idPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const badSettings = 'AI 配置无法读取，请检查数据目录中的 ai-settings.json。';
+const pdfSources = new Set(['rules', 'api', 'local']);
 
 function modelName(value) {
   if (typeof value !== 'string' || value.length > 200 || /[\u0000-\u001f\u007f]/u.test(value)) {
@@ -49,6 +50,12 @@ function normalizeBaseUrl(value) {
 function present(data, available) {
   const { baseUrl, model, sealedKey } = data;
   return { available, configured: Boolean(available && baseUrl && model), baseUrl, model, hasApiKey: Boolean(sealedKey) };
+}
+
+function apiLocation(baseUrl) {
+  const { hostname } = new URL(baseUrl);
+  return hostname === 'localhost' || hostname === '[::1]' || (isIP(hostname) === 4 && hostname.startsWith('127.'))
+    ? 'local' : 'remote';
 }
 
 function httpError(status) {
@@ -143,9 +150,12 @@ function buildFormatter(data, key, fetchImpl) {
 
 export function createAiSettings({ dataDir, demo, credentials, fetchImpl = fetch }) {
   const file = path.join(dataDir, 'ai-settings.json');
+  const preferenceFile = path.join(dataDir, 'pdf-ai-preference.json');
   const available = !demo && typeof credentials?.seal === 'function' && typeof credentials?.open === 'function';
   let cache;
   let writes = Promise.resolve();
+  let preference;
+  let preferenceWrites = Promise.resolve();
 
   async function read() {
     if (!available) return empty;
@@ -212,7 +222,33 @@ export function createAiSettings({ dataDir, demo, credentials, fetchImpl = fetch
   async function profile() {
     await writes;
     const data = await read();
-    return data.baseUrl && data.model ? { id: data.id, model: data.model } : null;
+    return data.baseUrl && data.model ? { id: data.id, model: data.model, location: apiLocation(data.baseUrl) } : null;
+  }
+
+  async function getPreference() {
+    if (demo) return 'rules';
+    await preferenceWrites;
+    if (preference) return preference;
+    try {
+      const saved = JSON.parse(await readFile(preferenceFile, 'utf8'));
+      if (saved?.version === 1 && pdfSources.has(saved.source)) preference ??= saved.source;
+    } catch (error) {
+      if (error.code && error.code !== 'ENOENT') throw new Error('无法读取已保存的 PDF 默认处理方式。');
+    }
+    return preference ?? 'rules';
+  }
+
+  async function savePreference(input) {
+    if (demo) throw new Error('请在真实模式中设置 PDF 默认处理方式。');
+    if (!pdfSources.has(input?.source)) throw new Error('请选择有效的 PDF 默认处理方式。');
+    const { source } = input;
+    const task = preferenceWrites.then(async () => {
+      try { await atomicJson(preferenceFile, { version: 1, source }); }
+      catch { throw new Error('无法保存 PDF 默认处理方式，请检查数据目录权限。'); }
+      preference = source;
+    });
+    preferenceWrites = task.catch(() => {});
+    await task;
   }
 
   async function savedFormatter(expectedId) {
@@ -245,5 +281,5 @@ export function createAiSettings({ dataDir, demo, credentials, fetchImpl = fetch
     return { ok: true };
   }
 
-  return { snapshot, save, test, profile, formatter };
+  return { snapshot, save, test, profile, formatter, getPreference, savePreference };
 }
