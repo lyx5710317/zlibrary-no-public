@@ -1,6 +1,12 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('desktopLibrary', {
+  ...(process.platform === 'win32' ? { showApplicationMenu: () => ipcRenderer.invoke('desktop-library:app-menu') } : {}),
+  importLegacy: () => ipcRenderer.invoke('desktop-library:import-legacy'),
+  chooseBooklistText: () => ipcRenderer.invoke('desktop-library:choose-booklist'),
+  onMenuCommand(callback) {
+    if (typeof callback === 'function') ipcRenderer.on('desktop-library:menu-command', (_event, name) => callback(name));
+  },
   chooseDownloadDirectory: currentDirectory => ipcRenderer.invoke('desktop-library:choose-directory', currentDirectory),
   revealDownloadedFile: jobId => ipcRenderer.invoke('desktop-library:reveal-file', jobId),
   openLibraryFile: id => ipcRenderer.invoke('desktop-library:open-library-file', id),

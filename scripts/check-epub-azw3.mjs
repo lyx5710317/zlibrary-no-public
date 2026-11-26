@@ -281,7 +281,8 @@ try {
     ];
     for (const spec of cases) {
       if (spec.library) {
-        await page.locator(`[data-library-id="${libraryBook.id}"] [data-library-action="convert"]`).click();
+        await page.locator(`[data-library-id="${libraryBook.id}"] [data-library-action="details"]`).click();
+        await page.locator('#library-book-dialog [data-library-action="convert"]').click();
       } else {
         await app.evaluate(({ dialog }, filename) => {
           dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [filename] });

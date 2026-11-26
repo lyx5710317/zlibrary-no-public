@@ -1,7 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, safeStorage, shell, Tray } from 'electron';
 import squirrelStartup from 'electron-squirrel-startup';
 import { existsSync, mkdirSync } from 'node:fs';
-import { stat } from 'node:fs/promises';
+import { open, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startLibrary } from '../src/server.js';
@@ -255,6 +255,27 @@ function trustedRenderer(event) {
 }
 
 function installDirectoryActions() {
+  ipcMain.handle('desktop-library:app-menu', event => {
+    if (trustedRenderer(event) && !importing && !quitting && process.platform === 'win32') {
+      Menu.buildFromTemplate(fileCommands()).popup({ window: mainWindow });
+    }
+  });
+  ipcMain.handle('desktop-library:import-legacy', event => {
+    if (trustedRenderer(event)) return importLegacyData();
+  });
+  ipcMain.handle('desktop-library:choose-booklist', async event => {
+    if (!trustedRenderer(event) || importing || quitting) return null;
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: '从文件导入书单', properties: ['openFile'],
+      filters: [{ name: 'TXT / CSV 书单', extensions: ['txt', 'csv'] }],
+    });
+    if (result.canceled || !result.filePaths[0] || !trustedRenderer(event)) return null;
+    const handle = await open(result.filePaths[0], 'r');
+    try {
+      if ((await handle.stat()).size > 1024 * 1024) throw new Error('书单不能超过 1 MB');
+      return await handle.readFile('utf8');
+    } finally { await handle.close(); }
+  });
   ipcMain.handle('desktop-library:open-boox-transfer', async event => {
     if (!trustedRenderer(event) || importing || quitting) return false;
     const url = await service.booxTransferPage();
@@ -427,24 +448,39 @@ async function importLegacyData() {
   }
 }
 
+function menuCommand(name) {
+  if (!mainWindow || importing || quitting || !isAppPage(parseUrl(mainWindow.webContents.getURL()))) return;
+  restoreWindow();
+  mainWindow.webContents.send('desktop-library:menu-command', name);
+}
+
+function fileCommands() {
+  return [
+    { label: '从文件导入书单…', click: () => menuCommand('booklist') },
+    { label: '转换本地电子书…', enabled: !demo, click: () => menuCommand('convert') },
+    { label: '打开下载文件夹', click: () => void openDownloads() },
+    { type: 'separator' },
+    process.platform === 'darwin' ? { label: '关闭窗口', role: 'close' } : { label: '退出 ' + displayName, role: 'quit' },
+  ];
+}
+
 function installMenu() {
   if (process.platform === 'win32') {
     const highlight = { background: '#72adce', foreground: '#0f172a' };
     Menu.setHighlightColors({ light: highlight, dark: highlight });
   }
   const template = [
-    { label: '文件', submenu: [
-      { label: '打开下载文件夹', click: () => void openDownloads() },
-      { label: '导入旧版数据…', enabled: !demo, click: () => void importLegacyData() },
-      { type: 'separator' },
-      process.platform === 'darwin'
-        ? { label: '关闭窗口', role: 'close' }
-        : { label: `退出 ${displayName}`, role: 'quit' },
-    ] },
+    { label: '文件', submenu: fileCommands() },
     { role: 'editMenu', label: '编辑' },
     { role: 'windowMenu', label: '窗口' },
   ];
-  if (process.platform === 'darwin') template.unshift({ label: displayName, role: 'appMenu' });
+  if (process.platform === 'darwin') template.unshift({ label: displayName, submenu: [
+    { role: 'about', label: '关于 ' + displayName }, { type: 'separator' },
+    { label: '设置…', accelerator: 'Command+,', click: () => menuCommand('settings') },
+    { type: 'separator' }, { role: 'services', label: '服务' }, { type: 'separator' },
+    { role: 'hide', label: '隐藏 ' + displayName }, { role: 'hideOthers', label: '隐藏其他应用' },
+    { role: 'unhide', label: '显示全部' }, { type: 'separator' }, { role: 'quit', label: '退出 ' + displayName },
+  ] });
   const menu = Menu.buildFromTemplate(template);
   const labels = new Map([
     ['undo', '撤销'],
@@ -486,6 +522,7 @@ async function openWindow(appId) {
     width: 1200,
     height: 820,
     minWidth: 700,
+    autoHideMenuBar: process.platform === 'win32',
     minHeight: 520,
     show: false,
     icon: windowIconPath,

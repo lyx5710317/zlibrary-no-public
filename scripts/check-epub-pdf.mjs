@@ -112,7 +112,8 @@ try {
       await page.locator('#open-conversions').click();
       await page.locator('#conversion-choose-local').click();
     } else {
-      await page.locator(`[data-library-id="${book.id}"] [data-library-action="convert"]`).click();
+      await page.locator(`[data-library-id="${book.id}"] [data-library-action="details"]`).click();
+      await page.locator('#library-book-dialog [data-library-action="convert"]').click();
     }
     const form = page.locator('#conversion-dialog');
     await form.locator('#conversion-epub-output').selectOption('pdf');

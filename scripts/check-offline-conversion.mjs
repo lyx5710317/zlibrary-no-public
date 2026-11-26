@@ -128,14 +128,18 @@ try {
   }
 
   async function submitConversion(target, expected, forceOcr = false) {
-    if (forceOcr) await conversionDialog.getByLabel('所有页面使用 OCR').check();
+    if (forceOcr) {
+      if (!await conversionDialog.getByLabel('所有页面使用 OCR').isVisible()) await conversionDialog.getByText('识别设置', { exact: true }).click();
+      await conversionDialog.getByLabel('所有页面使用 OCR').check();
+    }
     const result = await waitForConversion(conversionDialog.getByRole('button', { name: '开始转换' }), target, expected);
     await conversionDialog.getByRole('button', { name: '关闭' }).click();
     return result;
   }
 
   async function convert(id, target, expected, forceOcr) {
-    await page.locator(`[data-library-id="${id}"] [data-library-action="convert"]`).click();
+    await page.locator(`[data-library-id="${id}"] [data-library-action="details"]`).click();
+    await page.locator('#library-book-dialog [data-library-action="convert"]').click();
     return submitConversion(target, expected, forceOcr);
   }
 

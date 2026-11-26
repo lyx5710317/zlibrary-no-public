@@ -120,6 +120,7 @@ function syncControls() {
 
 function renderSettings(settings) {
   saved = settings;
+  document.querySelector('[data-summary="ai-api-title"]').textContent = saved.configured ? '已配置 · ' + saved.model : '未配置';
   baseUrl.value = saved.baseUrl ?? '';
   model.value = saved.model ?? '';
   apiKey.value = '';

@@ -15,33 +15,29 @@
       <button class="nav" data-view="ai"><span aria-hidden="true">✧</span>AI配置</button>
       <button class="nav" data-view="settings"><span aria-hidden="true">⚙</span>设置</button>
     </nav>
-    <div class="sidebar-note" role="status">
-      <button id="sidebar-status" type="button" data-tone="neutral" aria-disabled="true" tabindex="-1">
-        <span class="status-dot" aria-hidden="true"></span>
-        <span id="sidebar-status-text">待检查账号</span>
+    <div class="sidebar-note">
+      <button id="sidebar-status" type="button"><span class="status-dot" aria-hidden="true"></span><span id="sidebar-status-text" role="status">待检查账号</span></button>
+      <button id="completion-notices-button" class="icon-button" type="button" aria-label="书单提醒" title="书单提醒" aria-expanded="false" aria-controls="completion-notices">
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M5 17h14l-2-3v-4a5 5 0 0 0-10 0v4zM10 20a2 2 0 0 0 4 0"/></svg>
+        <span id="completion-unread" class="completion-unread" hidden></span>
       </button>
+      <button type="button" id="app-menu" class="icon-button" aria-label="应用菜单" aria-haspopup="menu" title="应用菜单" hidden>⋯</button>
     </div>
   </aside>
   <main>
-    <header class="topbar">
-      <div>
-        <button class="text-button" id="check-session-top" type="button">重新检查</button>
-        <button class="button small" id="login">打开登录浏览器 ↗</button>
-        <button class="button small" id="completion-notices-button" type="button" aria-expanded="false" aria-controls="completion-notices">提醒 <span id="completion-unread" class="completion-unread" hidden></span></button>
-      </div>
       <section id="completion-notices" class="completion-popover" aria-labelledby="completion-notices-title" hidden>
-        <h2 id="completion-notices-title">书单提醒</h2>
+        <h2 id="completion-notices-title" tabindex="-1">书单提醒</h2>
         <div id="completion-notice-list"><p>暂无书单提醒</p></div>
         <label id="completion-system-setting" class="check-label" hidden><input type="checkbox" id="completion-system-enabled">系统通知</label>
       </section>
-    </header>
     <div id="connection-error" class="notice danger" hidden></div>
     <div id="demo-banner" class="notice" hidden>演示模式 · 书籍信息为示例；下载生成 .demo.txt 占位文件，不是真实电子书。</div>
     <section id="view-search" class="view">
-      <div class="section-heading workflow-heading"><h1>搜索书籍</h1></div>
+      <div class="section-heading workflow-heading"><h1>搜索书籍</h1><button type="button" class="button small" id="login" hidden>登录账号</button></div>
       <form id="search-form" class="search-panel">
-        <div class="search-line"><span aria-hidden="true">⌕</span><input id="query" name="query" required maxlength="300" placeholder="搜索书名、作者或 ISBN…" aria-label="搜索书名、作者或 ISBN"><button class="button primary" type="submit" id="search-submit">搜索书籍 <span>↗</span></button></div>
-        <div class="filters" id="search-filters">
+        <div class="search-line"><span aria-hidden="true">⌕</span><input id="query" name="query" required maxlength="300" placeholder="搜索书名、作者或 ISBN…" aria-label="搜索书名、作者或 ISBN"><button class="button primary" type="submit" id="search-submit">搜索</button><button type="button" class="button" id="toggle-filters" aria-expanded="false" aria-controls="search-filters">筛选</button></div>
+        <div id="filter-summary" aria-label="当前筛选" hidden></div>
+        <div class="filters" id="search-filters" hidden>
           <label>文件格式<select name="format"><option value="">全部格式</option><option>PDF</option><option>EPUB</option><option>MOBI</option><option>AZW3</option><option>TXT</option><option>DJVU</option><option>FB2</option></select></label>
           <label>书籍语言<select name="language"><option value="">全部语言</option><option value="chinese">中文</option><option value="english">英文</option><option value="japanese">日文</option><option value="french">法文</option><option value="german">德文</option><option value="spanish">西班牙文</option></select></label>
           <label>出版年份<div class="year-range"><input name="yearFrom" type="number" min="1000" max="9999" placeholder="起始" aria-label="起始年份"><span>—</span><input name="yearTo" type="number" min="1000" max="9999" placeholder="结束" aria-label="结束年份"></div></label>
@@ -58,7 +54,7 @@
             <button type="button" data-layout="list" aria-pressed="false" aria-controls="book-grid">列表</button>
           </div>
           <label class="check-label"><input type="checkbox" id="select-all">全选本页</label>
-          <button class="button primary" id="download-selected" disabled>加入所选 <span id="selected-count">0</span></button>
+          <button class="button primary" id="download-selected" hidden disabled>下载所选（<span id="selected-count">0</span>）</button>
         </div>
       </div>
       <div id="search-message" class="notice" role="status" hidden></div>
@@ -67,32 +63,40 @@
         <div id="edition-comparison-rows" class="edition-options"></div>
       </section>
       <div id="book-grid" class="book-grid" role="list" aria-label="搜索结果"></div>
-      <div id="search-empty" class="empty-state workflow-empty"><h3 id="search-empty-title">输入关键词开始搜索</h3><p id="search-empty-copy">也可以导入书单，批量查找每本书的版本。</p><button class="text-button" id="search-empty-import" type="button" data-view="booklist">导入书单</button></div>
+      <div id="search-empty" hidden class="empty-state workflow-empty"><h3 id="search-empty-title">输入关键词开始搜索</h3><p id="search-empty-copy">也可以导入书单，批量查找每本书的版本。</p><button class="text-button" id="search-empty-import" type="button" data-view="booklist">导入书单</button></div>
       <div id="search-recovery" class="workflow-result" hidden><button class="button" id="retry-search" type="button">重试搜索</button></div>
       <div class="pagination" id="pagination" hidden><button class="button" id="prev-page">← 上一页</button><span id="page-number"></span><button class="button" id="next-page">下一页 →</button></div>
     </section>
     <section id="view-booklist" class="view" hidden>
       <div class="section-heading workflow-heading"><h1>书单导入</h1></div>
+      <div class="section-switch" role="group" aria-label="书单来源">
+        <button type="button" data-source="website" aria-pressed="true" aria-controls="website-import">网站链接</button>
+        <button type="button" data-source="text" aria-pressed="false" aria-controls="text-import">粘贴书目 / 导入文件</button>
+      </div>
+      <div id="website-import">
       <form id="website-booklist-form" class="panel"><h2>读取网站书单</h2><div class="booklist-url-row"><input id="website-booklist-url" type="url" required placeholder="粘贴可访问的 Z-Library 书单链接" aria-label="Z-Library 书单链接"><button class="button primary" id="import-website-booklist" type="submit" disabled>读取书单</button><button class="button" id="stop-website-booklist" type="button" hidden>停止读取</button></div><p class="list-hint">读取完成或停止后，确认要加入队列的书籍。书单中的版本会保留。</p></form>
-      <div class="results-top"><div><h2 id="website-booklist-title">确认书单中的书籍</h2><span id="website-booklist-meta" role="status">等待书单链接</span></div><div class="result-actions"><label class="check-label"><input type="checkbox" id="website-booklist-select-all">全选书单</label><button class="button" id="pause-website-downloads" hidden>暂停本书单</button><button class="button" id="resume-website-downloads" hidden>继续本书单</button><button class="text-button" id="cancel-website-downloads" hidden>取消本书单</button><button class="button primary" id="download-website-selected" disabled>加入所选</button><button class="button" id="download-website-all" disabled>加入全部</button></div></div>
+      <div id="website-results" hidden>
+      <div class="results-top"><div><h2 id="website-booklist-title">确认书单中的书籍</h2><span id="website-booklist-meta" role="status">等待书单链接</span></div><div class="result-actions"><label class="check-label"><input type="checkbox" id="website-booklist-select-all">全选书单</label><button class="button" id="pause-website-downloads" hidden>暂停本书单</button><button class="button" id="resume-website-downloads" hidden>继续本书单</button><button class="text-button" id="cancel-website-downloads" hidden>取消本书单</button><button class="button primary" id="download-website-selected" disabled>下载所选</button><button class="button" id="download-website-all" disabled>下载全部</button></div></div>
       <div id="website-download-gate" class="download-gate" hidden><span>总队列已暂停：登录验证不会自动开始下载。请到下载管理顶部开启总队列。</span><button class="button" id="go-download-controls">前往下载总控 →</button></div>
       <div id="website-booklist-message" class="notice" role="status" hidden></div><div id="website-booklist-progress"></div>
       <div id="website-ready" class="workflow-result" hidden><span id="website-ready-text" role="status"></span><button type="button" class="button" data-view="queue">查看下载管理</button></div>
       <div id="website-booklist-books"><div class="empty-inline">尚未读取网站书单</div></div>
       <div id="website-booklist-pagination" class="pagination" hidden><button class="button" id="website-booklist-prev">← 上一页</button><span id="website-booklist-page"></span><button class="button" id="website-booklist-next">下一页 →</button></div>
-      <details class="text-import"><summary>从 TXT / CSV 匹配书籍</summary>
+      </div></div>
+      <div id="text-import" class="text-import" hidden>
       <div class="panel"><div class="panel-title"><h2>读取书名、作者或 ISBN</h2><label class="button small file-button">选择 TXT / CSV<input type="file" id="booklist-file" accept=".txt,.csv,text/plain,text/csv"></label></div>
         <textarea id="booklist-text" rows="7" placeholder="每行一本书，例如：&#10;红楼梦&#10;Pride and Prejudice&#10;&#10;也支持 CSV 表头：书名,作者,ISBN" aria-label="书单内容"></textarea>
         <div class="list-hint">UTF-8 编码 · 每批最多 200 本 · 自动去重 · CSV 支持书名、作者和 ISBN 列</div>
         <div class="filters" id="list-filters"></div>
         <div class="panel-actions"><button class="button" id="parse-list">预览书单</button><button class="button primary" id="match-list">匹配候选版本 →</button><button class="button" id="stop-match" hidden>停止匹配</button></div>
       </div>
-      <div class="results-top"><div><h2>确认匹配版本</h2><span id="match-meta" role="status">候选版本可以多选</span></div><button class="button primary" id="download-matches" disabled>加入已确认版本</button></div>
+      <div id="text-results" hidden><div class="results-top"><div><h2>确认匹配版本</h2><span id="match-meta" role="status">候选版本可以多选</span></div><button class="button primary" id="download-matches" disabled>下载所选版本</button></div>
       <div id="match-message" class="notice" role="status" hidden></div><div id="match-results" class="match-results"><div class="empty-inline">还没有导入书单</div></div>
-      </details>
+      </div></div>
     </section>
     <section id="view-queue" class="view" aria-labelledby="queue-heading" hidden>
       <h1 id="queue-heading" class="download-heading">下载管理</h1>
+      <div id="queue-empty" class="empty-state" hidden><h2>暂无下载任务</h2><div class="empty-actions"><button class="button primary" type="button" data-view="search">搜索书籍</button><button class="button" type="button" data-view="booklist">导入书单</button></div></div>
       <section class="panel queue-control-panel" id="queue-control-panel" aria-labelledby="queue-control-title">
         <span class="queue-state-icon" aria-hidden="true"></span>
         <div class="queue-control-copy">
@@ -124,16 +128,16 @@
           <option value="completed">已完成</option><option value="failed">失败</option><option value="cancelled">已取消</option>
         </select>
       </label>
-      <div class="results-top"><div><h2>书单下载记录</h2><span>每个书单可独立暂停、继续、取消和查看详情</span></div><div class="result-actions"><label class="check-label"><input type="checkbox" id="select-all-batches">全选书单记录</label><button class="button" id="delete-selected-batches" disabled>删除所选 <span id="batch-selected-count">0</span></button></div></div>
+      <div id="batch-toolbar" class="results-top"><div><h2>书单下载记录</h2><span>每个书单可独立暂停、继续、取消和查看详情</span></div><div class="result-actions"><label class="check-label"><input type="checkbox" id="select-all-batches">全选书单记录</label><button class="button" id="delete-selected-batches" disabled>清除所选记录 <span id="batch-selected-count">0</span></button></div></div>
       <div id="booklist-queue-list" class="booklist-queue-list"><div class="empty-inline">还没有书单下载记录</div></div>
-      <div class="results-top"><div><h2>单本下载任务</h2><span id="queue-meta">文件保存在已配置的下载目录</span></div><div class="result-actions"><button class="button" id="clear-selected-queue" disabled>清理所选 <span id="queue-selected-count">0</span></button><button class="text-button" id="clear-queue">清理全部已结束</button></div></div>
+      <div id="single-toolbar" class="results-top"><div><h2>单本任务</h2><span id="queue-meta">文件保存在已配置的下载目录</span></div><div class="result-actions"><button class="button" id="clear-selected-queue" disabled>清除所选记录 <span id="queue-selected-count">0</span></button><button class="text-button" id="clear-queue">清除已结束记录</button></div></div>
       <div class="notice" id="queue-error" hidden></div><div id="queue-list" class="queue-list"></div>
     </section>
     <section id="view-library" class="view" hidden>
       <div class="section-heading library-heading">
-        <h1>我的书库</h1>
+        <h1>我的书库 <small id="local-library-count" aria-live="polite"></small></h1>
         <div class="library-heading-actions">
-          <button type="button" class="button small" id="open-conversions">转换任务</button>
+          <button type="button" class="button small" id="open-conversions">转换与导出</button>
           <div class="library-display" role="group" aria-label="书库显示方式">
             <button type="button" data-library-layout="cover" aria-pressed="true" aria-controls="local-library-results">封面</button>
             <button type="button" data-library-layout="grid" aria-pressed="false" aria-controls="local-library-results">网格</button>
@@ -142,8 +146,8 @@
         </div>
       </div>
       <form id="local-library-search" class="panel library-search">
-        <label>查找已下载书籍
-          <input id="local-library-query" type="search" maxlength="300" placeholder="书名或作者">
+        <label><span class="visually-hidden">搜索书名或作者</span>
+          <input id="local-library-query" type="search" maxlength="300" placeholder="搜索书名或作者">
         </label>
         <label>文件格式
           <select id="local-library-format">
@@ -151,8 +155,8 @@
           </select>
         </label>
         <button type="submit" class="button primary">查找</button>
+        <button type="button" class="text-button" id="local-library-refresh">刷新</button>
       </form>
-      <div class="results-top"><h2 id="local-library-count" aria-live="polite">已保存的书籍</h2><button type="button" class="button" id="local-library-refresh">刷新</button></div>
       <p id="local-library-notice" class="notice" role="status" hidden></p>
       <div id="local-library-results" class="library-results" data-display="cover"></div>
       <div id="local-library-pagination" class="queue-pagination" hidden>
@@ -187,8 +191,7 @@
           <p id="ai-preference-notice" class="notice" role="status" hidden></p>
         </form>
       </section>
-      <section class="settings-group" aria-labelledby="ai-api-title">
-        <h2 id="ai-api-title" class="settings-section-title">自定义API Key</h2>
+      <details class="settings-group ai-disclosure"><summary id="ai-api-title">自定义API Key <small data-summary="ai-api-title"></small></summary>
         <form id="ai-api-form" class="panel settings-panel">
           <p>配置兼容 OpenAI 的 API，可在 PDF 转换时选择 AI 辅助重排。</p>
           <fieldset id="ai-api-controls" class="ai-api-controls" aria-label="API 配置" disabled>
@@ -207,9 +210,8 @@
           </fieldset>
           <p id="ai-api-notice" class="notice" role="status" hidden></p>
         </form>
-      </section>
-      <section class="settings-group" aria-labelledby="ai-mcp-title">
-        <h2 id="ai-mcp-title" class="settings-section-title">MCP 连接</h2>
+      </details>
+      <details class="settings-group ai-disclosure"><summary id="ai-mcp-title">MCP 连接 <small data-summary="ai-mcp-title"></small></summary>
         <div class="panel settings-panel">
           <p id="mcp-status" role="status">正在读取本地 MCP 状态…</p>
           <div class="settings-actions">
@@ -274,9 +276,8 @@
             <textarea id="mcp-sample" aria-label="Agent 试用指令" readonly rows="2" spellcheck="false"></textarea>
           </div>
         </div>
-      </section>
-      <section class="settings-group" aria-labelledby="ai-local-model-title">
-        <h2 id="ai-local-model-title" class="settings-section-title">应用内小模型</h2>
+      </details>
+      <details class="settings-group ai-disclosure"><summary id="ai-local-model-title">应用内小模型 <small data-summary="ai-local-model-title"></small></summary>
         <div class="panel settings-panel">
           <p>导入本机的 GGUF 模型，在离线 PDF 试转和全书转换时用于分段。</p>
           <p id="local-model-status" role="status">正在检查离线模型…</p>
@@ -286,11 +287,18 @@
             <button id="local-model-remove" class="button" type="button" disabled>移除应用内副本</button>
           </div>
         </div>
-      </section>
+      </details>
     </section>
     <section id="view-settings" class="view" hidden>
       <div class="section-heading workflow-heading settings-heading"><h1>设置</h1></div>
-      <section class="settings-group" aria-labelledby="site-settings-title">
+      <div class="section-switch" role="group" aria-label="设置分类">
+        <button type="button" data-settings="site-settings-title" aria-controls="group-site-settings-title" aria-pressed="true">账号与站点</button>
+        <button type="button" data-settings="download-settings-title" aria-controls="group-download-settings-title" aria-pressed="false">下载</button>
+        <button type="button" data-settings="transfer-settings-title" aria-controls="transfer-settings" aria-pressed="false">传书</button>
+        <button type="button" data-settings="appearance-title" aria-controls="group-appearance-title" aria-pressed="false">外观</button>
+        <button type="button" data-settings="diagnostics-title" aria-controls="group-diagnostics-title" aria-pressed="false">诊断与本地数据</button>
+      </div>
+      <section class="settings-group" id="group-site-settings-title" aria-labelledby="site-settings-title">
         <h2 id="site-settings-title" class="settings-section-title">账号与站点</h2>
         <form id="settings-form" class="panel settings-panel">
           <div class="settings-account">
@@ -300,7 +308,7 @@
             </div>
             <div class="settings-actions">
               <button class="button" id="settings-login" type="button">打开登录浏览器 ↗</button>
-              <button class="button" id="settings-recheck" type="button">重新检查</button>
+              <button class="button" id="settings-recheck" type="button">检查登录状态</button>
             </div>
           </div>
           <div class="settings-fields">
@@ -313,7 +321,7 @@
           <button class="button primary" type="submit">保存账号与站点设置</button>
         </form>
       </section>
-      <section class="settings-group" aria-labelledby="download-settings-title">
+      <section class="settings-group" id="group-download-settings-title" hidden aria-labelledby="download-settings-title">
         <h2 id="download-settings-title" class="settings-section-title">下载</h2>
         <form id="download-settings-form" class="panel settings-panel">
           <div class="settings-fields settings-download-fields">
@@ -351,7 +359,7 @@
           </section>
         </details>
       </section>
-      <section id="transfer-settings" class="settings-group transfer-settings" aria-labelledby="transfer-settings-title">
+      <section id="transfer-settings" class="settings-group transfer-settings" hidden aria-labelledby="transfer-settings-title">
         <h2 id="transfer-settings-title" class="settings-section-title">传书</h2>
         <p id="transfer-settings-status" class="notice" role="status" hidden></p>
         <details class="panel settings-panel transfer-panel">
@@ -361,11 +369,14 @@
             <div class="transfer-fields">
               <label>Kindle 收件地址<input name="recipient" type="email" placeholder="name@kindle.com" maxlength="254" required></label>
               <label>发件邮箱<input name="sender" type="email" maxlength="254" required></label>
+              <label id="kindle-secret-field">SMTP 授权码<input name="secret" type="password" autocomplete="new-password" maxlength="4096"></label>
+            </div>
+            <details id="kindle-advanced" class="advanced-fields"><summary>高级 SMTP 设置</summary><div class="transfer-fields">
               <label>SMTP 服务器<input name="host" placeholder="smtp.example.com" maxlength="253" required></label>
               <label>SMTP 端口<input name="port" type="number" min="1" max="65535" step="1" value="465" required></label>
               <label>SMTP 用户名<input name="username" placeholder="默认使用发件邮箱" maxlength="254"></label>
-              <label id="kindle-secret-field">SMTP 授权码<input name="secret" type="password" autocomplete="new-password" maxlength="4096"></label>
-            </div>
+
+            </div></details>
             <p>常用端口为 465（TLS）或 587（STARTTLS）。<span id="kindle-secret-help"></span></p>
             <div class="transfer-actions">
               <button class="button primary" type="submit">保存 Kindle 设置</button>
@@ -399,7 +410,7 @@
           <ul id="transfer-history" class="transfer-history"></ul>
         </details>
       </section>
-      <section class="settings-group" aria-labelledby="appearance-title">
+      <section class="settings-group" id="group-appearance-title" hidden aria-labelledby="appearance-title">
         <h2 id="appearance-title" class="settings-section-title">外观</h2>
         <div class="panel settings-panel">
           <div id="appearance-options" class="theme-options" role="group" aria-label="界面主题">
@@ -408,7 +419,7 @@
           </div>
         </div>
       </section>
-      <section class="settings-group" aria-labelledby="diagnostics-title">
+      <section class="settings-group" id="group-diagnostics-title" hidden aria-labelledby="diagnostics-title">
         <h2 id="diagnostics-title" class="settings-section-title">诊断与本地数据</h2>
         <div class="panel settings-panel">
           <p>检查当前已保存的站点和目录设置、专用浏览器及账号状态。检查期间保留下载队列。</p>
@@ -423,6 +434,7 @@
         </div>
         <details class="panel settings-panel settings-details">
           <summary>本地文件与会话</summary>
+          <button id="import-legacy" type="button" class="button small" hidden>导入旧版数据…</button>
           <dl>
             <dt>下载位置</dt><dd id="download-directory"></dd>
             <dt>会话存储</dt><dd>程序数据目录中的独立浏览器配置。Chrome 使用 browser-profile-chrome，Edge 使用 browser-profile。</dd>
@@ -435,7 +447,7 @@
   </main><div id="toast" role="status" aria-live="polite" hidden></div>
   <dialog id="conversion-dialog" class="panel conversion-dialog" aria-labelledby="conversion-title">
     <div class="conversion-heading">
-      <h2 id="conversion-title">转换任务</h2>
+      <h2 id="conversion-title">转换与导出</h2>
       <div class="conversion-heading-actions">
         <button type="button" class="button small" id="conversion-open-corpus" hidden>批量语料导出</button>
         <button type="button" class="button small" id="conversion-choose-local" hidden>选择本地文件…</button>
@@ -479,7 +491,11 @@
           </select>
         </label>
         <div id="conversion-pdf-options" hidden>
-          <p>优先提取文字，扫描页自动使用离线 OCR。</p>
+            <label>试转页码
+              <input type="text" id="conversion-preview-pages" placeholder="5, 12–15" aria-describedby="conversion-preview-pages-help" autocomplete="off" spellcheck="false">
+            </label>
+          <p id="conversion-preview-pages-help">按 PDF 文件页码填写，单次最多试转 20 页。</p>
+          <details class="advanced-fields"><summary>识别设置</summary>
           <div class="conversion-pdf-fields">
             <label>原件排版
               <select id="conversion-pdf-layout">
@@ -494,11 +510,9 @@
                 <option value="ja">日文</option>
               </select>
             </label>
-            <label>试转页码
-              <input type="text" id="conversion-preview-pages" placeholder="5, 12–15" aria-describedby="conversion-preview-pages-help" autocomplete="off" spellcheck="false">
-            </label>
+
           </div>
-          <p id="conversion-preview-pages-help">按 PDF 文件页码填写，单次最多试转 20 页。</p>
+
           <label class="conversion-force-ocr"><input type="checkbox" id="conversion-force-ocr"> 所有页面使用 OCR</label>
           <label class="conversion-force-ocr">断行和分段
             <select id="conversion-ai-provider" aria-describedby="conversion-pdf-ai-help" disabled>
@@ -508,6 +522,7 @@
             </select>
           </label>
           <p id="conversion-pdf-ai-help" role="status"></p>
+          </details>
         </div>
       </div>
       <div class="conversion-submit-actions">
@@ -682,12 +697,13 @@
       <select id="transfer-target" required></select>
       <p id="transfer-target-help"></p>
       <p id="transfer-result" class="notice" role="status" hidden></p>
+      <details id="transfer-alternatives" class="advanced-fields" hidden><summary>手动传书</summary>
       <div class="transfer-actions transfer-fallbacks">
         <a id="transfer-manual" class="button" target="_blank" rel="noopener noreferrer" hidden></a>
         <button id="transfer-boox-page" class="button" type="button" hidden>打开设备上传页</button>
         <button id="transfer-file-location" class="button" type="button" hidden>在文件夹中显示</button>
         <a id="transfer-save-copy" class="button" hidden>保存副本</a>
-      </div>
+      </div></details>
       <div class="transfer-actions">
         <button id="transfer-send" class="button primary" type="submit" disabled>发送</button>
         <button id="transfer-setup" class="button" type="button" hidden>打开传书设置</button>

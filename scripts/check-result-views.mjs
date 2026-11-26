@@ -46,6 +46,7 @@ try {
   await page.goto(origin);
   await page.waitForFunction(() => localStorage.getItem('zlibrary.resultLayout') === 'grid');
   assert.equal(await page.locator('[data-layout="grid"]').getAttribute('aria-pressed'), 'true');
+  if (!live) await page.locator('#toggle-filters').click();
   if (!live) await page.locator('#search-filters [name="format"]').selectOption('EPUB');
   await page.locator('#query').fill(live ? 'Pride and Prejudice' : 'test');
   await page.locator('#search-submit').click();
@@ -93,7 +94,7 @@ try {
   await page.screenshot({ path: `test-results/results-${live ? 'live' : 'fixture'}-cover.png` });
   const singleDownload = page.locator('.book-card').first().getByRole('button', { name: '下载', exact: true });
   await singleDownload.click();
-  await page.getByText('已加入下载队列 · 1 本', { exact: true }).first().waitFor();
+  await page.locator('#search-ready-text').filter({ hasText: /^已加入下载队列 · 1 本(?: · 总队列已暂停)?$/ }).waitFor();
   assert.equal(submitted?.length, 1);
   assert.equal(await page.locator('.cover-check').first().isChecked(), true);
   await page.locator('[data-layout="list"]').click();
@@ -173,13 +174,13 @@ try {
     await page.reload();
     const status = page.locator('#sidebar-status');
     const dot = status.locator('.status-dot');
-    const recheck = page.locator('#check-session-top');
+    const recheck = page.locator('#settings-recheck');
     const footer = page.locator('.page-footer');
-    const expectStatus = async (label, tone, actionable = false) => {
+    const expectStatus = async (label, tone) => {
       await page.locator('#sidebar-status[data-tone="' + tone + '"] #sidebar-status-text')
         .filter({ hasText: new RegExp('^' + label + '$') }).waitFor();
-      assert.equal(await status.evaluate(button => button.tabIndex >= 0), actionable);
-      assert.equal(await status.isEnabled(), actionable);
+      assert.equal(await status.evaluate(button => button.tabIndex >= 0), true);
+      assert.equal(await status.isEnabled(), true);
     };
     const dotColor = () => dot.evaluate(el => getComputedStyle(el).backgroundColor.match(/\d+/g).slice(0, 3).map(Number));
     const footerLayout = () => footer.evaluate(element => {
@@ -190,27 +191,28 @@ try {
         top: outer.top,
       };
     });
-    await recheck.waitFor();
     await expectStatus('待检查账号', 'neutral');
     assert.equal(sessionChecks, 0, 'Automatic checks must wait for an existing dedicated browser');
     assert.equal(await page.locator('#mode, #session-state').count(), 0);
-    assert.equal(await status.evaluate(button => Boolean(button.closest('[role="status"], [aria-live="polite"]'))), true);
+    assert.equal(await status.evaluate(button => Boolean(button.querySelector('[role="status"]'))), true);
     assert.equal(await dot.getAttribute('aria-hidden'), 'true');
     assert.equal((await footer.textContent()).trim(), '@ZlibraryNo');
     const shortFooter = await footerLayout();
     assert.ok(shortFooter.rightGap <= 1, 'Signature must align with the right edge of the footer');
     assert.ok(shortFooter.bottomGap >= -1 && shortFooter.bottomGap <= 64, 'Short-page footer must stay near the window bottom');
 
+    await status.click();
+    await recheck.waitFor();
     browserOpen = true;
     accountStatus = 'login-required';
     await recheck.click();
-    await expectStatus('请登录账号', 'login', true);
+    await expectStatus('请登录账号', 'login');
     const [loginRed, loginGreen] = await dotColor();
     assert.ok(loginRed > loginGreen, 'Login-required dot must be red');
     await status.focus();
     await page.keyboard.press('Enter');
     await page.getByText('示例登录浏览器已打开', { exact: true }).waitFor();
-    await page.locator('#login:not(:disabled)').waitFor();
+    await page.locator('#settings-login:not(:disabled)').waitFor();
     assert.equal(loginRequests, 1);
 
     accountStatus = 'logged-in';
@@ -221,7 +223,7 @@ try {
 
     accountStatus = 'verification';
     await recheck.click();
-    await expectStatus('请完成验证', 'attention', true);
+    await expectStatus('请完成验证', 'attention');
     const [verifyRed, verifyGreen, verifyBlue] = await dotColor();
     assert.ok(verifyRed >= verifyGreen && verifyGreen > verifyBlue, 'Verification dot must be amber');
 
@@ -241,7 +243,9 @@ try {
 
     await page.setViewportSize({ width: 390, height: 700 });
     await page.locator('.nav[data-view="settings"]').click();
+    await page.locator('[data-settings="appearance-title"]').click();
     await page.locator('input[name="appearance-theme"][value="dark"]').check();
+    await page.locator('[data-settings="site-settings-title"]').click();
     await page.locator('html[data-theme="dark"]').waitFor({ state: 'attached' });
     await expectStatus('正常运行', 'ok');
     assert.equal(await status.isVisible(), true);

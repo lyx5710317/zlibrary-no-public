@@ -24,13 +24,21 @@ try {
   }
   const cleared = await context.request.post(`${origin}/api/queue/action`, { headers: { 'X-Local-Client': '1' }, data: { action: 'clear' } });
   assert.equal(cleared.status(), 200);
+  await page.locator('.nav[data-view="queue"]').click();
+  await page.locator('#queue-empty').waitFor();
+  assert.equal(await page.locator('#queue-control-panel').isVisible(), false);
+  await page.locator('#queue-empty [data-view="search"]').click();
+  assert.equal(await page.locator('#search-filters').isVisible(), false);
   await page.locator('#query').fill('a');
   await page.locator('#search-submit').click();
   await page.waitForSelector('.book-card');
   assert.ok(await page.locator('.book-card').count() >= 4);
   await mkdir('test-results', { recursive: true });
   await page.screenshot({ path: 'test-results/search-desktop.png', fullPage: true });
+  await page.locator('#toggle-filters').click();
   await page.locator('#search-filters [name="format"]').selectOption('PDF');
+  await page.locator('#toggle-filters').click();
+  await page.getByRole('button', { name: '清除筛选 PDF' }).waitFor();
   await page.locator('#query').fill('Pride');
   await page.locator('#search-submit').click();
   await page.waitForFunction(() => document.querySelector('#results-title').textContent.includes('Pride') && document.querySelectorAll('.book-card').length === 1);
@@ -115,13 +123,15 @@ try {
   });
   const conversion = page.locator('#conversion-dialog');
   const conversionClose = conversion.getByRole('button', { name: '关闭' });
-  await page.locator('.library-row').first().getByRole('button', { name: '转换…' }).click();
+  await page.locator('.library-row').first().locator('[data-library-action="details"]').click();
+  await page.locator('#library-book-dialog [data-library-action="convert"]').click();
   assert.equal(await conversion.locator('#conversion-format').textContent(), 'EPUB → TXT');
   await conversion.getByRole('button', { name: '开始转换' }).click();
   await conversion.getByRole('button', { name: '取消转换' }).click();
   await conversion.getByText('已取消', { exact: true }).waitFor();
   await conversionClose.click();
-  await page.locator('.library-row').nth(1).getByRole('button', { name: '转换…' }).click();
+  await page.locator('.library-row').nth(1).locator('[data-library-action="details"]').click();
+  await page.locator('#library-book-dialog [data-library-action="convert"]').click();
   assert.equal(await conversion.locator('#conversion-format').textContent(), 'TXT → EPUB');
   await conversion.getByRole('button', { name: '开始转换' }).click();
   await conversion.getByText('等待转换', { exact: true }).waitFor();
@@ -174,7 +184,7 @@ try {
   await page.setViewportSize({ width: 1440, height: 1080 });
 
   await page.locator('.nav[data-view="booklist"]').click();
-  await page.locator('.text-import summary').click();
+  await page.locator('[data-source="text"]').click();
   await page.locator('#booklist-text').fill('红楼梦\nWalden\n红楼梦');
   await page.locator('#parse-list').click();
   await page.waitForFunction(() => document.querySelector('#match-meta').textContent.includes('已导入 2 本'));
@@ -198,6 +208,7 @@ try {
   const setSerial = await context.request.post(`${origin}/api/settings`, { headers: { 'X-Local-Client': '1' }, data: { ...beforeBooklist.settings, downloadConcurrency: 1 } });
   assert.equal(setSerial.status(), 200, setSerial.ok() ? undefined : (await setSerial.json()).error);
   await page.locator('.nav[data-view="booklist"]').click();
+  await page.locator('[data-source="website"]').click();
   await page.locator('#website-booklist-url').fill('https://zh.z-library.sk/booklist/123/abc/test.html');
   await page.locator('#import-website-booklist').click();
   await page.waitForFunction(() => document.querySelector('#website-booklist-meta').textContent.includes('读取完成'));
@@ -243,7 +254,9 @@ try {
   assert.deepEqual(await page.locator('#view-settings .settings-section-title').allTextContents(), ['账号与站点', '下载', '传书', '外观', '诊断与本地数据']);
   assert.equal(await page.locator('#quota-recovery-options').evaluate(element => element.open), false);
   const priorSettings = await (await context.request.get(`${origin}/api/state`)).json();
+  await page.locator('[data-settings="download-settings-title"]').click();
   await page.locator('#download-concurrency').selectOption('3');
+  await page.locator('[data-settings="site-settings-title"]').click();
   await page.locator('#browser-mode').selectOption('visible');
   await page.locator('#settings-form button[type="submit"]').click();
   await page.getByText('账号与站点设置已保存', { exact: true }).waitFor();
@@ -251,6 +264,7 @@ try {
   assert.equal(accountSaved.settings.browserMode, 'visible');
   assert.equal(accountSaved.settings.downloadConcurrency, priorSettings.settings.downloadConcurrency);
   assert.equal(await page.locator('#download-concurrency').inputValue(), '3');
+  await page.locator('[data-settings="download-settings-title"]').click();
   await page.locator('#download-settings-form button[type="submit"]').click();
   await page.getByText('下载设置已保存', { exact: true }).waitFor();
   const savedState = await (await context.request.get(`${origin}/api/state`)).json();

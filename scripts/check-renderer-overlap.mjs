@@ -98,6 +98,7 @@ try {
   await page.route('**/api/browser/check', route => route.fulfill({ json: { message: '示例会话已检查' } }));
   await page.route('**/api/quota-recovery', route => route.fulfill({ json: { settings: oldState.settings } }));
   await nav('settings').click();
+  await page.locator('[data-settings="diagnostics-title"]').click();
   await page.locator('#check-browser').click();
   await pollStarted.promise;
   await page.evaluate(queue => {
@@ -106,6 +107,7 @@ try {
     const title = document.querySelector('#queue-control-title');
     new MutationObserver(() => window.queueTitles.push(title.textContent)).observe(title, { childList: true });
   }, newQueue);
+  await page.locator('[data-settings="download-settings-title"]').click();
   await page.locator('#quota-recovery-options summary').click();
   const quotaSaved = page.waitForResponse(response => new URL(response.url()).pathname === '/api/quota-recovery');
   await page.locator('#quota-recovery-form button[type="submit"]').click();

@@ -221,6 +221,7 @@ try {
   jobs.forEach(job => { job.status = 'queued'; job.progress = null; });
   update(); await page.reload();
   await page.locator('.nav[data-view="settings"]').click();
+  await page.locator('[data-settings="download-settings-title"]').click();
   await page.locator('#quota-recovery-options summary').click();
   await page.locator('#quota-auto-resume').selectOption('on');
   await page.locator('#quota-check-minutes').fill('15');

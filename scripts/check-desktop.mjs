@@ -66,7 +66,8 @@ try {
   });
   await page.getByRole('button', { name: 'AI配置', exact: true }).click();
   await page.getByRole('heading', { name: 'AI配置', exact: true }).waitFor();
-  await page.getByRole('heading', { name: '自定义API Key', exact: true }).waitFor();
+  await page.locator('#ai-api-title').waitFor();
+  await page.locator('#ai-mcp-title').click();
   const clientType = page.locator('#mcp-config-type');
   const clientConfig = page.locator('#mcp-config');
   const clientHint = page.locator('#mcp-client-hint');
@@ -129,6 +130,20 @@ try {
   });
   assert.deepEqual(preferences, { contextIsolation: true, nodeIntegration: false, sandbox: true });
   assert.equal(await page.evaluate(() => typeof window.require), 'undefined');
+  assert.equal(await page.locator('.topbar').count(), 0);
+  if (process.platform === 'win32') {
+    assert.equal(await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isMenuBarVisible()), false);
+    assert.ok(await page.locator('#app-menu').isVisible());
+  }
+  const testList = path.join(dataRoot, 'sample.csv');
+  await writeFile(testList, '书名,作者\n测试书,作者');
+  await application.evaluate(({ Menu, dialog, BrowserWindow }, file) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] });
+    Menu.getApplicationMenu().items.find(item => item.label === '文件').submenu.items[0].click(undefined, BrowserWindow.getAllWindows()[0]);
+  }, testList);
+  await page.waitForFunction(() => document.querySelector('#booklist-text').value.includes('测试书'));
+  assert.ok(await page.locator('#text-import').isVisible());
+  await page.locator('.nav[data-view="search"]').click();
   const nativeMenus = await application.evaluate(({ Menu }) => {
     const labels = menu => menu.items.flatMap(item => item.type === 'separator' ? []
       : [item.label, ...(item.submenu ? labels(item.submenu) : [])]);
@@ -154,12 +169,16 @@ try {
   await page.locator('#query').fill('Pride');
   await page.locator('#search-submit').click();
   await page.locator('.book-card').first().waitFor();
+  if (packagedExecutable) {
+    await mkdir(path.join(projectRoot, 'test-results'), { recursive: true });
+    await page.screenshot({ path: path.join(projectRoot, 'test-results', 'desktop-navigation-preview.png') });
+  }
   const searchLayoutSaved = page.waitForResponse(response => new URL(response.url()).pathname === '/api/search/layout'
     && response.request().method() === 'POST' && response.ok());
   await page.locator('[data-layout="cover"]').click();
   await searchLayoutSaved;
   await page.locator('.book-card').first().getByRole('button', { name: '下载', exact: true }).click();
-  await page.locator('#search-ready-text').filter({ hasText: /^已加入下载队列 · 1 本$/ }).waitFor();
+  await page.locator('#search-ready-text').filter({ hasText: /^已加入下载队列 · 1 本(?: · 总队列已暂停)?$/ }).waitFor();
   await page.locator('.nav[data-view="queue"]').click();
   await page.locator('#queue-list .status-completed').waitFor();
 
@@ -212,13 +231,32 @@ try {
   assert.equal(await page.locator('#completion-notice-list [data-summary-count="existing"] dd').first().textContent(), '1');
 
   await page.locator('.nav[data-view="settings"]').click();
+  const settingsRequest = new URL('/api/transfers', initialUrl).href;
+  const demoTransfers = await (await page.request.get(settingsRequest)).json();
+  await page.route(settingsRequest, route => route.fulfill({ json: { ...demoTransfers, demo: false, credentials: 'system' } }));
+  await page.locator('.nav[data-view="search"]').click();
+  await page.locator('.nav[data-view="settings"]').click();
+  await page.locator('[data-settings="transfer-settings-title"]').click();
+  const kindle = page.locator('#kindle-transfer-settings');
+  await page.getByText('Kindle · 邮件传书', { exact: true }).click();
+  await kindle.locator('[name="sender"]').fill('reader@gmail.com');
+  assert.equal(await kindle.locator('[name="host"]').inputValue(), 'smtp.gmail.com');
+  assert.equal(await kindle.locator('[name="port"]').inputValue(), '465');
+  assert.equal(await kindle.locator('[name="host"]').isVisible(), false);
+  await page.locator('#kindle-advanced summary').click();
+  await kindle.locator('[name="host"]').fill('smtp.example.test');
+  await kindle.locator('[name="sender"]').fill('reader@example.test');
+  assert.equal(await kindle.locator('[name="host"]').inputValue(), 'smtp.example.test');
+  await page.unroute(settingsRequest);
   const transferHistory = page.locator('#transfer-history');
+  await page.locator('[data-settings="transfer-settings-title"]').click();
   await page.getByText('最近传书记录', { exact: true }).click();
   await transferHistory.getByRole('button', { name: /确认.*已导入微信读书/ }).click();
   await transferHistory.getByText(/Pride and Prejudice.epub · 已导入 · 手动确认/).waitFor();
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
   const nativeThemeSource = () => application.evaluate(({ nativeTheme }) => nativeTheme.themeSource);
   assert.equal(await nativeThemeSource(), 'light');
+  await page.locator('[data-settings="appearance-title"]').click();
   for (const [theme, label] of [['dark', '暗色主题'], ['light', '明亮主题'], ['dark', '暗色主题']]) {
     const appearanceSaved = page.waitForResponse(response => new URL(response.url()).pathname === '/api/appearance'
       && response.request().method() === 'POST' && response.ok());
@@ -242,6 +280,7 @@ try {
   await reopened.locator('.nav[data-view="library"]').click();
   await reopened.waitForFunction(() => document.querySelector('[data-library-layout="list"]')?.getAttribute('aria-pressed') === 'true');
   await reopened.locator('.nav[data-view="settings"]').click();
+  await reopened.locator('[data-settings="transfer-settings-title"]').click();
   await reopened.getByText('最近传书记录', { exact: true }).click();
   await reopened.locator('#transfer-history').getByText(/Pride and Prejudice.epub · 已导入 · 手动确认/).waitFor();
   await reopened.locator('.nav[data-view="queue"]').click();

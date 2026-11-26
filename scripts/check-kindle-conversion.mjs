@@ -231,7 +231,8 @@ try {
   const completed = [];
   for (const spec of [classic, modern]) {
     const { source } = spec;
-    await page.locator(`[data-library-id="${source.id}"] [data-library-action="convert"]`).click();
+    await page.locator(`[data-library-id="${source.id}"] [data-library-action="details"]`).click();
+    await page.locator('#library-book-dialog [data-library-action="convert"]').click();
     const result = await submit(spec.format);
     const derived = (await libraryEntries()).find(item => item.id === result.resultLibraryId);
     assert.equal(derived?.derivedFrom, source.id);

@@ -143,6 +143,7 @@ function checkedTime(value) {
 }
 
 function renderMcp(message) {
+  document.querySelector('[data-summary="ai-mcp-title"]').textContent = mcp?.ready ? '已启用' : mcp?.enabled ? '待连接' : '已关闭';
   mcpStatus.textContent = message || mcp?.error || (mcp?.ready
     ? '本地 MCP 已启用。使用 Agent 时请保持本应用运行。'
     : mcp?.available ? '启用后可让本机 Agent 使用已授权的书库和转换工具。' : '本地 MCP 由桌面版提供。');
@@ -167,6 +168,7 @@ function renderMcp(message) {
 
 function renderModel(message) {
   const ready = model?.configured;
+  document.querySelector('[data-summary="ai-local-model-title"]').textContent = ready ? model.model : '未导入';
   const size = model?.model ? ' · ' + mib.format(model.bytes / 1024 ** 2) + ' MB' : '';
   modelStatus.textContent = message || (ready
     ? model.model + size + (model.running ? ' · 运行中' : ' · 已导入')

@@ -96,7 +96,7 @@ function row(item) {
   return `<article class="library-row" data-library-id="${escapeHtml(item.id)}">
     ${coverArt(item)}<div class="library-book">${bookHeading(item)}
     ${details ? `<p title="${details}">${details}</p>` : ''}<p title="${filename}">${filename}</p>${availability(item)}</div>
-    <span class="format-tag">${escapeHtml(formatLabel(item))}</span>${fileActions(item)}</article>`;
+    <span class="format-tag">${escapeHtml(formatLabel(item))}</span>${fileActions(item, true)}<button type="button" class="text-button" data-library-action="details" aria-label="查看《${escapeHtml(item.title)}》详情">更多</button></article>`;
 }
 
 function gridCard(item) {
@@ -178,7 +178,7 @@ async function loadLibrary(target = requestedPage, feedback = '') {
     if (!response.ok || !Array.isArray(data.items)) throw new Error(data.error || '暂时无法读取本地书库');
     page = requestedPage = data.page;
     pageCount = data.pages;
-    title.textContent = '已保存的书籍 · ' + data.total + ' 本';
+    title.textContent = '· ' + data.total + ' 本';
     items = data.items;
     renderBooks();
     const openBook = bookDialog.open && items.find(item => item.id === bookDetails.dataset.libraryId);
@@ -225,7 +225,10 @@ async function handleBookAction(event) {
   if (action === 'details' || action === 'convert' || action === 'export') {
     const book = insideDialog ? detailBook : items.find(item => item.id === id);
     if (action !== 'details') {
-      if (book?.availability === 'available') openConversion(book, action);
+      if (book?.availability === 'available') {
+        if (insideDialog && layout === 'list') bookDialog.close();
+        openConversion(book, action);
+      }
       return;
     }
     if (!book || bookDialog.open) return;

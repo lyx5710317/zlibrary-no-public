@@ -88,6 +88,7 @@ async function appearance(page, theme) {
 }
 
 async function selectTheme(page, theme) {
+  await page.locator('[data-settings="appearance-title"]').click();
   const saved = page.waitForResponse(response => new URL(response.url()).pathname === '/api/appearance' &&
     response.request().method() === 'POST');
   await page.locator(`input[name="appearance-theme"][value="${theme}"]`).check();
@@ -152,7 +153,7 @@ async function checkAccentInteractions(page, theme) {
   assert.ok(selected.background[2] > selected.background[0], `${theme} navigation selection hue`);
   assert.notDeepEqual(selected.background, unselected.background, `${theme} navigation selection background`);
   assertContrast(selected, `${theme} selected navigation`);
-  assertContrast(await colors(page, '#login'), `${theme} secondary action`);
+  assertContrast(await colors(page, '#toggle-filters'), `${theme} secondary action`);
 
   await primary.hover();
   const hover = await colors(page, '#search-submit');
@@ -181,6 +182,7 @@ async function paintViews(page, theme) {
   await checkBrand(page, theme);
   for (const [view, selector] of views) {
     await openView(page, view);
+    if (view === 'settings') await page.locator('[data-settings="site-settings-title"]').click();
     const paint = await colors(page, selector);
     assert.ok(theme === 'light'
       ? relativeLuminance(paint.background) > 0.7
@@ -213,12 +215,14 @@ try {
   assert.match(await page.locator('nav [data-view="settings"]').textContent(), /设置\s*$/);
   assert.doesNotMatch(await page.locator('nav [data-view="settings"]').textContent(), /站点设置/);
   for (const name of ['设置', '账号与站点', '下载', '传书', '外观', '诊断与本地数据']) {
+    if (name !== '设置') await page.locator('[data-settings]').filter({ hasText: new RegExp('^' + name + '$') }).click();
     await page.getByRole('heading', { name, exact: true }).waitFor();
   }
   const copy = (await page.locator('body').textContent()).replace(/\s+/g, '');
   for (const phrase of removedCopy) assert.ok(!copy.includes(phrase.replace(/\s+/g, '')), phrase);
   assert.equal(await page.locator('#site-url').inputValue(), initial.settings.site);
   assert.equal(await page.locator('#download-directory-input').inputValue(), defaultDirectory);
+  await page.locator('[data-settings="site-settings-title"]').click();
   await page.locator('#site-url').fill('https://draft.example');
   await selectTheme(page, 'dark');
   assert.equal(await page.locator('#site-url').inputValue(), 'https://draft.example');

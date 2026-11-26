@@ -128,9 +128,12 @@ async function startFromUi(button) {
 
 async function openPdf() {
   await page.locator('.nav[data-view="library"]').click();
-  await page.locator('#open-conversions').click();
-  await page.locator('#conversion-choose-local').click();
+  await app.evaluate(({ Menu, BrowserWindow }) => {
+    const files = Menu.getApplicationMenu().items.find(item => item.label === '文件').submenu;
+    files.items.find(item => item.label === '转换本地电子书…').click(undefined, BrowserWindow.getAllWindows()[0]);
+  });
   await page.locator('#conversion-preview-pages').fill('1');
+  if (!await page.locator('#conversion-ai-provider').isVisible()) await page.getByText('识别设置', { exact: true }).click();
 }
 
 async function startBridge(configuration) {
@@ -190,6 +193,7 @@ try {
   await launch();
   await page.locator('.nav[data-view="ai"]').click();
   assert.equal((await request('/api/ai/preference')).source, 'rules');
+  await page.locator('#ai-api-title').click();
   await page.getByLabel('API 地址', { exact: true }).fill(`http://127.0.0.1:${provider.address().port}/v1`);
   await page.getByLabel('模型名称', { exact: true }).fill(modelName);
   await page.getByLabel('API Key', { exact: true }).fill(key);
@@ -223,6 +227,7 @@ try {
   const apiCallsBeforeMcp = called.length;
 
   await page.locator('.nav[data-view="ai"]').click();
+  await page.locator('#ai-mcp-title').click();
   await page.locator('#mcp-toggle').click();
   const ready = await until(async () => { const status = await request('/api/mcp'); return status.ready && status; }, 'MCP not enabled');
   assert.deepEqual(ready.permissions, { libraryRead: true, taskRead: true, previewText: false, conversionWrite: false });
@@ -291,6 +296,7 @@ try {
   await stopBridge();
 
   if (gguf) {
+    await page.locator('#ai-local-model-title').click();
     await page.locator('#local-model-import').click();
     await until(async () => (await request('/api/ai/preference')).sources.local.available, 'Could not import GGUF', 90_000);
     await selectDefault('local');

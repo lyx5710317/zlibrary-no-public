@@ -12,6 +12,7 @@ const booxPage = $('#transfer-boox-page');
 const fileLocation = $('#transfer-file-location');
 const saveCopy = $('#transfer-save-copy');
 const setup = $('#transfer-setup');
+const alternatives = $('#transfer-alternatives');
 const targetHelp = {
   kindle: '通过发件邮箱发送。发信后请在 Kindle 联网时同步书库。',
   weread: '在专用浏览器的微信读书页面上传 EPUB。首次使用需要扫码登录。',
@@ -108,6 +109,7 @@ function renderSettings(next, saved) {
       }
       input.disabled = state.demo || (input.name === 'secret' && !desktopCredentials);
     }
+    if (target.id === 'kindle' && saved?.target === 'kindle') delete form.elements.host.dataset.suggested;
     form.querySelector('[type="submit"]').disabled = state.demo;
     form.querySelector('[data-transfer-test]').disabled = !target.ready;
     form.querySelector('[data-transfer-remove]').hidden = !target.settings || state.demo;
@@ -150,6 +152,22 @@ async function settingsAction(button, action, input) {
 settingsSection.addEventListener('input', event => {
   if (event.target.matches('[data-transfer-target] :is(input, select)')) editedFields.add(event.target);
 });
+
+const kindleFields = $('#kindle-transfer-settings').elements;
+kindleFields.sender.addEventListener('input', () => {
+  const gmail = /@(gmail|googlemail)\.com$/i.test(kindleFields.sender.value.trim());
+  const host = kindleFields.host;
+  if (gmail && !host.value) {
+    host.value = 'smtp.gmail.com';
+    host.dataset.suggested = 'true';
+    editedFields.add(host);
+  } else if (!gmail && host.dataset.suggested) {
+    host.value = '';
+    delete host.dataset.suggested;
+  }
+});
+kindleFields.host.addEventListener('input', () => { delete kindleFields.host.dataset.suggested; });
+$('#kindle-advanced').addEventListener('invalid', () => { $('#kindle-advanced').open = true; }, true);
 
 settingsSection.addEventListener('submit', event => {
   const form = event.target.closest('[data-transfer-target]');
@@ -194,6 +212,7 @@ function updateDialog() {
   fileLocation.hidden = !selected.book || !window.desktopLibrary?.revealLibraryFile || manual.hidden;
   saveCopy.hidden = !selected.book || Boolean(window.desktopLibrary?.revealLibraryFile) || manual.hidden;
   if (!saveCopy.hidden) saveCopy.href = `/api/library/files/${encodeURIComponent(selected.book.libraryId)}`;
+  alternatives.hidden = manual.hidden && booxPage.hidden && fileLocation.hidden && saveCopy.hidden;
   $('#transfer-target-help').textContent = !target ? '' : selected.demo ? '本次操作使用演示文件。'
     : !compatible(target) ? `${target.label} 在程序中支持 ${target.formats.join('、')} 文件。`
       : !target.ready ? '请先在传书设置中配置此目标。' : targetHelp[target.id];
@@ -202,6 +221,7 @@ function updateDialog() {
 async function openTransfer(input) {
   if (dialog.open) return;
   const current = selected = { busy: false, resend: false };
+  alternatives.open = false;
   bookName.textContent = '';
   targetField.replaceChildren();
   updateDialog();
@@ -211,7 +231,7 @@ async function openTransfer(input) {
     const [book, snapshot] = await Promise.all([api('book', input), api()]);
     if (selected !== current) return;
     Object.assign(current, { book, targets: snapshot.targets, demo: snapshot.demo });
-    bookName.textContent = book.filename;
+    bookName.textContent = book.title || book.filename;
     for (const target of snapshot.targets) {
       const detail = !compatible(target) ? '（格式不支持）' : target.ready ? '' : '（待配置）';
       targetField.add(new Option(target.label + detail, target.id));
@@ -233,6 +253,7 @@ document.addEventListener('click', event => {
 });
 
 targetField.addEventListener('change', () => {
+  alternatives.open = false;
   selected.resend = false;
   notice(result, '');
   updateDialog();
@@ -249,6 +270,7 @@ $('#transfer-form').addEventListener('submit', async event => {
     const transfer = await api('send', { libraryId: current.book.libraryId, target: targetField.value, resend: current.resend });
     if (selected !== current) return;
     current.resend = transfer.duplicate === true;
+    if (transfer.status === 'manual' || transfer.status === 'failed') alternatives.open = true;
     notice(result, transfer.duplicate ? `已有传书记录。${transfer.message} 如需再传，请确认重新发送。` : transfer.message, transfer.status === 'failed');
   } catch (error) {
     if (selected === current) notice(result, error.message, true);
@@ -278,8 +300,10 @@ setup.addEventListener('click', () => {
   const target = activeTarget()?.id;
   dialog.close();
   $('.nav[data-view="settings"]').click();
+  $('[data-settings="transfer-settings-title"]').click();
   const form = $(`#${target}-transfer-settings`);
-  if (form) form.closest('details').open = true;
+  const panel = form?.closest('details') || settingsSection.querySelector('[data-transfer-test="weread"]').closest('details');
+  panel.open = true;
   settingsSection.scrollIntoView({ block: 'start' });
   form?.querySelector('input:not([disabled])')?.focus();
 });
