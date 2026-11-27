@@ -255,10 +255,14 @@ function trustedRenderer(event) {
 }
 
 function installDirectoryActions() {
-  ipcMain.handle('desktop-library:app-menu', event => {
-    if (trustedRenderer(event) && !importing && !quitting && process.platform === 'win32') {
-      Menu.buildFromTemplate(fileCommands()).popup({ window: mainWindow });
-    }
+  const canUseAppMenu = event => process.platform === 'win32' && trustedRenderer(event) && !importing && !quitting;
+  ipcMain.handle('desktop-library:menu-items', event => canUseAppMenu(event)
+    ? fileCommands().map(item => item.type === 'separator' ? null : { id: item.id, label: item.label, disabled: item.enabled === false })
+    : []);
+  ipcMain.handle('desktop-library:run-menu-item', (event, id) => {
+    if (!canUseAppMenu(event) || typeof id !== 'string') return;
+    const command = fileCommands().find(item => item.id === id);
+    if (command && command.enabled !== false) command.click?.();
   });
   ipcMain.handle('desktop-library:import-legacy', event => {
     if (trustedRenderer(event)) return importLegacyData();
@@ -456,18 +460,20 @@ function menuCommand(name) {
 
 function fileCommands() {
   return [
-    { label: '从文件导入书单…', click: () => menuCommand('booklist') },
-    { label: '转换本地电子书…', enabled: !demo, click: () => menuCommand('convert') },
-    { label: '打开下载文件夹', click: () => void openDownloads() },
+    { id: 'booklist', label: '从文件导入书单…', click: () => menuCommand('booklist') },
+    { id: 'convert', label: '转换本地电子书…', enabled: !demo, click: () => menuCommand('convert') },
+    { id: 'folder', label: '打开下载文件夹', click: () => void openDownloads() },
     { type: 'separator' },
-    process.platform === 'darwin' ? { label: '关闭窗口', role: 'close' } : { label: '退出 ' + displayName, role: 'quit' },
+    ...(process.platform === 'darwin' ? [{ label: '关闭窗口', role: 'close' }] : [
+      { id: 'settings', label: '设置…', click: () => menuCommand('settings') },
+      { id: 'quit', label: '退出 ' + displayName, click: () => void quit('desktop-menu-quit') },
+    ]),
   ];
 }
 
 function installMenu() {
   if (process.platform === 'win32') {
-    const highlight = { background: '#72adce', foreground: '#0f172a' };
-    Menu.setHighlightColors({ light: highlight, dark: highlight });
+    Menu.setHighlightColors({ light: { background: '#edf2fe', foreground: '#3a5bc7' }, dark: { background: '#182449', foreground: '#9eb1ff' } });
   }
   const template = [
     { label: '文件', submenu: fileCommands() },

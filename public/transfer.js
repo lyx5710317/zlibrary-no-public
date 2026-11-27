@@ -218,7 +218,7 @@ function updateDialog() {
       : !target.ready ? '请先在传书设置中配置此目标。' : targetHelp[target.id];
 }
 
-async function openTransfer(input) {
+export async function openTransfer(input) {
   if (dialog.open) return;
   const current = selected = { busy: false, resend: false };
   alternatives.open = false;

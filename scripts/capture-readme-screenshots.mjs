@@ -1,3 +1,4 @@
+import { rendererAssets } from '../src/renderer-assets.js';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { readFile, mkdir } from 'node:fs/promises';
@@ -19,12 +20,11 @@ const featureShots = [
 let shots = [loginShot, ...featureShots];
 if (process.argv.includes('--session-only')) shots = [loginShot];
 if (process.argv.includes('--settings-only')) shots = [settingsShot];
-const assets = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/library.js': ['library.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'], '/favicon.svg': ['favicon.svg', 'image/svg+xml'], '/brand-logo.png': ['brand-logo.png', 'image/png'] };
 const server = createServer(async (req, res) => {
-  const asset = assets[new URL(req.url, 'http://localhost').pathname];
+  const asset = rendererAssets[new URL(req.url, 'http://localhost').pathname];
   if (req.method !== 'GET' || !asset) { res.writeHead(404); res.end(); return; }
   try {
-    res.writeHead(200, { 'Content-Type': asset[1] + '; charset=utf-8' });
+    res.writeHead(200, { 'Content-Type': asset[1] });
     res.end(await readFile(new URL('../public/' + asset[0], import.meta.url)));
   } catch { res.writeHead(500); res.end(); }
 });

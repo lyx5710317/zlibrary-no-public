@@ -133,7 +133,17 @@ try {
   assert.equal(await page.locator('.topbar').count(), 0);
   if (process.platform === 'win32') {
     assert.equal(await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isMenuBarVisible()), false);
-    assert.ok(await page.locator('#app-menu').isVisible());
+    const appMenu = page.locator('#app-menu');
+    await appMenu.click();
+    const menu = page.getByRole('menu', { name: '应用菜单' });
+    await menu.getByRole('menuitem', { name: '打开下载文件夹' }).waitFor();
+    assert.ok(await menu.getByRole('menuitem', { name: '转换本地电子书…' }).isDisabled());
+    await page.keyboard.press('End');
+    await page.keyboard.press('Escape');
+    assert.ok(await appMenu.evaluate(element => element === document.activeElement));
+    await appMenu.click();
+    await menu.getByRole('menuitem', { name: '设置…' }).click();
+    await page.locator('#view-settings').waitFor();
   }
   const testList = path.join(dataRoot, 'sample.csv');
   await writeFile(testList, '书名,作者\n测试书,作者');
@@ -264,6 +274,24 @@ try {
     await appearanceSaved;
     assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
     assert.equal(await nativeThemeSource(), theme);
+  }
+
+  if (process.platform === 'win32') {
+    const appMenu = page.locator('#app-menu');
+    await appMenu.click();
+    const menu = page.getByRole('menu', { name: '应用菜单' });
+    await menu.waitFor();
+    if (packagedExecutable) await page.screenshot({ path: path.join(projectRoot, 'test-results', 'desktop-settings-menu-dark.png') });
+    await page.keyboard.press('Escape');
+    await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(1.25));
+    await appMenu.click();
+    const bounds = await menu.boundingBox();
+    const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight,
+      fits: document.documentElement.scrollWidth <= innerWidth }));
+    assert.ok(viewport.fits && bounds.x >= 0 && bounds.y >= 0 &&
+      bounds.x + bounds.width <= viewport.width && bounds.y + bounds.height <= viewport.height);
+    await page.keyboard.press('Escape');
+    await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(1));
   }
 
   const stopped = application.waitForEvent('close', { timeout: 15000 });

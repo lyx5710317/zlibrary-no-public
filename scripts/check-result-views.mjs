@@ -58,7 +58,17 @@ try {
     assert.equal(await page.locator('.book-card').nth(1).locator('.cover-book').isVisible(), true);
     assert.equal(await page.locator('.book-card').nth(2).locator('.cover-book').isVisible(), true);
     assert.equal(await page.locator('.book-card').nth(4).locator('[data-edition-group]').count(), 0);
-    await page.locator('.book-card').first().getByRole('button', { name: '比较版本' }).click();
+    const second = page.locator('.book-card').nth(1);
+    await second.click({ button: 'right' });
+    assert.equal(await page.getByRole('menuitem', { name: '比较版本' }).count(), 0);
+    await page.getByRole('menuitem', { name: '下载', exact: true }).click();
+    assert.equal(submitted[0].id, '/book/2/test');
+    const first = page.locator('.book-card').first();
+    await first.locator('.book-menu-trigger').focus();
+    await page.keyboard.press('Shift+F10');
+    await page.keyboard.press('End');
+    assert.ok(await page.getByRole('menuitem', { name: '比较版本' }).evaluate(el => document.activeElement === el));
+    await page.keyboard.press('Enter');
     const comparison = page.locator('#edition-comparison');
     await comparison.waitFor();
     assert.equal(await comparison.getByRole('checkbox').count(), 2);

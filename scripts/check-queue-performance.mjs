@@ -1,3 +1,4 @@
+import { rendererAssets } from '../src/renderer-assets.js';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -6,11 +7,7 @@ import { chromium } from 'playwright-core';
 import { resolveBrowser } from '../src/browser-config.js';
 import { summarizeBatches, summarizeJobs } from '../src/booklist.js';
 
-const assets = new Map(await Promise.all([
-  ['/', 'index.html', 'text/html'], ['/app.js', 'app.js', 'text/javascript'], ['/library.js', 'library.js', 'text/javascript'],
-  ['/style.css', 'style.css', 'text/css'], ['/favicon.svg', 'favicon.svg', 'image/svg+xml'],
-  ['/brand-logo.png', 'brand-logo.png', 'image/png'],
-].map(async ([route, file, type]) => [route, {
+const assets = new Map(await Promise.all(Object.entries(rendererAssets).map(async ([route, [file, type]]) => [route, {
   type, content: await readFile(new URL(`../public/${file}`, import.meta.url)),
 }])));
 const source = { id: 'performance-booklist', title: '书单性能演示', state: 'active' };
@@ -60,7 +57,7 @@ async function measure(browser, size) {
       res.on('close', () => clients.delete(res));
     } else if (assets.has(url.pathname)) {
       const { type, content } = assets.get(url.pathname);
-      res.writeHead(200, { 'Content-Type': `${type}; charset=utf-8` }).end(content);
+      res.writeHead(200, { 'Content-Type': type }).end(content);
     } else res.writeHead(404).end();
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));

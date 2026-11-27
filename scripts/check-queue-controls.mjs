@@ -1,3 +1,4 @@
+import { rendererAssets } from '../src/renderer-assets.js';
 import { chromium } from 'playwright-core';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -6,14 +7,10 @@ import { summarizeJobs, summarizeBatches } from '../src/booklist.js';
 
 // All API requests are intercepted. This server serves only local UI assets:
 // no production port, queue files, website account or downloaded files are used.
-const assets = { '/': ['index.html', 'text/html'], '/style.css': ['style.css', 'text/css'],
-  '/favicon.svg': ['favicon.svg', 'image/svg+xml'], '/brand-logo.png': ['brand-logo.png', 'image/png'],
-  ...Object.fromEntries(['app.js', 'library.js', 'transfer.js', 'conversion.js', 'corpus.js', 'ai.js', 'ai-local.js']
-    .map(file => ['/' + file, [file, 'text/javascript']])) };
 const server = createServer(async (req, res) => {
-  const asset = assets[new URL(req.url, 'http://localhost').pathname];
+  const asset = rendererAssets[new URL(req.url, 'http://localhost').pathname];
   if (!asset) { res.writeHead(404); res.end(); return; }
-  try { res.writeHead(200, { 'Content-Type': asset[1] + '; charset=utf-8' }); res.end(await readFile(new URL('../public/' + asset[0], import.meta.url))); }
+  try { res.writeHead(200, { 'Content-Type': asset[1] }); res.end(await readFile(new URL('../public/' + asset[0], import.meta.url))); }
   catch { res.writeHead(500); res.end(); }
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));

@@ -8,20 +8,20 @@
       <small><em>通往知识和文化的门户<br>每个人都可以使用</em></small>
     </a>
     <nav aria-label="主导航">
-      <button class="nav active" data-view="search" aria-current="page"><span aria-hidden="true">⌕</span>搜索书籍</button>
-      <button class="nav" data-view="booklist"><span aria-hidden="true">☷</span>书单导入</button>
-      <button class="nav" data-view="queue"><span aria-hidden="true">↓</span>下载管理<b id="queue-count">0</b></button>
-      <button class="nav" data-view="library"><span aria-hidden="true">▤</span>我的书库</button>
-      <button class="nav" data-view="ai"><span aria-hidden="true">✧</span>AI配置</button>
-      <button class="nav" data-view="settings"><span aria-hidden="true">⚙</span>设置</button>
+      <button class="nav active" data-view="search" aria-current="page"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#search"></use></svg>搜索书籍</button>
+      <button class="nav" data-view="booklist"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#upload"></use></svg>书单导入</button>
+      <button class="nav" data-view="queue"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#download"></use></svg>下载管理<b id="queue-count" hidden>0</b></button>
+      <button class="nav" data-view="library"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#library"></use></svg>我的书库</button>
+      <button class="nav" data-view="ai"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#bot"></use></svg>AI配置</button>
+      <button class="nav" data-view="settings"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#settings"></use></svg>设置</button>
     </nav>
     <div class="sidebar-note">
       <button id="sidebar-status" type="button"><span class="status-dot" aria-hidden="true"></span><span id="sidebar-status-text" role="status">待检查账号</span></button>
       <button id="completion-notices-button" class="icon-button" type="button" aria-label="书单提醒" title="书单提醒" aria-expanded="false" aria-controls="completion-notices">
-        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M5 17h14l-2-3v-4a5 5 0 0 0-10 0v4zM10 20a2 2 0 0 0 4 0"/></svg>
+        <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#bell"></use></svg>
         <span id="completion-unread" class="completion-unread" hidden></span>
       </button>
-      <button type="button" id="app-menu" class="icon-button" aria-label="应用菜单" aria-haspopup="menu" title="应用菜单" hidden>⋯</button>
+      <button type="button" id="app-menu" class="icon-button" aria-label="应用菜单" aria-haspopup="menu" title="应用菜单" aria-expanded="false" hidden><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#more"></use></svg></button>
     </div>
   </aside>
   <main>
@@ -35,7 +35,7 @@
     <section id="view-search" class="view">
       <div class="section-heading workflow-heading"><h1>搜索书籍</h1><button type="button" class="button small" id="login" hidden>登录账号</button></div>
       <form id="search-form" class="search-panel">
-        <div class="search-line"><span aria-hidden="true">⌕</span><input id="query" name="query" required maxlength="300" placeholder="搜索书名、作者或 ISBN…" aria-label="搜索书名、作者或 ISBN"><button class="button primary" type="submit" id="search-submit">搜索</button><button type="button" class="button" id="toggle-filters" aria-expanded="false" aria-controls="search-filters">筛选</button></div>
+        <div class="search-line"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#search"></use></svg><input id="query" name="query" required maxlength="300" placeholder="搜索书名、作者或 ISBN…" aria-label="搜索书名、作者或 ISBN"><button class="button primary" type="submit" id="search-submit">搜索</button><button type="button" class="button" id="toggle-filters" aria-expanded="false" aria-controls="search-filters"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#sliders"></use></svg>筛选</button></div>
         <div id="filter-summary" aria-label="当前筛选" hidden></div>
         <div class="filters" id="search-filters" hidden>
           <label>文件格式<select name="format"><option value="">全部格式</option><option>PDF</option><option>EPUB</option><option>MOBI</option><option>AZW3</option><option>TXT</option><option>DJVU</option><option>FB2</option></select></label>
@@ -49,9 +49,9 @@
         <div><h2 id="results-title">搜索结果</h2><span id="results-meta"></span></div>
         <div class="result-actions">
           <div class="library-display" role="group" aria-label="搜索结果显示方式">
-            <button type="button" data-layout="cover" aria-pressed="false" aria-controls="book-grid">封面</button>
-            <button type="button" data-layout="grid" aria-pressed="true" aria-controls="book-grid">网格</button>
-            <button type="button" data-layout="list" aria-pressed="false" aria-controls="book-grid">列表</button>
+            <button type="button" data-layout="cover" aria-pressed="false" aria-controls="book-grid"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#bookopen"></use></svg>封面</button>
+            <button type="button" data-layout="grid" aria-pressed="true" aria-controls="book-grid"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#grid"></use></svg>网格</button>
+            <button type="button" data-layout="list" aria-pressed="false" aria-controls="book-grid"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#list"></use></svg>列表</button>
           </div>
           <label class="check-label"><input type="checkbox" id="select-all">全选本页</label>
           <button class="button primary" id="download-selected" hidden disabled>下载所选（<span id="selected-count">0</span>）</button>
@@ -106,8 +106,8 @@
         </div>
         <div class="queue-control-actions">
           <button class="button primary" id="check-queue-quota" type="button" hidden>检查额度</button>
-          <button class="button primary" id="resume-queue" disabled>开始 / 继续下载</button>
-          <button class="button" id="pause-queue" hidden disabled>暂停全部下载</button>
+          <button class="button primary" id="resume-queue" disabled><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#play"></use></svg><span>继续全部下载</span></button>
+          <button class="button" id="pause-queue" hidden disabled><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#pause"></use></svg><span>暂停全部下载</span></button>
         </div>
       </section>
       <div class="download-overview">
@@ -137,11 +137,11 @@
       <div class="section-heading library-heading">
         <h1>我的书库 <small id="local-library-count" aria-live="polite"></small></h1>
         <div class="library-heading-actions">
-          <button type="button" class="button small" id="open-conversions">转换与导出</button>
+          <button type="button" class="button small" id="open-conversions"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#replace"></use></svg>转换与导出</button>
           <div class="library-display" role="group" aria-label="书库显示方式">
-            <button type="button" data-library-layout="cover" aria-pressed="true" aria-controls="local-library-results">封面</button>
-            <button type="button" data-library-layout="grid" aria-pressed="false" aria-controls="local-library-results">网格</button>
-            <button type="button" data-library-layout="list" aria-pressed="false" aria-controls="local-library-results">列表</button>
+            <button type="button" data-library-layout="cover" aria-pressed="true" aria-controls="local-library-results"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#bookopen"></use></svg>封面</button>
+            <button type="button" data-library-layout="grid" aria-pressed="false" aria-controls="local-library-results"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#grid"></use></svg>网格</button>
+            <button type="button" data-library-layout="list" aria-pressed="false" aria-controls="local-library-results"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#list"></use></svg>列表</button>
           </div>
         </div>
       </div>
@@ -155,20 +155,22 @@
           </select>
         </label>
         <button type="submit" class="button primary">查找</button>
-        <button type="button" class="text-button" id="local-library-refresh">刷新</button>
+        <button type="button" class="text-button" id="local-library-refresh"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#refresh"></use></svg>刷新</button>
       </form>
       <p id="local-library-notice" class="notice" role="status" hidden></p>
+      <div class="library-workspace"><div class="library-collection">
       <div id="local-library-results" class="library-results" data-display="cover"></div>
       <div id="local-library-pagination" class="queue-pagination" hidden>
         <button type="button" class="button" id="local-library-previous">上一页</button>
         <span id="local-library-page"></span>
         <button type="button" class="button" id="local-library-next">下一页</button>
       </div>
+      </div>
       <dialog id="library-book-dialog" class="panel library-book-dialog" aria-labelledby="library-book-title">
         <div id="library-book-details"></div>
         <p id="library-book-notice" class="notice" role="status" hidden></p>
         <form method="dialog"><button type="submit" class="button small">关闭</button></form>
-      </dialog>
+      </dialog></div>
     </section>
     <section id="view-ai" class="view" hidden>
       <div class="section-heading workflow-heading settings-heading"><h1>AI配置</h1></div>
@@ -292,11 +294,11 @@
     <section id="view-settings" class="view" hidden>
       <div class="section-heading workflow-heading settings-heading"><h1>设置</h1></div>
       <div class="section-switch" role="group" aria-label="设置分类">
-        <button type="button" data-settings="site-settings-title" aria-controls="group-site-settings-title" aria-pressed="true">账号与站点</button>
-        <button type="button" data-settings="download-settings-title" aria-controls="group-download-settings-title" aria-pressed="false">下载</button>
-        <button type="button" data-settings="transfer-settings-title" aria-controls="transfer-settings" aria-pressed="false">传书</button>
-        <button type="button" data-settings="appearance-title" aria-controls="group-appearance-title" aria-pressed="false">外观</button>
-        <button type="button" data-settings="diagnostics-title" aria-controls="group-diagnostics-title" aria-pressed="false">诊断与本地数据</button>
+        <button type="button" data-settings="site-settings-title" aria-controls="group-site-settings-title" aria-pressed="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#globe"></use></svg>账号与站点</button>
+        <button type="button" data-settings="download-settings-title" aria-controls="group-download-settings-title" aria-pressed="false"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#download"></use></svg>下载</button>
+        <button type="button" data-settings="transfer-settings-title" aria-controls="transfer-settings" aria-pressed="false"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#send"></use></svg>传书</button>
+        <button type="button" data-settings="appearance-title" aria-controls="group-appearance-title" aria-pressed="false"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#image"></use></svg>外观</button>
+        <button type="button" data-settings="diagnostics-title" aria-controls="group-diagnostics-title" aria-pressed="false"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#bug"></use></svg>诊断与本地数据</button>
       </div>
       <section class="settings-group" id="group-site-settings-title" aria-labelledby="site-settings-title">
         <h2 id="site-settings-title" class="settings-section-title">账号与站点</h2>

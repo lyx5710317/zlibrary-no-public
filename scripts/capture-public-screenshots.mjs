@@ -1,3 +1,4 @@
+import { rendererAssets } from '../src/renderer-assets.js';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { readFile, mkdir } from 'node:fs/promises';
@@ -7,11 +8,10 @@ import { demoBooks } from '../src/demo.js';
 import { summarizeJobs, summarizeBatches } from '../src/booklist.js';
 
 // Isolated fake session only. Never connect to the running application or website.
-const assets = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/library.js': ['library.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'], '/favicon.svg': ['favicon.svg', 'image/svg+xml'], '/brand-logo.png': ['brand-logo.png', 'image/png'] };
 const server = createServer(async (req, res) => {
-  const asset = assets[new URL(req.url, 'http://localhost').pathname];
+  const asset = rendererAssets[new URL(req.url, 'http://localhost').pathname];
   if (!asset) { res.writeHead(404); res.end(); return; }
-  res.writeHead(200, { 'Content-Type': asset[1] + '; charset=utf-8' });
+  res.writeHead(200, { 'Content-Type': asset[1] });
   res.end(await readFile(new URL('../public/' + asset[0], import.meta.url)));
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));

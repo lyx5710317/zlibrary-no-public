@@ -20,7 +20,7 @@ const removedCopy = [
   'MAKE YOURSELF AT HOME',
   '你的书房，你来设置。',
 ];
-const accentFill = [114, 173, 206];
+const accentFill = [62, 99, 221];
 const tempRoot = await realpath(tmpdir());
 const fixture = await mkdtemp(path.join(tempRoot, 'zlib-appearance-smoke-'));
 assert.equal(path.dirname(fixture), tempRoot);
@@ -150,7 +150,8 @@ async function checkAccentInteractions(page, theme) {
 
   const selected = await colors(page, 'nav .nav.active');
   const unselected = await colors(page, 'nav [data-view="settings"]');
-  assert.ok(selected.background[2] > selected.background[0], `${theme} navigation selection hue`);
+  assert.deepEqual(await colors(page, 'nav .nav.active .ui-icon').then(paint => paint.text),
+    theme === 'light' ? [58, 91, 199] : [158, 177, 255], `${theme} selected navigation icon`);
   assert.notDeepEqual(selected.background, unselected.background, `${theme} navigation selection background`);
   assertContrast(selected, `${theme} selected navigation`);
   assertContrast(await colors(page, '#toggle-filters'), `${theme} secondary action`);
@@ -176,7 +177,7 @@ async function checkAccentInteractions(page, theme) {
 
 async function paintViews(page, theme) {
   const shell = await colors(page, 'body');
-  if (theme === 'light') assert.deepEqual(shell.background, [255, 255, 255]);
+  if (theme === 'light') assert.deepEqual(shell.background, [249, 249, 248]);
   else assert.ok(relativeLuminance(shell.background) < 0.15);
   assertContrast(shell, `${theme} body`);
   await checkBrand(page, theme);
@@ -252,7 +253,7 @@ try {
   assert.equal(await reopened.locator('#download-directory-input').inputValue(), defaultDirectory);
   assert.equal(await reopened.locator('input[name="appearance-theme"][value="dark"]').isChecked(), true);
   await selectTheme(reopened, 'light');
-  assert.deepEqual((await colors(reopened, 'body')).background, [255, 255, 255]);
+  assert.deepEqual((await colors(reopened, 'body')).background, [249, 249, 248]);
   assert.equal(await readFile(settingsFile, 'utf8'), originalSettings);
   assert.deepEqual(pageErrors, []);
   console.log('PASS: light/dark accent colors, readable interaction states, rendered progress, desktop/mobile brand, settings layout, restart persistence, and legacy configuration.');

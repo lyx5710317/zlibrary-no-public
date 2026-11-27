@@ -1,3 +1,4 @@
+import { rendererAssets } from './renderer-assets.js';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -554,21 +555,8 @@ export async function startLibrary({
         res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': info.size, 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(job.filename)}` });
         await pipeline(createReadStream(file), res); return;
       }
-      const assets = {
-        '/': ['index.html', 'text/html; charset=utf-8'],
-        '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
-        '/library.js': ['library.js', 'text/javascript; charset=utf-8'],
-        '/transfer.js': ['transfer.js', 'text/javascript; charset=utf-8'],
-        '/conversion.js': ['conversion.js', 'text/javascript; charset=utf-8'],
-        '/corpus.js': ['corpus.js', 'text/javascript; charset=utf-8'],
-        '/ai.js': ['ai.js', 'text/javascript; charset=utf-8'],
-        '/ai-local.js': ['ai-local.js', 'text/javascript; charset=utf-8'],
-        '/style.css': ['style.css', 'text/css; charset=utf-8'],
-        '/favicon.svg': ['favicon.svg', 'image/svg+xml'],
-        '/brand-logo.png': ['brand-logo.png', 'image/png'],
-      };
-      if (req.method === 'GET' && assets[url.pathname]) {
-        const [file, type] = assets[url.pathname];
+      if (req.method === 'GET' && rendererAssets[url.pathname]) {
+        const [file, type] = rendererAssets[url.pathname];
         const content = await readFile(path.join(root, 'public', file));
         res.writeHead(200, { 'Content-Type': type, 'Cache-Control': url.pathname === '/' ? 'no-store' : 'no-cache' });
         res.end(url.pathname === '/' && appearance.theme === 'dark'

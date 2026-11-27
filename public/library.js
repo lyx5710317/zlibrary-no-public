@@ -1,3 +1,4 @@
+import { bindBookMenus, icon, moreButton } from './ui-controls.js';
 import { conversionOutputFormat, openConversion, supportsBookExport } from './conversion.js';
 
 const libraryView = document.querySelector('#view-library');
@@ -29,7 +30,20 @@ const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, mark => ({
 let request, updateTimer, page = 1, pageCount = 1, requestedPage = 1;
 let criteria = { query: '', format: '' };
 let items = [], layout = 'cover', savedLayout, layoutRevision = 0, layoutWrites = Promise.resolve();
-let detailBook;
+let detailBook, detailTrigger;
+const wideDetails = matchMedia('(min-width: 1160px)');
+function adaptDetails() {
+  if (!bookDialog.open || bookDialog.matches(':modal') === !wideDetails.matches) return;
+  if (document.querySelector('dialog:modal:not(#library-book-dialog)')) return;
+  bookDialog.close();
+  if (wideDetails.matches) bookDialog.show();
+  else bookDialog.showModal();
+}
+wideDetails.addEventListener('change', adaptDetails);
+document.addEventListener('close', adaptDetails, true);
+bookDialog.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !bookDialog.matches(':modal')) bookDialog.close();
+});
 
 function notice(message, error = false, target = status) {
   target.textContent = message || '';
@@ -61,23 +75,35 @@ function coverButton(item) {
     aria-label="查看《${title}》" title="${title}">${coverArt(item)}</button>`;
 }
 
-function fileActions(item, compact = false) {
+function bookActions(item) {
   const bridge = window.desktopLibrary;
-  const id = escapeHtml(item.id);
-  let actions = '';
+  const actions = [{ action: 'details', label: '查看详情', icon: 'bookopen' }];
   if (item.availability === 'available') {
-    const saveLink = '<a class="button small" href="/api/library/files/' + encodeURIComponent(item.id) + '">保存副本</a>';
-    actions = bridge?.openLibraryFile
-      ? '<button type="button" class="button small" data-library-action="open">打开文件</button>'
-      : saveLink;
-    if (!compact && bridge?.revealLibraryFile) actions += '<button type="button" class="button small" data-library-action="reveal">打开所在目录</button>';
-    actions += '<button type="button" class="button small" data-transfer-library="' + id + '">发送到…</button>';
-    if (!compact && conversionOutputFormat(item.format)) actions += '<button type="button" class="button small" data-library-action="convert">转换…</button>';
-    if (!compact && supportsBookExport(item.format)) actions += '<button type="button" class="button small" data-library-action="export">导出…</button>';
+    actions.push(bridge?.openLibraryFile
+      ? { action: 'open', label: '打开文件', icon: 'bookopen', compact: true }
+      : { action: 'save', label: '保存副本', icon: 'download', compact: true });
+    actions.push({ action: 'transfer', label: '发送到…', icon: 'send', compact: true });
+    if (conversionOutputFormat(item.format)) actions.push({ action: 'convert', label: '转换…', icon: 'replace' });
+    if (supportsBookExport(item.format)) actions.push({ action: 'export', label: '导出…', icon: 'upload' });
+    if (bridge?.revealLibraryFile) actions.push({ action: 'reveal', label: '打开所在目录', icon: 'folder' });
   } else if (item.canRelink && bridge?.relinkLibraryFile) {
-    actions = '<button type="button" class="button small" data-library-action="relink">重新关联</button>';
+    actions.push({ action: 'relink', label: '重新关联', icon: 'folder', compact: true });
   }
-  return actions ? '<div class="library-actions">' + actions + '</div>' : '';
+  return actions;
+}
+
+function fileActions(item, compact = false) {
+  const actions = bookActions(item).filter(entry => compact ? entry.compact : entry.action !== 'details');
+  const buttons = actions.map(({ action, label, icon: symbol }) => {
+    if (action === 'save') return `<a class="button small" href="/api/library/files/${encodeURIComponent(item.id)}">${label}</a>`;
+    const attribute = action === 'transfer' ? `data-transfer-library="${escapeHtml(item.id)}"` : `data-library-action="${action}"`;
+    return `<button type="button" class="button small" ${attribute}>${compact ? '' : icon(symbol)}${label}</button>`;
+  });
+  return buttons.length ? '<div class="library-actions">' + buttons.join('') + '</div>' : '';
+}
+
+function bookMenu(item) {
+  return moreButton('《' + escapeHtml(item.title) + '》的更多操作');
 }
 
 function availability(item) {
@@ -94,9 +120,9 @@ function row(item) {
   const details = metadata(item);
   const filename = escapeHtml(item.filename);
   return `<article class="library-row" data-library-id="${escapeHtml(item.id)}">
-    ${coverArt(item)}<div class="library-book">${bookHeading(item)}
+    ${coverButton(item)}<div class="library-book">${bookHeading(item)}
     ${details ? `<p title="${details}">${details}</p>` : ''}<p title="${filename}">${filename}</p>${availability(item)}</div>
-    <span class="format-tag">${escapeHtml(formatLabel(item))}</span>${fileActions(item, true)}<button type="button" class="text-button" data-library-action="details" aria-label="查看《${escapeHtml(item.title)}》详情">更多</button></article>`;
+    <span class="format-tag" data-format="${escapeHtml(item.format)}">${escapeHtml(formatLabel(item))}</span>${fileActions(item, true)}${bookMenu(item)}</article>`;
 }
 
 function gridCard(item) {
@@ -104,11 +130,11 @@ function gridCard(item) {
   return `<article class="library-grid-card" data-library-id="${escapeHtml(item.id)}">
     ${coverButton(item)}<div class="library-book">${bookHeading(item)}
     ${author ? `<p title="${author}">${author}</p>` : ''}${availability(item)}</div>
-    <span class="format-tag">${escapeHtml(formatLabel(item))}</span>${fileActions(item, true)}</article>`;
+    <span class="format-tag" data-format="${escapeHtml(item.format)}">${escapeHtml(formatLabel(item))}</span>${fileActions(item, true)}${bookMenu(item)}</article>`;
 }
 
 function coverTile(item) {
-  return `<div class="library-cover-tile" data-library-id="${escapeHtml(item.id)}">${coverButton(item)}</div>`;
+  return `<div class="library-cover-tile" data-library-id="${escapeHtml(item.id)}">${coverButton(item)}${bookMenu(item)}</div>`;
 }
 
 const layouts = { cover: coverTile, grid: gridCard, list: row };
@@ -160,7 +186,7 @@ function renderDetails(item) {
   bookDetails.innerHTML = `<div class="library-book-summary">${coverArt(item)}<div class="library-book">
     <h2 id="library-book-title">${escapeHtml(item.title)}</h2>
     ${details ? `<p>${details}</p>` : ''}<p>${escapeHtml(item.filename)}</p>
-    <span class="format-tag">${escapeHtml(formatLabel(item))}</span>${availability(item)}</div></div>${fileActions(item)}`;
+    <span class="format-tag" data-format="${escapeHtml(item.format)}">${escapeHtml(formatLabel(item))}</span>${availability(item)}</div></div>${fileActions(item)}`;
 }
 
 async function loadLibrary(target = requestedPage, feedback = '') {
@@ -211,7 +237,9 @@ previous.addEventListener('click', () => void loadLibrary(page - 1));
 next.addEventListener('click', () => void loadLibrary(page + 1));
 for (const button of layoutButtons) button.addEventListener('click', () => saveLayout(button.dataset.libraryLayout));
 bookDialog.addEventListener('close', () => {
-  if (!bookDialog.open) detailBook = undefined;
+  if (bookDialog.open) return;
+  detailBook = undefined;
+  if (!libraryView.hidden && !document.querySelector('dialog:modal')) detailTrigger?.focus({ preventScroll: true });
 });
 void readLayout();
 
@@ -222,8 +250,13 @@ async function handleBookAction(event) {
   const id = card.dataset.libraryId;
   const action = button.dataset.libraryAction;
   const insideDialog = bookDialog.contains(button);
+  const book = insideDialog ? detailBook : items.find(item => item.id === id);
+  if (book) await runBookAction(action, book, button, insideDialog);
+}
+
+async function runBookAction(action, book, button, insideDialog = false) {
+  const id = book.id;
   if (action === 'details' || action === 'convert' || action === 'export') {
-    const book = insideDialog ? detailBook : items.find(item => item.id === id);
     if (action !== 'details') {
       if (book?.availability === 'available') {
         if (insideDialog && layout === 'list') bookDialog.close();
@@ -231,10 +264,14 @@ async function handleBookAction(event) {
       }
       return;
     }
-    if (!book || bookDialog.open) return;
     notice('', false, bookNotice);
+    detailTrigger = button;
     renderDetails(book);
-    bookDialog.showModal();
+    if (!bookDialog.open) {
+      if (wideDetails.matches) bookDialog.show();
+      else bookDialog.showModal();
+    }
+    bookDialog.querySelector('form button').focus({ preventScroll: true });
     return;
   }
   const bridge = window.desktopLibrary;
@@ -265,6 +302,25 @@ async function handleBookAction(event) {
     button.disabled = false;
   }
 }
+
+bindBookMenus(results, '[data-library-id]', card => {
+  const book = items.find(item => item.id === card.dataset.libraryId);
+  if (!book) return [];
+  const trigger = card.querySelector('.book-menu-trigger');
+  return bookActions(book).map(entry => ({ ...entry, run: async () => {
+    if (entry.action === 'transfer') {
+      const { openTransfer } = await import('./transfer.js');
+      return openTransfer({ libraryId: book.id });
+    }
+    if (entry.action === 'save') {
+      const link = document.createElement('a');
+      link.href = '/api/library/files/' + encodeURIComponent(book.id);
+      link.click();
+      return;
+    }
+    return runBookAction(entry.action, book, trigger);
+  } }));
+});
 
 for (const container of [results, bookDetails]) {
   container.addEventListener('click', handleBookAction);

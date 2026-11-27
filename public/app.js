@@ -36,6 +36,8 @@ function queuedJobMessage(job, batch, queue) {
 }
 // End queue presentation helpers.
 
+import { bindBookMenus, icon, moreButton, openMenu } from './ui-controls.js';
+
 const $ = selector => document.querySelector(selector);
 const $$ = selector => [...document.querySelectorAll(selector)];
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -113,9 +115,15 @@ for (const selector of ['[data-settings]', '[data-source]']) {
   for (const button of buttons) button.onclick = () => selectSection(buttons, button);
 }
 const desktop = window.desktopLibrary;
-if (desktop?.showApplicationMenu) {
-  $('#app-menu').hidden = false;
-  $('#app-menu').onclick = () => desktop.showApplicationMenu();
+if (desktop?.menuItems) {
+  const trigger = $('#app-menu');
+  const icons = { booklist: 'upload', convert: 'replace', folder: 'folder', settings: 'settings', quit: 'logout' };
+  desktop.menuItems().then(items => {
+    if (!items.length) return;
+    trigger.hidden = false;
+    trigger.onclick = () => openMenu(trigger, items.map(item => item && { ...item, icon: icons[item.id],
+      run: () => desktop.runMenuItem(item.id).catch(error => toast(error.message, true)) }));
+  }).catch(error => toast(error.message, true));
 }
 if (desktop?.importLegacy) $('#import-legacy').onclick = () => desktop.importLegacy();
 desktop?.onMenuCommand?.(async command => {
@@ -348,8 +356,9 @@ function renderBooks() {
     const compare = editionGroups.get(titleAuthorKey(book))?.length > 1
       ? `<button class="text-button" type="button" data-edition-group="${index}" aria-controls="edition-comparison" aria-expanded="${comparedEdition === index}">比较版本</button>`
       : '';
-    return `<article role="listitem" class="book-card tone-${index % 4}${selected ? ' selected' : ''}">
+    return `<article role="listitem" data-result-index="${index}" class="book-card tone-${index % 4}${selected ? ' selected' : ''}">
       <div class="cover">
+        ${moreButton('《' + title + '》的更多操作')}
         <input type="checkbox" class="cover-check" data-book-index="${index}" aria-label="选择 ${title}" ${selected ? 'checked' : ''}>
         <div class="cover-book" aria-hidden="true"><strong>${title}</strong><small>暂无封面</small></div>
         ${cover ? `<img class="book-cover-image" src="${escapeHtml(cover)}" alt="${title} 的封面" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : ''}
@@ -360,8 +369,8 @@ function renderBooks() {
         <div class="book-author">${escapeHtml(author || '作者未知')}</div>
         <div class="book-meta">${metadata}</div>
         <div class="book-bottom">
-          <span class="format-tag">${escapeHtml(format || '未知格式')}</span>${localEditionBadge(book)}${compare}
-          <button class="text-button" type="button" data-download-index="${index}">下载</button>
+          <span class="format-tag" data-format="${escapeHtml(format)}">${escapeHtml(format || '未知格式')}</span>${localEditionBadge(book)}${compare}
+          <button class="text-button" type="button" data-download-index="${index}">${icon('download')}下载</button>
         </div>
       </div>
     </article>`;
@@ -422,6 +431,15 @@ $('#book-grid').addEventListener('click', event => {
     await addBooks([state.books[Number(button.dataset.downloadIndex)]]);
     await refresh();
   });
+});
+bindBookMenus($('#book-grid'), '[data-result-index]', card => {
+  const download = card.querySelector('[data-download-index]');
+  const compare = card.querySelector('[data-edition-group]');
+  return [
+    { label: '下载', icon: 'download', disabled: download.disabled, run: () => download.click() },
+    { label: '查看书籍页面', icon: 'external', run: () => card.querySelector('.book-cover-link').click() },
+    ...(compare ? [{ label: '比较版本', icon: 'layers', run: () => compare.click() }] : []),
+  ];
 });
 $('#select-all').onchange = event => {
   const checked = event.target.checked;
@@ -857,7 +875,7 @@ $('#cancel-website-downloads').onclick = () => task($('#cancel-website-downloads
 $('#go-download-controls').onclick = () => { view('queue'); $('#queue-control-panel').scrollIntoView({ block: 'start' }); };
 
 function batchActionMessage(action) {
-  if (action === 'batch-resume') return state.app.queue.paused ? '已解除本书单暂停；总队列仍暂停，请点击顶部“开始 / 继续下载”。' : '已继续本书单，其他暂停书单不受影响。';
+  if (action === 'batch-resume') return state.app.queue.paused ? '已解除本书单暂停。总队列仍暂停，请点击顶部“继续全部下载”。' : '已继续本书单，其他暂停书单不受影响。';
   if (action === 'batch-pause') return '仅本书单已暂停，其他书单状态不变。';
   if (action === 'batch-delete') return '书单记录已删除，已下载文件仍保留';
   return '书单状态已更新';
@@ -927,7 +945,7 @@ function queueActionKey(action, id) {
 
 function queueJobButton(job, action, label) {
   const disabled = pendingQueueActions.has(queueActionKey(action, job.id)) ? ' disabled' : '';
-  return `<button type="button" class="text-button" data-action="${action}" data-id="${escapeHtml(job.id)}"${disabled}>${label}</button>`;
+  return `<button type="button" class="text-button" data-action="${action}" data-id="${escapeHtml(job.id)}"${disabled}>${action === 'retry' ? icon('refresh') : ''}${label}</button>`;
 }
 
 function jobControls(job, batch) {
@@ -968,7 +986,7 @@ function renderDownloadOverview(queue, batchesById, summary) {
   $('#queue-stats').innerHTML = [['running', '下载中'], ['queued', '排队或暂停'], ['failed', '失败']].map(([status, label]) =>
     `<span class="download-stat" data-job-status="${status}"><strong>${summary[status]}</strong> ${label}</span>`).join('');
   current.innerHTML = rows.length
-    ? `<ul class="download-current-list">${rows.map(({ job, batch }) => `<li class="download-current-row" data-queue-job="${escapeHtml(job.id)}" data-attention-batch="${escapeHtml(batch?.id)}" data-job-status="${job.status}"><span class="format-tag">${escapeHtml(job.book.format || 'FILE')}</span><div class="row-body"><h3>${escapeHtml(job.book.title)}</h3>${batch ? `<p class="download-job-source">${escapeHtml(batch.title)}</p>` : ''}<div class="queue-transfer">${transferDetails(job, batch, queue, true)}</div></div><div class="queue-controls">${jobControls(job, batch || { state: 'active' })}</div></li>`).join('')}</ul>${remaining > 0 ? `<p class="download-more">另有 ${remaining} 本等待，可在下方查看完整列表。</p>` : ''}`
+    ? `<ul class="download-current-list">${rows.map(({ job, batch }) => `<li class="download-current-row" data-queue-job="${escapeHtml(job.id)}" data-attention-batch="${escapeHtml(batch?.id)}" data-job-status="${job.status}"><span class="format-tag" data-format="${escapeHtml(job.book.format)}">${escapeHtml(job.book.format || 'FILE')}</span><div class="row-body"><h3>${escapeHtml(job.book.title)}</h3>${batch ? `<p class="download-job-source">${escapeHtml(batch.title)}</p>` : ''}<div class="queue-transfer">${transferDetails(job, batch, queue, true)}</div></div><div class="queue-controls">${jobControls(job, batch || { state: 'active' })}</div></li>`).join('')}</ul>${remaining > 0 ? `<p class="download-more">另有 ${remaining} 本等待，可在下方查看完整列表。</p>` : ''}`
     : '<p class="download-current-empty">暂无排队或下载中的任务</p>';
   if (focused && !focused.isConnected) {
     const row = current.querySelector('[data-queue-job="' + CSS.escape(focused.dataset.queueJob) + '"]');
@@ -999,7 +1017,7 @@ function renderCompletionNotices(queue) {
     const formattedTime = Number.isFinite(time.getTime()) ? time.toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
     const batch = batchById.get(record.batchId);
     const action = batch?.failed > 0 ? `查看 ${batch.failed} 个失败项` : '查看处理详情';
-    return `<article class="completion-card${compact ? ' completion-card-compact' : ''}"><div class="completion-card-meta"><span>${record.unread ? '<span class="completion-dot" aria-label="未读"></span>' : ''}书单已结束</span>${formattedTime ? `<time datetime="${escapeHtml(record.finishedAt)}">${escapeHtml(formattedTime)}</time>` : ''}</div><h3>${escapeHtml(record.title)}</h3><dl class="completion-counts">${counts.map(([key, label]) => `<div data-summary-count="${key}"><dt>${label}</dt><dd>${escapeHtml(record[key] ?? 0)}</dd></div>`).join('')}</dl>${batch ? `<button type="button" class="button small" data-completion-id="${escapeHtml(record.id)}">${action}</button>` : record.unread ? `<button type="button" class="button small" data-completion-id="${escapeHtml(record.id)}">标为已读</button>` : ''}</article>`;
+    return `<article class="completion-card${compact ? ' completion-card-compact' : ''}"><div class="completion-card-meta"><span>${record.unread ? '<span class="completion-dot" aria-label="未读"></span>' : ''}${icon('checkcircle')} 书单已结束</span>${formattedTime ? `<time datetime="${escapeHtml(record.finishedAt)}">${escapeHtml(formattedTime)}</time>` : ''}</div><h3>${escapeHtml(record.title)}</h3><dl class="completion-counts">${counts.map(([key, label]) => `<div data-summary-count="${key}"><dt>${label}</dt><dd>${escapeHtml(record[key] ?? 0)}</dd></div>`).join('')}</dl>${batch ? `<button type="button" class="button small" data-completion-id="${escapeHtml(record.id)}">${action}</button>` : record.unread ? `<button type="button" class="button small" data-completion-id="${escapeHtml(record.id)}">标为已读</button>` : ''}</article>`;
   };
   $('#queue-recent').innerHTML = records.length ? card(records[0]) : '<p class="panel completion-empty">暂无已结束的书单</p>';
   $('#completion-notice-list').innerHTML = records.length ? records.map(record => card(record, true)).join('') : '<p>暂无书单提醒</p>';
@@ -1073,7 +1091,7 @@ function renderBatch(batch, queue, jobs) {
     `<button class="text-button danger-text" data-batch-action="batch-delete" data-batch-id="${batch.id}">删除记录</button>`,
   ].join('');
   const reviewing = completionReviewBatch === batch.id;
-  const rows = queuePage(jobs, `batch:${batch.id}`, (job, index) => `<div class="batch-book-row" data-queue-job="${escapeHtml(job.id)}"><span class="row-number">${index + 1}</span><span class="format-tag">${escapeHtml(job.book.format || 'FILE')}</span><div class="row-body"><h3>${escapeHtml(job.book.title)}</h3><div class="queue-transfer">${transferDetails(job, batch, queue)}</div></div><div class="queue-controls"><span class="status-pill status-${job.status}">${job.status === 'queued' ? batchStatus({ ...batch, running: 0, queued: 1 }, queue) : statuses[job.status]}</span>${jobControls(job, batch)}</div></div>`, reviewing ? 'failed' : queueFilter);
+  const rows = queuePage(jobs, `batch:${batch.id}`, (job, index) => `<div class="batch-book-row" data-queue-job="${escapeHtml(job.id)}"><span class="row-number">${index + 1}</span><span class="format-tag" data-format="${escapeHtml(job.book.format)}">${escapeHtml(job.book.format || 'FILE')}</span><div class="row-body"><h3>${escapeHtml(job.book.title)}</h3><div class="queue-transfer">${transferDetails(job, batch, queue)}</div></div><div class="queue-controls"><span class="status-pill status-${job.status}">${job.status === 'queued' ? batchStatus({ ...batch, running: 0, queued: 1 }, queue) : statuses[job.status]}</span>${jobControls(job, batch)}</div></div>`, reviewing ? 'failed' : queueFilter);
   return `<details class="batch-record" data-batch-details="${escapeHtml(batch.id)}" ${state.batchExpanded.has(batch.id) ? 'open' : ''}><summary><input type="checkbox" data-batch-select="${escapeHtml(batch.id)}" aria-label="选择书单 ${escapeHtml(batch.title)}" ${state.batchSelected.has(batch.id) ? 'checked' : ''}><div class="batch-summary-main"><strong>${escapeHtml(batch.title)}</strong><span>${batch.completed} / ${batch.total} 本成功 · ${batch.failed ? `<button type="button" class="inline-failure" data-review-failures="${escapeHtml(batch.id)}" aria-label="查看 ${batch.failed} 个失败项">失败 ${batch.failed}</button> · ` : ''}已处理 ${batch.percent}%</span>${pending && queue.paused && batch.state === 'active' ? '<span class="batch-scope-hint">本书单已就绪，请在顶部开启总队列。</span>' : ''}</div><span class="status-pill batch-state-${batch.state}">${batchStatus(batch, queue)}</span><div class="batch-actions">${actions}</div></summary><div class="batch-progress"><progress max="${batch.total}" value="${batch.finished}" aria-label="${escapeHtml(batch.title)}处理进度"></progress></div><div class="batch-books">${reviewing ? '<div class="completion-review"><strong>仅显示失败项</strong><button type="button" class="button small" data-completion-review-clear>查看全部任务</button></div>' : ''}${rows}</div></details>`;
 }
 function renderQueue(queue) {
@@ -1125,9 +1143,9 @@ function renderQueue(queue) {
   $('#resume-queue').classList.toggle('primary', !checkQuota);
   if (!checkQuota) notice('#queue-quota-result', '');
   $('#resume-queue').hidden = !queue.paused;
-  $('#resume-queue').textContent = queueResumeState(queue).label;
+  $('#resume-queue span').textContent = queueResumeState(queue).label;
   $('#pause-queue').hidden = queue.paused && !count('running') && !canHold;
-  $('#pause-queue').textContent = canHold ? '保持暂停（不自动恢复）' : queue.paused && count('running') ? '暂停剩余传输' : '暂停全部下载';
+  $('#pause-queue span').textContent = canHold ? '保持暂停（不自动恢复）' : queue.paused && count('running') ? '暂停剩余传输' : '暂停全部下载';
   $('#queue-meta').textContent = `${standalone.length} 个单本任务`;
   setDisabled('#pause-queue', queue.paused && !count('running') && !canHold);
   setDisabled('#resume-queue', queueResumeState(queue).disabled);
@@ -1138,7 +1156,7 @@ function renderQueue(queue) {
   const jobsByBatch = new Map(batches.map(batch => [batch.id, []]));
   for (const job of queue.jobs) for (const source of job.sources || []) jobsByBatch.get(source.id)?.push(job);
   $('#booklist-queue-list').innerHTML = batches.length ? [...batches].reverse().map(batch => renderBatch(batch, queue, jobsByBatch.get(batch.id))).join('') : '<div class="empty-inline">还没有书单下载记录</div>';
-  $('#queue-list').innerHTML = standalone.length ? queuePage(standalone.reverse(), 'standalone', job => `<div class="queue-row" data-queue-job="${escapeHtml(job.id)}">${clearable.has(job.id) ? `<input class="queue-history-check" type="checkbox" data-queue-select="${escapeHtml(job.id)}" aria-label="选择 ${escapeHtml(job.book.title)}" ${state.queueSelected.has(job.id) ? 'checked' : ''}>` : '<span class="queue-history-check-spacer"></span>'}<span class="format-tag">${escapeHtml(job.book.format || 'FILE')}</span><div class="row-body"><h3>${escapeHtml(job.book.title)}</h3><div class="queue-transfer">${transferDetails(job, null, queue)}</div></div><div class="queue-controls"><span class="status-pill status-${job.status}">${statuses[job.status]}</span>${jobControls(job, { state: 'active' })}</div></div>`) : '<div class="empty-inline">没有单本下载任务</div>';
+  $('#queue-list').innerHTML = standalone.length ? queuePage(standalone.reverse(), 'standalone', job => `<div class="queue-row" data-queue-job="${escapeHtml(job.id)}">${clearable.has(job.id) ? `<input class="queue-history-check" type="checkbox" data-queue-select="${escapeHtml(job.id)}" aria-label="选择 ${escapeHtml(job.book.title)}" ${state.queueSelected.has(job.id) ? 'checked' : ''}>` : '<span class="queue-history-check-spacer"></span>'}<span class="format-tag" data-format="${escapeHtml(job.book.format)}">${escapeHtml(job.book.format || 'FILE')}</span><div class="row-body"><h3>${escapeHtml(job.book.title)}</h3><div class="queue-transfer">${transferDetails(job, null, queue)}</div></div><div class="queue-controls"><span class="status-pill status-${job.status}">${statuses[job.status]}</span>${jobControls(job, { state: 'active' })}</div></div>`) : '<div class="empty-inline">没有单本下载任务</div>';
 }
 $('#queue-status-filter').onchange = event => {
   queueFilter = event.target.value;

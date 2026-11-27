@@ -1,7 +1,10 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('desktopLibrary', {
-  ...(process.platform === 'win32' ? { showApplicationMenu: () => ipcRenderer.invoke('desktop-library:app-menu') } : {}),
+  ...(process.platform === 'win32' ? {
+    menuItems: () => ipcRenderer.invoke('desktop-library:menu-items'),
+    runMenuItem: id => ipcRenderer.invoke('desktop-library:run-menu-item', id),
+  } : {}),
   importLegacy: () => ipcRenderer.invoke('desktop-library:import-legacy'),
   chooseBooklistText: () => ipcRenderer.invoke('desktop-library:choose-booklist'),
   onMenuCommand(callback) {
