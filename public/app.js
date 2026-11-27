@@ -311,6 +311,7 @@ function coverUrl(value) {
 }
 function applyLayout() {
   const grid = $('#book-grid');
+  grid.classList.toggle('grid-view', state.layout === 'grid');
   grid.classList.toggle('cover-view', state.layout === 'cover');
   grid.classList.toggle('list-view', state.layout === 'list');
   for (const button of searchLayoutButtons) {
@@ -351,6 +352,7 @@ function renderBooks() {
   $('#book-grid').innerHTML = state.books.map((book, index) => {
     const { id, author, language, year, edition, size, format } = book;
     const title = escapeHtml(book.title), url = escapeHtml(book.url), cover = coverUrl(book.cover);
+    const authorLabel = escapeHtml(author || '作者未知');
     const selected = state.selected.has(id);
     const metadata = [year, languages[language] || language, edition, size].filter(Boolean).map(escapeHtml).join(' · ') || '元数据待核对';
     const compare = editionGroups.get(titleAuthorKey(book))?.length > 1
@@ -366,10 +368,11 @@ function renderBooks() {
       </div>
       <div class="book-content">
         <h3 title="${title}"><a href="${url}" target="_blank" rel="noopener noreferrer">${title}</a></h3>
-        <div class="book-author">${escapeHtml(author || '作者未知')}</div>
-        <div class="book-meta">${metadata}</div>
+        <div class="book-author" title="${authorLabel}">${authorLabel}</div>
+        <div class="book-meta" title="${metadata}">${metadata}</div>
         <div class="book-bottom">
-          <span class="format-tag" data-format="${escapeHtml(format)}">${escapeHtml(format || '未知格式')}</span>${localEditionBadge(book)}${compare}
+          <div class="book-badges"><span class="format-tag" data-format="${escapeHtml(format)}">${escapeHtml(format || '未知格式')}</span>${localEditionBadge(book)}</div>
+          ${compare}
           <button class="text-button" type="button" data-download-index="${index}">${icon('download')}下载</button>
         </div>
       </div>

@@ -423,6 +423,79 @@ figure.conversion-preview-card figcaption{margin:0}
 .local-edition { width: fit-content; display: inline-block; font-size: 11px; padding: 3px 6px; border-radius: 4px; white-space: nowrap; }
 #view-search .book-bottom { gap: 6px; flex-wrap: wrap; }
 #view-search .book-bottom [data-download-index] { margin-left: auto; }
+.book-badges { display: contents; }
+.book-grid.grid-view {
+  grid-template-columns: repeat(auto-fill, min(100%, clamp(148px, 17vw, 176px)));
+  gap: 12px;
+}
+.grid-view .cover {
+  height: 112px;
+  margin: 8px 6px 5px;
+  background: transparent;
+}
+.grid-view .cover-check { top: 2px; left: 2px; margin: 0; }
+.grid-view .cover-book, .grid-view .book-cover-image {
+  width: 80px;
+  max-width: 100%;
+  height: 100%;
+}
+.grid-view .cover-book {
+  padding: 12px 8px 8px;
+  overflow-wrap: anywhere;
+  box-shadow: 0 2px 5px var(--shadow-deep), inset 4px 0 var(--cover-sheen);
+}
+.grid-view .book-cover-image { filter: drop-shadow(0 2px 3px var(--shadow-deep)); }
+.grid-view .book-content { padding: 0 8px 5px; }
+.grid-view .book-content h3 {
+  height: 2lh;
+  line-height: 1.35;
+  margin: 0 0 3px;
+  overflow-wrap: anywhere;
+}
+.grid-view .book-content h3:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+.grid-view :is(.book-author, .book-meta) {
+  display: block;
+  min-height: 0;
+  margin: 0 0 2px;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#book-grid.grid-view .book-bottom {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto 28px;
+  gap: 2px 6px;
+  margin-top: 5px;
+  padding-top: 5px;
+}
+.grid-view .book-badges {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 20px;
+}
+.grid-view .book-badges .format-tag {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.grid-view .book-badges .local-edition { padding: 2px 4px; font-size: 10px; }
+.grid-view .book-bottom .text-button {
+  grid-row: 2;
+  justify-self: start;
+  height: 28px;
+  padding: 2px 4px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.grid-view .book-bottom [data-download-index] { grid-column: 2; justify-self: end; }
 .book-cover-link { display: none; }
 .book-grid.cover-view { grid-template-columns: repeat(auto-fill,min(100%,136px)); gap: 10px; }
 .cover-view .book-card { display: grid; grid-template-rows: auto 1fr; }

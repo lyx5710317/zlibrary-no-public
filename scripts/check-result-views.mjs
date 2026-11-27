@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 const origin = process.env.TEST_ORIGIN || 'http://127.0.0.1:3210';
 const live = process.argv.includes('--live');
+const longTitle = '这是一段用来检查紧凑网格标题截断的文字'.repeat(5);
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1080 } });
@@ -26,6 +27,11 @@ try {
       { id: '/book/4/test', url: 'https://zh.z-library.sk/book/4/test', title: '有封面的书', author: '作者甲', format: 'PDF', edition: '第二版' },
       { id: '/book/5/test', url: 'https://zh.z-library.sk/book/5/test', title: '有封面的书', author: '作者乙', format: 'EPUB' },
     ];
+    const denseBooks = [...books, ...Array.from({ length: 7 }, (_, index) => ({
+      id: `/book/${index + 6}/test`,
+      url: `https://zh.z-library.sk/book/${index + 6}/test`,
+      title: index === 0 ? longTitle : `网格样本 ${index + 6}`,
+    }))];
     await page.route('**/api/search', route => {
       searchRequest = route.request().postDataJSON();
       const { query, page } = searchRequest;
@@ -33,8 +39,14 @@ try {
         retried = true;
         return route.fulfill({ status: 503, json: { error: '样本：站点暂不可用' } });
       }
+      const results = {
+        missing: [],
+        retry: [],
+        'grid-density': denseBooks,
+        'grid-single': books.slice(0, 1),
+      };
       return route.fulfill({ json: {
-        books: ['missing', 'retry'].includes(query) ? [] : page === 1 ? books : books.slice(1, 3),
+        books: Object.hasOwn(results, query) ? results[query] : page === 1 ? books : books.slice(1, 3),
         page,
         hasNext: query === 'test' && page === 1,
       } });
@@ -133,6 +145,50 @@ try {
   await page.locator('.book-card').first().scrollIntoViewIfNeeded();
   await page.screenshot({ path: `test-results/results-${live ? 'live' : 'fixture'}-mobile.png` });
   if (!live) {
+    await page.locator('[data-layout="grid"]').click();
+    await page.locator('#query').fill('grid-density');
+    await page.locator('#search-submit').click();
+    const cards = page.locator('.book-card');
+    await cards.nth(11).waitFor();
+    const coverStage = cards.first().locator('.cover');
+    assert.equal(await coverStage.evaluate(cover => getComputedStyle(cover).backgroundColor), 'rgba(0, 0, 0, 0)',
+      'Grid covers must not sit on a full-width colored backing');
+    assert.ok((await coverStage.boundingBox()).height <= 120, 'Cover stage must stay compact');
+    const longHeading = page.locator('.book-card h3').filter({ hasText: longTitle });
+    assert.equal(await longHeading.getAttribute('title'), longTitle);
+    assert.ok(await longHeading.evaluate(title => {
+      const { lineHeight } = getComputedStyle(title);
+      return title.getBoundingClientRect().height <= 2 * parseFloat(lineHeight) + 1
+        && title.scrollHeight > title.clientHeight;
+    }), 'Long book title must be clipped to two lines');
+    for (const [width, minColumns] of [[1440, 6], [1280, 5], [700, 3]]) {
+      await page.setViewportSize({ width, height: 900 });
+      const grid = await cards.evaluateAll(books => ({
+        overflow: document.documentElement.scrollWidth > innerWidth,
+        cards: books.map(card => {
+          const { top, height } = card.getBoundingClientRect();
+          const download = card.querySelector('[data-download-index]').getBoundingClientRect();
+          return { top, height, actionOffset: download.bottom - top, overflow: card.scrollWidth > card.clientWidth + 1 };
+        }),
+      }));
+      const first = grid.cards[0];
+      const columns = grid.cards.filter(card => Math.abs(card.top - first.top) <= 1).length;
+      assert.ok(columns >= minColumns, `Expected at least ${minColumns} books per row at ${width}px, got ${columns}`);
+      assert.equal(grid.overflow, false, `Grid must fit at ${width}px`);
+      for (const card of grid.cards) {
+        assert.equal(card.overflow, false, `Card content must fit at ${width}px`);
+        assert.ok(Math.abs(card.height - first.height) <= 1, `Mixed book cards must stay equally tall at ${width}px`);
+        assert.ok(Math.abs(card.actionOffset - first.actionOffset) <= 1, `Download buttons must align at ${width}px`);
+      }
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.locator('#query').fill('grid-single');
+    await page.locator('#search-submit').click();
+    await page.waitForFunction(() => document.querySelectorAll('.book-card').length === 1);
+    assert.ok((await cards.first().boundingBox()).width <= 192, 'A single result must keep the compact card width');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('[data-layout="list"]').click();
+
     await page.locator('#query').fill('retry');
     await page.locator('#search-submit').click();
     await page.locator('#retry-search').waitFor();
@@ -274,6 +330,6 @@ try {
     assert.equal(await recheck.isVisible(), false);
   }
   assert.deepEqual(errors, []);
-  if (!live) console.log('PASS (fixtures): sidebar status, keyboard login, focus recheck, disconnect/recovery, dark/mobile layout, and footer placement.');
+  if (!live) console.log('PASS (fixtures): compact card sizing, responsive grid density, sidebar status, keyboard login, focus recheck, disconnect/recovery, dark/mobile layout, and footer placement.');
   console.log(`PASS (${live ? 'real website + real covers' : 'fixtures'}): cover/grid/list, saved layout, selection, edition comparison, local badges, individual/bulk queue actions, retry/empty search, and mobile width. No books downloaded.`);
 } finally { await browser.close(); }
