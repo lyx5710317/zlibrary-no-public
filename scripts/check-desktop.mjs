@@ -133,6 +133,34 @@ try {
   assert.equal(await page.locator('.topbar').count(), 0);
   if (process.platform === 'win32') {
     assert.equal(await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isMenuBarVisible()), false);
+    await page.locator('html[data-window-controls]').waitFor({ state: 'attached' });
+    const windowBounds = await application.evaluate(({ BrowserWindow }) => {
+      const window = BrowserWindow.getAllWindows()[0];
+      const bounds = window.getBounds();
+      window.setSize(720, 600);
+      return bounds;
+    });
+    await page.waitForFunction(() => innerWidth < 750);
+    await page.locator('.nav[data-view="library"]').click();
+    const chrome = await page.evaluate(() => {
+      const overlay = navigator.windowControlsOverlay.getTitlebarAreaRect();
+      const actions = document.querySelector('.library-heading-actions');
+      return {
+        buttonStart: overlay.right, height: overlay.height, viewport: innerWidth,
+        actionsEnd: actions.getBoundingClientRect().right,
+        headingRegion: getComputedStyle(actions.parentElement).getPropertyValue('app-region'),
+        buttonRegion: getComputedStyle(actions.querySelector('button')).getPropertyValue('app-region'),
+      };
+    });
+    assert.ok(chrome.height > 0 && chrome.height < 48 && chrome.buttonStart < chrome.viewport);
+    assert.ok(chrome.actionsEnd <= chrome.buttonStart, 'Library actions must clear the native window buttons');
+    assert.equal(chrome.headingRegion, 'drag');
+    assert.equal(chrome.buttonRegion, 'no-drag');
+    await page.locator('#open-conversions').click();
+    await page.locator('#conversion-dialog').getByRole('button', { name: '关闭', exact: true }).click();
+    await application.evaluate(({ BrowserWindow }, bounds) => {
+      BrowserWindow.getAllWindows()[0].setBounds(bounds);
+    }, windowBounds);
     const appMenu = page.locator('#app-menu');
     await appMenu.click();
     const menu = page.getByRole('menu', { name: '应用菜单' });

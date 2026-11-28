@@ -13,6 +13,7 @@ const desktopDirectory = path.dirname(fileURLToPath(import.meta.url));
 const windowIconPath = path.join(desktopDirectory, process.platform === 'win32' ? 'app-icon.png' : 'tray.png');
 const displayName = 'ZlibraryNo';
 const installedWindowsAppId = 'com.squirrel.zlibrary_local_library.Z-Library';
+const windows = process.platform === 'win32';
 const demo = process.argv.includes('--demo');
 const selectionChannel = 'desktop-library:choose-directory';
 const revealChannel = 'desktop-library:reveal-file';
@@ -72,6 +73,15 @@ function bundledLocalModelRuntime() {
   return path.join(resources, 'llama-runtime', 'llama-server.exe');
 }
 
+function windowButtonOverlay() {
+  return {
+    height: 32,
+    ...(nativeTheme.shouldUseDarkColors
+      ? { color: '#111110', symbolColor: '#eeeeec' }
+      : { color: '#f9f9f8', symbolColor: '#272725' }),
+  };
+}
+
 const desktopCredentials = {
   async seal(secret) {
     try {
@@ -113,7 +123,10 @@ function startService() {
         env: { ELECTRON_RUN_AS_NODE: '1' },
       },
       onBooklistCompletion: showCompletionNotification,
-      onThemeChange(theme) { nativeTheme.themeSource = theme; },
+      onThemeChange(theme) {
+        nativeTheme.themeSource = theme;
+        if (windows && mainWindow && !mainWindow.isDestroyed()) mainWindow.setTitleBarOverlay(windowButtonOverlay());
+      },
       onShutdown(error) {
         if (error) dialog.showErrorBox('停止服务时遇到问题', error.message);
         void quit('desktop-api-shutdown', true);
@@ -528,7 +541,10 @@ async function openWindow(appId) {
     width: 1200,
     height: 820,
     minWidth: 700,
-    autoHideMenuBar: process.platform === 'win32',
+    ...(windows && {
+      titleBarStyle: 'hidden',
+      titleBarOverlay: windowButtonOverlay(),
+    }),
     minHeight: 520,
     show: false,
     icon: windowIconPath,
@@ -540,6 +556,7 @@ async function openWindow(appId) {
       partition: 'local-library-window',
     },
   });
+  if (windows) mainWindow.removeMenu();
   if (appId && appId !== installedWindowsAppId) {
     const projectArgument = app.isPackaged ? '' : ` "${app.getAppPath()}"`;
     mainWindow.setAppDetails({

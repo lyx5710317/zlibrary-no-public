@@ -115,6 +115,15 @@ for (const selector of ['[data-settings]', '[data-source]']) {
   for (const button of buttons) button.onclick = () => selectSection(buttons, button);
 }
 const desktop = window.desktopLibrary;
+const windowControls = navigator.windowControlsOverlay;
+if (desktop && windowControls) {
+  const updateWindowChrome = () => {
+    document.documentElement.toggleAttribute('data-window-controls', windowControls.visible);
+  };
+  updateWindowChrome();
+  windowControls.addEventListener('geometrychange', updateWindowChrome);
+}
+
 if (desktop?.menuItems) {
   const trigger = $('#app-menu');
   const icons = { booklist: 'upload', convert: 'replace', folder: 'folder', settings: 'settings', quit: 'logout' };

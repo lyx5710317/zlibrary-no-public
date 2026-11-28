@@ -828,9 +828,12 @@ main > .view { margin-block-end: 40px; }
 }
 #conversion-form > .conversion-submit-actions { flex-basis: 100%; justify-content: flex-end; border-top: 1px solid var(--line); padding-top: 10px; }
 @media (min-width: 641px) {
-  :root { --nav-width: clamp(168px, 19vw, 240px); }
+  :root {
+    --nav-width: clamp(168px, 19vw, 240px);
+    --content-gutter: clamp(16px, 2.3vw, 36px);
+  }
   .sidebar { width: var(--nav-width); padding: 24px 12px 12px; }
-  main { margin-left: var(--nav-width); padding-inline: clamp(16px, 2.3vw, 36px); }
+  main { margin-left: var(--nav-width); padding-inline: var(--content-gutter); }
   .sidebar > nav { margin-top: 18px; }
 }
 @media (min-width: 1100px) {
@@ -854,4 +857,25 @@ main > .view { margin-block-end: 40px; }
   .nav { justify-content: flex-start; margin: 0; padding: 4px 6px; }
   .library-results[data-display="cover"] { grid-template-columns: repeat(auto-fill,min(100%,88px)); }
   #view-settings > .section-switch { gap: 2px; }
+}
+
+:root[data-window-controls] {
+  --window-buttons-inset: max(0px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) - var(--content-gutter, 12px) + 8px));
+}
+:root[data-window-controls] .sidebar::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 20px;
+  app-region: drag;
+}
+:root[data-window-controls] :is(.view > .section-heading, .download-heading, #demo-banner, #connection-error) {
+  padding-inline-end: var(--window-buttons-inset);
+}
+:root[data-window-controls] :is(.view > .section-heading, .download-heading) {
+  app-region: drag;
+  user-select: none;
+}
+:root[data-window-controls] .view > .section-heading :is(button, a, input, select) {
+  app-region: no-drag;
 }
