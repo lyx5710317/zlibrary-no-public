@@ -37,6 +37,7 @@ function queuedJobMessage(job, batch, queue) {
 // End queue presentation helpers.
 
 import { bindBookMenus, icon, moreButton, openMenu } from './ui-controls.js';
+import { sendToCalibreNo, supportsCalibreNoHandoff } from './calibreno-handoff.js';
 
 const $ = selector => document.querySelector(selector);
 const $$ = selector => [...document.querySelectorAll(selector)];
@@ -966,12 +967,27 @@ function jobControls(job, batch) {
     const reveal = window.desktopLibrary?.revealDownloadedFile
       ? queueJobButton(job, 'reveal-file', '在文件夹中显示')
       : '';
-    return `<a class="text-button" href="/api/files/${job.id}">另存文件 ↗</a>${reveal}<button type="button" class="text-button" data-transfer-job="${escapeHtml(job.id)}">发送到…</button>`;
+    const handoff = supportsCalibreNoHandoff(job.book.format)
+      ? `<button type="button" class="text-button" data-calibreno-job="${escapeHtml(job.id)}">送到 CalibreNo</button>`
+      : '';
+    return `<a class="text-button" href="/api/files/${job.id}">另存文件 ↗</a>${reveal}<button type="button" class="text-button" data-transfer-job="${escapeHtml(job.id)}">发送到…</button>${handoff}`;
   }
   if (['queued', 'running'].includes(job.status)) return queueJobButton(job, 'cancel', '取消本书');
   const retry = batch.state === 'active' ? queueJobButton(job, 'retry', '重试') : '';
   return `<a class="text-button" href="${escapeHtml(job.book.url)}" target="_blank" rel="noopener noreferrer">查看原页面 ↗</a><button class="text-button" data-search-title="${escapeHtml(job.book.title)}">搜索同名</button>${retry}`;
 }
+
+window.addEventListener('calibreno:availability', () => {
+  if (!state.app?.queue) return;
+  queueSignature = '';
+  renderQueue(state.app.queue);
+});
+
+$('#view-queue').addEventListener('click', event => {
+  const button = event.target.closest('[data-calibreno-job]');
+  const job = button && queueJobsById.get(button.dataset.calibrenoJob);
+  if (job?.status === 'completed') void sendToCalibreNo({ jobId: job.id }, job.book.title);
+});
 
 function renderDownloadOverview(queue, batchesById, summary) {
   const current = $('#queue-attention');

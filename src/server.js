@@ -19,6 +19,7 @@ import { checkDirectoryWritable, checkEnvironment } from './environment-diagnost
 import { BooklistCompletions } from './booklist-completions.js';
 import { createLocalLibrary } from './local-library.js';
 import { createTransfers } from './transfers.js';
+import { createCalibreNoHandoff } from './calibreno-handoff.js';
 import { createConversions } from './conversions.js';
 import { createAiSettings } from './ai-settings.js';
 import { createMcpConnection } from './mcp-connection.js';
@@ -51,6 +52,9 @@ export async function startLibrary({
   kindleWriterPath,
   epubPdfRenderer,
   allowExports = false,
+  calibreNoHandoffDirectory,
+  calibreNoHandoffPreferencesPath,
+  calibreNoHandoffLegacyDirectory,
 } = {}) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('PORT 必须为 0–65535');
   let closing = null;
@@ -152,6 +156,8 @@ export async function startLibrary({
   await queue.init();
   library = await createLocalLibrary({ dataDir, demo, getJobs: () => queue.jobs, filePath: job => queue.filePath(job) });
   const transfers = createTransfers({ dataDir, demo, library, getBrowser: () => settings.browser, credentials: transferCredentials });
+  const calibreNoHandoff = createCalibreNoHandoff({ dataDir, demo, directory: calibreNoHandoffDirectory,
+    preferencesPath: calibreNoHandoffPreferencesPath, legacyDirectory: calibreNoHandoffLegacyDirectory, library });
   await completions.init(queue.jobs).catch(error => {
     console.error('无法读取书单提醒记录：', error.code || 'UNKNOWN');
   });
@@ -280,6 +286,9 @@ export async function startLibrary({
       if (req.method === 'GET' && url.pathname === '/api/library/layout') return json(res, 200, { layout: appearance.libraryLayout });
       if (req.method === 'GET' && url.pathname === '/api/search/layout') return json(res, 200, { layout: appearance.searchLayout ?? null });
       if (req.method === 'GET' && url.pathname === '/api/transfers') return json(res, 200, await transfers.snapshot());
+      if (req.method === 'GET' && url.pathname === '/api/calibreno-handoff') {
+        return json(res, 200, await calibreNoHandoff.snapshot(Object.fromEntries(url.searchParams)));
+      }
       if (req.method === 'GET' && url.pathname === '/api/ai') {
         res.setHeader('Cache-Control', 'no-store');
         return json(res, 200, await aiSettings.snapshot());
@@ -377,6 +386,7 @@ export async function startLibrary({
           case '/api/transfers/book': return json(res, 200, await transfers.preview(input));
           case '/api/transfers/send': return json(res, 200, await transfers.send(input));
           case '/api/transfers/confirm': return json(res, 200, await transfers.confirmImport(input.id));
+          case '/api/calibreno-handoff/send': return json(res, 200, await calibreNoHandoff.send(input));
           case '/api/ai/settings': return json(res, 200, await aiSettings.save(input));
           case '/api/ai/preference': {
             await aiSettings.savePreference(input);
@@ -613,7 +623,7 @@ export async function startLibrary({
       for (const client of clients.keys()) client.end();
       const stopped = new Promise(resolve => server.close(() => resolve()));
       server.closeAllConnections();
-      const results = await Promise.allSettled([quotaRecovery.close(), transfers.close(), conversions.close(), mcp.close(), localModel.close(),
+      const results = await Promise.allSettled([quotaRecovery.close(), transfers.close(), calibreNoHandoff.close(), conversions.close(), mcp.close(), localModel.close(),
         stopStartupSessionCheck(), ...requests]);
       results.push(...await Promise.allSettled([queue.close()]));
       results.push(...await Promise.allSettled([provider.close()]));
@@ -635,6 +645,8 @@ export async function startLibrary({
   return {
     origin, reused: started.reused, get directory() { return directory; }, networkMessage: downloadNetwork.message, close, findCompletedFile,
     resolveLibraryFile: id => library.resolve(id),
+    getCalibreNoHandoffDirectory: id => calibreNoHandoff.getDirectory(id),
+    setCalibreNoHandoffDirectory: directory => calibreNoHandoff.setDirectory(directory),
     selectLocalConversionFile: file => conversions.selectLocalFile(file),
     selectExportDirectory: directory => conversions.selectExportDirectory(directory),
     resolveExportDirectory: id => conversions.openableExportDirectory(id),

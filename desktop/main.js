@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startLibrary } from '../src/server.js';
 import { epubPdfRenderer } from './epub-pdf.js';
+import { calibreNoHandoffPreferences } from '../src/calibreno-handoff.js';
 import { migrateLegacyData, recoverInterruptedLegacyImport } from '../src/desktop-migration.js';
 import { downloadDirectoryPath } from '../src/utils.js';
 
@@ -115,6 +116,9 @@ function startService() {
       kindleWriterPath: bundledKindleWriter(),
       localModelRuntime: bundledLocalModelRuntime(),
       allowExports: true,
+      calibreNoHandoffDirectory: demo ? undefined : process.env.ZLIB_CALIBRENO_HANDOFF_DIR,
+      calibreNoHandoffPreferencesPath: demo ? undefined : calibreNoHandoffPreferences(app.getPath('appData')),
+      calibreNoHandoffLegacyDirectory: path.join(app.getPath('appData'), 'ZlibraryNo-CalibreNo', 'inbox'),
       transferCredentials: desktopCredentials,
       aiCredentials: desktopCredentials,
       mcpLauncher: {
@@ -298,6 +302,40 @@ function installDirectoryActions() {
     const url = await service.booxTransferPage();
     if (!url) return false;
     await shell.openExternal(url);
+    return true;
+  });
+  const canUseCalibreNo = event => !demo && service && trustedRenderer(event) && !importing && !quitting;
+  ipcMain.handle('desktop-library:choose-calibreno-inbox', async event => {
+    if (!canUseCalibreNo(event)) return null;
+    const defaultPath = await service.getCalibreNoHandoffDirectory().catch(() => null);
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: '选择 CalibreNo 待整理文件夹',
+      defaultPath: defaultPath || app.getPath('documents'),
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (result.canceled || !result.filePaths[0] || !canUseCalibreNo(event)) return null;
+    const directory = await service.setCalibreNoHandoffDirectory(result.filePaths[0]);
+    return { directory };
+  });
+  ipcMain.handle('desktop-library:open-calibreno-inbox', async (event, handoffId) => {
+    if (!canUseCalibreNo(event)) return false;
+    const inbox = await service.getCalibreNoHandoffDirectory(handoffId);
+    if (!inbox) return false;
+    if (await shell.openPath(inbox)) throw new Error('无法打开待整理文件夹。');
+    return true;
+  });
+  ipcMain.handle('desktop-library:receive-with-calibreno', async event => {
+    if (!canUseCalibreNo(event)) return false;
+    if (!await service.getCalibreNoHandoffDirectory()) return false;
+    try { await shell.openExternal('dalibre://inbox'); }
+    catch { throw new Error('请在 CalibreNo 的「待整理」中选择该文件夹。'); }
+    return true;
+  });
+  ipcMain.handle('desktop-library:open-calibreno-book', async (event, libraryId, bookId) => {
+    if (!canUseCalibreNo(event) || typeof libraryId !== 'string'
+        || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(libraryId)
+        || !Number.isSafeInteger(bookId) || bookId < 1) return false;
+    await shell.openExternal(`dalibre://book/${libraryId}/${bookId}`);
     return true;
   });
   ipcMain.handle(selectionChannel, async (event, requestedDirectory) => {

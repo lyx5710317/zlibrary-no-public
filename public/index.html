@@ -95,7 +95,11 @@
       </div></div>
     </section>
     <section id="view-queue" class="view" aria-labelledby="queue-heading" hidden>
-      <h1 id="queue-heading" class="download-heading">下载管理</h1>
+      <div class="section-heading download-heading">
+        <h1 id="queue-heading">下载管理</h1>
+        <button type="button" class="button small" id="calibreno-download-history" data-calibreno-history hidden>发送记录</button>
+      </div>
+      <p class="notice" data-calibreno-send-status role="status" hidden></p>
       <div id="queue-empty" class="empty-state" hidden><h2>暂无下载任务</h2><div class="empty-actions"><button class="button primary" type="button" data-view="search">搜索书籍</button><button class="button" type="button" data-view="booklist">导入书单</button></div></div>
       <section class="panel queue-control-panel" id="queue-control-panel" aria-labelledby="queue-control-title">
         <span class="queue-state-icon" aria-hidden="true"></span>
@@ -138,6 +142,7 @@
         <h1>我的书库 <small id="local-library-count" aria-live="polite"></small></h1>
         <div class="library-heading-actions">
           <button type="button" class="button small" id="open-conversions"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#replace"></use></svg>转换与导出</button>
+          <button type="button" class="button small" id="calibreno-handoff-history" data-calibreno-history hidden>发送记录</button>
           <div class="library-display" role="group" aria-label="书库显示方式">
             <button type="button" data-library-layout="cover" aria-pressed="true" aria-controls="local-library-results"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#bookopen"></use></svg>封面</button>
             <button type="button" data-library-layout="grid" aria-pressed="false" aria-controls="local-library-results"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#grid"></use></svg>网格</button>
@@ -158,6 +163,7 @@
         <button type="button" class="text-button" id="local-library-refresh"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#refresh"></use></svg>刷新</button>
       </form>
       <p id="local-library-notice" class="notice" role="status" hidden></p>
+      <p class="notice" data-calibreno-send-status role="status" hidden></p>
       <div class="library-workspace"><div class="library-collection">
       <div id="local-library-results" class="library-results" data-display="cover"></div>
       <div id="local-library-pagination" class="queue-pagination" hidden>
@@ -710,6 +716,22 @@
         <button id="transfer-send" class="button primary" type="submit" disabled>发送</button>
         <button id="transfer-setup" class="button" type="button" hidden>打开传书设置</button>
         <button id="transfer-close" class="button" type="button">关闭</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="calibreno-handoff-dialog" class="panel transfer-dialog" aria-labelledby="calibreno-handoff-title">
+    <form method="dialog">
+      <h2 id="calibreno-handoff-title">CalibreNo 发送记录</h2>
+      <p id="calibreno-handoff-directory" class="calibreno-handoff-directory" hidden></p>
+      <ul id="calibreno-handoff-list" aria-label="发送记录" hidden></ul>
+      <p id="calibreno-handoff-status" class="notice" role="status" hidden></p>
+      <p id="calibreno-handoff-help" hidden></p>
+      <div class="transfer-actions">
+        <button type="button" id="calibreno-handoff-choose" class="button primary" hidden>选择文件夹</button>
+        <button type="button" id="calibreno-handoff-receive" class="button primary" hidden>在 CalibreNo 中收取</button>
+        <button type="button" id="calibreno-handoff-open-inbox" class="button" hidden>打开文件夹</button>
+        <button type="button" id="calibreno-handoff-refresh" class="button" hidden>刷新</button>
+        <button type="submit" class="button">关闭</button>
       </div>
     </form>
   </dialog>

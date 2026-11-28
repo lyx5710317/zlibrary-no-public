@@ -1,5 +1,6 @@
 import { bindBookMenus, icon, moreButton } from './ui-controls.js';
 import { conversionOutputFormat, openConversion, supportsBookExport } from './conversion.js';
+import { sendToCalibreNo, supportsCalibreNoHandoff } from './calibreno-handoff.js';
 
 const libraryView = document.querySelector('#view-library');
 const searchForm = document.querySelector('#local-library-search');
@@ -83,6 +84,7 @@ function bookActions(item) {
       ? { action: 'open', label: '打开文件', icon: 'bookopen', compact: true }
       : { action: 'save', label: '保存副本', icon: 'download', compact: true });
     actions.push({ action: 'transfer', label: '发送到…', icon: 'send', compact: true });
+    if (supportsCalibreNoHandoff(item.format)) actions.push({ action: 'calibreno', label: '送到 CalibreNo', icon: 'send' });
     if (conversionOutputFormat(item.format)) actions.push({ action: 'convert', label: '转换…', icon: 'replace' });
     if (supportsBookExport(item.format)) actions.push({ action: 'export', label: '导出…', icon: 'upload' });
     if (bridge?.revealLibraryFile) actions.push({ action: 'reveal', label: '打开所在目录', icon: 'folder' });
@@ -256,6 +258,11 @@ async function handleBookAction(event) {
 
 async function runBookAction(action, book, button, insideDialog = false) {
   const id = book.id;
+  if (action === 'calibreno') {
+    if (insideDialog && bookDialog.matches(':modal')) bookDialog.close();
+    await sendToCalibreNo({ libraryId: id }, book.title);
+    return;
+  }
   if (action === 'details' || action === 'convert' || action === 'export') {
     if (action !== 'details') {
       if (book?.availability === 'available') {
@@ -346,4 +353,8 @@ window.addEventListener('library:update', () => {
   updateTimer = setTimeout(() => {
     if (!libraryView.hidden) void loadLibrary();
   }, 150);
+});
+
+window.addEventListener('calibreno:availability', () => {
+  if (bookDialog.open && detailBook) renderDetails(detailBook);
 });

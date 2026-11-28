@@ -2,7 +2,7 @@
 export const rendererAssets = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   ...Object.fromEntries([
-    'app.js', 'ui-controls.js', 'library.js', 'transfer.js', 'conversion.js', 'corpus.js', 'ai.js', 'ai-local.js',
+    'app.js', 'ui-controls.js', 'library.js', 'transfer.js', 'conversion.js', 'corpus.js', 'ai.js', 'ai-local.js', 'calibreno-handoff.js',
   ].map(file => ['/' + file, [file, 'text/javascript; charset=utf-8']])),
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
   '/icons.svg': ['icons.svg', 'image/svg+xml'],
