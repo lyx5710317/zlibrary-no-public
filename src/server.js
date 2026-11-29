@@ -306,16 +306,21 @@ export async function startLibrary({
         if (!mcp.authorized(req.headers.authorization)) return json(res, 403, { error: '本地 MCP 连接未启用或凭证无效。' });
         const input = await body(req);
         if (!mcp.authorized(req.headers.authorization) || closing) return json(res, 403, { error: '本地 MCP 连接已停止。' });
+        const record = mcp.beginCall(input);
+        let result;
+        let failure;
         try {
-          const result = await callMcpTool(input, { library, conversions, permissions: mcp.snapshot().permissions });
-          if (mcp.authorized(req.headers.authorization)) mcp.recordCall(input);
-          return json(res, 200, result);
+          result = await callMcpTool(input, { library, conversions, permissions: mcp.permissions });
         } catch (error) {
-          const failure = mcpToolFailure(error);
-          return json(res, failure.status, { code: failure.code });
+          failure = mcpToolFailure(error);
         }
+        const outcome = !failure ? 'succeeded' : failure.code === 'PERMISSION_DENIED' ? 'denied' : 'failed';
+        if (record?.(outcome, result) && clients.size && !closing) broadcast('mcp-activity', {});
+        return failure ? json(res, failure.status, { code: failure.code }) : json(res, 200, result);
       }
-      if (req.method === 'GET' && url.pathname === '/api/conversions') return json(res, 200, await conversions.snapshot());
+      if (req.method === 'GET' && url.pathname === '/api/conversions') {
+        return json(res, 200, await conversions.snapshot({ focusJobId: url.searchParams.get('job') }));
+      }
       if (req.method === 'GET' && url.pathname === '/api/conversions/corpus-pdfs') return json(res, 200, await conversions.corpusPdfs());
       const pdfPath = /^\/api\/conversions\/pdf\/([a-f0-9-]{36})(?:\/(\d{1,4})(\.jpg)?)?$/i.exec(url.pathname);
       if (req.method === 'GET' && pdfPath) {

@@ -61,8 +61,8 @@ try {
     return route.fulfill({ json: mcpSnapshot });
   });
   await page.route('**/api/mcp/test', route => {
-    mcpSnapshot.lastBridgeTest = { ok: true, toolCount: 4, at: '2026-11-26T00:00:00.000Z' };
-    return route.fulfill({ json: { ok: true, toolCount: 4 } });
+    mcpSnapshot.lastBridgeTest = { ok: true, toolCount: 5, at: '2026-11-26T00:00:00.000Z' };
+    return route.fulfill({ json: { ok: true, toolCount: 5 } });
   });
   await page.getByRole('button', { name: 'AI配置', exact: true }).click();
   await page.getByRole('heading', { name: 'AI配置', exact: true }).waitFor();
@@ -113,6 +113,31 @@ try {
   mcpSnapshot.lastAgentCall = { tool: 'get_app_capabilities', clientName: 'Windows 验收会话', at: '2026-11-26T00:01:00.000Z' };
   await page.locator('#mcp-refresh').click();
   await agentCheck.filter({ hasText: 'Windows 验收会话' }).waitFor();
+  const agentTask = '9c5b0755-7b85-4b28-9aa6-4584f450e764';
+  const agentCall = { at: '2026-11-26T00:01:00.000Z', clientName: 'Windows 验收会话', durationMs: 6 };
+  mcpSnapshot.agentActivity = [
+    { ...agentCall, id: 3, tool: 'get_conversion_job', outcome: 'succeeded', taskId: agentTask, taskStatus: 'completed' },
+    { ...agentCall, id: 2, tool: 'get_conversion_job', outcome: 'failed' },
+    { ...agentCall, id: 1, tool: 'submit_conversion', outcome: 'denied' },
+  ];
+  await page.evaluate(() => window.dispatchEvent(new Event('mcp:activity')));
+  const calls = page.locator('#mcp-agent-calls');
+  await calls.getByText('查询转换任务 · 调用成功', { exact: true }).waitFor();
+  await calls.getByText('查询转换任务 · 调用失败', { exact: true }).waitFor();
+  await calls.getByText('提交转换 · 权限不足', { exact: true }).waitFor();
+  await calls.getByText(/6 ms · 任务已完成/).waitFor();
+  await page.route('**/api/conversions?job=*', route => {
+    assert.equal(new URL(route.request().url()).searchParams.get('job'), agentTask);
+    return route.fulfill({ json: { available: true, jobs: [{
+      id: agentTask, status: 'completed', sourceTitle: 'Agent 转换样本', sourceFormat: 'TXT', format: 'EPUB',
+    }] } });
+  });
+  await calls.getByRole('button', { name: '定位任务' }).click();
+  const agentRow = page.locator(`[data-conversion-job="${agentTask}"]`);
+  await agentRow.waitFor();
+  await page.waitForFunction(id => document.activeElement.dataset.conversionJob === id, agentTask);
+  await page.locator('#conversion-dialog').getByRole('button', { name: '关闭', exact: true }).click();
+  await page.unroute('**/api/conversions?job=*');
   await page.locator('#mcp-permissions input[name="conversionWrite"]').check();
   await page.locator('#mcp-save-permissions').click();
   await page.locator('#mcp-status').filter({ hasText: '已保存 Agent 权限' }).waitFor();

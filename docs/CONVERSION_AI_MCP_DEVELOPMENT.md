@@ -20,6 +20,7 @@
 | 离线格式转换 · MOBI、AZW3 转 EPUB | Windows x64 可从书库或本地文件转换无 DRM 的 MOBI、AZW3，校验后作为新版本入库 | 旧版 MOBI、混合 MOBI 和独立 KF8 样本通过 EPUBCheck。目标阅读器实机验收待完成 |
 | AI 默认来源 | 保存新建 PDF 任务的默认方式，显示实际来源和模型，支持单次覆盖 | 验证跨重启保留、不可用提示、模型版本绑定、页级回退及试转转全书 |
 | MCP 操作体验 | 提供国内外客户端预设、权限可选、桥接自检、外部调用状态、任务历史和书库结果定位 | Windows 验证版已通过默认授权和端到端工具流程。智谱 ZCode 已验证两组权限的工具发现 |
+| Agent 书籍详情和离线转换 Skill | 查书籍的原书、直接来源和派生版本。从活动列表定位转换任务。随桌面包分发首个 `SKILL.md` | Codex CLI 和 Kimi Code CLI 均用 Windows 打包版完成隔离样书的 PDF 试转、全书转 EPUB、成品定位及来源核对 |
 | EPUB 转 PDF | 桌面版从书库或本地文件把可重排 EPUB 转为 A4 横排 PDF，使用随包字体 | 核对繁体与日文文字层、插图、纸型、章节分页和重启后的结果 |
 | EPUB 转 AZW3 | Windows x64 可从书库或本地文件离线生成无 DRM 的 KF8 文件，也可经 MCP 对书库 EPUB 提交任务 | 检查正文、目录层级、包内封面、竖排注音和派生版本。Kindle 实机验收待完成 |
 | 小模型准备好后 · PDF 校订 | 用训练完成的小模型处理代表性样页，根据结果设计建议、人工确认及校订版输出 | 对照现有本地规则，检查断行、错漏字与注释的处理，以及确认后的原页定位 |
@@ -142,7 +143,7 @@ Windows x64 打包版已导入 `Qwen2.5-0.5B-Instruct` 的 Q4_K_M GGUF，使用�
 
 桥接采用标准输入输出 `stdio`，支持 `2026-07-28` 的逐请求元数据，也支持 `2024-11-05` 至 `2025-11-25` 的初始化握手版本。客户端按复制出的配置启动桌面可执行文件，使用 `ELECTRON_RUN_AS_NODE=1` 执行随应用打包的桥接脚本。桥接读取当前应用数据目录的私有连接登记，从登记获取本机回环地址和令牌。桌面启用时生成令牌，后续每次启动时轮换。客户端复制的配置包含启动路径、参数、环境变量与登记文件路径，令牌由桥接读取。桌面应用需保持运行。 [MCP 版本兼容规范](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning) · [本地 MCP 配置](../src/mcp-connection.js) · [桥接入口](../src/mcp-stdio.js)
 
-在「AI配置 → MCP 连接」点「启用本地 MCP」。选择客户端后可复制配置和中文试用指令，页面会说明粘贴位置。「测试连接」验证本机握手、工具发现与已授权的只读操作。「刷新调用状态」查询最近一次外部客户端的成功调用。客户端上报的名称用于显示。使用 Ollama 模型时选择「Ollama + Codex」，通过 Codex 使用同一份本地 MCP 配置。关闭 MCP 会撤销当前连接令牌。AI 模型 API Key 由应用自己的凭证存储管理。 [VS Code 的 MCP 配置](https://code.visualstudio.com/docs/agents/reference/mcp-configuration)
+在「AI配置 → MCP 连接」点「启用本地 MCP」。选择客户端后可复制配置和中文试用指令，页面会说明粘贴位置。「测试连接」验证本机握手、工具发现与已授权的只读操作。「Agent 活动」显示本次运行收到的近期调用、客户端、状态与用时。可从相关调用定位转换任务，查看试转或打开成品。使用 Ollama 模型时选择「Ollama + Codex」，通过 Codex 使用同一份本地 MCP 配置。关闭 MCP 会撤销当前连接令牌。AI 模型 API Key 由应用自己的凭证存储管理。 [VS Code 的 MCP 配置](https://code.visualstudio.com/docs/agents/reference/mcp-configuration)
 
 千问办公可在「连接器」选择粘贴 JSON 配置，或选择 STDIO 手动填写启动命令和环境变量。ZCode 可在「设置 → MCP 服务器 → 新建」使用 JSON 页签粘贴通用配置。应用与用户数据路径可能包含空格，手动在单行命令中填写时用双引号包住完整路径。 [千问办公连接器](https://qwenwork.cn/docs/features/connectors) · [智谱 ZCode 接入](https://zcode.z.ai/cn/docs/mcp-services)
 
@@ -152,6 +153,7 @@ Windows x64 打包版已导入 `Qwen2.5-0.5B-Instruct` 的 Q4_K_M GGUF，使用�
 | --- | --- | --- |
 | `get_app_capabilities` | 无 | 权限、可发现工具、转换格式与本机处理方式 |
 | `search_library` | 书名或作者、格式、分页 | 书库 ID、版本、格式和文件可用状态 |
+| `get_library_book` | 书库 ID，可选的派生版本页码 | 书籍详情、原书和直接来源，以及同源派生版本。内容采用书库和任务 ID 定位 |
 | `preview_conversion` | PDF 书库 ID、选定页码、原件排版、语言和 OCR 选项 | 离线规则试转任务 ID 和初始状态 |
 | `submit_conversion` | 书库 ID 与目标格式，或本地规则生成的 PDF 试转 ID。可选请求标识与 EPUB 排版 | 全书转换任务 ID 和初始状态。桌面组件可用时支持 EPUB 转 PDF、EPUB 转 AZW3 和无 DRM 的 MOBI／AZW3 转 EPUB |
 | `list_conversion_jobs` | 书名、状态或书库 ID，可分页 | 从书库发起的转换任务和结果引用 |
@@ -162,10 +164,20 @@ Windows x64 打包版已导入 `Qwen2.5-0.5B-Instruct` 的 Q4_K_M GGUF，使用�
 
 ### Agent 接入与操作
 
-1. 在「AI配置 → MCP 连接」选择客户端，获取可复制配置、粘贴位置和试用指令。启用后可以分别验证本机桥接和当前运行期间最近一次成功的外部调用。
+1. 在「AI配置 → MCP 连接」选择客户端，获取可复制配置、粘贴位置和试用指令。启用后可验证本机桥接，并查看外部调用的成功、失败及权限被拒绝等状态。活动在内存中保留最近的记录。
 2. 可在 Agent 里按书名找书、选页试转、确认后转全书、查进度并找到入库结果。任务历史按书名、状态或书库 ID 查询，返回结果名称和编号。更换会话或应用重启后，重新连接即可查找已保存任务。
 3. 书库查询、任务状态和历史、试转正文、提交与取消分开授权。首次启用默认开放查询。已有启用记录保留原授权，后续可在桌面调整。权限保存立即生效。缓存工具列表的客户端可以刷新或重连。桌面默认模型供桌面任务使用，MCP 转换使用本地规则。
 4. 语料导出接入 MCP 时继续复用转换队列，导出目录由用户在桌面选择并授权。
+
+### 离线转换 Skill
+
+从源码的 `skills` 或 Windows 桌面包的 `resources/skills` 取出 `zlibraryno-offline-conversion` 目录，放到客户端的 Skills 目录。Codex 可以使用当前项目的 `.agents/skills/`，Kimi Code 可用 `--skills-dir` 指向包含该目录的文件夹。保持 ZlibraryNo 运行，在桌面启用 MCP 并配置客户端。试转与提交需要转换权限，读取试转文字另需正文权限。 [Skill 文件](../skills/zlibraryno-offline-conversion/SKILL.md)
+
+例如请 Agent「用 ZlibraryNo 的离线转换 Skill 查找书库里的《海上日記》PDF，先试转物理第 1 页，等我确认后再转成 EPUB」。转换任务可在另一会话里按原书查回，完成后用成品 ID 查看其来源版本。
+
+Codex CLI 已用打包版中的 Skill 和隔离书库完成两页 PDF 验收。按条件确认第 1 页试转后提交全书，查回 EPUB 的原书和直接来源，再从新会话找回相同任务与成品。已核对两页都在 EPUB 内，原 PDF 字节保持一致。转换由本机应用的离线规则执行。
+
+Kimi Code CLI 2.8.0 使用 Ollama 上的本机 Qwen 3.5 4B，从 Windows 包加载同一份 Skill。在 4,096 token 上下文下，用六轮短对话完成查书、详情核对、试转、读取第 1 页、用户确认后提交全书，以及定位成品。已核对两页都在 EPUB 内、原 PDF 字节一致，桌面「Agent 活动」显示 Kimi Code 的调用与任务引用。
 
 ### 国内外客户端验收
 
@@ -176,9 +188,9 @@ Windows x64 打包版已导入 `Qwen2.5-0.5B-Instruct` 的 Q4_K_M GGUF，使用�
 | 国际客户端 | Claude Code、VS Code Copilot。 [Claude Code](https://code.claude.com/docs/en/mcp#option-3-add-a-local-stdio-server) · [VS Code Copilot](https://code.visualstudio.com/docs/agents/reference/mcp-configuration) |
 | 后续远程客户端 | 扣子等平台单独评估带授权的 Streamable HTTP 接入。扣子目前支持 HTTP 和 SSE 接入，须有客户端可达的服务地址。 [扣子 MCP 文档](https://docs.coze.cn/mcp) |
 
-已用独立 MCP SDK 客户端连接实际 Windows 打包版，验证中文路径下的配置、工具发现、Unicode 查询、选页试转、提交全书、任务查询、重复提交、取消和撤销连接。SDK 2.4.0 还验证了自动协商、指定 `2026-07-28` 和旧版三种连接模式。新版打包测试进一步覆盖权限更新、按书名找回任务、结果定位以及重启后重新查询。前一轮 VS Code 1.109.0 已用合成书库验证桥接启动和中文查询。本轮使用智谱 ZCode 0.17.1 的内置 MCP 客户端验证新版协议，默认权限发现四项工具，完整权限发现七项。Qwen Code 0.28.6 的 `qwen mcp list` 验证了最终打包版的 stdio 连接。Copilot、ZCode 和 Qwen Code 的实际聊天会话仍在实机验收范围。 [打包版验收脚本](../scripts/check-ai-agent-workflows.mjs)
+已用独立 MCP SDK 客户端连接实际 Windows 打包版，验证中文路径下的配置、工具发现、Unicode 查询、选页试转、提交全书、任务查询、重复提交、取消和撤销连接。SDK 2.4.0 还验证了自动协商、指定 `2026-07-28` 和旧版三种连接模式。新版打包测试进一步覆盖权限更新、按书名找回任务、结果定位以及重启后重新查询。前一轮 VS Code 1.109.0 已用合成书库验证桥接启动和中文查询。前一轮智谱 ZCode 0.17.1 的内置 MCP 客户端在当时版本发现了默认四项和完整七项工具。Qwen Code 0.28.6 的 `qwen mcp list` 验证了 stdio 连接。当前增加详情工具后，默认发现五项，完整权限八项。Copilot、ZCode 和 Qwen Code 的实际聊天会话继续验收。 [打包版验收脚本](../scripts/check-ai-agent-workflows.mjs)
 
-Kimi Code CLI 2.8.0 使用隔离配置和本机 Qwen2.5-0.5B-Instruct，通过中文会话调用 `search_library`，返回与桌面书库一致的图书 ID。测试给小模型提供了工具调用格式示例，普通提示下也观察到模型仅复述工具参数。另用本机模拟模型响应驱动原生 CLI，依次查书、试转一页、读取试转文字、提交全书、定位生成的 EPUB，再提交 EPUB 转 PDF 并查回新 PDF 的书库 ID。七次工具调用在真实应用中执行。完整会话由真实模型自主完成的情况仍需验收。
+早期 Kimi Code CLI 2.8.0 验收使用本机 Qwen2.5-0.5B-Instruct 验证中文查书，并用模拟模型响应验证 EPUB 与 PDF 转换工具链。当前的真实模型工作流见「离线转换 Skill」一节。
 
 ## 7. 验收用例
 

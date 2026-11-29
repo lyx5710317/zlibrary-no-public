@@ -234,16 +234,30 @@ try {
   assert.equal(ready.lastAgentCall, undefined);
   await page.locator('#mcp-test').click();
   await until(async () => (await request('/api/mcp')).lastBridgeTest?.ok, 'MCP built-in bridge test did not succeed');
-  assert.equal((await request('/api/mcp')).lastAgentCall, undefined, 'Self-test is not an external client invocation');
+  const afterSelfTest = await request('/api/mcp');
+  assert.equal(afterSelfTest.lastAgentCall, undefined, 'Self-test is not an external client invocation');
+  assert.equal(afterSelfTest.agentActivity?.length ?? 0, 0);
 
   const client = await startBridge(ready.configuration.mcpServers.zlibrary);
-  assert.ok((await client.names()).includes('list_conversion_jobs'));
+  const readTools = await client.names();
+  assert.ok(readTools.includes('list_conversion_jobs'));
+  assert.ok(readTools.includes('get_library_book'));
   assert.ok(!(await client.names()).includes('submit_conversion'));
   assert.equal(success(await client.tool('get_app_capabilities')).permissions.conversionWrite, false);
   assert.ok((await client.tool('submit_conversion', { libraryId: pdfId, format: 'EPUB' })).isError);
   const found = success(await client.tool('search_library', { query: '繁體書籍', format: 'PDF' }));
   assert.equal(found.items[0].id, pdfId);
+  const original = success(await client.tool('get_library_book', { libraryId: pdfId }));
+  assert.equal(original.book.id, pdfId);
+  assert.equal(original.lineage.original.id, pdfId);
+  assert.equal(original.lineage.parent, null);
+  assert.ok(!Object.hasOwn(original.book, 'file'));
+  assert.ok((await client.tool('get_library_book', { libraryId: randomUUID() })).isError);
   await until(async () => (await request('/api/mcp')).lastAgentCall?.clientName === clientName, 'No external-client invocation recorded');
+  const activity = (await request('/api/mcp')).agentActivity;
+  assert.ok(activity.some(call => call.tool === 'submit_conversion' && call.outcome === 'denied'));
+  assert.ok(activity.some(call => call.tool === 'get_library_book' && call.outcome === 'failed'));
+  assert.ok(activity.some(call => call.tool === 'get_library_book' && call.outcome === 'succeeded' && call.libraryId === pdfId));
 
   await page.locator('#mcp-permissions input[name="conversionWrite"]').check();
   await page.locator('#mcp-save-permissions').click();
@@ -260,6 +274,12 @@ try {
   const full = success(await client.tool('submit_conversion', { previewJobId: trial.id })).job;
   const finished = await waitJob(full.id);
   assert.equal(success(await client.tool('get_conversion_job', { id: full.id })).job.result.libraryId, finished.resultLibraryId);
+  const derived = success(await client.tool('get_library_book', { libraryId: finished.resultLibraryId }));
+  assert.equal(derived.book.format, 'EPUB');
+  assert.equal(derived.lineage.original.id, pdfId);
+  assert.equal(derived.lineage.parent.id, pdfId);
+  assert.equal(derived.book.conversionJobId, full.id);
+  assert.ok((await request('/api/mcp')).agentActivity.some(call => call.taskId === full.id && call.resultLibraryId === finished.resultLibraryId));
   assert.equal(called.length, apiCallsBeforeMcp, 'Agent conversions must use local rules even with a saved API preference');
   assert.ok(success(await client.tool('list_conversion_jobs', { query: '繁體書籍', status: 'completed' })).jobs.some(item => item.id === full.id));
   const formats = success(await client.tool('get_app_capabilities')).conversion.formats;
@@ -291,6 +311,7 @@ try {
   const current = await request('/api/mcp');
   assert.equal(current.permissions.previewText, true);
   assert.equal(current.lastAgentCall, undefined);
+  assert.equal(current.agentActivity?.length ?? 0, 0);
   const reconnected = await startBridge(current.configuration.mcpServers.zlibrary);
   assert.ok(success(await reconnected.tool('list_conversion_jobs', { libraryId: pdfId })).jobs.some(item => item.id === full.id));
   await stopBridge();

@@ -112,6 +112,10 @@ test('registers a validated conversion once without treating it as the original 
   assert.equal(await restarted.derivedIdForJob(registration.jobId), id);
   assert.equal(await restarted.addDerived(registration), id);
   assert.equal((await restarted.list()).total, 2);
+  const detail = await restarted.bookDetails(id);
+  assert.equal(detail.book.availability, 'missing');
+  assert.equal(detail.book.conversionJobId, registration.jobId);
+  assert.equal(detail.lineage.original.id, sourceId);
 
   const demo = await createLocalLibrary({ ...options, dataDir: path.join(dataDir, 'demo'), demo: true, getJobs: () => [] });
   assert.equal(await demo.conversionSource(sourceId), null);
@@ -159,6 +163,39 @@ test('reads unindexed local conversion sources and only registers the validated 
     [{ id, title: source.title, converted: true }]);
   assert.equal(await restarted.derivedIdForJob(request.jobId), id);
   assert.equal((await restarted.resolve(id)).file, await realpath(output));
+  const detail = await restarted.bookDetails(id);
+  assert.equal(detail.book.converted, true);
+  assert.equal(detail.lineage.original, null);
+  assert.ok(!JSON.stringify(detail).includes(request.jobId));
+});
+
+test('book details paginate related versions and resolve older chains without a source entry', async t => {
+  const { dataDir, options } = await fixture();
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  const root = randomUUID();
+  const entry = (data = {}) => ({
+    id: randomUUID(), title: '版本测试', format: 'TXT', file: null, filename: '书稿.txt', author: '', year: '',
+    language: '', completedAt: '', jobs: [], editions: [], ...data,
+  });
+  const versions = Array.from({ length: 33 }, (_, i) => entry({
+    derivedFrom: root, conversionJobId: randomUUID(), completedAt: new Date(i * 1000).toISOString(),
+  }));
+  const latest = entry({ derivedFrom: versions[0].id, conversionJobId: randomUUID(), completedAt: new Date(33_000).toISOString() });
+  const orphaned = entry({ derivedFrom: randomUUID(), conversionJobId: randomUUID() });
+  await writeFile(path.join(dataDir, 'local-library.json'), JSON.stringify({ version: 1, entries: [
+    entry({ id: root }), ...versions, latest, orphaned,
+  ] }));
+  const library = await createLocalLibrary(options);
+  const { lineage } = await library.bookDetails(latest.id, 2);
+  assert.equal(lineage.original.id, root);
+  assert.equal(lineage.parent.id, versions[0].id);
+  assert.equal(lineage.page, 2);
+  assert.equal(lineage.pages, 2);
+  assert.equal(lineage.total, 33);
+  assert.deepEqual(lineage.derived.map(item => item.id), [versions[0].id]);
+  const missing = await library.bookDetails(orphaned.id);
+  assert.equal(missing.book.availability, 'missing');
+  assert.deepEqual(missing.lineage, { original: null, parent: null, derived: [], page: 1, pages: 1, total: 0 });
 });
 
 test('uses the successful-save snapshot and treats demo placeholders as their requested edition only in demo mode', async () => {

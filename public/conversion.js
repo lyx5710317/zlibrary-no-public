@@ -662,7 +662,8 @@ async function refresh(view) {
   view.read = read;
   let retry = false;
   try {
-    const snapshot = await request('', undefined, read.signal);
+    const query = view.focusJobId ? '?job=' + encodeURIComponent(view.focusJobId) : '';
+    const snapshot = await request(query, undefined, read.signal);
     if (current !== view || read.signal.aborted) return;
     if (!Array.isArray(snapshot.jobs)) throw new Error('无法读取转换任务。');
     view.available = snapshot.available === true;
@@ -677,6 +678,14 @@ async function refresh(view) {
     if (view.readFailed) notice(actionNotice, '');
     view.readFailed = false;
     render(view);
+    if (view.focusJobId && !view.taskLocated) {
+      view.taskLocated = true;
+      const row = jobsList.querySelector(`[data-conversion-job="${CSS.escape(view.focusJobId)}"]`);
+      if (row) {
+        row.scrollIntoView({ block: 'nearest' });
+        row.focus({ preventScroll: true });
+      } else notice(actionNotice, '找不到该转换任务。', true);
+    }
   } catch (error) {
     if (current !== view || read.signal.aborted) return;
     view.readFailed = retry = true;
@@ -761,7 +770,7 @@ function setSource(view, book, mode = 'convert') {
   bookFormat.textContent = '';
 }
 
-export function openConversion(book = null, mode = 'convert') {
+export function openConversion(book = null, mode = 'convert', focusJobId) {
   if (dialog.open) return;
   if (book && !conversionOutputFormat(book.format)) return;
   current?.read?.abort();
@@ -769,12 +778,16 @@ export function openConversion(book = null, mode = 'convert') {
   current?.preview?.pageRead?.abort();
   if (current) corpusPicker.close(current);
   clearTimeout(current?.timer);
-  current = { jobs: [], requests: new Map(), available: null };
+  current = { jobs: [], requests: new Map(), available: null, focusJobId };
   setSource(current, book, mode);
   notice(actionNotice, '');
   render(current);
   dialog.showModal();
   void refresh(current);
+}
+
+export function openConversionTask(id) {
+  openConversion(null, 'convert', id);
 }
 
 openButton.addEventListener('click', () => openConversion());

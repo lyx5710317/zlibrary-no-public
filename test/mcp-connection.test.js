@@ -51,7 +51,7 @@ test('MCP has explicit opt-in and routes a typed library job through an authenti
   const descriptor = JSON.parse(await readFile(registration, 'utf8'));
   assert.equal(configuration.mcpServers.zlibrary.args.at(-1), registration);
   assert.ok(!JSON.stringify(configuration).includes(descriptor.token));
-  assert.deepEqual(await (await post('/api/mcp/test', {}, local)).json(), { ok: true, toolCount: 4 });
+  assert.deepEqual(await (await post('/api/mcp/test', {}, local)).json(), { ok: true, toolCount: 5 });
   let snapshot = await (await get('/api/mcp')).json();
   assert.equal(snapshot.lastBridgeTest.ok, true);
   assert.equal(snapshot.lastAgentCall, undefined);
@@ -77,11 +77,22 @@ test('MCP has explicit opt-in and routes a typed library job through an authenti
   await runMcpStdio({ registrationPath: registration, input: Readable.from(rpcRequests),
     output: new Writable({ write(chunk, _encoding, done) { responses.push(JSON.parse(chunk.toString())); done(); } }) });
   const discovered = responses.find(reply => reply.id === 2).result.tools;
-  assert.deepEqual(discovered.map(tool => tool.name), ['get_app_capabilities', 'search_library', 'get_conversion_job', 'list_conversion_jobs']);
-  assert.ok(!Object.hasOwn(discovered[2].inputSchema.properties, 'previewText'));
+  assert.deepEqual(discovered.map(tool => tool.name), ['get_app_capabilities', 'search_library', 'get_library_book', 'get_conversion_job', 'list_conversion_jobs']);
+  assert.equal(discovered.find(tool => tool.name === 'get_library_book').annotations.readOnlyHint, true);
+  assert.ok(!Object.hasOwn(discovered.find(tool => tool.name === 'get_conversion_job').inputSchema.properties, 'previewText'));
   snapshot = await (await get('/api/mcp')).json();
   assert.equal(snapshot.lastAgentCall.clientName, '本机 Agent');
   assert.equal(snapshot.lastAgentCall.tool, 'search_library');
+  const detail = id => post(bridge, { name: 'get_library_book', arguments: { libraryId: id } }, auth);
+  const { book: original, lineage: originalLineage } = await (await detail(libraryId)).json();
+  assert.deepEqual(original, { id: libraryId, title: '桥接测试', format: 'TXT', availability: 'available',
+    author: '', year: '', language: 'zh', converted: false });
+  assert.equal(originalLineage.original.id, original.id);
+  assert.equal(originalLineage.parent, null);
+  assert.deepEqual(originalLineage.derived, []);
+  const missingBook = await detail(randomUUID());
+  assert.equal(missingBook.status, 404);
+  assert.deepEqual(await missingBook.json(), { code: 'BOOK_NOT_FOUND' });
   assert.equal((await post(settings, { enabled: true, permissions: { ...defaultMcpPermissions, conversionWrite: true } }, local)).status, 200);
   assert.equal((await post(bridge, { name: 'submit_conversion', arguments: { libraryId, format: 'EPUB', ai: true } }, auth)).status, 400);
   const { job } = await (await post(bridge, submitted, auth)).json();
@@ -108,6 +119,18 @@ test('MCP has explicit opt-in and routes a typed library job through an authenti
   assert.equal(history.jobs[0].id, job.id);
   assert.deepEqual(history.jobs[0].result, { libraryId: result.resultLibraryId, title: '桥接测试', format: 'EPUB', location: '我的书库' });
   assert.ok(!JSON.stringify(history).includes(dataDir));
+  const converted = await (await detail(result.resultLibraryId)).json();
+  const sourceRef = { id: libraryId, title: '桥接测试', format: 'TXT', availability: 'available' };
+  const resultRef = { id: result.resultLibraryId, title: '桥接测试', format: 'EPUB', availability: 'available', conversionJobId: job.id };
+  assert.deepEqual(converted, {
+    book: { ...resultRef, author: '', year: '', language: 'zh', converted: true },
+    lineage: { original: sourceRef, parent: sourceRef, derived: [], page: 1, pages: 1, total: 0 },
+  });
+  assert.deepEqual((await (await detail(libraryId)).json()).lineage.derived, [resultRef]);
+  await post(settings, { enabled: true, permissions: { ...defaultMcpPermissions, libraryRead: false } }, local);
+  const deniedDetail = await detail(libraryId);
+  assert.equal(deniedDetail.status, 403);
+  assert.deepEqual(await deniedDetail.json(), { code: 'PERMISSION_DENIED' });
   await post(settings, { enabled: false }, local);
   assert.equal((await post(bridge, search, auth)).status, 403);
   await assert.rejects(readFile(registration), { code: 'ENOENT' });

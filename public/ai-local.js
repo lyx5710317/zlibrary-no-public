@@ -1,3 +1,7 @@
+import { openConversionTask } from './conversion.js';
+
+const aiView = document.querySelector('#view-ai');
+const mcpPanel = document.querySelector('#ai-mcp-title').parentElement;
 const mcpStatus = document.querySelector('#mcp-status');
 const mcpToggle = document.querySelector('#mcp-toggle');
 const mcpTest = document.querySelector('#mcp-test');
@@ -5,6 +9,8 @@ const mcpRefresh = document.querySelector('#mcp-refresh');
 const mcpActivity = document.querySelector('#mcp-activity');
 const mcpBridgeCheck = document.querySelector('#mcp-bridge-check');
 const mcpAgentCheck = document.querySelector('#mcp-agent-check');
+const mcpAgentActivity = document.querySelector('#mcp-agent-activity');
+const mcpAgentCalls = document.querySelector('#mcp-agent-calls');
 const mcpPermissions = document.querySelector('#mcp-permissions');
 const permissionInputs = [...mcpPermissions.querySelectorAll('input[type="checkbox"]')];
 const mcpSavePermissions = document.querySelector('#mcp-save-permissions');
@@ -24,6 +30,16 @@ const modelRemove = document.querySelector('#local-model-remove');
 const modelPicker = window.desktopLibrary?.installLocalModel;
 const mib = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 });
 const mcpTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium' });
+const mcpToolLabels = new Map([
+  ['get_app_capabilities', '查看可用功能'], ['search_library', '查询书库'], ['get_library_book', '查看书籍详情'],
+  ['preview_conversion', '提交试转'], ['submit_conversion', '提交转换'], ['cancel_conversion', '请求取消转换'],
+  ['get_conversion_job', '查询转换任务'], ['list_conversion_jobs', '查找转换任务'],
+]);
+const mcpOutcomes = new Map([['succeeded', '调用成功'], ['failed', '调用失败'], ['denied', '权限不足']]);
+const conversionStatuses = new Map([
+  ['queued', '任务排队中'], ['running', '任务运行中'], ['completed', '任务已完成'],
+  ['failed', '任务失败'], ['cancelled', '任务已取消'], ['interrupted', '任务已中断'],
+]);
 const mcpClients = {
   qwenwork: { format: 'stdio', docs: 'https://qwenwork.cn/docs/features/connectors',
     hint: '在千问办公桌面端打开「连接器 → 添加 → 粘贴 JSON 配置」，导入后在「已安装」中启用 zlibrary。' },
@@ -56,6 +72,8 @@ let testingMcp = false;
 let testingModel = false;
 let permissionsEdited = false;
 let mcpReadNumber = 0;
+let activitySignature = '';
+let activityRefresh;
 
 async function request(url, payload) {
   const result = await fetch(url, payload === undefined ? {} : {
@@ -142,6 +160,41 @@ function checkedTime(value) {
   return Number.isFinite(date.getTime()) ? ` · ${mcpTime.format(date)}` : '';
 }
 
+function renderMcpActivity() {
+  const entries = mcp?.ready ? mcp.agentActivity ?? [] : [];
+  mcpAgentCheck.hidden = entries.length > 0;
+  mcpAgentActivity.hidden = !entries.length;
+  const signature = entries.map(entry => entry.id).join(',');
+  if (signature === activitySignature) return;
+  activitySignature = signature;
+  const focused = mcpAgentCalls.contains(document.activeElement) && document.activeElement.closest('li')?.dataset.activityId;
+  mcpAgentCalls.replaceChildren(...entries.map(entry => {
+    const row = document.createElement('li');
+    row.dataset.activityId = entry.id;
+    const details = document.createElement('div');
+    const action = document.createElement('strong');
+    action.textContent = `${mcpToolLabels.get(entry.tool) ?? entry.tool} · ${mcpOutcomes.get(entry.outcome)}`;
+    const meta = document.createElement('p');
+    meta.textContent = [
+      `${entry.clientName || '未报告客户端名称'}${checkedTime(entry.at)}`, `${entry.durationMs} ms`,
+      conversionStatuses.get(entry.taskStatus),
+    ].filter(Boolean).join(' · ');
+    details.append(action, meta);
+    row.append(details);
+    if (entry.taskId) {
+      const locate = document.createElement('button');
+      locate.type = 'button';
+      locate.className = 'button small';
+      locate.textContent = '定位任务';
+      locate.title = entry.taskId;
+      locate.addEventListener('click', () => openConversionTask(entry.taskId));
+      row.append(locate);
+    }
+    return row;
+  }));
+  if (focused) mcpAgentCalls.querySelector(`[data-activity-id="${CSS.escape(focused)}"] button`)?.focus({ preventScroll: true });
+}
+
 function renderMcp(message) {
   document.querySelector('[data-summary="ai-mcp-title"]').textContent = mcp?.ready ? '已启用' : mcp?.enabled ? '待连接' : '已关闭';
   mcpStatus.textContent = message || mcp?.error || (mcp?.ready
@@ -161,6 +214,7 @@ function renderMcp(message) {
   mcpAgentCheck.textContent = agent
     ? `最近 Agent 调用成功 · ${agent.clientName || '未报告客户端名称'} · ${agent.tool}${checkedTime(agent.at)}`
     : '本次启动尚未收到 Agent 调用。在客户端运行试用指令后可刷新查看。';
+  renderMcpActivity();
   renderPermissions();
   renderConfiguration();
   renderSamples();
@@ -218,7 +272,15 @@ async function actModel(message, action) {
 
 document.querySelector('.nav[data-view="ai"]').addEventListener('click', () => void load());
 window.addEventListener('focus', () => {
-  if (mcp?.ready && !document.querySelector('#view-ai').hidden) void refreshMcp();
+  if (mcp?.ready && !aiView.hidden) void refreshMcp();
+});
+mcpPanel.addEventListener('toggle', () => { if (mcpPanel.open && !aiView.hidden) void refreshMcp(); });
+window.addEventListener('mcp:activity', () => {
+  if (activityRefresh || !mcp?.ready || aiView.hidden || !mcpPanel.open) return;
+  activityRefresh = setTimeout(() => {
+    activityRefresh = undefined;
+    if (!aiView.hidden && mcpPanel.open) void refreshMcp();
+  }, 250);
 });
 mcpType.addEventListener('change', renderConfiguration);
 mcpSampleType.addEventListener('change', renderSamples);

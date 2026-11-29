@@ -2,8 +2,29 @@ import { spawn } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile, unlink } from 'node:fs/promises';
 import path from 'node:path';
+import { mcpTools } from './mcp-stdio.js';
 import { defaultMcpPermissions, legacyMcpPermissions, mcpClientName, parseMcpPermissions } from './mcp-tool-access.js';
 import { atomicJson } from './utils.js';
+
+const recordedTools = new Set(mcpTools.map(({ name }) => name));
+const taskStatuses = new Set(['queued', 'running', 'completed', 'failed', 'cancelled', 'interrupted']);
+const activityLimit = 100;
+
+function safeId(value) {
+  return typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value) ? value : undefined;
+}
+
+function activitySubject(result) {
+  const book = result?.book;
+  const job = result?.job;
+  const taskId = safeId(job?.id ?? book?.conversionJobId);
+  const libraryId = safeId(job?.sourceLibraryId ?? book?.id);
+  const resultLibraryId = safeId(job?.resultLibraryId);
+  return {
+    ...(taskId && { taskId }), ...(taskStatuses.has(job?.status) && { taskStatus: job.status }),
+    ...(libraryId && { libraryId }), ...(resultLibraryId && { resultLibraryId }),
+  };
+}
 
 function probe(command, args, env, signal) {
   signal?.throwIfAborted();
@@ -76,6 +97,8 @@ export function createMcpConnection({ dataDir, demo, launcher }) {
   let permissions = defaultMcpPermissions;
   let lastAgentCall;
   let lastBridgeTest;
+  let agentActivity = [];
+  let activityId = 0;
   let error;
   let writes = Promise.resolve();
 
@@ -88,6 +111,7 @@ export function createMcpConnection({ dataDir, demo, launcher }) {
     return {
       available, enabled, ready, permissions: { ...permissions }, ...(error && { error }),
       ...(lastAgentCall && { lastAgentCall: { ...lastAgentCall } }), ...(lastBridgeTest && { lastBridgeTest: { ...lastBridgeTest } }),
+      ...(agentActivity.length && { agentActivity: agentActivity.map(entry => ({ ...entry })) }),
       ...(ready && { configuration: { mcpServers: { zlibrary: configuration() } } }),
     };
   }
@@ -139,11 +163,17 @@ export function createMcpConnection({ dataDir, demo, launcher }) {
         enabled = next;
         permissions = nextPermissions;
         if (next && (!token || changed)) await register();
-        if (changed) lastAgentCall = lastBridgeTest = undefined;
+        if (changed) {
+          lastAgentCall = lastBridgeTest = undefined;
+          agentActivity = [];
+        }
         error = undefined;
         return snapshot();
       } catch {
-        if (!token) lastAgentCall = lastBridgeTest = undefined;
+        if (!token) {
+          lastAgentCall = lastBridgeTest = undefined;
+          agentActivity = [];
+        }
         error = '无法保存 MCP 配置，请检查应用数据目录。';
         throw new Error(error);
       }
@@ -156,11 +186,23 @@ export function createMcpConnection({ dataDir, demo, launcher }) {
   function close() {
     return available ? change(() => unregister().catch(() => {})) : Promise.resolve();
   }
-  function recordCall(input) {
+  function beginCall(input) {
     if (!token || !input?.client || typeof input.client !== 'object' || Array.isArray(input.client)
-        || input.client.probe === probeKey) return;
-    const clientName = mcpClientName(input.client.name);
-    lastAgentCall = { at: new Date().toISOString(), tool: input.name, ...(clientName && { clientName }) };
+        || input.client.probe === probeKey || !recordedTools.has(input.name)) return;
+    const { name: tool } = input;
+    const name = mcpClientName(input.client.name);
+    const clientName = /^[\p{L}\p{M}\p{N} ._()+-]+$/u.test(name || '') && !/[a-f0-9]{32,}/i.test(name) ? name : undefined;
+    const started = performance.now();
+    const entries = agentActivity;
+    return (outcome, result) => {
+      if (!token || agentActivity !== entries) return false;
+      const call = { at: new Date().toISOString(), tool, ...(clientName && { clientName }) };
+      if (outcome === 'succeeded') lastAgentCall = call;
+      entries.unshift({ id: ++activityId, ...call, outcome, durationMs: Math.round(performance.now() - started),
+        ...activitySubject(result) });
+      if (entries.length > activityLimit) entries.pop();
+      return true;
+    };
   }
   async function test(signal) {
     if (!token) throw new Error('请先启用本地 MCP。');
@@ -175,5 +217,5 @@ export function createMcpConnection({ dataDir, demo, launcher }) {
       throw error;
     }
   }
-  return { start, snapshot, save, authorized, recordCall, close, test };
+  return { start, snapshot, save, authorized, beginCall, close, test, get permissions() { return { ...permissions }; } };
 }

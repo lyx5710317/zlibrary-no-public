@@ -599,6 +599,11 @@ figure.conversion-preview-card figcaption{margin:0}
 #mcp-config-type, #mcp-sample-type { min-width: 0; max-width: 100%; }
 #mcp-activity { margin-block: 12px; }
 #mcp-activity p, #mcp-client-hint { margin: 0; overflow-wrap: anywhere; }
+#mcp-agent-calls { list-style: none; margin: 0; padding: 0; max-block-size: 15rem; overflow: auto; }
+#mcp-agent-calls li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px;
+  border-block-start: 1px solid var(--line); padding: 8px 4px; }
+#mcp-agent-calls li > div:first-child { min-width: 0; overflow-wrap: anywhere; }
+#mcp-agent-calls p { margin: 1px 0 0; color: var(--muted); font-size: 13px; }
 #mcp-permissions { margin-top: 16px; }
 #mcp-permissions fieldset { min-width: 0; margin: 0; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
 #mcp-permissions legend { padding-inline: 5px; font-weight: 600; }

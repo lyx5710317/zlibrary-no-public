@@ -444,7 +444,7 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
     } };
   }
 
-  async function snapshot() {
+  async function snapshot({ focusJobId } = {}) {
     await change(() => ({}));
     const [pdfAvailable, kindleAvailable, epubAzw3Available] = demo ? [false, false, false]
       : await Promise.all([pdfWorkerAvailable(pdfWorkerPath), kindleWorkerAvailable(kindleWorkerPath), kindleWorkerAvailable(kindleWriterPath)]);
@@ -453,7 +453,7 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
       exportAvailable: !demo && allowExports, pdfAi,
       ...(pdfAi.sources.api.available && { aiAvailable: true }), ...(pdfAi.sources.local.available && { localAiAvailable: true }),
       jobs: jobs.filter((job, index) => pending(job) || (job.pdfWorkspace && job.pageCount)
-        || index >= jobs.length - 30).reverse().map(viewJob) };
+        || index >= jobs.length - 30 || job.id === focusJobId).reverse().map(viewJob) };
   }
 
   function viewJob(job) {

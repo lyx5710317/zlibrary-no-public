@@ -1503,6 +1503,7 @@ events.addEventListener('queue', event => { if (!state.app) return; queueRevisio
 events.addEventListener('queue-progress', event => { if (state.app) { queueRevision++; renderProgress(JSON.parse(event.data)); } });
 events.addEventListener('completions', event => updateCompletionNotices(JSON.parse(event.data)));
 events.addEventListener('library', () => window.dispatchEvent(new Event('library:update')));
+events.addEventListener('mcp-activity', () => window.dispatchEvent(new Event('mcp:activity')));
 events.addEventListener('booklist', event => { if (state.app) acceptWebsiteBooklist(JSON.parse(event.data)); });
 function checkOnReturn() {
   void refresh().then(() => checkAccount({ force: true }));

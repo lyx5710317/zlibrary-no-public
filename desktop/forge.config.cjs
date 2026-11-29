@@ -9,6 +9,7 @@ const packagedFiles = new Set([
 ]);
 const electronChecksums = require('electron/checksums.json');
 const windowsIcon = path.join(__dirname, 'app-icon.ico');
+const bundledSkills = path.resolve(__dirname, '..', 'skills');
 const pdfRuntime = path.resolve(__dirname, '..', '.local', 'pdf-runtime', 'dist', 'pdf-ocr');
 const llamaRuntime = path.resolve(__dirname, '..', '.local', 'llama-runtime', 'dist', 'llama-runtime');
 const kindleRuntime = path.resolve(__dirname, '..', '.local', 'kindle-runtime', 'dist', 'kindle-runtime');
@@ -105,6 +106,7 @@ module.exports = {
     executableName: 'Z-Library',
     appBundleId: 'com.zlibrarylocallibrary.desktop',
     asar: true,
+    extraResource: [bundledSkills],
     ...(process.platform === 'win32' ? { icon: windowsIcon } : {}),
     download: { checksums: electronChecksums },
     ...(windowsSign ? { windowsSign: { ...windowsSign, continueOnError: false } } : {}),
@@ -158,7 +160,7 @@ module.exports = {
       } catch (error) {
         throw new Error(`Could not bundle the Windows EPUB to AZW3 runtime.\n${error.stderr || error.message}`, { cause: error });
       }
-      configuration.packagerConfig.extraResource = [pdfRuntime, llamaRuntime, kindleRuntime, kindleWriterRuntime];
+      configuration.packagerConfig.extraResource = [bundledSkills, pdfRuntime, llamaRuntime, kindleRuntime, kindleWriterRuntime];
     },
     ...(platform ? { async prePackage(_configuration, target) {
       if (target !== platform) throw new Error('The signed target must match the build host.');

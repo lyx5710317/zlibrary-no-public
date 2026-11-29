@@ -99,7 +99,9 @@ Windows 的最小化、最大化和关闭按钮位于应用右上角。拖动顶
 
 ### 本机 Agent 和 MCP
 
-在「AI配置 → MCP 连接」启用本地 MCP，选择客户端并按提示复制配置和试用指令。连接期间保持 ZlibraryNo 运行。首次启用可查询书库和任务，提交、取消及读取试转正文可分别授权。Agent 可按书名或状态找回转换任务，查看进度并定位书库结果。页面分别显示桥接自检和最近一次外部客户端的成功调用。 [MCP 工具与客户端验收范围](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#6-本地-mcp-接入)
+在「AI配置 → MCP 连接」启用本地 MCP，选择客户端并按提示复制配置和试用指令。连接期间保持 ZlibraryNo 运行。首次启用可查书籍详情、派生版本和转换任务，提交、取消及读取试转正文可分别授权。页面显示桥接自检和本次运行的 Agent 活动，可从相关调用定位转换任务，再打开试转或成品。 [MCP 工具与客户端验收范围](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#6-本地-mcp-接入)
+
+离线转换 Skill 可以安装到支持 `SKILL.md` 的 Agent。它涵盖找书、选页试转、确认后转全书和查找派生版本。 [离线转换 Skill](skills/zlibraryno-offline-conversion/SKILL.md) · [安装和试用](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#离线转换-skill)
 
 ### 发送到阅读器
 

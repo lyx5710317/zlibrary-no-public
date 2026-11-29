@@ -13,8 +13,8 @@ import { fileURLToPath } from 'node:url';
 import { runMcpStdio, validMcpArguments } from '../src/mcp-stdio.js';
 
 const entry = fileURLToPath(new URL('../src/mcp-stdio.js', import.meta.url));
-const tools = ['get_app_capabilities', 'search_library', 'preview_conversion', 'submit_conversion', 'get_conversion_job', 'list_conversion_jobs', 'cancel_conversion'];
-const readTools = ['get_app_capabilities', 'search_library', 'get_conversion_job', 'list_conversion_jobs'];
+const tools = ['get_app_capabilities', 'search_library', 'get_library_book', 'preview_conversion', 'submit_conversion', 'get_conversion_job', 'list_conversion_jobs', 'cancel_conversion'];
+const readTools = ['get_app_capabilities', 'search_library', 'get_library_book', 'get_conversion_job', 'list_conversion_jobs'];
 
 function request(id, method, params) {
   return JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n';
@@ -46,12 +46,17 @@ test('MCP CLI discovers and forwards tools through the current desktop registrat
   t.after(() => rm(dir, { recursive: true, force: true }));
   const registrationPath = path.join(dir, 'mcp.json');
   const tokens = [randomBytes(32).toString('hex'), randomBytes(32).toString('hex')];
+  const libraryId = randomUUID(), jobId = randomUUID();
+  const results = {
+    search_library: { items: [{ title: '繁體と日本語。' }] },
+    get_library_book: { book: { id: libraryId, title: '繁體と日本語。' }, lineage: { original: { id: libraryId }, derived: [] } },
+  };
   const calls = [];
   const server = http.createServer(async (req, res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     calls.push({ method: req.method, url: req.url, authorization: req.headers.authorization, ...JSON.parse(Buffer.concat(chunks)) });
-    const data = calls.at(-1).name === 'search_library' ? { items: [{ title: '繁體と日本語。' }] } : { job: { id: jobId } };
+    const data = results[calls.at(-1).name] || { job: { id: jobId } };
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(data));
   });
@@ -64,7 +69,6 @@ test('MCP CLI discovers and forwards tools through the current desktop registrat
   const origin = 'http://127.0.0.1:' + server.address().port;
   const register = token => writeFile(registrationPath, JSON.stringify({ version: 1, origin, token }));
   await register(tokens[0]);
-  const libraryId = randomUUID(), jobId = randomUUID();
   const child = spawn(process.execPath, [entry, '--registration', registrationPath], { stdio: 'pipe', windowsHide: true });
   t.after(() => { if (child.exitCode === null) child.kill(); });
   const exit = once(child, 'exit');
@@ -90,6 +94,7 @@ test('MCP CLI discovers and forwards tools through the current desktop registrat
   assert.equal(discovered.cacheScope, undefined);
   const cases = [
     ['search_library', { query: '繁體と日本語', format: 'PDF', page: 1 }],
+    ['get_library_book', { libraryId, page: 1 }],
     ['preview_conversion', { libraryId, pages: '20-24', language: 'ja', layout: 'vertical-rtl' }],
     ['submit_conversion', { previewJobId: jobId }],
     ['get_conversion_job', { id: jobId, previewText: true }],
@@ -98,7 +103,7 @@ test('MCP CLI discovers and forwards tools through the current desktop registrat
   for (const [index, [name, args]] of cases.entries()) {
     if (index === 1) await register(tokens[1]);
     const result = await exchange(index + 3, 'tools/call', { name, arguments: args });
-    const data = index === 0 ? { items: [{ title: '繁體と日本語。' }] } : { job: { id: jobId } };
+    const data = results[name] || { job: { id: jobId } };
     assert.deepEqual(result.structuredContent, data);
     assert.deepEqual(JSON.parse(result.content[0].text), data);
     assert.deepEqual(calls[index], {

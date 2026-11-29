@@ -42,6 +42,12 @@ export const mcpTools = [
     format: { type: 'string', enum: ['EPUB', 'PDF', 'MOBI', 'AZW3', 'TXT', 'DJVU', 'FB2'] },
     page: { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
   }),
+  {
+    ...tool('get_library_book', '按书库 ID 查看书籍详情、文件可用状态、原件和转换版本。可通过 page 查询更多关联版本。', {
+      libraryId: uuid, page: { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
+    }, ['libraryId']),
+    annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+  },
   tool('preview_conversion', '用离线规则试转书库内 PDF 的指定页，返回任务 ID。', {
     libraryId: uuid, requestId: uuid, pages: { type: 'string', minLength: 1, maxLength: 200 }, ...originalPdfOptions,
   }, ['libraryId', 'pages']),

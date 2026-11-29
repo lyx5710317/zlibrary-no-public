@@ -284,6 +284,66 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
     return { items, query, format, page: current, total: matching.length, pages, warning };
   }
 
+  async function bookDetails(id, requestedPage = 1) {
+    await sync();
+    const byId = new Map(entries.map(entry => [entry.id, entry]));
+    const book = byId.get(id);
+    if (!book) return null;
+
+    const children = new Map();
+    for (const entry of entries) {
+      if (!entry.derivedFrom) continue;
+      const siblings = children.get(entry.derivedFrom) || [];
+      siblings.push(entry);
+      children.set(entry.derivedFrom, siblings);
+    }
+
+    const ancestors = new Set([book.id]);
+    let anchor = book;
+    while (anchor.derivedFrom) {
+      const ancestor = byId.get(anchor.derivedFrom);
+      if (!ancestor || ancestors.has(ancestor.id)) break;
+      ancestors.add(ancestor.id);
+      anchor = ancestor;
+    }
+
+    const branch = [anchor];
+    const seen = new Set([anchor.id]);
+    for (let index = 0; index < branch.length; index++) {
+      for (const child of children.get(branch[index].id) || []) {
+        if (seen.has(child.id)) continue;
+        seen.add(child.id);
+        branch.push(child);
+      }
+    }
+    const related = branch.slice(1).filter(entry => entry.id !== book.id)
+      .sort((a, b) => b.completedAt.localeCompare(a.completedAt) || a.id.localeCompare(b.id));
+    const total = related.length;
+    const pages = Math.max(1, Math.ceil(total / pageSize));
+    const page = Math.min(requestedPage, pages);
+    const derived = related.slice((page - 1) * pageSize, page * pageSize);
+    const parent = byId.get(book.derivedFrom);
+    const original = !anchor.derivedFrom && !anchor.localConversionJobId ? anchor : null;
+    const visible = new Set([book, parent, original, ...derived].filter(Boolean));
+    const references = new Map(await Promise.all([...visible].map(async entry => {
+      const { id, format, conversionJobId } = entry;
+      const { availability } = await inspectFile(entry.file, format, demo);
+      return [id, { id, title: normalized(entry.title, 500), format, availability, ...(conversionJobId && { conversionJobId }) }];
+    })));
+
+    return {
+      book: {
+        ...references.get(book.id), author: normalized(book.author, 500), year: normalized(book.year, 12),
+        language: normalized(book.language, 80), converted: !!jobIdForConversion(book),
+      },
+      lineage: {
+        original: references.get(original?.id) || null,
+        parent: references.get(parent?.id) || null,
+        derived: derived.map(entry => references.get(entry.id)), page, pages, total,
+      },
+    };
+  }
+
   async function matchBooks(books, limit) {
     if (!Array.isArray(books) || books.length > limit) throw new Error('每次可检查最多 ' + limit + ' 个书籍版本');
     await sync();
@@ -433,5 +493,5 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
   }
 
   await sync();
-  return { sync, list, known, findExisting, resolve, cover, idForJob, relink, conversionSource, conversionWorkKey, addDerived, derivedIdForJob };
+  return { sync, list, bookDetails, known, findExisting, resolve, cover, idForJob, relink, conversionSource, conversionWorkKey, addDerived, derivedIdForJob };
 }

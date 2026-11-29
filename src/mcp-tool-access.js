@@ -13,7 +13,7 @@ export function parseMcpPermissions(value) {
 }
 
 const requiredPermission = new Map([
-  ['get_app_capabilities', null], ['search_library', 'libraryRead'], ['list_conversion_jobs', 'taskRead'],
+  ['get_app_capabilities', null], ['search_library', 'libraryRead'], ['get_library_book', 'libraryRead'], ['list_conversion_jobs', 'taskRead'],
   ['get_conversion_job', 'taskRead'], ['preview_conversion', 'conversionWrite'],
   ['submit_conversion', 'conversionWrite'], ['cancel_conversion', 'conversionWrite'],
 ]);
@@ -32,6 +32,7 @@ export function mcpClientName(name) {
 export const mcpErrorMessages = Object.freeze({
   INVALID_ARGUMENTS: '工具参数无效，请通过 tools/list 核对工具定义。',
   PERMISSION_DENIED: '此操作需要授权。请在桌面版「AI配置 → MCP 连接」检查权限。',
+  BOOK_NOT_FOUND: '找不到该书籍。请用 search_library 按书名查找，或核对书库 ID。',
   JOB_NOT_FOUND: '找不到书库转换任务。请用 list_conversion_jobs 按书名查找，或核对任务 ID。',
   PREVIEW_UNAVAILABLE: '请用 preview_conversion 完成书库 PDF 的离线试转，再提交全书转换。',
   SOURCE_UNAVAILABLE: '源文件无法读取。请在书库中检查文件，必要时重新关联。',

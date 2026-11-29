@@ -70,7 +70,7 @@ async function capabilities(conversions, permissions) {
       epubLayouts: ['horizontal', 'vertical-rtl'],
       pdfPreview: Boolean(pdfAvailable),
     },
-    workflow: '先用书名查询并取得书库 ID。PDF 可选择几页离线试转，确认后用试转任务 ID 转换全书。长任务提交后按任务 ID 查进度。',
+    workflow: '按书名查询并取得书库 ID，查看详情可核对原件和转换版本。PDF 可选择几页离线试转，确认后用试转任务 ID 转换全书。长任务提交后按任务 ID 查进度。',
   };
 }
 
@@ -87,6 +87,11 @@ export async function callMcpTool(input, { library, conversions, permissions = l
       items: books.items.map(({ id, title, author, year, language, format, availability }) =>
         ({ id, title, author, year, language, format, availability })),
     };
+  }
+  if (name === 'get_library_book') {
+    const details = await library.bookDetails(args.libraryId, args.page);
+    if (!details) throw new McpToolError('BOOK_NOT_FOUND', 404);
+    return details;
   }
   if (name === 'list_conversion_jobs') {
     const { query, libraryId, status, page = 1 } = args;
