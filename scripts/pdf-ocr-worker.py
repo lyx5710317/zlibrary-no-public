@@ -18,6 +18,8 @@ MODELS = {
 }
 LANGUAGES = {"zh-Hant": "chinese_cht", "ja": "japan"}
 LOW_CONFIDENCE = 0.8
+OCR_MAX_SIDE = 2400
+OCR_DPI = 220
 
 
 @dataclass(frozen=True)
@@ -270,7 +272,7 @@ def recognize_band(image, engine, layout):
 
 
 def recognize(page, engine, layout, bands):
-    image = render_page(page, max_side=2400, dpi=220)
+    image = render_page(page, max_side=OCR_MAX_SIDE, dpi=OCR_DPI)
     if len(bands) == 1:
         return recognize_band(image, engine, layout)
     texts, low_confidence = [], []
@@ -281,6 +283,23 @@ def recognize(page, engine, layout, bands):
             texts.append(text)
         low_confidence.extend(uncertain)
     return "\n\n".join(texts), low_confidence[:25]
+
+
+def recognize_note_lines(page, engine):
+    image = render_page(page, max_side=OCR_MAX_SIDE, dpi=OCR_DPI)
+    width, height = image.size
+    result = engine(image)
+    lines, boxes = [], []
+    if result.txts:
+        for text, box in zip(result.txts, result.boxes, strict=True):
+            text = text.strip()
+            if text:
+                left, top = box.min(axis=0)
+                right, bottom = box.max(axis=0)
+                lines.append(text)
+                boxes.append([round(float(value), 5) for value in
+                              (left / width, top / height, right / width, bottom / height)])
+    return lines, boxes
 
 
 def fold_lines(text):
@@ -305,7 +324,7 @@ def select_pages(value, total):
 
 
 def main(filename, mode, pages=None, preview_dir=None, layout="horizontal", language="auto",
-         continue_on_page_error=False, image_only=False):
+         continue_on_page_error=False, image_only=False, note_lines=False):
     try:
         import pypdfium2 as pdfium
     except Exception:
@@ -354,7 +373,10 @@ def main(filename, mode, pages=None, preview_dir=None, layout="horizontal", lang
                                 except Exception:
                                     emit(error="OCR_RUNTIME")
                                     return 1
-                            text, frame["lowConfidence"] = recognize(page, engine, layout, bands)
+                            if note_lines:
+                                frame["lines"], frame["boxes"] = recognize_note_lines(page, engine)
+                            else:
+                                text, frame["lowConfidence"] = recognize(page, engine, layout, bands)
                         frame["text"] = fold_lines(text)
                         if tolerate_page_error and "warning" not in frame and not frame["text"].strip():
                             frame["warning"] = "EMPTY"
@@ -383,6 +405,7 @@ if __name__ == "__main__":
     parser.add_argument("--preview-dir", type=Path)
     parser.add_argument("--continue-on-page-error", action="store_true")
     parser.add_argument("--image-only", action="store_true")
+    parser.add_argument("--note-lines", action="store_true")
     parser.add_argument("--layout", choices=("horizontal", "vertical-rtl"), default="horizontal")
     parser.add_argument("--language", choices=("auto", *LANGUAGES), default="auto")
     args = parser.parse_args()
@@ -390,5 +413,9 @@ if __name__ == "__main__":
         parser.error("--preview-dir must be an existing absolute directory")
     if args.image_only and (args.preview_dir is None or not re.fullmatch(r"\d{1,4}", args.pages or "")):
         parser.error("--image-only requires --preview-dir and a single page number")
+    if args.note_lines and (args.mode != "ocr" or args.layout != "horizontal" or args.language != "auto"
+                            or args.preview_dir is not None or args.image_only or args.continue_on_page_error
+                            or not re.fullmatch(r"\d{1,4}", args.pages or "")):
+        parser.error("--note-lines requires one horizontal page and default OCR")
     raise SystemExit(main(args.filename, args.mode, args.pages, args.preview_dir, args.layout, args.language,
-                          args.continue_on_page_error, args.image_only))
+                          args.continue_on_page_error, args.image_only, args.note_lines))

@@ -188,7 +188,6 @@
               <select id="ai-preference-source" aria-describedby="ai-preference-status" disabled>
                 <option value="rules">本地规则（不使用模型）</option>
                 <option value="api">自定义 API</option>
-                <option value="local">应用内离线模型</option>
               </select>
             </label>
           </div>
@@ -253,58 +252,75 @@
               <button id="mcp-save-permissions" class="button" type="submit" disabled>保存权限</button>
             </fieldset>
           </form>
-          <div id="mcp-setup" hidden>
-            <div class="settings-actions">
-              <label for="mcp-config-type">Agent 客户端</label>
-              <select id="mcp-config-type">
-                <option value="mcpServers">通用 JSON</option>
-                <optgroup label="国内客户端">
-                  <option value="qwenwork">千问办公</option>
-                  <option value="qoder-cn">Qoder 中国版</option>
-                  <option value="kimi-code">Kimi Code CLI</option>
-                  <option value="zcode">智谱 ZCode</option>
-                  <option value="trae-cn">TRAE 中国版</option>
-                  <option value="codebuddy">腾讯 CodeBuddy CLI</option>
-                  <option value="qwen-code">Qwen Code</option>
-                </optgroup>
-                <optgroup label="其他客户端">
-                  <option value="servers">VS Code（编辑器）</option>
-                  <option value="copilot">VS Code Copilot</option>
-                  <option value="codex">Codex（TOML）</option>
-                  <option value="claude-code">Claude Code</option>
-                  <option value="ollama-codex">Ollama + Codex</option>
-                </optgroup>
-              </select>
-              <button id="mcp-copy" class="button" type="button">复制配置</button>
-              <a id="mcp-client-docs" class="button small" target="_blank" rel="noopener noreferrer" hidden>客户端文档 ↗</a>
+          <section id="mcp-tool-catalog" class="mcp-section" aria-labelledby="mcp-tool-title">
+            <header class="mcp-section-header">
+              <h3 id="mcp-tool-title">工具</h3>
+              <p id="mcp-tool-count" aria-live="polite"></p>
+            </header>
+            <div id="mcp-tool-groups"></div>
+          </section>
+          <section class="mcp-section" aria-labelledby="mcp-client-title">
+            <h3 id="mcp-client-title">Agent 客户端</h3>
+            <div class="mcp-table-shell">
+              <table id="mcp-client-table" class="mcp-table" aria-labelledby="mcp-client-title">
+                <thead><tr><th scope="col">客户端</th><th scope="col">配置位置</th><th scope="col">操作</th></tr></thead>
+                <tbody></tbody>
+              </table>
             </div>
-            <p id="mcp-client-hint" hidden></p>
-            <textarea id="mcp-config" aria-label="本地 MCP 配置" readonly rows="5" spellcheck="false"></textarea>
-            <div class="settings-actions">
-              <label for="mcp-sample-type">试用指令</label>
-              <select id="mcp-sample-type">
-                <option value="capabilities">验证连接</option>
-                <option value="search">按书名查书</option>
-                <option value="workflow">试转并确认后转换</option>
-                <option value="history">找回任务和结果</option>
-                <option value="delivery-status">查询下载和入库状态</option>
-                <option value="delivery-workflow">找版本并发送</option>
-              </select>
-              <button id="mcp-copy-sample" class="button" type="button">复制试用指令</button>
+            <div id="mcp-setup" hidden>
+              <div class="settings-actions">
+                <h4 id="mcp-client-config-title"></h4>
+                <button id="mcp-copy" class="button" type="button">复制配置</button>
+                <a id="mcp-client-docs" class="button small" target="_blank" rel="noopener noreferrer" hidden>客户端文档 ↗</a>
+              </div>
+              <p id="mcp-client-hint" hidden></p>
+              <textarea id="mcp-config" aria-label="本地 MCP 配置" readonly rows="5" spellcheck="false"></textarea>
+              <div class="settings-actions">
+                <label for="mcp-sample-type">试用指令</label>
+                <select id="mcp-sample-type">
+                  <option value="capabilities">验证连接</option>
+                  <option value="search">按书名查书</option>
+                  <option value="workflow">试转并确认后转换</option>
+                  <option value="history">找回任务和结果</option>
+                  <option value="delivery-status">查询下载和入库状态</option>
+                  <option value="delivery-workflow">找版本并发送</option>
+                </select>
+                <button id="mcp-copy-sample" class="button" type="button">复制试用指令</button>
+              </div>
+              <textarea id="mcp-sample" aria-label="Agent 试用指令" readonly rows="2" spellcheck="false"></textarea>
             </div>
-            <textarea id="mcp-sample" aria-label="Agent 试用指令" readonly rows="2" spellcheck="false"></textarea>
-          </div>
+          </section>
         </div>
       </details>
-      <details class="settings-group ai-disclosure"><summary id="ai-local-model-title">应用内小模型 <small data-summary="ai-local-model-title"></small></summary>
+      <details class="settings-group ai-disclosure" open><summary id="ai-local-model-title">应用内小模型 <small data-summary="ai-local-model-title"></small></summary>
         <div class="panel settings-panel">
-          <p>导入本机的 GGUF 模型，在离线 PDF 试转和全书转换时用于分段。</p>
-          <p id="local-model-status" role="status">正在检查离线模型…</p>
-          <div class="settings-actions">
-            <button id="local-model-import" class="button" type="button" disabled>导入 GGUF</button>
-            <button id="local-model-test" class="button" type="button" disabled>测试模型</button>
-            <button id="local-model-remove" class="button" type="button" disabled>移除应用内副本</button>
-          </div>
+          <section id="jupiter-model-card" class="jupiter-model-card" aria-labelledby="jupiter-model-title">
+            <header class="jupiter-model-header">
+              <div class="jupiter-model-heading">
+                <h3 id="jupiter-model-title"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#bot"></use></svg>PDF 注释识别</h3>
+                <p>模型按需下载。启用后可在本机离线标注横排扫描 PDF 的脚注、尾注和正文引用。</p>
+              </div>
+              <input id="jupiter-model-enabled" class="jupiter-model-switch" type="checkbox" role="switch" aria-label="启用 qwen35-08b-zlibrary-pdf-reflow" aria-describedby="jupiter-model-state" disabled>
+            </header>
+            <div class="jupiter-model-content">
+              <div class="jupiter-model-row">
+                <span class="jupiter-model-file"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#file"></use></svg></span>
+                <div class="jupiter-model-info">
+                  <h4 id="jupiter-model-name">qwen35-08b-zlibrary-pdf-reflow</h4>
+                  <p class="jupiter-model-meta"><span id="jupiter-model-state">读取状态…</span><span id="jupiter-model-details" hidden></span></p>
+                </div>
+                <button id="jupiter-model-download" class="button jupiter-download-button" type="button" disabled><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#download"></use></svg><span>下载模型</span></button>
+                <button id="jupiter-model-pause" class="button small jupiter-pause-button" type="button" hidden><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#pause"></use></svg>暂停下载</button>
+              </div>
+              <div class="jupiter-model-footer">
+                <progress id="jupiter-model-progress" aria-label="模型下载进度" hidden></progress>
+                <p id="jupiter-model-status" role="status" hidden></p>
+                <div id="jupiter-model-actions" class="settings-actions" hidden>
+                  <button id="jupiter-model-remove" class="button small danger-text" type="button" hidden>移除已下载模型</button>
+                </div>
+              </div>
+            </div>
+          </section>
         </div>
       </details>
     </section>
@@ -537,7 +553,6 @@
             <select id="conversion-ai-provider" aria-describedby="conversion-pdf-ai-help" disabled>
               <option value="rules">本地规则（不使用模型）</option>
               <option value="api">自定义 API</option>
-              <option value="local">应用内离线模型</option>
             </select>
           </label>
           <p id="conversion-pdf-ai-help" role="status"></p>
@@ -702,6 +717,16 @@
               <summary>识别置信度较低的文字</summary>
               <ul id="conversion-preview-low-lines"></ul>
             </details>
+            <section id="conversion-jupiter-preview" class="conversion-jupiter-preview" aria-labelledby="conversion-jupiter-title" hidden>
+              <h5 id="conversion-jupiter-title">脚注与尾注预览</h5>
+              <p id="conversion-jupiter-status" role="status"></p>
+              <div class="settings-actions">
+                <button id="conversion-jupiter-start" type="button" class="button small" disabled>识别本页脚注与尾注</button>
+                <button id="conversion-jupiter-cancel" type="button" class="button small" hidden>取消识别</button>
+                <button id="conversion-jupiter-settings" type="button" class="text-button" hidden>查看模型设置</button>
+              </div>
+              <ol id="conversion-jupiter-notes" class="conversion-jupiter-notes" hidden></ol>
+            </section>
           </section>
         </div>
       </div>

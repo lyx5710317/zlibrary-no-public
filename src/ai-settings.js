@@ -10,7 +10,7 @@ const maxResponseBytes = 256 * 1024;
 const timeoutMs = 60_000;
 const idPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const badSettings = 'AI 配置无法读取，请检查数据目录中的 ai-settings.json。';
-const pdfSources = new Set(['rules', 'api', 'local']);
+const pdfSources = new Set(['rules', 'api']);
 
 function modelName(value) {
   if (typeof value !== 'string' || value.length > 200 || /[\u0000-\u001f\u007f]/u.test(value)) {
@@ -225,30 +225,38 @@ export function createAiSettings({ dataDir, demo, credentials, fetchImpl = fetch
     return data.baseUrl && data.model ? { id: data.id, model: data.model, location: apiLocation(data.baseUrl) } : null;
   }
 
+  function withPreference(work) {
+    const task = preferenceWrites.then(work);
+    preferenceWrites = task.catch(() => {});
+    return task;
+  }
+
   async function getPreference() {
     if (demo) return 'rules';
-    await preferenceWrites;
-    if (preference) return preference;
-    try {
-      const saved = JSON.parse(await readFile(preferenceFile, 'utf8'));
-      if (saved?.version === 1 && pdfSources.has(saved.source)) preference ??= saved.source;
-    } catch (error) {
-      if (error.code && error.code !== 'ENOENT') throw new Error('无法读取已保存的 PDF 默认处理方式。');
-    }
-    return preference ?? 'rules';
+    return withPreference(async () => {
+      if (preference) return preference;
+      try {
+        const saved = JSON.parse(await readFile(preferenceFile, 'utf8'));
+        if (saved?.version === 1) {
+          if (pdfSources.has(saved.source)) return preference = saved.source;
+          if (saved.source === 'local') await atomicJson(preferenceFile, { version: 1, source: 'rules' }).catch(() => {});
+        }
+      } catch (error) {
+        if (error.code && error.code !== 'ENOENT') throw new Error('无法读取已保存的 PDF 默认处理方式。');
+      }
+      return preference = 'rules';
+    });
   }
 
   async function savePreference(input) {
     if (demo) throw new Error('请在真实模式中设置 PDF 默认处理方式。');
     if (!pdfSources.has(input?.source)) throw new Error('请选择有效的 PDF 默认处理方式。');
     const { source } = input;
-    const task = preferenceWrites.then(async () => {
+    await withPreference(async () => {
       try { await atomicJson(preferenceFile, { version: 1, source }); }
       catch { throw new Error('无法保存 PDF 默认处理方式，请检查数据目录权限。'); }
       preference = source;
     });
-    preferenceWrites = task.catch(() => {});
-    await task;
   }
 
   async function savedFormatter(expectedId) {

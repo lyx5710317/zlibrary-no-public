@@ -126,6 +126,52 @@ export function mcpToolsForPermissions(permissions) {
   });
 }
 
+const catalogGroups = [
+  { id: 'library', label: '本地书库', descriptions: {
+    get_app_capabilities: '查看授权范围和可转换格式。',
+    search_library: '按书名、作者或格式查找本地书籍。',
+    get_library_book: '查看书籍详情、原件和转换版本。',
+  } },
+  { id: 'conversion', label: '格式转换', descriptions: {
+    preview_conversion: '用本地规则试转 PDF 的指定页。',
+    submit_conversion: '提交离线转换或按试转设置转换全书。',
+    get_conversion_job: '查询转换状态、进度和生成结果。',
+    list_conversion_jobs: '按书名、书籍 ID 或状态查找转换任务。',
+    cancel_conversion: '取消排队或运行中的转换任务。',
+  } },
+  { id: 'download', label: '找书与下载', descriptions: {
+    list_download_jobs: '查找桌面下载队列中的任务。',
+    get_download_job: '查询下载进度和完成后的书库 ID。',
+    search_source_books: '使用桌面配置的书源联网找书。',
+    get_source_search: '查看搜索进度和可下载版本。',
+    enqueue_download: '将所选版本加入桌面下载队列。',
+  } },
+  { id: 'handoff', label: 'CalibreNo 交接', descriptions: {
+    list_calibreno_handoffs: '查找发送记录和入库回执。',
+    get_calibreno_handoff: '查询一笔交接的发送状态或入库回执。',
+    send_to_calibreno: '将书籍发送到已选的待整理文件夹。',
+  } },
+];
+const catalogPresentation = new Map(catalogGroups.flatMap(({ id, descriptions }) =>
+  Object.entries(descriptions).map(([name, description]) => [name, { id, description }])));
+
+export function mcpToolCatalog(permissions, ready) {
+  const exposed = new Map((ready ? mcpToolsForPermissions(permissions) : []).map(item => [item.name, item]));
+  const groups = new Map(catalogGroups.map(({ id, label }) => [id, { id, label, tools: [] }]));
+  const unavailable = ready ? 'permission' : 'disabled';
+  for (const { name, description } of mcpTools) {
+    const presentation = catalogPresentation.get(name) ?? { id: 'library', description };
+    const tool = { name, description: presentation.description, status: exposed.has(name) ? 'available' : unavailable };
+    if (name === 'get_conversion_job') {
+      const properties = exposed.get(name)?.inputSchema.properties;
+      const previewText = properties && Object.hasOwn(properties, 'previewText');
+      tool.options = [{ name: 'previewText', label: '读取试转文字', status: previewText ? 'available' : unavailable }];
+    }
+    groups.get(presentation.id).tools.push(tool);
+  }
+  return { availableCount: exposed.size, totalCount: mcpTools.length, groups: [...groups.values()] };
+}
+
 const definitions = new Map(mcpTools.map(item => [item.name, item.inputSchema]));
 
 function isObject(value) {

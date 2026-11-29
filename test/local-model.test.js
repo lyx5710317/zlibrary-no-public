@@ -4,8 +4,7 @@ import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { setTimeout } from 'node:timers/promises';
-import { createLocalModel } from '../src/local-model.js';
+import { createManagedModelRuntime } from '../src/local-model.js';
 
 const simulatedLlama = `
 import http from 'node:http';
@@ -18,14 +17,25 @@ const server = http.createServer((req, res) => {
   }
   res.setHeader('Content-Type', 'application/json');
   if (req.url === '/v1/models') return res.end(JSON.stringify({data:[{id:alias}]}));
-  if (req.url !== '/v1/chat/completions') return res.writeHead(404).end();
+  if (!['/tokenize', '/completion'].includes(req.url)) return res.writeHead(404).end();
   let body = '';
   req.on('data', chunk => { body += chunk; });
   req.on('end', () => {
     const parsed = JSON.parse(body);
-    if (parsed.messages[0].content === 'delay') return;
-    const result = { joins: [], schema: parsed.response_format?.json_schema?.schema };
-    return res.end(JSON.stringify({choices:[{message:{content: JSON.stringify(result)}}]}));
+    if (req.url === '/tokenize') {
+      if (parsed.add_special !== false || parsed.parse_special !== false) return res.writeHead(400).end();
+      return res.end(JSON.stringify({ tokens: [...parsed.content].map(value => value.codePointAt(0)) }));
+    }
+    const ids = parsed.logit_bias.map(([id]) => id);
+    if (parsed.n_predict !== 1 || parsed.n_probs !== ids.length || parsed.top_k !== ids.length || parsed.temperature !== 1
+        || parsed.post_sampling_probs !== true || parsed.logit_bias.some(([, amount]) => amount !== 100)) return res.writeHead(400).end();
+    const results = parsed.prompt.map((tokens, index) => {
+      const text = String.fromCodePoint(...tokens);
+      const top = ids.map((id, offset) => ({ id, prob: ((text.startsWith('odds') ? 4 : 2) + offset) / 10 })).reverse();
+      if (text === 'missing') top[0].id = 9000;
+      return { index, truncated: text === 'truncated', completion_probabilities: [{ top_probs: top }] };
+    });
+    return res.end(JSON.stringify(results.length === 1 ? results[0] : results.reverse()));
   });
 });
 server.listen(port, '127.0.0.1');
@@ -42,7 +52,7 @@ async function fixture(t) {
   const starts = [];
   const processes = [];
   const options = {
-    dataDir, runtimePath,
+    runtimePath,
     startProcess(runtime, args, opts) {
       assert.equal(runtime, runtimePath);
       starts.push({ args, opts });
@@ -53,7 +63,7 @@ async function fixture(t) {
   };
   const services = [];
   function service(overrides = {}) {
-    const instance = createLocalModel({ ...options, ...overrides });
+    const instance = createManagedModelRuntime({ ...options, ...overrides });
     services.push(instance);
     return instance;
   }
@@ -72,102 +82,50 @@ async function fixture(t) {
   return { service, model, source, dataDir, starts, processes };
 }
 
-test('managed model imports GGUF atomically, preserves source, and reloads its manifest', async t => {
-  const { service, model, source, dataDir } = await fixture(t);
-  const file = source('中文模型');
-  const malformed = source('invalid');
-  const truncated = source('truncated');
-  await writeFile(file, model);
-  await writeFile(malformed, 'not a GGUF');
-  await writeFile(truncated, model.subarray(0, 48));
-  const app = service();
-  assert.deepEqual(await app.snapshot(), {
-    available: true, configured: false, model: '', bytes: 0, busy: false, running: false,
-  });
-  const installed = await app.install(file);
-  assert.equal(installed.model, '中文模型');
-  assert.equal(installed.busy, false);
-  assert.equal(installed.bytes, model.length);
-  const profile = await app.profile();
-  await assert.rejects(app.install(malformed), /GGUF/);
-  await assert.rejects(app.install(truncated), /GGUF/);
-  assert.deepEqual(await app.profile(), profile);
-  assert.deepEqual(await service().profile(), profile);
-  const registry = await readFile(path.join(dataDir, 'local-model', 'model.json'), 'utf8');
-  assert.ok(!registry.includes(file));
-  const disabled = service({ runtimePath: undefined });
-  assert.equal((await disabled.snapshot()).configured, false);
-  assert.equal((await disabled.snapshot()).model, '中文模型');
-  await disabled.remove();
-  assert.deepEqual(await readFile(file), model);
-  assert.deepEqual(await readdir(path.join(dataDir, 'local-model')), ['model.json']);
-});
-
-test('portable model generation uses one authenticated offline process and respects the JSON schema', async t => {
-  const { service, model, source, processes, starts } = await fixture(t);
-  const file = source('layout-model');
-  await writeFile(file, model);
-  const app = service();
-  await app.install(file);
-  assert.deepEqual(await app.test(), { ok: true });
-  const profile = await app.profile();
-  const formatter = await app.formatter(profile.id);
-  const schema = { type: 'object', properties: { joins: { type: 'array' } } };
-  const answer = await formatter.complete({ messages: [{ role: 'user', content: '合并原来的断行。' }], schema });
-  assert.deepEqual(JSON.parse(answer).schema, schema);
+test('managed scoring uses one authenticated offline runtime and leaves legacy files intact', async t => {
+  const { service, dataDir, model, source, starts, processes } = await fixture(t);
+  const file = source('jupiter');
+  const legacy = path.join(dataDir, 'local-model');
+  await mkdir(legacy);
+  const legacyFiles = new Map([['old.gguf', model], ['old.part', model.subarray(0, 48)],
+    ['model.json', Buffer.from('{"version":1,"model":null}')]]);
+  await Promise.all([writeFile(file, model), ...[...legacyFiles].map(([name, data]) => writeFile(path.join(legacy, name), data))]);
+  const id = 'a'.repeat(64);
+  const managed = service({ profile: async () => ({ file, id }) });
+  assert.equal(await managed.available(), true);
+  assert.deepEqual(await managed.scoreTokens(id, ['even values', 'odds values'], ['B', 'C']), [
+    [Math.log(0.2), Math.log(0.3)], [Math.log(0.4), Math.log(0.5)],
+  ]);
+  assert.deepEqual(await managed.scoreTokens(id, ['one'], ['C', 'B']), [[Math.log(0.2), Math.log(0.3)]]);
   assert.equal(starts.length, 1);
+  assert.equal(starts[0].args[starts[0].args.indexOf('--model') + 1], file);
   assert.ok(starts[0].args.includes('--offline'));
   assert.ok(starts[0].args.includes('127.0.0.1'));
   assert.ok(starts[0].opts.env.LLAMA_API_KEY);
-  await app.remove();
-  assert.equal(processes[0].exitCode !== null || processes[0].signalCode !== null, true);
-  await assert.rejects(formatter.complete({ messages: [{ role: 'user', content: 'old' }] }), /已变更/);
+
+  const stopped = managed.scoreTokens(id, ['unloading'], ['B', 'C']);
+  const aborted = assert.rejects(stopped, { name: 'AbortError' });
+  await managed.unload();
+  await aborted;
+  assert.ok(processes[0].exitCode !== null || processes[0].signalCode !== null);
+  assert.deepEqual(await managed.scoreTokens(id, ['again'], ['B', 'C']), [[Math.log(0.2), Math.log(0.3)]]);
+  assert.equal(starts.length, 2);
+  await managed.close();
+  assert.deepEqual((await readdir(legacy)).sort(), [...legacyFiles.keys()].sort());
+  for (const [name, bytes] of legacyFiles) assert.deepEqual(await readFile(path.join(legacy, name)), bytes);
 });
 
-test('cancellation stops managed inference and leaves the imported file available', async t => {
-  const { service, model, source, processes } = await fixture(t);
-  const file = source('abort-test');
+test('managed scoring rejects mismatched versions, incomplete scores and truncated prompts', async t => {
+  const { service, model, source, starts } = await fixture(t);
+  const file = source('jupiter');
   await writeFile(file, model);
-  const app = service();
-  const cancelled = AbortSignal.abort();
-  await assert.rejects(app.install(file, { signal: cancelled }), { name: 'AbortError' });
-  assert.equal(await app.profile(), null);
-  await app.install(file);
-  await app.test();
-  const profile = await app.profile();
-  const formatter = await app.formatter(profile.id);
-  const signal = AbortSignal.timeout(200);
-  await assert.rejects(formatter.complete({ messages: [{ role: 'user', content: 'delay' }], signal }), { name: 'TimeoutError' });
-  await app.close();
-  assert.equal(processes[0].exitCode !== null || processes[0].signalCode !== null, true);
-  assert.deepEqual(await readFile(file), model);
-});
-
-test('reading the model profile stays responsive while the runtime is stopping', async t => {
-  const { service, model, source, processes } = await fixture(t);
-  const file = source('committed-model');
-  await writeFile(file, model);
-  const app = service();
-  await app.install(file);
-  await app.test();
-  const profile = await app.profile();
-  const formatter = await app.formatter(profile.id);
-  const child = processes[0];
-  const kill = child.kill.bind(child);
-  const stopping = new Promise(resolve => { child.kill = resolve; });
-  const removal = app.remove();
-  try {
-    await stopping;
-    assert.deepEqual(await Promise.race([
-      app.profile(),
-      setTimeout(1000, undefined, { ref: false }).then(() => assert.fail('reading the profile waited for the pending write')),
-    ]), profile);
-    await assert.rejects(formatter.complete({
-      messages: [{ role: 'user', content: 'pending' }], signal: AbortSignal.timeout(50),
-    }), { name: 'TimeoutError' });
-  } finally {
-    kill();
-    await removal;
-  }
-  assert.equal(await app.profile(), null);
+  const id = 'b'.repeat(64);
+  const managed = service({ profile: async () => ({ file, id }) });
+  await assert.rejects(managed.scoreTokens('c'.repeat(64), ['old model'], ['B', 'C']), /版本已变更/);
+  await assert.rejects(managed.scoreTokens(id, Array(17).fill('input'), ['B', 'C']), /无效/);
+  await assert.rejects(managed.scoreTokens(id, ['duplicate'], ['B', 'B']), /无效/);
+  assert.equal(starts.length, 0);
+  await assert.rejects(managed.scoreTokens(id, ['missing'], ['B', 'C']), /评分/);
+  await assert.rejects(managed.scoreTokens(id, ['truncated'], ['B', 'C']), /评分/);
+  assert.equal(starts.length, 1);
 });

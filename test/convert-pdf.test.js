@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { setTimeout } from 'node:timers/promises';
-import { extractPdfPages, renderPdfPage } from '../src/convert-pdf.js';
+import { extractPdfNotePage, extractPdfPages, renderPdfPage } from '../src/convert-pdf.js';
 
 async function fakePdfWorker(t) {
   const root = await mkdtemp(path.join(tmpdir(), 'zlib-pdf-pages-'));
@@ -23,7 +23,13 @@ async function fakePdfWorker(t) {
     const path = require('node:path');
     const args = process.argv.slice(2);
     const selected = args.includes('--pages') ? args[args.indexOf('--pages') + 1].split(',').map(Number) : [1, 2, 3];
-    if (args.includes('--image-only')) {
+    if (args.includes('--note-lines')) {
+      if (JSON.stringify(args) !== JSON.stringify(['ocr', '--pages', String(selected[0]), '--note-lines'])) process.exit(2);
+      const page = selected[0];
+      const lines = page === 1 ? [] : ['前文', '① 日本語的註。'];
+      const boxes = page === 1 ? [] : [[0.12345, 0.2, 0.9, 0.25], [0.11111, 0.8, 0.92222, 0.86667]];
+      process.stdout.write(JSON.stringify({page,total:3,text:'',ocr:true,lines,boxes}) + '\n');
+    } else if (args.includes('--image-only')) {
       writeFileSync(path.join(args[args.indexOf('--preview-dir') + 1], 'page-' + selected[0] + '.jpg'), 'fixture image');
       process.stdout.write(JSON.stringify({page:selected[0],total:3,text:'',ocr:false,image:true}) + '\n');
     } else if (!args.includes('--continue-on-page-error') && selected.includes(3)) {
@@ -95,6 +101,27 @@ test('PDF image-only rendering runs separately without recognizing text', async 
   assert.equal(await renderPdfPage({ executable, input, page: 2, previewDirectory }), true);
   assert.equal(await readFile(path.join(previewDirectory, 'page-2.jpg'), 'utf8'), 'fixture image');
   await assert.rejects(renderPdfPage({ executable, input, page: 0, previewDirectory }), /页码超出/);
+});
+
+test('PDF note extraction forces horizontal OCR for one physical page and preserves raw geometry', async t => {
+  const { executable, input } = await fakePdfWorker(t);
+  assert.deepEqual(await extractPdfNotePage({ executable, input, page: 2 }), {
+    page: 2, total: 3, lines: ['前文', '① 日本語的註。'],
+    boxes: [[0.12345, 0.2, 0.9, 0.25], [0.11111, 0.8, 0.92222, 0.86667]],
+  });
+  assert.deepEqual(await extractPdfNotePage({ executable, input, page: 1 }), { page: 1, total: 3, lines: [], boxes: [] });
+  const [regular] = await extractPdfPages({ executable, input, pages: [2] });
+  assert.ok(!Object.hasOwn(regular, 'boxes'));
+  await assert.rejects(extractPdfNotePage({ executable, input, page: 0 }), /页码超出/u);
+});
+
+test('PDF note extraction rejects malformed boxes and reports unsupported workers', async t => {
+  const { executable, input } = await fakePdfWorker(t);
+  const options = { executable, input, page: 2 };
+  await writeFile(input, "console.log(JSON.stringify({page:2,total:3,text:'',ocr:true,lines:['note'],boxes:[[0.1,0.2,2,0.4]]}));");
+  await assert.rejects(extractPdfNotePage(options), /无法读取的页面结果/u);
+  await writeFile(input, 'process.exitCode = 2;');
+  await assert.rejects(extractPdfNotePage(options), /不支持脚注行定位/u);
 });
 
 test('PDF rejects an oversized multibyte worker frame before persisting its page', async t => {

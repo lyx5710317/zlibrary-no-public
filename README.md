@@ -95,7 +95,7 @@ Windows 的最小化、最大化和关闭按钮位于应用右上角。拖动顶
 
 ### 可选 AI 分段
 
-在「AI配置 → PDF 默认处理方式」可保存本地规则、自定义 API 或应用内离线模型。新建 PDF 任务可以临时改选，并查看模型名称和处理位置。自定义 API 在同页填写兼容 OpenAI 的地址、模型名和密钥。Windows x64 自带 GGUF 推理引擎，可在「应用内小模型」导入自备权重。 [AI 配置与 PDF 任务](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#4-ai-配置页)
+在「AI配置 → PDF 默认处理方式」可保存本地规则或自定义 API，新建 PDF 任务也可临时改选。Windows x64 的「应用内小模型」提供可选的 `qwen35-08b-zlibrary-pdf-reflow`，由用户点击「下载模型」后从 GitHub 获取。下载并启用后，可在横排扫描 PDF 的试转页离线识别脚注和尾注。 [AI 配置与 PDF 任务](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#4-ai-配置页)
 
 ### 本机 Agent 和 MCP
 

@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import test from 'node:test';
 import { createConversions } from '../src/conversions.js';
-import { createLocalLibrary } from '../src/local-library.js';
+import { createLocalLibrary, inspectLocalConversionSource } from '../src/local-library.js';
+import { createPdfWorkspaces } from '../src/pdf-workspace.js';
 
 async function waitFor(service, id, status, { canResume = false } = {}) {
   for (let attempt = 0; attempt < 200; attempt++) {
@@ -72,12 +73,66 @@ test('PDF submissions use the displayed model revision and omitted AI still uses
   const displayed = await service.pdfAiPreference();
   assert.equal(displayed.source, 'api');
   assert.deepEqual(displayed.sources.api, { available: true, model: api.model, location: 'local', revision: api.id });
+  assert.deepEqual(Object.keys(displayed.sources), ['rules', 'api']);
   api = { id: randomUUID(), model: '远程模型', location: 'remote' };
   const { selectionId } = await service.selectLocalFile(source);
   const input = { selectionId, format: 'EPUB', requestId: randomUUID() };
   await assert.rejects(service.start({ ...input, ai: true, aiRevision: displayed.sources.api.revision }), /AI 配置已变更/);
   const { job } = await service.start(input);
   assert.equal((await waitFor(service, job.id, 'completed')).aiModel, undefined);
+});
+
+test('legacy GGUF previews and checkpoints remain readable without running their retired provider', async t => {
+  const { root, source, originalBytes, open } = await fixture(t);
+  const sourceInfo = await inspectLocalConversionSource(source);
+  const { file, bytes, mtime, ctime } = sourceInfo;
+  const fingerprint = createHash('sha256').update(JSON.stringify([file, bytes, mtime, ctime])).digest('hex');
+  const now = new Date().toISOString();
+  const sourceLibraryId = randomUUID();
+  const historic = { sourceLibraryId, sourceTitle: '旧版自备模型 PDF', sourceFormat: 'PDF', format: 'EPUB', fingerprint,
+    ai: { id: randomUUID(), model: '旧版模型' }, aiProvider: 'local', createdAt: now, updatedAt: now };
+  const preview = { ...historic, id: randomUUID(), requestId: randomUUID(), status: 'completed', pages: [1] };
+  const running = { ...historic, id: randomUUID(), requestId: randomUUID(), status: 'running', pdfWorkspace: true };
+  const queued = { ...historic, id: randomUUID(), requestId: randomUUID(), status: 'queued', pages: [1] };
+  const saved = { page: 1, total: 1, text: '旧版模型保留的正文。', ocr: true, ai: 'checked' };
+  const previewDirectory = path.join(root, 'converted-books', preview.id);
+  const workspaces = createPdfWorkspaces(root);
+  await mkdir(previewDirectory, { recursive: true });
+  await workspaces.initialize(running.id, createHash('sha256').update(originalBytes).digest('hex'), 1);
+  await Promise.all([
+    writeFile(path.join(root, 'conversions.json'), JSON.stringify({ version: 1, jobs: [preview, running, queued] })),
+    writeFile(path.join(previewDirectory, 'preview.json'), JSON.stringify({ pages: [saved], aiSummary: { checked: 1, fallback: 0 } })),
+    workspaces.savePage(running.id, saved, { layout: 'horizontal', language: 'auto', ocr: true }, '旧版原始文字。'),
+  ]);
+
+  const service = open({ library: {
+    async derivedIdForJob() { return null; },
+    async conversionSource(id) { return id === sourceLibraryId ? sourceInfo : null; },
+  }, aiSettings: { async formatter() { assert.fail('the custom API must not be used for a legacy GGUF job'); } } });
+  const oldPreview = await service.job(preview.id);
+  assert.equal(oldPreview.aiProvider, 'local');
+  assert.equal(oldPreview.aiLocation, 'local');
+  assert.equal(oldPreview.aiModel, historic.ai.model);
+  assert.equal(oldPreview.canConvertAll, false);
+  assert.deepEqual(await service.previewResult(preview.id), { pages: [saved], canConvertAll: false });
+  assert.equal(await service.sourceForJupiterPreview(preview.id, 1), sourceInfo.file);
+  await assert.rejects(service.start({ previewJobId: preview.id, requestId: randomUUID(), format: 'EPUB' }), /旧版自备 GGUF/u);
+  await assert.rejects(service.start({ libraryId: sourceLibraryId, requestId: randomUUID(), format: 'EPUB', ai: 'local' }), /旧版自备 GGUF/u);
+
+  const recovered = await service.job(running.id);
+  assert.equal(recovered.status, 'interrupted');
+  assert.equal(recovered.pageCount, 1);
+  assert.match(recovered.error, /重新选择原 PDF/u);
+  assert.ok(!recovered.pdfCanResume);
+  const skipped = await service.job(queued.id);
+  assert.equal(skipped.status, 'interrupted');
+  assert.match(skipped.error, /旧版自备 GGUF/u);
+  const workspace = await service.pdfWorkspace(running.id);
+  assert.equal(workspace.canResume, false);
+  assert.equal(workspace.canExport, true);
+  assert.equal(workspace.canRerun, true);
+  assert.equal((await service.pdfPage(running.id, 1)).rawText, '旧版原始文字。');
+  await assert.rejects(service.resumePdf({ id: running.id, requestId: randomUUID() }), /旧版自备 GGUF/u);
 });
 
 test('PDF workspaces keep raw text, replace one page, verify a reselected file and export physical page locators offline', async t => {

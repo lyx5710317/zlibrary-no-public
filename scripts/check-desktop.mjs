@@ -7,6 +7,7 @@ import path from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { _electron as electron } from 'playwright-core';
+import { mcpToolCatalog } from '../src/mcp-stdio.js';
 
 const projectRoot = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
 const packagedExecutable = process.argv[2] && path.resolve(process.argv[2]);
@@ -56,6 +57,7 @@ try {
     permissions: { libraryRead: true, taskRead: true, previewText: false, conversionWrite: false,
       downloadRead: true, handoffRead: true, sourceSearch: false, downloadWrite: false, handoffWrite: false },
   };
+  mcpSnapshot.toolCatalog = mcpToolCatalog(mcpSnapshot.permissions, true);
   let blockedMcpRead;
   let mcpReadsDuringBurst = 0;
   await page.route('**/api/mcp', async route => {
@@ -68,6 +70,7 @@ try {
   await page.route('**/api/mcp/settings', route => {
     const { permissions } = route.request().postDataJSON();
     mcpSnapshot.permissions = permissions;
+    mcpSnapshot.toolCatalog = mcpToolCatalog(permissions, true);
     return route.fulfill({ json: mcpSnapshot });
   });
   await page.route('**/api/mcp/test', route => {
@@ -78,38 +81,55 @@ try {
   await page.getByRole('heading', { name: 'AI配置', exact: true }).waitFor();
   await page.locator('#ai-api-title').waitFor();
   await page.locator('#ai-mcp-title').click();
-  const clientType = page.locator('#mcp-config-type');
+  const clients = page.locator('#mcp-client-table');
+  const clientRow = key => clients.locator(`[data-mcp-client="${key}"]`);
+  const chooseClient = key => clientRow(key).locator('.mcp-client-configure').click();
   const clientConfig = page.locator('#mcp-config');
   const clientHint = page.locator('#mcp-client-hint');
-  await clientType.waitFor();
+  const toolCatalog = page.locator('#mcp-tool-catalog');
+  const toolCount = page.locator('#mcp-tool-count');
+  const toolRow = name => toolCatalog.locator(`[data-mcp-tool="${name}"]`);
+  await toolCount.filter({ hasText: /9\s*\/\s*16/ }).waitFor();
+  assert.equal(await toolCatalog.locator('[data-mcp-tool]').count(), 16);
+  await toolRow('submit_conversion').getByText('未授权', { exact: true }).waitFor();
+  await clients.waitFor();
+  await chooseClient('mcpServers');
   assert.deepEqual(JSON.parse(await clientConfig.inputValue()), { mcpServers: { zlibrary: launcher } });
-  await clientType.selectOption('codex');
+  await chooseClient('codex');
   const codexConfig = await clientConfig.inputValue();
   assert.ok(codexConfig.startsWith('[mcp_servers.zlibrary]\n'));
   assert.ok(codexConfig.includes('command = ' + JSON.stringify(launcher.command)));
   assert.ok(codexConfig.includes('args = [' + launcher.args.map(value => JSON.stringify(value)).join(', ') + ']'));
   assert.match(codexConfig, /\[mcp_servers\.zlibrary\.env\]\n"ELECTRON_RUN_AS_NODE" = "1"/);
   assert.match(await clientHint.textContent(), /\.codex\/config\.toml/);
-  await clientType.selectOption('ollama-codex');
+  await chooseClient('ollama-codex');
   assert.equal(await clientConfig.inputValue(), codexConfig);
   assert.match(await clientHint.textContent(), /ollama launch codex/);
-  await clientType.selectOption('servers');
+  await chooseClient('servers');
   assert.deepEqual(JSON.parse(await clientConfig.inputValue()), { servers: { zlibrary: { type: 'stdio', ...launcher } } });
   assert.match(await clientHint.textContent(), /MCP: Open User Configuration/);
-  await clientType.selectOption('copilot');
+  await chooseClient('copilot');
   assert.deepEqual(JSON.parse(await clientConfig.inputValue()), {
     mcpServers: { zlibrary: { type: 'stdio', ...launcher, tools: ['*'] } },
   });
   assert.match(await clientHint.textContent(), /\.copilot\/mcp-config\.json/);
-  await clientType.selectOption('qwenwork');
+  await chooseClient('qwenwork');
   assert.deepEqual(JSON.parse(await clientConfig.inputValue()), { mcpServers: { zlibrary: { type: 'stdio', ...launcher } } });
   assert.match(await clientHint.textContent(), /粘贴 JSON 配置/);
-  await clientType.selectOption('qoder-cn');
+  await clientRow('qoder-cn').getByText('Qoder', { exact: true }).waitFor();
+  await chooseClient('qoder-cn');
   assert.deepEqual(JSON.parse(await clientConfig.inputValue()), { mcpServers: { zlibrary: launcher } });
   assert.match(await clientHint.textContent(), /\.qoder-cn\/mcp\.json/);
-  await clientType.selectOption('kimi-code');
+  await page.evaluate(() => {
+    Object.defineProperty(navigator.clipboard, 'writeText', { configurable: true, value: async text => {
+      window.copiedMcpFixture = text;
+    } });
+  });
+  await clientRow('qoder-cn').locator('.mcp-client-copy').click();
+  assert.deepEqual(JSON.parse(await page.evaluate(() => window.copiedMcpFixture)), { mcpServers: { zlibrary: launcher } });
+  await chooseClient('kimi-code');
   assert.match(await clientHint.textContent(), /\.kimi-code\/mcp\.json/);
-  await clientType.selectOption('zcode');
+  await chooseClient('zcode');
   assert.match(await clientHint.textContent(), /完整配置/);
   const agentCheck = page.locator('#mcp-agent-check');
   const bridgeCheck = page.locator('#mcp-bridge-check');
@@ -167,10 +187,13 @@ try {
   await page.locator('#conversion-dialog').getByRole('button', { name: '关闭', exact: true }).click();
   await page.unroute('**/api/conversions?job=*');
   await page.locator('#mcp-permissions input[name="conversionWrite"]').check();
+  assert.match(await toolCount.textContent(), /9\s*\/\s*16/);
   await page.locator('#mcp-save-permissions').click();
   await page.locator('#mcp-status').filter({ hasText: '已保存 Agent 权限' }).waitFor();
   assert.equal(mcpSnapshot.permissions.conversionWrite, true);
   assert.equal(mcpSnapshot.permissions.previewText, false);
+  await toolCount.filter({ hasText: /12\s*\/\s*16/ }).waitFor();
+  await toolRow('submit_conversion').getByText('已授权', { exact: true }).waitFor();
   await sampleType.selectOption('workflow');
   assert.match(await sample.inputValue(), /等我确认后再转全书/);
   for (const permission of ['sourceSearch', 'downloadWrite', 'handoffWrite']) {
@@ -178,6 +201,7 @@ try {
   }
   await page.locator('#mcp-save-permissions').click();
   await page.waitForFunction(() => !document.querySelector('#mcp-sample-type [value="delivery-workflow"]').disabled);
+  await toolCount.filter({ hasText: /16\s*\/\s*16/ }).waitFor();
   await sampleType.selectOption('delivery-workflow');
   assert.match(await sample.inputValue(), /等我选定后再下载并发送到 CalibreNo/);
   await page.unroute('**/api/mcp');

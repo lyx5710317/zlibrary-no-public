@@ -2,18 +2,18 @@
 
 ## 当前验证版本
 
-Windows x64 1.1.8 曾生成未签名安装包，并通过安装包完整性和桌面演示冒烟检查。最新代码使用 Windows x64 便携包验证。源码自动化测试 335 项，334 项通过，Windows 上跳过 1 项符号链接测试。正式签名、全新机器安装及覆盖升级以各自的发布验收记录为准。
+Windows x64 1.1.8 曾生成未签名安装包，并通过安装包完整性和桌面演示冒烟检查。最新代码使用 Windows x64 便携包验证。源码自动化测试 345 项，344 项通过，Windows 上跳过 1 项符号链接测试。正式签名、全新机器安装及覆盖升级以各自的发布验收记录为准。
 
 - 转换支持 TXT 与 EPUB 互转、可重排 EPUB 横竖排切换和普通 FB2 转 EPUB。Windows 随包提供 PDF 文字层提取与离线 OCR。
 - Windows 打包版已验证从书库和本地文件断网将 EPUB 转为 PDF。中日混排样本输出四页 A4，PDF 中可找到两套随包字体、可提取的正文和可见插图。已核对固定版式文件的失败提示，以及重启后重新打开成品。源码桌面版另以《こころ》四页 EPUB 样本核对 2,971 个非空白字符，逐页与输入一致，并以独立样本验证振假名和脚注往返链接。 [打包版回归](../scripts/check-epub-pdf.mjs)
 - Windows 打包版可将无 DRM 的 MOBI 和 AZW3 离线转成 EPUB。已验证书库与本地文件入口、目录跳转、封面、字体、失败提示以及重启后打开结果。6 份输出通过 EPUBCheck。 [验收脚本](../scripts/check-kindle-conversion.mjs)
 - Windows 打包版已验证 EPUB 2 和 EPUB 3 离线转 AZW3。覆盖书库与本地选择、中文路径、封面、两级目录、加密输入、版式错误及带警告的结果在重启后的恢复。MCP 可对书库 EPUB 提交转换并查询生成的 AZW3。 [验收脚本](../scripts/check-epub-azw3.mjs)
 - 已在阻断外网的 Windows 打包版中验证从书库和本地文件处理混合 PDF，覆盖逐页保存、单页重跑、缺页续跑、重启后的原页查看，以及 Markdown 与带物理页码的 JSONL 同时导出。EPUB、TXT 和普通 FB2 已通过双格式导出回归，包含整本 Markdown 和索引式按章导出。
-- 本地 MCP 提供书库查询、试转、提交转换、查询进度和取消。已用独立客户端验证工具调用，并验证了 VS Code 的只读查询和智谱 ZCode 的工具发现。Windows 包内带本地 GGUF 推理运行时，模型权重由用户导入。 [转换、AI 与 MCP 验收记录](CONVERSION_AI_MCP_DEVELOPMENT.md)
-- PDF 默认处理方式已验证重启保留、任务覆盖、模型绑定、API 回退和真实 GGUF 推理。Windows MCP 验收覆盖分项授权、外部调用状态、任务历史和入库结果定位。智谱 ZCode 已对照默认和完整权限验证新版工具发现。 [打包版验收脚本](../scripts/check-ai-agent-workflows.mjs)
+- Windows x64 安装包内置推理运行时和许可文本。用户在「AI配置」点击「下载模型」时，从固定版本的 GitHub Release 获取 `qwen35-08b-zlibrary-pdf-reflow` 权重，安装并启用后可离线识别横排扫描 PDF 试转页的注释。 [模型使用与验收范围](CONVERSION_AI_MCP_DEVELOPMENT.md#qwen35-08b-zlibrary-pdf-reflow-pdf-注释试用)
+- MCP 配置页按组列出十六项工具、中文用途和授权状态，并列出 Qoder 等 Agent 客户端的接入配置。验收覆盖工具发现、分项授权、外部调用状态、任务历史和入库结果定位。 [打包版验收脚本](../scripts/check-ai-agent-workflows.mjs)
 - Agent 书籍详情、活动与首个离线转换 Skill 已在 Windows 便携包验证。Codex CLI 与 Kimi Code CLI 均通过真实隔离会话完成 PDF 试转、全书转 EPUB 和成品定位。另验证了默认五项、完整权限八项工具，以及从新会话找回任务。 [Agent 验收记录](CONVERSION_AI_MCP_DEVELOPMENT.md#离线转换-skill)
 - Agent 下载与 CalibreNo 交接在 Windows 便携包通过模拟书源和隔离书库验收，覆盖两版本择一、下载状态、重复提交、原文件名和内容，以及重启后查回入库回执。 [跨应用验收脚本](../scripts/check-agent-download-handoff.mjs)
-- 本轮审计验证了后台标签页归属、浏览器请求中退出、历史下载路径失效、损坏的网站书单记录，以及 GGUF 导入期间的状态查询。Windows 便携包强制终止界面进程后可自动恢复，同一后台服务继续提供下载状态。包内复验了离线 OCR、PDF 逐页重跑、语料导出与 MCP 权限。 [桌面回归](../scripts/check-desktop.mjs) · [离线转换回归](../scripts/check-offline-conversion.mjs)
+- 运行时审计验证了后台标签页归属、浏览器请求中退出、历史下载路径失效和损坏的网站书单记录。Windows 便携包强制终止界面进程后可自动恢复，同一后台服务继续提供下载状态。包内复验了离线 OCR、PDF 逐页重跑、语料导出与 MCP 权限。 [桌面回归](../scripts/check-desktop.mjs) · [离线转换回归](../scripts/check-offline-conversion.mjs)
 - PDF 多页重跑验收覆盖同批部分失败、取消、退出恢复、待复核页和重跑后双格式导出的原页定位。Windows 导出目录发布通过短时文件锁和已有目标目录保护验证。 [PDF 多页重跑](CONVERSION_AI_MCP_DEVELOPMENT.md#pdf-多页重跑)
 - Windows 打包版验证了多书批量语料导出，覆盖 EPUB、普通 FB2、TXT 和已处理 PDF、质量筛选、去重、按作品分集与原文定位。已完成的任务可在重启后查看。 [多书批量语料导出](CONVERSION_AI_MCP_DEVELOPMENT.md#多书批量语料导出)
 

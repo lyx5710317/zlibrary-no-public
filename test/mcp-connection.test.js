@@ -9,9 +9,12 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { callMcpTool, mcpToolFailure } from '../src/mcp-tools.js';
 import { createMcpConnection } from '../src/mcp-connection.js';
-import { runMcpStdio } from '../src/mcp-stdio.js';
+import { mcpTools, runMcpStdio } from '../src/mcp-stdio.js';
 import { defaultMcpPermissions, legacyMcpPermissions } from '../src/mcp-tool-access.js';
 import { startLibrary } from '../src/server.js';
+
+const catalogEntries = catalog => catalog.groups.flatMap(group => group.tools);
+const previewTool = catalog => catalogEntries(catalog).find(tool => tool.name === 'get_conversion_job');
 
 test('MCP has explicit opt-in and routes a typed library job through an authenticated stdio bridge', async t => {
   const dataDir = await mkdtemp(path.join(tmpdir(), 'zlib-mcp-integration-'));
@@ -41,9 +44,17 @@ test('MCP has explicit opt-in and routes a typed library job through an authenti
   const bridge = '/api/mcp/call';
   const local = { 'x-local-client': '1' };
   const search = { name: 'search_library', arguments: { query: '桥接' } };
-  assert.deepEqual(await (await get('/api/mcp')).json(), {
+  const { toolCatalog: disabledCatalog, ...disabled } = await (await get('/api/mcp')).json();
+  assert.deepEqual(disabled, {
     available: true, enabled: false, ready: false, permissions: defaultMcpPermissions,
   });
+  assert.equal(disabledCatalog.availableCount, 0);
+  assert.equal(disabledCatalog.totalCount, 16);
+  assert.deepEqual(disabledCatalog.groups.map(group => [group.id, group.tools.length]), [
+    ['library', 3], ['conversion', 5], ['download', 5], ['handoff', 3],
+  ]);
+  assert.ok(catalogEntries(disabledCatalog).every(tool => tool.status === 'disabled' && /\p{Script=Han}/u.test(tool.description)));
+  assert.equal(previewTool(disabledCatalog).options[0].status, 'disabled');
   await assert.rejects(readFile(registration), { code: 'ENOENT' });
   assert.equal((await post(bridge, search)).status, 403);
   assert.equal((await post(settings, { enabled: true })).status, 403);
@@ -90,6 +101,13 @@ test('MCP has explicit opt-in and routes a typed library job through an authenti
   assert.equal(discovered.find(tool => tool.name === 'get_library_book').annotations.readOnlyHint, true);
   assert.ok(!Object.hasOwn(discovered.find(tool => tool.name === 'get_conversion_job').inputSchema.properties, 'previewText'));
   snapshot = await (await get('/api/mcp')).json();
+  const catalog = snapshot.toolCatalog;
+  assert.equal(catalog.availableCount, 9);
+  assert.equal(catalog.totalCount, 16);
+  assert.deepEqual(catalogEntries(catalog).filter(tool => tool.status === 'available').map(tool => tool.name).sort(),
+    discovered.map(tool => tool.name).sort());
+  assert.equal(catalogEntries(catalog).find(tool => tool.name === 'enqueue_download').status, 'permission');
+  assert.deepEqual(previewTool(catalog).options, [{ name: 'previewText', label: '读取试转文字', status: 'permission' }]);
   assert.equal(snapshot.lastAgentCall.clientName, '本机 Agent');
   assert.equal(snapshot.lastAgentCall.tool, 'search_library');
   const detail = id => post(bridge, { name: 'get_library_book', arguments: { libraryId: id } }, auth);
@@ -161,7 +179,30 @@ test('previously enabled MCP settings keep their original access and new permiss
   await restarted.start(origin);
   assert.equal(restarted.snapshot().ready, true);
   assert.deepEqual(restarted.snapshot().permissions, defaultMcpPermissions);
+  const withPreview = await restarted.save({ enabled: true, permissions: { ...defaultMcpPermissions, previewText: true } });
+  assert.equal(withPreview.toolCatalog.availableCount, 9);
+  assert.equal(previewTool(withPreview.toolCatalog).options[0].status, 'available');
+  const withoutTasks = await restarted.save({ enabled: true, permissions: { ...withPreview.permissions, taskRead: false } });
+  assert.equal(withoutTasks.toolCatalog.availableCount, 7);
+  assert.equal(previewTool(withoutTasks.toolCatalog).status, 'permission');
+  assert.equal(previewTool(withoutTasks.toolCatalog).options[0].status, 'permission');
+  const full = Object.fromEntries(Object.keys(defaultMcpPermissions).map(key => [key, true]));
+  const { toolCatalog: allTools } = await restarted.save({ enabled: true, permissions: full });
+  assert.equal(allTools.availableCount, 16);
+  assert.equal(allTools.totalCount, 16);
+  assert.ok(catalogEntries(allTools).every(tool => tool.status === 'available'));
+  assert.deepEqual(catalogEntries(allTools).map(tool => tool.name).sort(), mcpTools.map(tool => tool.name).sort());
+  assert.equal(previewTool(allTools).options[0].status, 'available');
+  const { toolCatalog: disabledTools } = await restarted.save({ enabled: false });
+  assert.equal(disabledTools.availableCount, 0);
+  assert.ok(catalogEntries(disabledTools).every(tool => tool.status === 'disabled'));
+  assert.equal(previewTool(disabledTools).options[0].status, 'disabled');
   await restarted.close();
+  const demo = createMcpConnection({ dataDir, launcher, demo: true });
+  await demo.start(origin);
+  assert.equal(demo.snapshot().available, false);
+  assert.deepEqual(demo.snapshot().toolCatalog, disabledTools);
+  await demo.close();
   const older = { libraryRead: true, taskRead: false, previewText: false, conversionWrite: true };
   await writeFile(preferenceFile, JSON.stringify({ enabled: true, permissions: older }));
   const migrated = createMcpConnection({ dataDir, launcher });

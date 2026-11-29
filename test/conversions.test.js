@@ -147,7 +147,6 @@ test('TXT and EPUB are available without an external worker and missing PDF OCR 
   const pdfAi = { available: false, source: 'rules', sources: {
     rules: { available: false, location: 'local' },
     api: { available: false, model: '', location: 'remote' },
-    local: { available: false, model: '', location: 'local' },
   } };
   assert.deepEqual(await service.snapshot(), { available: true, pdfAvailable: false, epubPdfAvailable: false,
     kindleAvailable: false, epubAzw3Available: false, exportAvailable: false, pdfAi, jobs: [] });

@@ -80,6 +80,7 @@ const squirrelMetadata = [
   'Add-Type -AssemblyName System.IO.Compression.FileSystem',
   '$zip = [IO.Compression.ZipFile]::OpenRead($env:ZLIB_ARTIFACT_TO_CHECK)',
   'try {',
+  "  if ($zip.Entries | Where-Object { $_.FullName -match '(^|/)model-feed(/|$)|\\.gguf$' } | Select-Object -First 1) { throw 'Squirrel package contains model weights' }",
   "  $manifests = @($zip.Entries | Where-Object { $_.FullName -match '^[^/]+\\.nuspec$' })",
   "  if ($manifests.Count -ne 1) { throw 'Expected one Squirrel package manifest' }",
   '  $reader = [IO.StreamReader]::new($manifests[0].Open())',
@@ -94,10 +95,13 @@ const squirrelMetadata = [
 ].join('\n');
 
 async function checkBundle(archive, expected) {
-  const { extractFile } = await import('@electron/asar');
+  const { extractFile, listPackage } = await import('@electron/asar');
   const manifest = JSON.parse(extractFile(archive, 'package.json'));
   if (manifest.name !== expected.name || manifest.main !== expected.main || manifest.version !== expected.version) {
     throw new Error(`Packaged application manifest does not match ${expected.name} ${expected.version}`);
+  }
+  if (listPackage(archive).some(entry => /(^|[\\/])model-feed([\\/]|$)|\.gguf$/i.test(entry))) {
+    throw new Error('Application archive contains model weights');
   }
 }
 

@@ -6,6 +6,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startLibrary } from '../src/server.js';
 import { epubPdfRenderer } from './epub-pdf.js';
+import { fetchDesktopModel } from './model-download.js';
+import { jupiterAsset } from '../src/jupiter-model.js';
 import { calibreNoHandoffPreferences } from '../src/calibreno-handoff.js';
 import { migrateLegacyData, recoverInterruptedLegacyImport } from '../src/desktop-migration.js';
 import { downloadDirectoryPath } from '../src/utils.js';
@@ -75,6 +77,11 @@ function bundledLocalModelRuntime() {
   return path.join(resources, 'llama-runtime', 'llama-server.exe');
 }
 
+function jupiterModelSource() {
+  if (!windows || process.arch !== 'x64' || demo) return undefined;
+  return process.env.ZLIB_JUPITER_MODEL_URL || (app.isPackaged ? jupiterAsset.downloadUrl : undefined);
+}
+
 function windowButtonOverlay() {
   return {
     height: 32,
@@ -116,6 +123,8 @@ function startService() {
       kindleWorkerPath: bundledKindleWorker(),
       kindleWriterPath: bundledKindleWriter(),
       localModelRuntime: bundledLocalModelRuntime(),
+      jupiterModelSource: jupiterModelSource(),
+      jupiterModelFetch: fetchDesktopModel,
       allowExports: true,
       calibreNoHandoffDirectory: demo ? undefined : process.env.ZLIB_CALIBRENO_HANDOFF_DIR,
       calibreNoHandoffPreferencesPath: demo ? undefined : calibreNoHandoffPreferences(app.getPath('appData')),
@@ -424,16 +433,6 @@ function installDirectoryActions() {
     const directory = await service.resolveExportDirectory(id);
     if (!directory || !libraryRequest(event, id)) return false;
     return await shell.openPath(directory) === '';
-  });
-  ipcMain.handle('desktop-library:install-local-model', async event => {
-    if (!canSelectConversionFile(event)) return null;
-    const result = await dialog.showOpenDialog(mainWindow, {
-      title: '选择离线 GGUF 模型',
-      properties: ['openFile'],
-      filters: [{ name: 'GGUF 模型', extensions: ['gguf'] }],
-    });
-    if (result.canceled || !result.filePaths[0] || !canSelectConversionFile(event)) return null;
-    return service.installLocalModel(result.filePaths[0]);
   });
 }
 

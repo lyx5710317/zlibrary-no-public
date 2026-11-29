@@ -68,8 +68,15 @@ export async function pdfWorkerAvailable(executable) {
   return Boolean(worker?.isFile() && worker.size && models.every(model => model?.isFile() && model.size));
 }
 
+function validNoteGeometry({ lines, boxes }) {
+  return Array.isArray(lines) && Array.isArray(boxes) && lines.length === boxes.length
+    && lines.every(line => typeof line === 'string' && line.trim())
+    && boxes.every(box => Array.isArray(box) && box.length === 4
+      && box.every(value => Number.isFinite(value) && value >= 0 && value <= 1) && box[0] < box[2] && box[1] < box[3]);
+}
+
 async function readPdf({ executable, input, signal = new AbortController().signal, ocr, onProgress, layout, language,
-  pages, previewDirectory, continueOnPageError, onPage, imageOnly = false }) {
+  pages, previewDirectory, continueOnPageError, onPage, imageOnly = false, noteLines = false }) {
   signal.throwIfAborted();
   if (pages !== undefined && !validPdfPages(pages)) throw new Error(messages.PAGE_RANGE);
   if (previewDirectory !== undefined && (typeof previewDirectory !== 'string' || !path.isAbsolute(previewDirectory)
@@ -81,6 +88,7 @@ async function readPdf({ executable, input, signal = new AbortController().signa
   if (previewDirectory) args.push('--preview-dir', previewDirectory);
   if (continueOnPageError) args.push('--continue-on-page-error');
   if (imageOnly) args.push('--image-only');
+  if (noteLines) args.push('--note-lines');
   const child = spawn(executable, args, {
     cwd: path.dirname(executable), windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'],
   });
@@ -99,7 +107,8 @@ async function readPdf({ executable, input, signal = new AbortController().signa
     if (Object.hasOwn(messages, frame?.error)) throw new PdfWorkerError(messages[frame.error]);
     const processed = allPages.length;
     if (!validPageDetails(frame) || (total && total !== frame.total)
-        || frame.page !== (pages ? pages[processed] : processed + 1)) throw invalidFrame();
+        || frame.page !== (pages ? pages[processed] : processed + 1)
+        || (noteLines && (!frame.ocr || !validNoteGeometry(frame)))) throw invalidFrame();
     total = frame.total;
     textSize += Buffer.byteLength(frame.text);
     if (textSize > textLimit) {
@@ -107,7 +116,8 @@ async function readPdf({ executable, input, signal = new AbortController().signa
     }
     const text = frame.text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/gu, '').trim();
     const { page, ocr, lowConfidence = [], image, warning } = frame;
-    const record = { page, total, text, ocr, lowConfidence, ...(image && { image }), ...(warning && { warning }) };
+    const record = { page, total, text, ocr, lowConfidence, ...(image && { image }), ...(warning && { warning }),
+      ...(noteLines && { lines: frame.lines, boxes: frame.boxes }) };
     allPages.push(record);
     // Pause pipe consumption while the caller writes an ordered page checkpoint.
     await onPage?.(record);
@@ -122,9 +132,10 @@ async function readPdf({ executable, input, signal = new AbortController().signa
   };
   signal.addEventListener('abort', abort, { once: true });
   const timer = setTimeout(() => {
-    workerError ??= new PdfWorkerError(imageOnly ? '读取 PDF 原页超时，请重试。' : 'PDF 转换超过 30 分钟，请拆分后重试。');
+    workerError ??= new PdfWorkerError(noteLines ? 'PDF 本页脚注文字识别超时，请重试。'
+      : imageOnly ? '读取 PDF 原页超时，请重试。' : 'PDF 转换超过 30 分钟，请拆分后重试。');
     abort();
-  }, (imageOnly ? 1 : 30) * 60 * 1000);
+  }, (imageOnly || noteLines ? 1 : 30) * 60 * 1000);
   try {
     for await (const chunk of child.stdout) {
       signal.throwIfAborted();
@@ -141,6 +152,7 @@ async function readPdf({ executable, input, signal = new AbortController().signa
     const code = await completed;
     signal.throwIfAborted();
     if (workerError) throw workerError;
+    if (noteLines && code === 2 && !total) throw new PdfWorkerError('当前 PDF 识别组件不支持脚注行定位，请更新 Windows 应用。');
     if (code !== 0 || !total || allPages.length !== (pages?.length ?? total) || buffer || decoder.end()) {
       throw new PdfWorkerError('内置 PDF 组件未能完成所有页面，请检查文件或应用安装。');
     }
@@ -160,6 +172,12 @@ async function readPdf({ executable, input, signal = new AbortController().signa
 export async function extractPdfPages({ pdfLanguage, ...options }) {
   if (!await pdfWorkerAvailable(options.executable)) throw new PdfWorkerError(pdfUnavailable);
   return readPdf({ ...options, language: pdfLanguage });
+}
+
+export async function extractPdfNotePage({ executable, input, page, signal }) {
+  if (!await pdfWorkerAvailable(executable)) throw new PdfWorkerError(pdfUnavailable);
+  const [{ total, lines, boxes }] = await readPdf({ executable, input, signal, pages: [page], ocr: true, noteLines: true });
+  return { page, total, lines, boxes };
 }
 
 export async function renderPdfPage({ executable, input, signal, page, previewDirectory }) {

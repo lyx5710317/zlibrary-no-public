@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -12,10 +12,10 @@ import { _electron as electron } from 'playwright-core';
 import { defaultMcpPermissions } from '../src/mcp-tool-access.js';
 
 const executable = process.argv[2] && path.resolve(process.argv[2]);
-assert.ok(executable, 'Supply the packaged Windows executable.');
-const gguf = process.argv[3] && path.resolve(process.argv[3]);
-const mobi = process.argv[4] && path.resolve(process.argv[4]);
-const fixture = await mkdtemp(path.join(tmpdir(), 'zlib-ai-agent-测试 '));
+assert.ok(executable, 'Supply the packaged Windows executable and optionally a MOBI sample.');
+const mobi = process.argv[3] && path.resolve(process.argv[3]);
+const temp = await realpath(tmpdir());
+const fixture = await mkdtemp(path.join(temp, 'zlib-ai-agent-测试 '));
 const profile = path.join(fixture, 'profile');
 const live = path.join(profile, 'live');
 const pdf = path.join(fixture, '繁體書籍 PDF.pdf');
@@ -93,10 +93,9 @@ async function launch() {
     args: [`--user-data-dir=${profile}`, '--disable-background-networking', '--proxy-server=http://127.0.0.1:1'],
   });
   page = await app.firstWindow();
-  await app.evaluate(({ dialog }, choices) => {
-    dialog.showOpenDialog = async (_window, options) => ({ canceled: false,
-      filePaths: [options.filters[0].extensions.includes('gguf') ? choices.gguf : choices.pdf] });
-  }, { gguf, pdf });
+  await app.evaluate(({ dialog }, file) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] });
+  }, pdf);
 }
 
 async function selectDefault(source) {
@@ -183,6 +182,8 @@ function success(response) {
 try {
   await mkdir(live, { recursive: true });
   await writeFile(pdf, pdfFixture());
+  const legacyPreference = path.join(live, 'pdf-ai-preference.json');
+  await writeFile(legacyPreference, JSON.stringify({ version: 1, source: 'local' }));
   const asset = (id, title, file, format) => ({ id, title, file, format, filename: path.basename(file), author: '', year: '',
     language: 'en', jobs: [], editions: [], completedAt: '' });
   const entries = [asset(pdfId, '繁體書籍 PDF', pdf, 'PDF')];
@@ -193,7 +194,13 @@ try {
   await writeFile(path.join(live, 'local-library.json'), JSON.stringify({ version: 1, entries }));
   await launch();
   await page.locator('.nav[data-view="ai"]').click();
-  assert.equal((await request('/api/ai/preference')).source, 'rules');
+  const migrated = await request('/api/ai/preference');
+  assert.equal(migrated.source, 'rules');
+  assert.deepEqual(Object.keys(migrated.sources).sort(), ['api', 'rules']);
+  assert.equal(JSON.parse(await readFile(legacyPreference, 'utf8')).source, 'rules');
+  assert.equal(await page.locator('#ai-custom-gguf-title, #local-model-import').count(), 0);
+  assert.equal(await page.evaluate(() => window.desktopLibrary.installLocalModel), undefined);
+  assert.equal((await page.request.get(new URL('/api/local-model', page.url()).href)).status(), 404);
   await page.locator('#ai-api-title').click();
   await page.getByLabel('API 地址', { exact: true }).fill(`http://127.0.0.1:${provider.address().port}/v1`);
   await page.getByLabel('模型名称', { exact: true }).fill(modelName);
@@ -229,6 +236,7 @@ try {
 
   await page.locator('.nav[data-view="ai"]').click();
   await page.locator('#ai-mcp-title').click();
+  assert.equal((await request('/api/mcp')).toolCatalog.availableCount, 0);
   await page.locator('#mcp-toggle').click();
   const ready = await until(async () => { const status = await request('/api/mcp'); return status.ready && status; }, 'MCP not enabled');
   assert.deepEqual(ready.permissions, defaultMcpPermissions);
@@ -241,6 +249,11 @@ try {
 
   const client = await startBridge(ready.configuration.mcpServers.zlibrary);
   const readTools = await client.names();
+  const exposed = status => status.toolCatalog.groups.flatMap(group => group.tools)
+    .filter(tool => tool.status === 'available').map(tool => tool.name).sort();
+  assert.equal(ready.toolCatalog.totalCount, 16);
+  assert.equal(ready.toolCatalog.availableCount, 9);
+  assert.deepEqual(exposed(ready), [...readTools].sort());
   assert.ok(readTools.includes('list_conversion_jobs'));
   assert.ok(readTools.includes('get_library_book'));
   assert.ok(!(await client.names()).includes('submit_conversion'));
@@ -263,7 +276,11 @@ try {
   await page.locator('#mcp-permissions input[name="conversionWrite"]').check();
   await page.locator('#mcp-save-permissions').click();
   await until(async () => (await request('/api/mcp')).permissions.conversionWrite, 'MCP write permission was not saved');
-  assert.ok((await client.names()).includes('submit_conversion'));
+  const writeTools = await client.names();
+  const afterWrite = await request('/api/mcp');
+  assert.ok(writeTools.includes('submit_conversion'));
+  assert.equal(afterWrite.toolCatalog.availableCount, 12);
+  assert.deepEqual(exposed(afterWrite), [...writeTools].sort());
   const trial = success(await client.tool('preview_conversion', { libraryId: pdfId, pages: '1' })).job;
   assert.equal((await waitJob(trial.id)).aiModel, undefined);
   assert.ok((await client.tool('get_conversion_job', { id: trial.id, previewText: true })).isError);
@@ -317,29 +334,11 @@ try {
   assert.ok(success(await reconnected.tool('list_conversion_jobs', { libraryId: pdfId })).jobs.some(item => item.id === full.id));
   await stopBridge();
 
-  if (gguf) {
-    await page.locator('#ai-local-model-title').click();
-    await page.locator('#local-model-import').click();
-    await until(async () => (await request('/api/ai/preference')).sources.local.available, 'Could not import GGUF', 90_000);
-    await selectDefault('local');
-    await openPdf();
-    const local = await startFromUi('conversion-start-preview');
-    assert.equal(local.aiProvider, 'local');
-    assert.ok(local.aiModel);
-    assert.deepEqual(local.aiSummary, { checked: 1, fallback: 0 });
-    assert.equal(called.length, apiCallsBeforeMcp);
-    await page.locator('#conversion-dialog').getByRole('button', { name: '关闭', exact: true }).click();
-    await request('/api/local-model/remove', {});
-    await openPdf();
-    assert.equal(await page.locator('#conversion-ai-provider').inputValue(), 'local');
-    assert.equal(await page.locator('#conversion-start-preview').isEnabled(), false);
-    await page.locator('#conversion-ai-provider').selectOption('rules');
-    assert.equal((await startFromUi('conversion-start-preview')).aiModel, undefined);
-  }
-  console.log('PASS packaged AI preference, override, preview pinning, read/write MCP scopes, client status and persistent task recovery.');
+  console.log('PASS packaged AI preference migration, override, preview pinning, MCP catalog and scopes, client status and persistent task recovery.');
 } finally {
   await stopBridge();
   await app?.close();
   await new Promise(resolve => provider.close(resolve));
+  assert.equal(path.dirname(await realpath(fixture)), temp);
   await rm(fixture, { recursive: true, force: true, maxRetries: 6, retryDelay: 150 });
 }

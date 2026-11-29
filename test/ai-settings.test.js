@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -101,12 +101,26 @@ test('the PDF default survives restart independently of the API configuration re
   await reopened.save(cloud);
   assert.equal((await reopened.profile()).location, 'remote');
   assert.equal(await reopened.getPreference(), 'api');
-  await reopened.savePreference({ source: 'local' });
+  await reopened.savePreference({ source: 'rules' });
+  await assert.rejects(reopened.savePreference({ source: 'local' }), /有效的 PDF 默认处理方式/);
   await assert.rejects(reopened.savePreference({ source: 'auto' }), /有效的 PDF 默认处理方式/);
-  assert.equal(await create().getPreference(), 'local');
+  assert.equal(await create().getPreference(), 'rules');
   const demo = create({ demo: true });
   assert.equal(await demo.getPreference(), 'rules');
   await assert.rejects(demo.savePreference({ source: 'api' }), /真实模式/);
+});
+
+test('a saved legacy GGUF default migrates to offline rules without changing the API profile', async t => {
+  const { dataDir, create } = await fixture(t);
+  const file = path.join(dataDir, 'pdf-ai-preference.json');
+  const config = create();
+  await config.save(cloud);
+  const api = await config.profile();
+  await writeFile(file, JSON.stringify({ version: 1, source: 'local' }));
+  assert.equal(await config.getPreference(), 'rules');
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), { version: 1, source: 'rules' });
+  assert.deepEqual(await config.profile(), api);
+  assert.equal(await create().getPreference(), 'rules');
 });
 
 test('only secure URLs and literal HTTP loopback URLs are accepted, with no settings in demo mode', async t => {

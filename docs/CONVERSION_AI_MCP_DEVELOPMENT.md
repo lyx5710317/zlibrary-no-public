@@ -1,6 +1,6 @@
 # 电子书转换 AI 辅助与 MCP 开发计划
 
-当前实现以 ZlibraryNo 1.1.8 Windows x64 本地验证版为准。Windows 桌面版具备 TXT／EPUB 互转、可重排 EPUB 横竖排转换，以及普通 FB2、无 DRM 的 MOBI 和 AZW3 转 EPUB。PDF 支持选页试转、全书逐页保存、从保存页续跑、原页对照、单页及多页重跑、右起竖排 PDF 转横排 EPUB。TXT、EPUB、普通 FB2 和有完整页记录的 PDF 支持同时导出 Markdown 与正文 JSONL，也支持多书批量语料导出。TXT、EPUB 和 FB2 的 Markdown 可按章拆分，PDF 导出可选跨页合段并保留涉及的原页定位。左侧导航「设置」上方的「AI配置」页集中管理自定义 API Key、本地 MCP 和应用内小模型。桌面与 MCP 桥接共用书库和转换队列，PDF 可按任务选择自定义 API 或导入的离线 GGUF 模型辅助分段。 [本地验证与发布范围](RELEASING.md#当前验证版本)
+当前实现以 ZlibraryNo 1.1.8 Windows x64 本地验证版为准。Windows 桌面版具备 TXT／EPUB 互转、可重排 EPUB 横竖排转换，以及普通 FB2、无 DRM 的 MOBI 和 AZW3 转 EPUB。PDF 支持选页试转、全书逐页保存、从保存页续跑、原页对照、单页及多页重跑、右起竖排 PDF 转横排 EPUB。TXT、EPUB、普通 FB2 和有完整页记录的 PDF 支持同时导出 Markdown 与正文 JSONL，也支持多书批量语料导出。TXT、EPUB 和 FB2 的 Markdown 可按章拆分，PDF 导出可选跨页合段并保留涉及的原页定位。左侧导航「设置」上方的「AI配置」页集中管理自定义 API Key、本地 MCP 和应用内小模型。桌面与 MCP 桥接共用书库和转换队列，PDF 可按任务选择本地规则或自定义 API 分段，也可在试转页使用应用内模型识别注释。 [本地验证与发布范围](RELEASING.md#当前验证版本)
 
 ## 1. 开发顺序与交付条件
 
@@ -9,7 +9,7 @@
 | 已实现的转换基础 | 从书库或本地文件发起转换。随 Windows x64 版分发离线 OCR，支持 PDF 选页试转、原页对照和右起竖排转横排 EPUB | 已用测试包验证离线转换、试转后转换全书与重启后查看预览。全新 Windows 安装、真实古籍和日文样书仍需实机验收 |
 | 第一阶段 · AI 配置与 PDF 分段 | 增加独立「AI配置」页，提供自定义 API Key 的保存、清除和连接测试。PDF 任务可选 AI 判断行间合并，随后复用原页对照 | 本地测试覆盖配置保存、示例连接、分段结果和失败回退。复杂古籍需继续抽样复核 |
 | 第二阶段 · 本地 MCP | 实现 stdio 桥接与五项工具。在「AI配置」页可手动启用、测试连接并复制通用 JSON、VS Code 或 Codex TOML 格式的配置 | 独立 MCP SDK 已连接实际 Windows 打包版，验证全部工具、同队列进度及撤销连接。VS Code 已验证只读查询，智谱 ZCode 已验证工具发现 |
-| 第三阶段 · 应用内小模型 | Windows x64 版随包提供 CPU 推理运行时。用户在「AI配置」页导入、更换、测试或移除自备的 GGUF，并在 PDF 任务中选择 | 已用真实 GGUF 完成离线试转、全书转换和移除。分段质量、用时及内存需用同批繁体、日文和混排样书评估 |
+| 第三阶段 · 应用内小模型 | Windows x64 版按需下载 `qwen35-08b-zlibrary-pdf-reflow`，启用后可在横排 PDF 试转页手动识别脚注和尾注 | 已用 Q8 权重验证断网单页识别、启用状态和结果跨重启保留 |
 | 转换能力扩展 | 可重排 EPUB 支持横排、右起竖排，普通 FB2 支持转 EPUB | Windows 打包版已验证来回切换、普通 FB2 转换和固定版式拒绝。目标阅读器与真实样书仍需验收 |
 | 知识库与语料导出 · 第一阶段 | 从书库或本机文件选择 EPUB、TXT，一次导出 Markdown、正文 JSONL 或两者 | 已核对章节、图片、脚注和原文定位，验证双格式同时落盘、取消与重启后打开导出目录 |
 | PDF 逐页结果与导出 | 全书识别按物理页保存，支持原页查看、单页重跑并复用结果导出 Markdown 和 JSONL | 已阻断外网验证书库和本地文件、文字层混合扫描页、局部重跑、重启后的原页查看与语料页码 |
@@ -19,7 +19,7 @@
 | 多书批量语料导出 | 书库 EPUB、TXT、FB2 或有完整页记录的 PDF 可合并导出 JSONL，支持质量筛选、去重与按作品分集 | 已通过混合来源、重复版本、作品分组、原文定位及重启恢复验证 |
 | 离线格式转换 · MOBI、AZW3 转 EPUB | Windows x64 可从书库或本地文件转换无 DRM 的 MOBI、AZW3，校验后作为新版本入库 | 旧版 MOBI、混合 MOBI 和独立 KF8 样本通过 EPUBCheck。目标阅读器实机验收待完成 |
 | AI 默认来源 | 保存新建 PDF 任务的默认方式，显示实际来源和模型，支持单次覆盖 | 验证跨重启保留、不可用提示、模型版本绑定、页级回退及试转转全书 |
-| MCP 操作体验 | 提供国内外客户端预设、权限可选、桥接自检、外部调用状态、任务历史和书库结果定位 | Windows 验证版已通过默认授权和端到端工具流程。智谱 ZCode 已验证两组权限的工具发现 |
+| MCP 操作体验 | 按组列出工具及当前授权，提供国内外客户端配置表、桥接自检、外部调用状态和任务结果定位 | 默认发现九项工具，完整授权后可发现十六项 |
 | Agent 书籍详情和离线转换 Skill | 查书籍的原书、直接来源和派生版本。从活动列表定位转换任务。随桌面包分发首个 `SKILL.md` | Codex CLI 和 Kimi Code CLI 均用 Windows 打包版完成隔离样书的 PDF 试转、全书转 EPUB、成品定位及来源核对 |
 | Agent 下载与 CalibreNo 交接 | 查询下载与入库结果。授权后通过桌面书源找版本、按候选 ID 提交下载，再发送到已选交接目录 | Windows 打包版通过选版本、下载、发送、实际测试入库与重启回查。验收使用隔离书源和书库 |
 | EPUB 转 PDF | 桌面版从书库或本地文件把可重排 EPUB 转为 A4 横排 PDF，使用随包字体 | 核对繁体与日文文字层、插图、纸型、章节分页和重启后的结果 |
@@ -39,7 +39,7 @@ Windows 桌面界面 ─┐
 左侧「AI配置」页 ─ 用户 API 配置 / MCP 接入与配置 / 应用内小模型管理
 ```
 
-电子书转换由应用内置引擎完成。Windows x64 构建随包分发 PDFium、OCR 工作进程及 OCR 模型，以及供用户导入 GGUF 的 CPU 推理运行时。书库的 PDF 转换默认逐页提取文字层，扫描页自动使用 OCR，也可令所有页面使用 OCR。输出可重排 EPUB，沿用转换队列和派生版本入库。 [转换任务](../src/conversions.js) · [电子书引擎](../src/convert-ebook.js) · [PDF 工作进程](../scripts/pdf-ocr-worker.py) · [转换界面](../public/conversion.js)
+电子书转换由应用内置引擎完成。Windows x64 构建随包分发 PDFium、OCR 工作进程及 OCR 模型，以及供注释识别模型使用的 CPU 推理运行时。书库的 PDF 转换默认逐页提取文字层，扫描页自动使用 OCR，也可令所有页面使用 OCR。输出可重排 EPUB，沿用转换队列和派生版本入库。 [转换任务](../src/conversions.js) · [电子书引擎](../src/convert-ebook.js) · [PDF 工作进程](../scripts/pdf-ocr-worker.py) · [转换界面](../public/conversion.js)
 
 - 书库的「转换…」与「转换与导出 → 选择本地文件…」复用同一转换界面。后台通过书库 ID 或本次选中的本地文件读取原件。支持 PDF 指定试转页码，并继续在任务中配置排版与是否使用 AI。 [书库操作](../public/library.js) · [书库索引与文件校验](../src/local-library.js)
 - 将转换组件纳入项目构建和 Windows 安装包。耗时转换可以由应用启动随包交付的后台进程，应用统一处理启动、进度、取消和异常退出。组件从应用资源目录加载，进程参数覆盖中文和带空格的书籍路径。
@@ -93,10 +93,10 @@ PDF 重排组件参考 Txt2SRT 的文字层提取与 RapidOCR 流程。应用通
 
 | 区域 | 本轮内容 | 后续内容 |
 | --- | --- | --- |
-| PDF 默认处理方式 | 保存本地规则、自定义 API 或应用内离线模型，并允许任务级覆盖 | 用户训练的小模型准备好后接入样页评估 |
+| PDF 默认处理方式 | 保存本地规则或自定义 API，并允许任务级覆盖 | 继续核对复杂版式样页的分段结果 |
 | 自定义API Key | 填写 API 地址、模型名和 API Key，保存、清除密钥及测试保存后的连接 | 结合实际兼容服务补充错误说明及可获取的调用统计 |
-| MCP 连接 | 客户端预设、配置与指令复制、授权设置、桥接自检和最近的外部调用 | 按第 6 节在国内外客户端实机验收 |
-| 应用内小模型 | 「导入 GGUF」「更换 GGUF」「测试模型」「移除应用内副本」。显示已导入模型名、文件大小与运行状态 | 评估推荐模型、安装体验、兼容性和资源占用 |
+| MCP 连接 | 工具与 Agent 客户端表、配置与指令复制、授权设置、桥接自检和最近的外部调用 | 按第 6 节在国内外客户端实机验收 |
+| 应用内小模型 | 下载、启用和移除 `qwen35-08b-zlibrary-pdf-reflow`，在试转页按需识别注释 | 继续评估版式兼容、识别质量和性能 |
 
 ### 自定义API Key 与 PDF 任务
 
@@ -104,25 +104,24 @@ PDF 重排组件参考 Txt2SRT 的文字层提取与 RapidOCR 流程。应用通
 
 首次使用默认采用本地规则。在 PDF 任务选择自定义 API 时，界面说明相关文字片段会发送到当前配置的服务。模型请求只包含待判断的文本和行边界编号，原文件、扫描图像与本地路径保存在应用内。转全书沿用试转时选择的处理方式。任务记录模型名和配置版本。超时、取消、配置失效和无效响应按任务状态与页级结果显示。
 
-### 本机模型与应用内小模型
+### qwen35-08b-zlibrary-pdf-reflow PDF 注释试用
 
-模型适配器共用同一套合并边界契约。Windows x64 构建随包提供固定版本 `llama.cpp` b12683 CPU 运行时，模型权重由用户自行准备。GGUF 导入会在应用数据目录保存副本。测试模型时检查推理和分段响应，移除只删除应用内副本。导入后，在「PDF 默认处理方式」或 PDF 任务的「处理方式」选择应用内离线模型。模型与分段校验在本机运行。 [llama.cpp b12683](https://github.com/ggml-org/llama.cpp/releases/tag/b12683) · [本地模型管理](../src/local-model.js)
+Windows x64 版在「AI配置 → 应用内小模型」显示 `qwen35-08b-zlibrary-pdf-reflow` 的介绍和体积。安装程序与模型分开获取。点击「下载模型」后，程序按 Windows 系统网络设置从固定版本的 GitHub Release 下载权重，可暂停并继续。应用核对大小和 SHA-256 后安装独立的 GGUF 文件。模型安装后可手动启用，开关状态在重启后保留。 [模型 Release](https://github.com/lyx5710317/zlibrary-no-models/releases/tag/v0.1.0-preview.2)
 
-Windows x64 打包版已导入 `Qwen2.5-0.5B-Instruct` 的 Q4_K_M GGUF，使用本地推理完成 PDF 选页试转和全书转 EPUB，检查导出的字符顺序并移除模型副本。独立推理测试中，繁体、日文和中日英混排短样本均返回有效结果，均保留了原断行。该模型用于验证运行链路，推荐权重待样书评估后确定。 [Qwen2.5-0.5B-Instruct-GGUF](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF)
+启用模型并完成一次横排 PDF 选页试转后，在「查看试转」点击「识别本页脚注与尾注」。工作进程重新获取该页的 OCR 行和坐标，模型标出候选注释及可配对的正文编号。结果附实际模型版本，可用于对照原页。关闭开关会取消进行中的注释识别，试转页仍可查看此前保存的注释结果。
 
-后续使用同一批繁体、日文和混排页面比较本地规则与不同大小的 GGUF，记录分段质量、耗时和内存占用。开发期也可通过已配置的本机兼容 API（例如 Ollama）参与对照，再据样书和 Windows 设备结果确定推荐权重。 [Ollama OpenAI 兼容接口](https://docs.ollama.com/api/openai-compatibility)
+模型由 Qwen3.5-0.8B 基础文本权重与训练后的 LoRA 合并，再用固定的 llama.cpp 转为 GGUF。Q8_0 权重约 812 MB。在抽测的三张有原始标注的 OCR 页上，Q8 复现了原适配器的注释范围，两者均完整命中 12 条标注中的 2 条。模型与底模许可一起分发。 [底模卡片](https://huggingface.co/Qwen/Qwen3.5-0.8B) · [模型合并脚本](../scripts/merge-jupiter-model.py) · [注释识别](../src/jupiter-notes.js)
 
 | 任务模式 | 行为 |
 | --- | --- |
 | 本地规则 | 默认可用，保留现有离线识别、排版和导出流程 |
 | 自定义API Key | 用户按任务选用已保存的模型，通过兼容接口辅助分段 |
-| 应用内离线模型 | 导入 GGUF 后按任务选择，识别和分段在本机运行 |
 
 ### 默认 AI 来源
 
-「AI配置」顶部的「PDF 默认处理方式」可选「本地规则（不使用模型）」「自定义 API」和「应用内离线模型」。应用跨重启保存所选方式并显示模型名称、可用状态，以及处理在本机还是经远程 API 进行。新装默认使用本地规则。新建 PDF 试转和全书转换可临时改选，任务记录显示所用方式、模型及发生回退的页数。
+「AI配置」顶部的「PDF 默认处理方式」可选「本地规则」和「自定义 API」。应用跨重启保存所选方式，新装和原先使用自备 GGUF 的配置默认采用本地规则。新建 PDF 试转和全书转换可临时改选，任务记录显示所用方式、模型及发生回退的页数。
 
-试转结果转全书时沿用试转的来源和模型版本。提交前发现所选服务或模型不可用时，显示原因并引导改选。运行中的页级调用失败时使用本地规则，记录原因和涉及页码。自定义远程 API 预先说明发送的文字范围。用户训练的小模型准备好后，根据权重格式和样页表现接入本地模型选项，再决定是否随包交付。
+试转结果转全书时沿用试转的来源和模型版本。曾用自备 GGUF 的试转和转换保留历史记录，如需继续处理，选择本地规则或自定义 API 重新发起任务。运行中的页级调用失败时使用本地规则，记录原因和涉及页码。自定义远程 API 预先说明发送的文字范围。
 
 ## 5. 任务记录与恢复
 
@@ -144,7 +143,7 @@ Windows x64 打包版已导入 `Qwen2.5-0.5B-Instruct` 的 Q4_K_M GGUF，使用�
 
 桥接采用标准输入输出 `stdio`，支持 `2026-07-28` 的逐请求元数据，也支持 `2024-11-05` 至 `2025-11-25` 的初始化握手版本。客户端按复制出的配置启动桌面可执行文件，使用 `ELECTRON_RUN_AS_NODE=1` 执行随应用打包的桥接脚本。桥接读取当前应用数据目录的私有连接登记，从登记获取本机回环地址和令牌。桌面启用时生成令牌，后续每次启动时轮换。客户端复制的配置包含启动路径、参数、环境变量与登记文件路径，令牌由桥接读取。桌面应用需保持运行。 [MCP 版本兼容规范](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning) · [本地 MCP 配置](../src/mcp-connection.js) · [桥接入口](../src/mcp-stdio.js)
 
-在「AI配置 → MCP 连接」点「启用本地 MCP」。选择客户端后可复制配置和中文试用指令，页面会说明粘贴位置。「测试连接」验证本机握手、工具发现与已授权的只读操作。「Agent 活动」显示本次运行收到的近期调用、客户端、状态与用时。可从相关调用定位转换任务，查看试转或打开成品。使用 Ollama 模型时选择「Ollama + Codex」，通过 Codex 使用同一份本地 MCP 配置。关闭 MCP 会撤销当前连接令牌。AI 模型 API Key 由应用自己的凭证存储管理。 [VS Code 的 MCP 配置](https://code.visualstudio.com/docs/agents/reference/mcp-configuration)
+在「AI配置 → MCP 连接」点「启用本地 MCP」。工具表按功能列出名称、用途和授权状态，并根据已保存的权限显示 Agent 可用数量。客户端表提供查看配置和复制配置，可选用中文试用指令。「测试本机桥接」验证本机握手、工具发现与已授权的只读操作。「Agent 活动」显示近期调用、客户端、状态与用时，可从相关调用定位转换任务或成品。使用 Ollama 模型时选择「Ollama + Codex」，通过 Codex 使用同一份本地 MCP 配置。关闭 MCP 会撤销当前连接令牌。 [VS Code 的 MCP 配置](https://code.visualstudio.com/docs/agents/reference/mcp-configuration)
 
 千问办公可在「连接器」选择粘贴 JSON 配置，或选择 STDIO 手动填写启动命令和环境变量。ZCode 可在「设置 → MCP 服务器 → 新建」使用 JSON 页签粘贴通用配置。应用与用户数据路径可能包含空格，手动在单行命令中填写时用双引号包住完整路径。 [千问办公连接器](https://qwenwork.cn/docs/features/connectors) · [智谱 ZCode 接入](https://zcode.z.ai/cn/docs/mcp-services)
 
@@ -207,7 +206,7 @@ Windows 测试包用合成书源和两个版本候选验收。浏览器适配器
 
 | 批次 | 待验收客户端与参考 |
 | --- | --- |
-| 国内首测 | Kimi Code CLI 已用本机模型查书。Qoder 中国版 CLI 1.1.98 已从隔离配置通过 `mcp list` 确认 stdio 连接。千问办公桌面版、Qoder 桌面 IDE 及完整自然语言转换会话继续验收。 [千问办公](https://qwenwork.cn/docs/features/connectors) · [Qoder 中国版](https://docs.qoder.cn/user-guide/guide-for-using-mcp) · [Kimi Code](https://github.com/MoonshotAI/kimi-code/blob/main/docs/zh/customization/mcp.md) |
+| 国内首测 | Kimi Code CLI 已用本机模型查书。Qoder CLI 1.1.98 已从隔离配置通过 `mcp list` 确认 stdio 连接。千问办公桌面版、Qoder 桌面 IDE 及完整自然语言转换会话继续验收。 [千问办公](https://qwenwork.cn/docs/features/connectors) · [Qoder](https://docs.qoder.cn/user-guide/guide-for-using-mcp) · [Kimi Code](https://github.com/MoonshotAI/kimi-code/blob/main/docs/zh/customization/mcp.md) |
 | 国内同版扩展 | TRAE 中国版和腾讯 CodeBuddy 待实测。智谱 ZCode 已验证连接和工具发现，Qwen Code 已验证 CLI 连接。桌面配置导入和会话调用继续验收。 [TRAE](https://docs.trae.cn/ide_add-mcp-servers) · [CodeBuddy](https://intl.cloud.tencent.com/zh/document/product/1316/84438) · [ZCode](https://zcode.z.ai/cn/docs/mcp-services) · [Qwen Code](https://github.com/QwenLM/qwen-code/blob/main/docs/users/features/mcp.md) |
 | 国际客户端 | Claude Code、VS Code Copilot。 [Claude Code](https://code.claude.com/docs/en/mcp#option-3-add-a-local-stdio-server) · [VS Code Copilot](https://code.visualstudio.com/docs/agents/reference/mcp-configuration) |
 | 后续远程客户端 | 扣子等平台单独评估带授权的 Streamable HTTP 接入。扣子目前支持 HTTP 和 SSE 接入，须有客户端可达的服务地址。 [扣子 MCP 文档](https://docs.coze.cn/mcp) |
@@ -226,7 +225,7 @@ Windows 测试包用合成书源和两个版本候选验收。浏览器适配器
 | AI 页面与自定义API Key | 入口在「设置」上方。覆盖保存、测试、清除密钥、切换服务和修改配置后的任务处理。确认连接测试使用固定示例，界面与任务记录不含 API Key |
 | PDF AI 分段 | 用同批页面对照本地规则和配置的 API。检查字符与顺序一致，覆盖未选 AI、同配置转全书、无效边界、超时、取消和离线回退 |
 | MCP 与桌面共同操作 | 从「AI配置」页复制配置后完成连接。Agent 找书、试转第 20–24 页，用户确认后提交全书。桌面可查看同一进度与派生版本。覆盖中文路径、路径空格、重复提交、取消及 Agent 退出后继续执行 |
-| 应用内小模型 | 覆盖安装、测试、切换与卸载。断网时对同批页面比较本地规则和候选模型，记录分段准确性、需复核数、耗时和内存占用 |
+| 应用内小模型 | 覆盖下载、启用、单页识别和移除。断网时对照原页核对注释范围、耗时和内存占用 |
 | 现有流程回归 | 演示数据与真实数据隔离。已有下载、封面、重新关联和传书继续可用。Windows 源码版与安装验证版分别跑通关键路径 |
 
 自动化优先覆盖格式校验、任务持久化、重复提交、失败恢复以及各适配器的模拟响应。真实样书、目标阅读器和国内外 Agent 用隔离配置做冒烟验证，记录可重复的操作与结果。 [现有测试与发布流程](../CONTRIBUTING.md) · [桌面发布指南](RELEASING.md)

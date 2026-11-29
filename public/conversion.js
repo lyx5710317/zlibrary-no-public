@@ -54,6 +54,12 @@ const previewText = previewPane.querySelector('#conversion-preview-text');
 const previewTextTitle = previewPane.querySelector('#conversion-preview-text-title');
 const previewLow = previewPane.querySelector('#conversion-preview-low');
 const previewLowLines = previewPane.querySelector('#conversion-preview-low-lines');
+const jupiterPreview = previewPane.querySelector('#conversion-jupiter-preview');
+const jupiterStatus = jupiterPreview.querySelector('#conversion-jupiter-status');
+const jupiterStart = jupiterPreview.querySelector('#conversion-jupiter-start');
+const jupiterCancel = jupiterPreview.querySelector('#conversion-jupiter-cancel');
+const jupiterSettings = jupiterPreview.querySelector('#conversion-jupiter-settings');
+const jupiterNotes = jupiterPreview.querySelector('#conversion-jupiter-notes');
 const workspaceControls = previewPane.querySelector('#conversion-pdf-workspace-controls');
 const workspacePrevious = previewPane.querySelector('#conversion-pdf-workspace-previous');
 const workspaceNext = previewPane.querySelector('#conversion-pdf-workspace-next');
@@ -112,6 +118,7 @@ const previewWarnings = new Map([
   ['EMPTY', '此页未识别到文字。'], ['PAGE_READ', '此页无法读取或识别。'],
 ]);
 const aiFallbackReasons = new Map([['PROVIDER', '模型服务调用失败'], ['RESPONSE', '模型响应未通过校验']]);
+const retiredPdfModelMessage = '此任务使用的离线分段方式已停用。请重新打开原 PDF，用本地规则或自定义 API 新建任务。';
 const dates = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' });
 let current;
 
@@ -142,9 +149,9 @@ function notice(node, message, error = false) {
   node.classList.toggle('danger', error);
 }
 
-async function request(action = '', input, signal) {
+async function request(action = '', input, signal, base = '/api/conversions') {
   const timeout = AbortSignal.timeout(input === undefined ? 12_000 : 45_000);
-  const response = await fetch('/api/conversions' + action, input === undefined ? {
+  const response = await fetch(base + action, input === undefined ? {
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   } : {
     method: 'POST', headers: { 'content-type': 'application/json', 'x-local-client': '1' },
@@ -204,6 +211,7 @@ function zoomPreviewImage(zoomed) {
 function clearPreview(view) {
   view.preview?.read.abort();
   view.preview?.pageRead?.abort();
+  clearJupiterPreview(view.preview);
   view.preview = null;
   zoomPreviewImage(false);
   previewImage.removeAttribute('src');
@@ -211,6 +219,140 @@ function clearPreview(view) {
 
 function workspacePath(preview) {
   return '/pdf/' + encodeURIComponent(preview.job.id);
+}
+
+function clearJupiterPreview(preview) {
+  const state = preview?.jupiter;
+  state?.read.abort();
+  clearTimeout(state?.timer);
+  if (preview) preview.jupiter = undefined;
+  jupiterPreview.hidden = true;
+  jupiterNotes.replaceChildren();
+  jupiterNotes.hidden = true;
+}
+
+function activeJupiterPreview(state) {
+  return dialog.open && current?.preview?.jupiter === state;
+}
+
+function renderJupiterNotes(result) {
+  const lines = result?.lines || [];
+  const links = result?.links || [];
+  const notes = result?.state === 'completed' && Array.isArray(result.notes) ? result.notes : [];
+  jupiterNotes.replaceChildren(...notes.map(({ start, end, kind }) => {
+    const label = kind === 'footnote' ? '页脚注' : '尾注';
+    const range = start === end ? `第 ${start} 行` : `第 ${start}–${end} 行`;
+    const item = createNode('li', '');
+    item.append(createNode('strong', '', `${label} · ${range}`), createNode('pre', '', lines.slice(start - 1, end).join('\n')));
+    const references = links.filter(link => link.start === start && link.end === end);
+    if (references.length) item.append(createNode('p', '', references.map(link => (
+      `正文第 ${link.line} 行${link.symbol ? `（${link.symbol}）` : ''}`
+    )).join(' · ')));
+    return item;
+  }));
+  jupiterNotes.hidden = !notes.length;
+}
+
+function renderJupiterPreview(state) {
+  const result = state.result;
+  const installed = state.model?.state === 'installed';
+  const enabled = installed && state.model.enabled === true;
+  const running = result?.state === 'running';
+  const statuses = {
+    running: '正在识别本页脚注和尾注。耗时随页面行数变化，可随时取消。', cancelled: '已取消识别。',
+    completed: `${result?.notes?.length ? `标注了 ${result.notes.length} 处注释` : '本页未检测到脚注或尾注'}${result?.modelVersion ? ` · 模型 ${result.modelVersion}` : ''}`,
+    failed: result?.error || '本页注释识别失败，可以重试。',
+  };
+  const ready = enabled ? '可识别本页脚注、尾注及正文引用。' : installed ? '在「AI配置」打开模型开关后即可识别。'
+    : state.model?.state === 'unavailable' ? '当前构建暂未提供此模型下载。'
+      : state.model ? '在「AI配置」下载并启用模型后即可识别。' : '正在读取模型状态…';
+  const resultStatus = statuses[result?.state];
+  const guidance = !resultStatus || (!enabled && !running) ? ready : '';
+  const message = state.actionMessage || state.error || [resultStatus, guidance].filter(Boolean).join(' · ');
+  if (jupiterStatus.textContent !== message) jupiterStatus.textContent = message;
+  jupiterStatus.classList.toggle('danger-text', Boolean(state.error || result?.state === 'failed'));
+  jupiterStart.disabled = Boolean(!enabled || state.actionMessage || running || !result);
+  jupiterStart.textContent = result?.state === 'completed' ? '重新识别本页' : '识别本页脚注与尾注';
+  jupiterCancel.hidden = !running;
+  jupiterCancel.disabled = Boolean(state.actionMessage);
+  jupiterSettings.hidden = enabled || running;
+  if (state.renderedResult !== result && result?.state !== 'running') {
+    state.renderedResult = result;
+    renderJupiterNotes(result);
+  }
+}
+
+function scheduleJupiterPreviewRefresh(state) {
+  clearTimeout(state.timer);
+  if (state.result?.state === 'running' && !document.hidden && activeJupiterPreview(state)) {
+    state.timer = setTimeout(() => void readJupiterPreview(state), 1000);
+  }
+}
+
+async function readJupiterPreview(state, readModel = false) {
+  if (!state || !activeJupiterPreview(state) || state.reading || state.actionMessage || document.hidden) return;
+  state.reading = true;
+  const revision = state.revision;
+  const modelBefore = state.model;
+  const query = new URLSearchParams(state.input);
+  try {
+    const [result, model] = await Promise.all([
+      request(`/preview?${query}`, undefined, state.read.signal, '/api/jupiter'),
+      readModel || !state.model ? request('/model', undefined, state.read.signal, '/api/jupiter') : state.model,
+    ]);
+    if (!activeJupiterPreview(state) || revision !== state.revision) return;
+    if (result.page !== state.input.page) throw new Error('无法读取本页注释状态。');
+    if (state.model === modelBefore) state.model = model;
+    state.result = result;
+    state.error = '';
+    renderJupiterPreview(state);
+  } catch (error) {
+    if (activeJupiterPreview(state) && revision === state.revision) {
+      state.error = error.message;
+      renderJupiterPreview(state);
+    }
+  } finally {
+    state.reading = false;
+    scheduleJupiterPreviewRefresh(state);
+  }
+}
+
+async function actJupiterPreview(state, cancel) {
+  if (!state || state.actionMessage || !activeJupiterPreview(state)) return;
+  state.actionMessage = cancel ? '正在取消识别…' : '正在提交本页识别…';
+  state.error = '';
+  state.revision++;
+  clearTimeout(state.timer);
+  renderJupiterPreview(state);
+  try {
+    const result = await request(cancel ? '/preview/cancel' : '/preview', state.input, undefined, '/api/jupiter');
+    if (!activeJupiterPreview(state)) return;
+    if (result.page !== state.input.page) throw new Error('无法读取本页注释状态。');
+    state.result = result;
+    if (result.state === 'running') renderJupiterNotes();
+  } catch (error) {
+    if (activeJupiterPreview(state)) state.error = error.message;
+  } finally {
+    if (activeJupiterPreview(state)) {
+      state.actionMessage = '';
+      renderJupiterPreview(state);
+      scheduleJupiterPreviewRefresh(state);
+    }
+  }
+}
+
+function showJupiterPreview(preview, page) {
+  const supported = !preview.workspace && preview.job.preview && preview.job.status === 'completed'
+    && preview.job.layout !== 'vertical-rtl' && !page.warning && page.text?.trim();
+  if (supported && preview.jupiter?.input.page === page.page) return;
+  const model = preview.jupiter?.model;
+  clearJupiterPreview(preview);
+  if (!supported) return;
+  const state = { input: { jobId: preview.job.id, page: page.page }, read: new AbortController(), revision: 0, model };
+  preview.jupiter = state;
+  jupiterPreview.hidden = false;
+  renderJupiterPreview(state);
+  void readJupiterPreview(state);
 }
 
 function renderPreviewPage(view) {
@@ -245,6 +387,7 @@ function renderPreviewPage(view) {
   previewLowLines.replaceChildren(...uncertain.map(line => createNode('li', '', line)));
   previewLow.hidden = !uncertain.length;
   previewLow.open = false;
+  showJupiterPreview(preview, page);
 }
 
 function workspacePageOptions(preview, metadata) {
@@ -294,7 +437,7 @@ async function readWorkspacePage(view, preview, pageNumber) {
     workspaceLanguage.value = page.language || defaults.language || 'auto';
     workspaceOcr.value = (page.forceOcr ?? defaults.ocr) ? 'force' : 'auto';
     renderPreviewPage(view);
-    notice(previewStatus, '');
+    notice(previewStatus, preview.job.aiProvider === 'local' && preview.job.status !== 'completed' ? retiredPdfModelMessage : '');
     render(view);
   } catch (error) {
     if (current === view && view.preview === preview && !read.signal.aborted) notice(previewStatus, error.message, true);
@@ -350,7 +493,8 @@ async function openPreview(view, job) {
     });
     previewPage.replaceChildren(...options);
     renderPreviewPage(view);
-    notice(previewStatus, result.canConvertAll === false || job.canConvertAll === false ? '转全书前，请返回任务并重新选择源文件。' : '');
+    notice(previewStatus, job.aiProvider === 'local' ? retiredPdfModelMessage
+      : result.canConvertAll === false || job.canConvertAll === false ? '转全书前，请返回任务并重新选择源文件。' : '');
     render(view);
   } catch (error) {
     if (current === view && view.preview === preview) notice(previewStatus, error.message, true);
@@ -378,10 +522,10 @@ function batchResult(job) {
 }
 
 function jobAiLabel(job) {
+  if (job.aiProvider === 'local') return `历史离线分段${job.aiModel ? `（${job.aiModel}）` : ''}`;
   if (!job.aiModel) return aiProviderLabels.get('rules');
-  const source = job.aiProvider === 'local' ? 'local' : 'api';
-  const location = source === 'api' && job.aiLocation ? (job.aiLocation === 'local' ? '，本机' : '，远程') : '';
-  return `${aiProviderLabels.get(source)}（${job.aiModel}${location}）`;
+  const location = job.aiLocation ? (job.aiLocation === 'local' ? '，本机' : '，远程') : '';
+  return `${aiProviderLabels.get('api')}（${job.aiModel}${location}）`;
 }
 
 function renderJob(view, job) {
@@ -412,6 +556,9 @@ function renderJob(view, job) {
   const result = batch && batchResult(job);
   if (result) info.append(createNode('p', '', result));
   if (job.sourceFormat === 'PDF' && !exported) info.append(createNode('p', '', `处理方式 · ${jobAiLabel(job)}`));
+  if (job.aiProvider === 'local' && ['failed', 'interrupted'].includes(job.status)) {
+    info.append(createNode('p', '', retiredPdfModelMessage));
+  }
   if (job.aiSummary) {
     const { checked, fallback } = job.aiSummary;
     info.append(createNode('p', '', `模型检查了 ${checked} 页${fallback ? `，${fallback} 页回退到本地规则` : ''}`));
@@ -613,7 +760,7 @@ function render(view) {
   if (aiProvider.value !== aiChoice) aiProvider.value = aiChoice;
   aiProvider.disabled = view.busy || !view.pdfAvailable;
   const aiUnavailable = aiChoice !== 'rules' && !selectedAi?.available;
-  const aiMessage = aiUnavailable ? '所选方式当前不可用。请在此选择本地规则，或到「AI配置」检查模型。'
+  const aiMessage = aiUnavailable ? '自定义 API 当前不可用。请选择本地规则，或到「AI配置」检查 API。'
     : aiChoice === 'rules' ? '在本机按规则整理断行和分段。'
       : selectedAi.location === 'remote' ? '分段所需的书页文字会发送给已配置的服务。'
         : '使用所选模型在本机整理断行和分段。';
@@ -629,11 +776,11 @@ function render(view) {
   previewButton.disabled = startButton.disabled || !previewPages.value.trim();
   previewPane.hidden = !preview;
   previewContent.hidden = !(preview?.workspace ? preview.metadata : preview?.pages);
-  const canConvertAll = preview?.canConvertAll !== false && preview?.job.canConvertAll !== false;
+  const canConvertAll = preview?.job.aiProvider !== 'local' && preview?.canConvertAll !== false && preview?.job.canConvertAll !== false;
   previewFull.hidden = Boolean(preview?.workspace) || !canConvertAll;
   previewFull.disabled = !preview?.pages || !view.available || !view.pdfAvailable || view.busy;
   const pinned = !preview?.workspace && preview?.pages && canConvertAll && preview.job;
-  const remote = pinned?.aiModel && pinned.aiProvider !== 'local' && pinned.aiLocation !== 'local';
+  const remote = pinned?.aiModel && pinned.aiLocation !== 'local';
   notice(previewAi, pinned ? `转全书沿用试转的${jobAiLabel(pinned)}。${remote ? '分段所需的书页文字会发送给原先配置的服务。' : ''}` : '');
   renderWorkspace(view);
   corpusPicker.render(view);
@@ -676,7 +823,7 @@ async function refresh(view) {
     view.epubAzw3Available = snapshot.epubAzw3Available === true;
     view.kindleAvailable = snapshot.kindleAvailable === true;
     view.pdfAi = snapshot.pdfAi;
-    if (view.aiChoice === undefined && view.book?.format === 'PDF') view.aiChoice = view.pdfAi?.source ?? 'rules';
+    if (view.aiChoice === undefined && view.book?.format === 'PDF') view.aiChoice = view.pdfAi?.source === 'api' ? 'api' : 'rules';
     replaceJobs(view, snapshot.jobs);
     if (view.readFailed) notice(actionNotice, '');
     view.readFailed = false;
@@ -764,7 +911,7 @@ function setSource(view, book, mode = 'convert') {
   for (const input of exportInputs) input.checked = true;
   markdownLayout.value = 'single';
   forceOcr.checked = false;
-  view.aiChoice = book?.format === 'PDF' ? view.pdfAi?.source : undefined;
+  view.aiChoice = book?.format === 'PDF' && view.pdfAi ? (view.pdfAi.source === 'api' ? 'api' : 'rules') : undefined;
   epubOutput.value = 'txt';
   pdfLayout.value = 'horizontal';
   pdfLanguage.value = 'auto';
@@ -777,9 +924,10 @@ export function openConversion(book = null, mode = 'convert', focusJobId) {
   if (dialog.open) return;
   if (book && !conversionOutputFormat(book.format)) return;
   current?.read?.abort();
-  current?.preview?.read.abort();
-  current?.preview?.pageRead?.abort();
-  if (current) corpusPicker.close(current);
+  if (current) {
+    clearPreview(current);
+    corpusPicker.close(current);
+  }
   clearTimeout(current?.timer);
   current = { jobs: [], requests: new Map(), available: null, focusJobId };
   setSource(current, book, mode);
@@ -871,8 +1019,8 @@ function submitSource(asPreview) {
   }
   const format = targetFormat(view);
   const outputLayout = book.format === 'EPUB' && format === 'EPUB' ? epubOutput.value : undefined;
-  const ai = view.aiChoice === 'api' ? true : view.aiChoice === 'local' ? 'local' : undefined;
-  const aiRevision = ai && view.pdfAi?.sources?.[view.aiChoice]?.revision;
+  const ai = view.aiChoice === 'api';
+  const aiRevision = ai && view.pdfAi?.sources?.api?.revision;
   const options = book.format === 'PDF' ? {
     ...(forceOcr.checked && { ocr: true }),
     ...(ai && { ai, ...(aiRevision && { aiRevision }) }),
@@ -916,6 +1064,25 @@ previewPage.addEventListener('change', () => {
   const view = current;
   if (view?.preview?.workspace) void readWorkspacePage(view, view.preview, Number(previewPage.value));
   else if (view) renderPreviewPage(view);
+});
+jupiterStart.addEventListener('click', () => {
+  if (!jupiterStart.disabled) void actJupiterPreview(current?.preview?.jupiter, false);
+});
+jupiterCancel.addEventListener('click', () => {
+  if (!jupiterCancel.hidden && !jupiterCancel.disabled) void actJupiterPreview(current?.preview?.jupiter, true);
+});
+jupiterSettings.addEventListener('click', () => {
+  dialog.close();
+  document.querySelector('.nav[data-view="ai"]').click();
+  document.querySelector('#ai-local-model-title').parentElement.open = true;
+  document.querySelector('#jupiter-model-card').scrollIntoView({ block: 'nearest' });
+});
+document.addEventListener('visibilitychange', () => void readJupiterPreview(current?.preview?.jupiter, true));
+document.addEventListener('zlib:jupiter-model-change', event => {
+  const state = current?.preview?.jupiter;
+  if (!state || !activeJupiterPreview(state)) return;
+  state.model = event.detail;
+  renderJupiterPreview(state);
 });
 for (const [button, offset] of [[workspacePrevious, -1], [workspaceNext, 1]]) {
   button.addEventListener('click', () => {

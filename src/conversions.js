@@ -27,6 +27,7 @@ const statuses = new Set(['queued', 'running', 'completed', 'failed', 'cancelled
 const idPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const interruptedMessage = '转换已中断，请重新选择源文件并提交。';
 const pdfInterruptedMessage = 'PDF 处理已中断，已保存的页面可在「查看逐页结果」中继续查看。';
+const legacyLocalAiMessage = '此任务使用了旧版自备 GGUF。请重新选择原 PDF，使用离线规则或自定义 API Key 处理。';
 const maxPreviewManifest = 24 * 1024 * 1024;
 const corpusSourceLimit = 20;
 const corpusTitle = '批量语料';
@@ -43,6 +44,7 @@ function pending(job) {
 
 function resumablePdf(job) {
   return Boolean(job?.pdfWorkspace && job.pageCount && !job.resultLibraryId
+    && job.aiProvider !== 'local'
     && ['failed', 'cancelled', 'interrupted'].includes(job.status));
 }
 
@@ -260,7 +262,7 @@ function completedRerunBatch(job, message = '所选 PDF 页面均未重跑成功
 export const epubPdfUnavailable = '请在带有内置排版引擎的桌面版中将 EPUB 转为 PDF。';
 
 export function createConversions({ dataDir, demo, library, onLibraryChange = () => {}, onError = () => {},
-  pdfWorkerPath, kindleWorkerPath, kindleWriterPath, epubPdfRenderer, aiSettings, localModel, allowExports = false,
+  pdfWorkerPath, kindleWorkerPath, kindleWriterPath, epubPdfRenderer, aiSettings, allowExports = false,
   convert = convertEbook, convertAzw3 = convertEpubToAzw3, exportBook = writeBookExport,
   exportCorpus = writeCorpusExport, extractPdf = extractPdfPages, renderPdf = renderPdfPage }) {
   const storage = path.join(dataDir, 'conversions.json');
@@ -397,7 +399,8 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
         resultLibraryId ? { resultLibraryId, ...workspaceFields } : preview.aiSummary ? { aiSummary: preview.aiSummary } : {}));
       else {
         await discard(filesFor(job));
-        recovered.push(withStatus(job, 'interrupted', { error: pageCount ? pdfInterruptedMessage : interruptedMessage, ...workspaceFields }));
+        const error = job.aiProvider === 'local' ? legacyLocalAiMessage : pageCount ? pdfInterruptedMessage : interruptedMessage;
+        recovered.push(withStatus(job, 'interrupted', { error, ...workspaceFields }));
       }
     }
     if (recovered.some((job, index) => job !== saved.jobs[index])) await atomicJson(storage, { version: 1, jobs: recovered });
@@ -432,15 +435,13 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
 
   async function pdfAiPreference(pdfAvailable) {
     const canProcess = pdfAvailable ?? (!demo && await pdfWorkerAvailable(pdfWorkerPath));
-    const [source, api, local] = await Promise.all([
+    const [source, api] = await Promise.all([
       demo ? 'rules' : aiSettings?.getPreference?.().catch(() => 'rules'),
       canProcess && aiSettings?.profile?.().catch(() => null),
-      canProcess && localModel?.profile?.().catch(() => null),
     ]);
-    return { available: canProcess, source: source ?? 'rules', sources: {
+    return { available: canProcess, source: source === 'api' ? 'api' : 'rules', sources: {
       rules: { available: canProcess, location: 'local' },
       api: { available: Boolean(api), model: api?.model || '', location: api?.location || 'remote', ...(api && { revision: api.id }) },
-      local: { available: Boolean(local), model: local?.model || '', location: 'local', ...(local && { revision: local.id }) },
     } };
   }
 
@@ -456,7 +457,7 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
     const formats = await availability();
     const pdfAi = await pdfAiPreference(formats.pdfAvailable);
     return { ...formats, pdfAi,
-      ...(pdfAi.sources.api.available && { aiAvailable: true }), ...(pdfAi.sources.local.available && { localAiAvailable: true }),
+      ...(pdfAi.sources.api.available && { aiAvailable: true }),
       jobs: jobs.filter((job, index) => pending(job) || (job.pdfWorkspace && job.pageCount)
         || index >= jobs.length - 30 || job.id === focusJobId).reverse().map(viewJob) };
   }
@@ -465,8 +466,12 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
     return {
       ...present(job), ...(job.status === 'running' && active?.id === job.id && active.progress && { progress: active.progress }),
       ...(resumablePdf(job) && active?.id !== job.id && { pdfCanResume: true }),
-      ...(isPdfPreview(job) && job.status === 'completed' && { canConvertAll: !job.local || previewSources.has(job.id) }),
+      ...(isPdfPreview(job) && job.status === 'completed' && { canConvertAll: canConvertFullPreview(job) }),
     };
+  }
+
+  function canConvertFullPreview(job) {
+    return job.aiProvider !== 'local' && (!job.local || previewSources.has(job.id));
   }
 
   async function job(id) {
@@ -575,6 +580,7 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
   async function start({ libraryId, selectionId, previewJobId, pdfJobId, format, requestId, ocr, pages, layout, language, ai, aiRevision, outputLayout,
     destinationId, exportFormats: requestedFormats, pdfMergeAcrossPages, markdownLayout } = {}) {
     if (demo) throw new Error('演示书籍无法转换，请使用真实书库。');
+    if (ai === 'local') throw new Error(legacyLocalAiMessage);
     const ids = [libraryId, selectionId, previewJobId, pdfJobId].filter(id => id !== undefined);
     const exporting = format === 'EXPORT';
     const outputFormats = exporting ? normalizeExportFormats(requestedFormats) : null;
@@ -585,8 +591,8 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
         || (pdfMergeAcrossPages !== undefined && (!exporting || !pdfJobId || typeof pdfMergeAcrossPages !== 'boolean'))
         || (markdownLayout !== undefined && (markdownLayout !== 'chapters' || !outputFormats?.includes('markdown') || pdfJobId !== undefined))
         || (ocr !== undefined && typeof ocr !== 'boolean') || (layout !== undefined && !pdfLayouts.has(layout))
-        || (language !== undefined && !pdfLanguages.has(language)) || (ai !== undefined && typeof ai !== 'boolean' && ai !== 'local')
-        || (aiRevision !== undefined && (!isId(aiRevision) || (ai !== true && ai !== 'local')))
+        || (language !== undefined && !pdfLanguages.has(language)) || (ai !== undefined && typeof ai !== 'boolean')
+        || (aiRevision !== undefined && (!isId(aiRevision) || ai !== true))
         || (outputLayout !== undefined && !pdfLayouts.has(outputLayout))
         || (previewJobId && (pages !== undefined || ocr !== undefined || layout !== undefined || language !== undefined
           || ai !== undefined || outputLayout !== undefined))) {
@@ -596,6 +602,7 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
     const job = await change(async current => {
       const parent = previewJobId && current.find(item => item.id === previewJobId && item.status === 'completed' && isPdfPreview(item));
       if (previewJobId && !parent) throw new Error('找不到已完成的 PDF 试转。');
+      if (parent?.aiProvider === 'local') throw new Error(legacyLocalAiMessage);
       const processedPdf = pdfJobId && current.find(item => item.id === pdfJobId && item.pdfWorkspace && item.pageCount);
       if (pdfJobId && !processedPdf) throw new Error('找不到可导出的 PDF 逐页结果。');
       const local = Boolean(selectionId || parent?.local || processedPdf?.local);
@@ -603,15 +610,14 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
       const forceOcr = Boolean(parent ? parent.ocr : ocr);
       const sourceLayout = (parent ? parent.layout : layout) ?? 'horizontal';
       const sourceLanguage = (parent ? parent.language : language) ?? 'auto';
-      const useAi = parent ? Boolean(parent.ai) : ai === true || ai === 'local';
-      const localAi = parent ? parent.aiProvider === 'local' : ai === 'local';
+      const useAi = parent ? Boolean(parent.ai) : ai === true;
       const previous = requestJob(current, requestId);
       if (previous) {
         if (previous.requestId !== requestId || previous.sourceLibraryId !== sourceId
             || Boolean(previous.local) !== local || previous.format !== format
             || previous.previewJobId !== previewJobId || previous.pdfJobId !== pdfJobId || Boolean(previous.ocr) !== forceOcr
             || Boolean(previous.ai) !== useAi || (aiRevision !== undefined && previous.ai?.id !== aiRevision)
-            || (previous.aiProvider === 'local') !== localAi || previous.outputLayout !== outputLayout
+            || previous.aiProvider === 'local' || previous.outputLayout !== outputLayout
             || previous.exportDestination?.id !== destinationId || previous.exportFormats?.join(',') !== outputFormats?.join(',')
             || Boolean(previous.pdfMergeAcrossPages) !== Boolean(pdfMergeAcrossPages) || previous.markdownLayout !== markdownLayout
             || (previous.layout ?? 'horizontal') !== sourceLayout || (previous.language ?? 'auto') !== sourceLanguage
@@ -643,9 +649,8 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
       if (kindle && !await kindleWorkerAvailable(kindleWorkerPath)) throw new Error(kindleUnavailable);
       if (format === 'PDF' && typeof epubPdfRenderer !== 'function') throw new Error(epubPdfUnavailable);
       if (format === 'AZW3' && !await kindleWorkerAvailable(kindleWriterPath)) throw new Error(kindleWriterUnavailable);
-      const provider = localAi ? localModel : aiSettings;
-      const aiProfile = useAi ? await provider?.profile() : null;
-      if (useAi && !aiProfile) throw new Error(localAi ? '请先在「AI配置」中导入离线模型。' : '请先在「AI配置」中保存自定义API Key 配置。');
+      const aiProfile = useAi ? await aiSettings?.profile() : null;
+      if (useAi && !aiProfile) throw new Error('请先在「AI配置」中保存自定义API Key 配置。');
       if (aiRevision !== undefined && aiProfile?.id !== aiRevision) throw new Error('AI 配置已变更，请确认目前显示的来源和模型后重试。');
       if (parent?.ai && parent.ai.id !== aiProfile.id) throw new Error('AI 配置已变更，请用新配置重新试转。');
       if (closing) throw new Error('程序正在退出。');
@@ -660,7 +665,7 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
         ...(forceOcr && { ocr: true }), ...(local && { local }), ...(pageNumbers && { pages: pageNumbers }),
         ...(sourceLayout !== 'horizontal' && { layout: sourceLayout }), ...(sourceLanguage !== 'auto' && { language: sourceLanguage }),
         ...(previewJobId && { previewJobId }), ...(aiProfile && { ai: aiProfile }),
-        ...(localAi && { aiProvider: 'local' }), ...(outputLayout && { outputLayout }) };
+        ...(outputLayout && { outputLayout }) };
       return {
         next: [...current, job], value: job,
         afterCommit: () => {
@@ -851,6 +856,7 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
     }
     function availableJob(current) {
       const found = current.find(item => item.id === id);
+      if (found?.aiProvider === 'local') throw new Error(legacyLocalAiMessage);
       if (!resumablePdf(found) || active?.id === id) throw new Error('此 PDF 暂时无法继续转换，请查看任务状态。');
       return found;
     }
@@ -978,8 +984,21 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
       pages: result.pages.map(({ image, ...page }) => ({
         ...page, ...(image && { image: `/api/conversions/previews/${id}/${page.page}.jpg` }),
       })),
-      canConvertAll: !job.local || previewSources.has(job.id),
+      canConvertAll: canConvertFullPreview(job),
     };
+  }
+
+  async function sourceForJupiterPreview(id, page) {
+    if (demo || closing || !isId(id) || !validPageNumber(page)) throw new Error('请选择有效的 PDF 试转页。');
+    const job = await change(current => ({ value: current.find(item => item.id === id && item.status === 'completed'
+      && isPdfPreview(item) && item.pages.includes(page)) }));
+    if (!job || (job.layout ?? 'horizontal') !== 'horizontal') throw new Error('注释识别适用于已完成的横排 PDF 试转页。');
+    const summary = await readPreview(job);
+    if (!summary?.pages.find(item => item.page === page && item.text.trim())) throw new Error('此页没有可识别的试转正文。');
+    const source = job.local ? await inspectLocalConversionSource(previewSources.get(id))
+      : await library.conversionSource(job.sourceLibraryId);
+    if (source?.format !== 'PDF' || sourceFingerprint(source) !== job.fingerprint) throw new Error('请重新选择原 PDF 并试转此页。');
+    return source.file;
   }
 
   async function previewImage(id, page) {
@@ -1043,10 +1062,9 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
     let aiSummary;
     if (job.ai) {
       const pendingPages = pages.filter(page => page.text && !page.ai && !page.updatedBy);
-      const provider = job.aiProvider === 'local' ? localModel : aiSettings;
       let selectedFormatter;
       const formatter = { async complete(input) {
-        selectedFormatter ??= await provider.formatter(job.ai.id);
+        selectedFormatter ??= await aiSettings.formatter(job.ai.id);
         return selectedFormatter.complete(input);
       } };
       if (pendingPages.length) {
@@ -1197,8 +1215,7 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
           const pdfOptions = { ...options, executable: pdfWorkerPath, ocr: job.ocr, layout: job.layout, pdfLanguage: job.language,
             onProgress: progress => { active.progress = progress; } };
           if (isPdfPreview(job)) {
-            const provider = job.aiProvider === 'local' ? localModel : aiSettings;
-            const formatter = job.ai ? await provider.formatter(job.ai.id) : undefined;
+            const formatter = job.ai ? await aiSettings.formatter(job.ai.id) : undefined;
             const result = await previewPdf({ ...pdfOptions, formatter, pages: job.pages, previewDirectory: files.directory });
             preview = result.pages;
             aiSummary = result.aiSummary;
@@ -1340,6 +1357,6 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
   }
 
   return { availability, snapshot, pdfAiPreference, job, listMcpJobs, selectLocalFile, selectExportDirectory, openableExportDirectory, start, startCorpus, corpusPdfs, cancel,
-    previewResult, previewImage, pdfWorkspace, pdfPage, pdfPageImage, rerunPdfPage, rerunPdfBatch, resumePdf, relinkPdfSource,
+    previewResult, sourceForJupiterPreview, previewImage, pdfWorkspace, pdfPage, pdfPageImage, rerunPdfPage, rerunPdfBatch, resumePdf, relinkPdfSource,
     close, isWorking: () => Boolean(worker) };
 }

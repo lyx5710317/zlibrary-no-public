@@ -65,7 +65,7 @@ function syncPreference() {
   const context = source === preference.source ? '已保存的默认方式' : '保存后新建任务将使用';
   const detail = selected?.available ? selected.location === 'remote'
     ? '分段所需的书页文字会发送给已配置的服务。' : '在本机处理。'
-    : source === 'local' ? '请先导入离线模型，或选择其他方式。' : '请先配置自定义 API，或选择其他方式。';
+    : '请先配置自定义 API，或选择本地规则。';
   preferenceStatus.textContent = `${context}为${label}${model}。${detail}每次转换仍可单独选择。`;
 }
 
@@ -75,8 +75,9 @@ async function refreshPreference() {
   try {
     const latest = await request('/preference');
     if (version !== preferenceRequest) return;
-    const draft = preference && preferenceSource.value !== preference.source ? preferenceSource.value : latest.source;
-    preference = latest;
+    const source = preferenceLabels.has(latest.source) ? latest.source : 'rules';
+    const draft = preference && preferenceSource.value !== preference.source ? preferenceSource.value : source;
+    preference = { ...latest, source };
     preferenceSource.value = draft;
     syncPreference();
   } catch (error) {
@@ -108,8 +109,6 @@ preferenceForm.addEventListener('submit', async event => {
     syncPreference();
   }
 });
-document.addEventListener('zlib:local-model-change', () => void refreshPreference());
-
 function syncControls() {
   const changed = baseUrl.value.trim() !== saved?.baseUrl || model.value.trim() !== saved?.model
     || Boolean(apiKey.value) || clearApiKey.checked;

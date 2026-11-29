@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile, unlink } from 'node:fs/promises';
 import path from 'node:path';
-import { mcpTools } from './mcp-stdio.js';
+import { mcpToolCatalog, mcpTools } from './mcp-stdio.js';
 import { defaultMcpPermissions, legacyMcpPermissions, mcpClientName, parseMcpPermissions } from './mcp-tool-access.js';
 import { atomicJson } from './utils.js';
 
@@ -118,6 +118,7 @@ export function createMcpConnection({ dataDir, demo, launcher }) {
     const ready = Boolean(token);
     return {
       available, enabled, ready, permissions: { ...permissions }, ...(error && { error }),
+      toolCatalog: mcpToolCatalog(permissions, available && enabled && ready),
       ...(lastAgentCall && { lastAgentCall: { ...lastAgentCall } }), ...(lastBridgeTest && { lastBridgeTest: { ...lastBridgeTest } }),
       ...(agentActivity.length && { agentActivity: agentActivity.map(entry => ({ ...entry })) }),
       ...(ready && { configuration: { mcpServers: { zlibrary: configuration() } } }),

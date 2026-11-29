@@ -27,7 +27,9 @@ import { callMcpTool, mcpToolFailure } from './mcp-tools.js';
 import { McpToolError } from './mcp-tool-access.js';
 import { createMcpDownloads } from './mcp-downloads.js';
 import { createMcpHandoffs } from './mcp-handoffs.js';
-import { createLocalModel } from './local-model.js';
+import { createManagedModelRuntime } from './local-model.js';
+import { createJupiterModel, jupiterAsset } from './jupiter-model.js';
+import { createJupiterPreview } from './jupiter-preview.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const bookLayouts = new Set(['cover', 'grid', 'list']);
@@ -50,6 +52,8 @@ export async function startLibrary({
   aiCredentials,
   mcpLauncher,
   localModelRuntime,
+  jupiterModelSource,
+  jupiterModelFetch,
   pdfWorkerPath,
   kindleWorkerPath,
   kindleWriterPath,
@@ -235,13 +239,22 @@ export async function startLibrary({
     }),
   });
   const mcpHandoffs = createMcpHandoffs({ calibreNoHandoff });
-  const localModel = createLocalModel({ dataDir, demo, runtimePath: localModelRuntime });
   const diagnostics = startRuntimeDiagnostics({ directory: path.join(dataDir, 'logs'), getStatus: () => ({ paused: queue.paused, busy: queue.busy, running: queue.controllers.size, jobs: queue.jobs.length }) });
   const conversions = createConversions({
-    dataDir, demo, library, pdfWorkerPath, kindleWorkerPath, kindleWriterPath, epubPdfRenderer, aiSettings, localModel, allowExports,
+    dataDir, demo, library, pdfWorkerPath, kindleWorkerPath, kindleWriterPath, epubPdfRenderer, aiSettings, allowExports,
     onLibraryChange: () => { if (clients.size && !closing) broadcast('library', {}); },
     onError: error => diagnostics.record('conversion_state_save_failed', { code: error.code }),
   });
+  const jupiterModel = createJupiterModel({ dataDir, demo, source: jupiterModelSource, fetchModel: jupiterModelFetch,
+    runtimeAvailable: () => jupiterRuntime.available(),
+    async onInactive() {
+      await jupiterPreview.stop();
+      await jupiterRuntime.unload();
+    },
+  });
+  const jupiterRuntime = createManagedModelRuntime({ demo, runtimePath: localModelRuntime, profile: jupiterModel.activeProfile });
+  const jupiterPreview = createJupiterPreview({ dataDir, demo, asset: jupiterAsset, pdfWorkerPath,
+    sourceForPreview: conversions.sourceForJupiterPreview, model: jupiterModel, runtime: jupiterRuntime });
 
   function findCompletedFile(jobId) {
     const job = queue.jobs.find(item => item.id === jobId && item.status === 'completed');
@@ -342,7 +355,10 @@ export async function startLibrary({
       if (req.method === 'GET' && url.pathname === '/api/ai') return json(res, 200, await aiSettings.snapshot());
       if (req.method === 'GET' && url.pathname === '/api/ai/preference') return json(res, 200, await conversions.pdfAiPreference());
       if (req.method === 'GET' && url.pathname === '/api/mcp') return json(res, 200, mcp.snapshot());
-      if (req.method === 'GET' && url.pathname === '/api/local-model') return json(res, 200, await localModel.snapshot());
+      if (req.method === 'GET' && url.pathname === '/api/jupiter/model') return json(res, 200, await jupiterModel.snapshot());
+      if (req.method === 'GET' && url.pathname === '/api/jupiter/preview') {
+        return json(res, 200, await jupiterPreview.status(Object.fromEntries(url.searchParams)));
+      }
       if (req.method === 'POST' && url.pathname === '/api/mcp/call') {
         if (!mcp.authorized(req.headers.authorization)) return json(res, 403, { error: '本地 MCP 连接未启用或凭证无效。' });
         const input = await body(req);
@@ -443,8 +459,12 @@ export async function startLibrary({
           case '/api/ai/test': return json(res, 200, await aiSettings.test({ signal: aiRequest.signal }));
           case '/api/mcp/settings': return json(res, 200, await mcp.save(input));
           case '/api/mcp/test': return json(res, 200, await mcp.test(aiRequest.signal));
-          case '/api/local-model/test': return json(res, 200, await localModel.test({ signal: aiRequest.signal }));
-          case '/api/local-model/remove': return json(res, 200, await localModel.remove());
+          case '/api/jupiter/model/download': return json(res, 202, await jupiterModel.download());
+          case '/api/jupiter/model/pause': return json(res, 200, await jupiterModel.pause());
+          case '/api/jupiter/model/enabled': return json(res, 200, await jupiterModel.setEnabled(input));
+          case '/api/jupiter/model/remove': return json(res, 200, await jupiterModel.remove());
+          case '/api/jupiter/preview': return json(res, 202, await jupiterPreview.start(input));
+          case '/api/jupiter/preview/cancel': return json(res, 200, await jupiterPreview.cancel(input));
           case '/api/conversions/start': return json(res, 200, await conversions.start(input));
           case '/api/conversions/corpus': return json(res, 200, await conversions.startCorpus(input));
           case '/api/conversions/cancel': return json(res, 200, await conversions.cancel(input));
@@ -669,7 +689,8 @@ export async function startLibrary({
       const queueStopped = queue.close();
       const browserStopped = provider.close({ shutdown: true });
       const results = await Promise.allSettled([queueStopped, browserStopped, quotaRecovery.close(), transfers.close(),
-        calibreNoHandoff.close(), conversions.close(), mcp.close(), localModel.close(), stopStartupSessionCheck(),
+        calibreNoHandoff.close(), conversions.close(), mcp.close(),
+        jupiterPreview.close(), jupiterModel.close(), jupiterRuntime.close(), stopStartupSessionCheck(),
         importTask, matchingTask, ...requests, stopped]);
       const failures = results.filter(result => result.status === 'rejected').map(result => result.reason);
       if (failures.length) throw new AggregateError(failures, '未能安全关闭全部下载服务');
@@ -693,14 +714,14 @@ export async function startLibrary({
     selectLocalConversionFile: file => conversions.selectLocalFile(file),
     selectExportDirectory: directory => conversions.selectExportDirectory(directory),
     resolveExportDirectory: id => conversions.openableExportDirectory(id),
-    installLocalModel: file => localModel.install(file, { signal: aiRequest.signal }),
     booxTransferPage: () => transfers.booxPage(),
     async relinkLibraryFile(id, file) {
       const linked = await library.relink(id, file);
       if (linked && clients.size && !closing) broadcast('library', {});
       return linked;
     },
-    isWorking: () => Boolean(queue.busy || provider.active || provider.launching || matching?.running || websiteBooklist?.running || conversions.isWorking() || requests.size),
+    isWorking: () => Boolean(queue.busy || provider.active || provider.launching || matching?.running || websiteBooklist?.running
+      || conversions.isWorking() || jupiterPreview.isWorking() || jupiterModel.isWorking() || requests.size),
   };
 }
 

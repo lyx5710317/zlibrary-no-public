@@ -23,7 +23,6 @@ contextBridge.exposeInMainWorld('desktopLibrary', {
   chooseConversionFile: () => ipcRenderer.invoke('desktop-library:choose-conversion-file'),
   chooseExportDirectory: () => ipcRenderer.invoke('desktop-library:choose-export-directory'),
   openExportDirectory: id => ipcRenderer.invoke('desktop-library:open-export-directory', id),
-  installLocalModel: () => ipcRenderer.invoke('desktop-library:install-local-model'),
   onShowCompletion(callback) {
     if (typeof callback !== 'function') return;
     ipcRenderer.on('desktop-library:show-completion', (_event, id) => callback(id));
