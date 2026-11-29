@@ -107,7 +107,7 @@ module.exports = {
     appBundleId: 'com.zlibrarylocallibrary.desktop',
     asar: true,
     extraResource: [bundledSkills],
-    ...(process.platform === 'win32' ? { icon: windowsIcon } : {}),
+    icon: path.join(__dirname, 'app-icon'),
     download: { checksums: electronChecksums },
     ...(windowsSign ? { windowsSign: { ...windowsSign, continueOnError: false } } : {}),
     ...(osxSign ? { osxSign, osxNotarize } : {}),

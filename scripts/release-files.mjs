@@ -9,7 +9,7 @@ export const releaseEntries = [
 ];
 const pythonCache = '__pycache__';
 const blockedNames = new Set(['.git', '.data', '.local', 'node_modules', 'downloads', 'test-results', 'release', '.npmrc', 'cookies', 'login data', pythonCache]);
-const imageExtensions = new Set(['.png', '.ico']);
+const imageExtensions = new Set(['.png', '.ico', '.icns']);
 const allowedExtensions = new Set(['.js', '.cjs', '.mjs', '.py', '.json', '.md', '.svg', ...imageExtensions, '.css', '.html', '.txt', '.csv', '.bat', '.yml', '.yaml']);
 
 export function assertReleasePath(relative) {

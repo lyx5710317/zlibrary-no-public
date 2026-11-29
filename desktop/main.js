@@ -13,7 +13,8 @@ import { migrateLegacyData, recoverInterruptedLegacyImport } from '../src/deskto
 import { downloadDirectoryPath } from '../src/utils.js';
 
 const desktopDirectory = path.dirname(fileURLToPath(import.meta.url));
-const windowIconPath = path.join(desktopDirectory, process.platform === 'win32' ? 'app-icon.png' : 'tray.png');
+const appIconPath = path.join(desktopDirectory, 'app-icon.png');
+const windowIconPath = process.platform === 'win32' ? appIconPath : path.join(desktopDirectory, 'tray.png');
 const displayName = 'ZlibraryNo';
 const installedWindowsAppId = 'com.squirrel.zlibrary_local_library.Z-Library';
 const windows = process.platform === 'win32';
@@ -673,6 +674,7 @@ else {
       void quit('desktop-quit');
     });
     app.whenReady().then(async () => {
+      if (!app.isPackaged) app.dock?.setIcon(appIconPath);
       installDirectoryActions();
       installMenu();
       await startService();

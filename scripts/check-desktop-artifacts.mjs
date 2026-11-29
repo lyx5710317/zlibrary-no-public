@@ -190,6 +190,12 @@ async function checkMac(options, expected) {
     const info = path.join(installed, 'Contents', 'Info.plist');
     const version = await nativeOutput('plutil', ['-extract', 'CFBundleShortVersionString', 'raw', info]);
     if (version !== expected.version) throw new Error('macOS application version differs from package metadata');
+    const icon = await nativeOutput('plutil', ['-extract', 'CFBundleIconFile', 'raw', info]);
+    if (path.basename(icon) !== icon || path.extname(icon) !== '.icns') throw new Error('Invalid macOS bundle icon name');
+    const appIconSha256 = await digest(path.join(installed, 'Contents', 'Resources', icon));
+    if (appIconSha256 !== await digest(fileURLToPath(new URL('../desktop/app-icon.icns', import.meta.url)))) {
+      throw new Error('macOS application icon does not match the ZlibraryNo artwork');
+    }
     const executableName = await nativeOutput('plutil', ['-extract', 'CFBundleExecutable', 'raw', info]);
     if (executableName !== 'Z-Library') throw new Error('Unexpected macOS bundle executable');
     const executable = path.join(installed, 'Contents', 'MacOS', executableName);
@@ -203,7 +209,7 @@ async function checkMac(options, expected) {
     if (appArchiveSha256 !== await digest(path.join(app, relativeArchive))) throw new Error('Installed DMG app differs from the checked package');
     const appSignature = await macSignature(installed, requireSigned);
     if (smoke) await smokeTest(executable);
-    return { appVersion: version, signatures: { app: appSignature, installer: installerSignature }, appArchiveSha256 };
+    return { appVersion: version, signatures: { app: appSignature, installer: installerSignature }, appArchiveSha256, appIconSha256 };
   } finally {
     // Detach the image before touching the temporary directory.
     if (attached) await nativeOutput('hdiutil', ['detach', mount]);
