@@ -13,8 +13,23 @@ import { fileURLToPath } from 'node:url';
 import { runMcpStdio, validMcpArguments } from '../src/mcp-stdio.js';
 
 const entry = fileURLToPath(new URL('../src/mcp-stdio.js', import.meta.url));
-const tools = ['get_app_capabilities', 'search_library', 'get_library_book', 'preview_conversion', 'submit_conversion', 'get_conversion_job', 'list_conversion_jobs', 'cancel_conversion'];
-const readTools = ['get_app_capabilities', 'search_library', 'get_library_book', 'get_conversion_job', 'list_conversion_jobs'];
+const deliveryReaders = ['list_download_jobs', 'get_download_job', 'list_calibreno_handoffs', 'get_calibreno_handoff'];
+const tools = ['get_app_capabilities', 'search_library', 'get_library_book', 'preview_conversion', 'submit_conversion', 'get_conversion_job', 'list_conversion_jobs', 'cancel_conversion', ...deliveryReaders];
+const readTools = ['get_app_capabilities', 'search_library', 'get_library_book', 'get_conversion_job', 'list_conversion_jobs', ...deliveryReaders];
+
+test('acquisition tools accept only typed source, task and delivery references', () => {
+  const id = randomUUID();
+  assert.ok(validMcpArguments('search_source_books', { query: '样书', format: 'EPUB', page: 2 }));
+  assert.equal(validMcpArguments('search_source_books', { query: '样书', page: 1001 }), false);
+  assert.equal(validMcpArguments('search_source_books', { query: '样书', site: 'https://fixture.example' }), false);
+  assert.ok(validMcpArguments('enqueue_download', { candidateId: id }));
+  assert.equal(validMcpArguments('enqueue_download', { candidateId: id, url: 'https://fixture.example/book/1' }), false);
+  assert.ok(validMcpArguments('get_download_job', { jobId: 'legacy-task' }));
+  assert.ok(validMcpArguments('get_calibreno_handoff', { attemptId: id }));
+  assert.equal(validMcpArguments('get_calibreno_handoff', { attemptId: id, handoffId: id }), false);
+  assert.equal(validMcpArguments('send_to_calibreno', { libraryId: id, jobId: 'legacy-task' }), false);
+  assert.equal(validMcpArguments('send_to_calibreno', { libraryId: id, directory: 'C:/example' }), false);
+});
 
 function request(id, method, params) {
   return JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n';

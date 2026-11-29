@@ -143,9 +143,12 @@ function notice(node, message, error = false) {
 }
 
 async function request(action = '', input, signal) {
-  const response = await fetch('/api/conversions' + action, input === undefined ? { signal } : {
+  const timeout = AbortSignal.timeout(input === undefined ? 12_000 : 45_000);
+  const response = await fetch('/api/conversions' + action, input === undefined ? {
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+  } : {
     method: 'POST', headers: { 'content-type': 'application/json', 'x-local-client': '1' },
-    body: JSON.stringify(input),
+    body: JSON.stringify(input), signal: timeout,
   });
   const result = await response.json().catch(() => null);
   if (!response.ok || !result) throw new Error(result?.error || '暂时无法连接转换服务。');

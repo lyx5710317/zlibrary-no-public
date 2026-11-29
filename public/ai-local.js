@@ -34,11 +34,18 @@ const mcpToolLabels = new Map([
   ['get_app_capabilities', '查看可用功能'], ['search_library', '查询书库'], ['get_library_book', '查看书籍详情'],
   ['preview_conversion', '提交试转'], ['submit_conversion', '提交转换'], ['cancel_conversion', '请求取消转换'],
   ['get_conversion_job', '查询转换任务'], ['list_conversion_jobs', '查找转换任务'],
+  ['list_download_jobs', '查找下载任务'], ['get_download_job', '查询下载任务'],
+  ['search_source_books', '联网找书'], ['get_source_search', '查看版本候选'], ['enqueue_download', '提交下载'],
+  ['list_calibreno_handoffs', '查看发送记录'], ['get_calibreno_handoff', '查询发送或回执'], ['send_to_calibreno', '发送到 CalibreNo'],
 ]);
 const mcpOutcomes = new Map([['succeeded', '调用成功'], ['failed', '调用失败'], ['denied', '权限不足']]);
 const conversionStatuses = new Map([
   ['queued', '任务排队中'], ['running', '任务运行中'], ['completed', '任务已完成'],
   ['failed', '任务失败'], ['cancelled', '任务已取消'], ['interrupted', '任务已中断'],
+]);
+const handoffStatuses = new Map([
+  ['sending', '正在发送'], ['published', '已送达待整理'], ['waiting', '待入库'], ['added', '已入库'],
+  ['duplicate', '已存在'], ['review', '待复核'], ['failed', '处理失败'],
 ]);
 const mcpClients = {
   qwenwork: { format: 'stdio', docs: 'https://qwenwork.cn/docs/features/connectors',
@@ -71,12 +78,15 @@ let model;
 let testingMcp = false;
 let testingModel = false;
 let permissionsEdited = false;
-let mcpReadNumber = 0;
+let mcpReadRequest;
+let mcpReadPending = false;
 let activitySignature = '';
 let activityRefresh;
 
-async function request(url, payload) {
-  const result = await fetch(url, payload === undefined ? {} : {
+async function request(url, payload, signal) {
+  const result = await fetch(url, payload === undefined ? {
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(12_000)]) : AbortSignal.timeout(12_000),
+  } : {
     method: 'POST', headers: { 'content-type': 'application/json', 'x-local-client': '1' }, body: JSON.stringify(payload),
   });
   const data = await result.json().catch(() => null);
@@ -123,13 +133,17 @@ function renderConfiguration() {
 }
 
 function renderSamples() {
-  const { libraryRead, taskRead, previewText, conversionWrite } = mcp?.permissions || {};
+  const { libraryRead, taskRead, previewText, conversionWrite, downloadRead, handoffRead, sourceSearch, downloadWrite, handoffWrite } = mcp?.permissions || {};
   const prompts = {
     capabilities: '请调用 ZlibraryNo 的 get_app_capabilities 工具，告诉我当前可以使用哪些书库和转换操作。',
     search: libraryRead && '请在我的 ZlibraryNo 书库查找《论语》，列出匹配的书名、作者和格式。',
     workflow: libraryRead && taskRead && conversionWrite && ('请在我的 ZlibraryNo 书库查找《论语》的 PDF。找到后按本地规则试转第 2 到 4 页，'
       + (previewText ? '读出试转摘要，' : '告诉我任务状态和桌面上的查看位置，') + '等我确认后再转全书。'),
     history: taskRead && '请找出 ZlibraryNo 最近的转换任务，告诉我书名、当前进度和桌面队列中的任务编号。任务完成后告诉我输出结果在哪里。',
+    'delivery-status': (downloadRead || handoffRead) && ['请在 ZlibraryNo 查询', downloadRead ? '最近的下载任务' : '',
+      downloadRead && handoffRead ? '和' : '', handoffRead ? 'CalibreNo 发送及入库回执' : '', '，告诉我当前状态。'].join(''),
+    'delivery-workflow': sourceSearch && downloadRead && downloadWrite && handoffRead && handoffWrite
+      && '请在 ZlibraryNo 查找《论语》的中文 EPUB，列出可用版本供我选择。等我选定后再下载并发送到 CalibreNo，回报发送和入库状态。',
   };
   for (const option of mcpSampleType.options) option.disabled = !prompts[option.value];
   if (!prompts[mcpSampleType.value]) mcpSampleType.value = 'capabilities';
@@ -177,17 +191,26 @@ function renderMcpActivity() {
     const meta = document.createElement('p');
     meta.textContent = [
       `${entry.clientName || '未报告客户端名称'}${checkedTime(entry.at)}`, `${entry.durationMs} ms`,
-      conversionStatuses.get(entry.taskStatus),
+      handoffStatuses.get(entry.handoffState) || conversionStatuses.get(entry.taskStatus),
     ].filter(Boolean).join(' · ');
     details.append(action, meta);
     row.append(details);
-    if (entry.taskId) {
+    if (entry.taskId || entry.downloadJobId || entry.handoffId || entry.handoffAttemptId) {
       const locate = document.createElement('button');
       locate.type = 'button';
       locate.className = 'button small';
-      locate.textContent = '定位任务';
-      locate.title = entry.taskId;
-      locate.addEventListener('click', () => openConversionTask(entry.taskId));
+      if (entry.taskId) {
+        locate.textContent = '定位任务';
+        locate.title = entry.taskId;
+        locate.addEventListener('click', () => openConversionTask(entry.taskId));
+      } else {
+        const handoff = entry.handoffId || entry.handoffAttemptId;
+        locate.textContent = handoff ? '发送记录' : '下载管理';
+        locate.addEventListener('click', () => {
+          document.querySelector('.nav[data-view="queue"]').click();
+          if (handoff) document.querySelector('#calibreno-download-history').click();
+        });
+      }
       row.append(locate);
     }
     return row;
@@ -235,12 +258,22 @@ function renderModel(message) {
 }
 
 async function refreshMcp() {
-  if (testingMcp) return;
-  const read = ++mcpReadNumber;
+  if (testingMcp || mcpReadRequest) {
+    mcpReadPending = true;
+    return;
+  }
+  mcpReadPending = false;
+  const read = new AbortController();
+  mcpReadRequest = read;
   try {
-    const result = await request('/api/mcp');
-    if (read === mcpReadNumber) { mcp = result; renderMcp(); }
-  } catch (error) { if (read === mcpReadNumber) renderMcp(error.message); }
+    const result = await request('/api/mcp', undefined, read.signal);
+    if (!read.signal.aborted) { mcp = result; renderMcp(); }
+  } catch (error) {
+    if (!read.signal.aborted) renderMcp(error.message);
+  } finally {
+    mcpReadRequest = null;
+    if (mcpReadPending && !testingMcp && !aiView.hidden) void refreshMcp();
+  }
 }
 
 async function load() {
@@ -252,12 +285,16 @@ async function load() {
 async function actMcp(message, action) {
   if (testingMcp) return;
   testingMcp = true;
-  mcpReadNumber++;
+  mcpReadRequest?.abort();
   renderMcp(message);
   let nextMessage;
   try { nextMessage = await action(); }
   catch (error) { nextMessage = error.message; }
-  finally { testingMcp = false; renderMcp(nextMessage); }
+  finally {
+    testingMcp = false;
+    renderMcp(nextMessage);
+    if (mcpReadPending && !aiView.hidden) void refreshMcp();
+  }
 }
 
 async function actModel(message, action) {
@@ -323,19 +360,26 @@ async function copyMcpText(field, label) {
 mcpCopy.addEventListener('click', () => void copyMcpText(mcpConfig, ' MCP 配置'));
 mcpCopySample.addEventListener('click', () => void copyMcpText(mcpSample, '试用指令'));
 modelImport.addEventListener('click', () => void actModel('请选择 GGUF 文件。导入期间请保持本应用运行。', async () => {
-  const timer = setInterval(async () => {
+  const updates = new AbortController();
+  let timer;
+  async function pollProgress() {
     try {
-      const { progress } = await request('/api/local-model');
-      if (testingModel && progress?.total) modelStatus.textContent = `正在导入 GGUF，已复制 ${Math.floor(progress.copied / progress.total * 100)}%。`;
+      const { progress } = await request('/api/local-model', undefined, updates.signal);
+      if (!updates.signal.aborted && progress?.total) modelStatus.textContent = `正在导入 GGUF，已复制 ${Math.floor(progress.copied / progress.total * 100)}%。`;
     } catch { /* The import itself reports failures. */ }
-  }, 600);
+    finally { if (!updates.signal.aborted) timer = setTimeout(pollProgress, 600); }
+  }
+  timer = setTimeout(pollProgress, 600);
   try {
     const result = await modelPicker();
     if (result) {
       model = await request('/api/local-model');
       document.dispatchEvent(new Event('zlib:local-model-change'));
     }
-  } finally { clearInterval(timer); }
+  } finally {
+    clearTimeout(timer);
+    updates.abort();
+  }
 }));
 modelTest.addEventListener('click', () => void actModel('正在加载离线模型并测试推理…', async () => {
   await request('/api/local-model/test', {});

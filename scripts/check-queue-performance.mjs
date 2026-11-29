@@ -61,16 +61,17 @@ async function measure(browser, size) {
     } else res.writeHead(404).end();
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  const frame = setInterval(() => {
+  const publishProgress = percent => {
     const job = jobs[0];
-    transfer = (transfer + 3) % 100;
+    transfer = percent;
     job.progress = { receivedBytes: transfer * 1024, totalBytes: 100 * 1024, percent: transfer, transferStarted: true };
     for (const [res, delta] of clients) {
       const bytes = delta ? send(res, 'queue-progress', [{ id: job.id, message: job.message, progress: job.progress }]) : send(res, 'queue', queue);
       highWaterEventBytes = Math.max(highWaterEventBytes, bytes);
       eventsSent++;
     }
-  }, 150);
+  };
+  const frame = setInterval(() => publishProgress((transfer + 3) % 100), 150);
   const page = await browser.newPage({ viewport: { width: 1360, height: 900 } });
   let pageError;
   page.on('pageerror', error => { pageError = error; });
@@ -105,12 +106,27 @@ async function measure(browser, size) {
       await checkbox.check();
       await checkbox.focus();
       const progress = booklist.locator('[data-queue-job="performance-0"] .queue-transfer');
+      const booklistNav = page.locator('.nav[data-view="booklist"]');
+      const queueNav = page.locator('.nav[data-view="queue"]');
       const websiteProgress = page.locator('#website-booklist-books [data-queue-job="performance-0"] .file-progress span');
       const previousProgress = await progress.textContent();
-      const previousWebsiteProgress = await websiteProgress.textContent();
+      assert.equal(await websiteProgress.count(), 0);
       await progress.filter({ hasNotText: previousProgress }).waitFor();
-      await websiteProgress.filter({ hasNotText: previousWebsiteProgress }).waitFor({ state: 'attached' });
       assert.equal(await checkbox.evaluate(input => input === document.activeElement && input.checked), true);
+
+      clearInterval(frame);
+      await booklistNav.click();
+      const previousWebsiteProgress = await websiteProgress.textContent();
+      await queueNav.click();
+      const percent = (transfer + 23) % 99 + 1;
+      publishProgress(percent);
+      const updatedProgress = progress.locator('.file-progress span').filter({ hasText: `· ${percent}%` });
+      await updatedProgress.waitFor();
+      assert.equal(await websiteProgress.textContent(), previousWebsiteProgress);
+      await booklistNav.click();
+      assert.equal(await websiteProgress.textContent(), await updatedProgress.textContent());
+      await queueNav.click();
+
       await booklist.getByRole('button', { name: '下一页' }).click();
       assert.equal(await booklist.locator('.batch-book-row h3').first().textContent(), '书籍 101');
       assert.equal(await checkbox.isChecked(), true);

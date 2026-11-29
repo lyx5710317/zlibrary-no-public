@@ -368,6 +368,7 @@ async function writeArchive(output, archive, entries, book, signal) {
           void verifiedStream(archive, source).then(stream => {
             if (zip.outputStream.destroyed) return stream.destroy();
             active = stream;
+            stream.once('error', error => zip.outputStream.destroy(error));
             callback(null, stream);
           }, callback);
         });

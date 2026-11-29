@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, symlink } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { collectReleaseFiles, auditRelease, assertReleasePath, textFindings, copyRelease } from '../scripts/release-files.mjs';
+import { collectReleaseFiles, auditRelease, assertReleasePath, textFindings, copyRelease, releaseEntries } from '../scripts/release-files.mjs';
 
 test('publication paths reject runtime data, credentials, books, archives and traversal', () => {
-  for (const file of ['.data/live/queue.json', '.git/config', '.local/private.md', 'src/.env', 'docs/book.epub', 'docs/book.pdf', 'src/key.pem', 'docs/archive.zip', '../README.md', '/tmp/private.md', 'src/storageState.json', 'node_modules/lib.js']) assert.throws(() => assertReleasePath(file));
+  for (const file of ['.data/live/queue.json', '.git/config', '.local/private.md', 'src/.env', 'docs/book.epub', 'docs/book.pdf', 'src/key.pem', 'docs/archive.zip', '../README.md', '/tmp/private.md', 'src/storageState.json', 'node_modules/lib.js', 'scripts/__pycache__/ignored.md']) assert.throws(() => assertReleasePath(file));
   assert.equal(assertReleasePath('.github/workflows/ci.yml'), '.github/workflows/ci.yml');
   assert.equal(assertReleasePath('src\\server.js'), 'src/server.js');
 });
@@ -23,16 +23,21 @@ test('limited credential checks classify findings without returning their values
   assert.deepEqual(textFindings('normal text with cookie/token field names and .data warnings'), []);
 });
 
-test('allowlist copying excludes runtime directories and retains dotfiles; outputs never overwritten', async () => {
+test('allowlist copying keeps skills and dotfiles, skips generated caches, and never overwrites outputs', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'zlib-release-test-'));
   try {
     await mkdir(path.join(root, 'src')); await mkdir(path.join(root, '.data'));
-    await writeFile(path.join(root, 'README.md'), '# Demo\n');
+    await mkdir(path.join(root, 'src', '__pycache__'));
+    await mkdir(path.join(root, 'skills', 'sample'), { recursive: true });
+    await writeFile(path.join(root, 'README.md'), '# Demo\n[Example Skill](skills/sample/SKILL.md)\n');
     await writeFile(path.join(root, '.gitignore'), '.data/\n');
     await writeFile(path.join(root, 'src', 'a.js'), 'export const demo = true;\n');
+    await writeFile(path.join(root, 'src', '__pycache__', 'worker.cpython-311.pyc'), 'cache');
+    await writeFile(path.join(root, 'skills', 'sample', 'SKILL.md'), '# Example Skill\n');
     await writeFile(path.join(root, '.data', 'private.json'), '{"private":true}');
-    const files = await collectReleaseFiles(root, ['README.md', '.gitignore', 'src']);
-    assert.deepEqual(files, ['.gitignore', 'README.md', 'src/a.js']);
+    assert.ok(releaseEntries.includes('skills'));
+    const files = await collectReleaseFiles(root, releaseEntries.filter(entry => ['README.md', '.gitignore', 'src', 'skills'].includes(entry)));
+    assert.deepEqual(files, ['.gitignore', 'README.md', 'skills/sample/SKILL.md', 'src/a.js']);
     assert.deepEqual(await auditRelease(root, files), []);
     const output = path.join(root, 'output');
     await copyRelease(root, output, files);

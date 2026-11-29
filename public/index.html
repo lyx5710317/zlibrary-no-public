@@ -243,6 +243,11 @@
                 <label class="ai-clear-key"><input type="checkbox" name="taskRead"> 查询转换任务</label>
                 <label class="ai-clear-key"><input type="checkbox" name="previewText"> 读取试转文字</label>
                 <label class="ai-clear-key"><input type="checkbox" name="conversionWrite"> 试转、提交及取消任务</label>
+                <label class="ai-clear-key"><input type="checkbox" name="downloadRead"> 查询下载状态</label>
+                <label class="ai-clear-key"><input type="checkbox" name="handoffRead"> 查询 CalibreNo 回执</label>
+                <label class="ai-clear-key"><input type="checkbox" name="sourceSearch"> 联网查找版本</label>
+                <label class="ai-clear-key"><input type="checkbox" name="downloadWrite"> 加入下载队列</label>
+                <label class="ai-clear-key"><input type="checkbox" name="handoffWrite"> 发送到 CalibreNo</label>
               </div>
               <p id="mcp-permissions-help">权限适用于接入的 Agent。读取试转文字同时需要查询转换任务权限。</p>
               <button id="mcp-save-permissions" class="button" type="submit" disabled>保存权限</button>
@@ -282,6 +287,8 @@
                 <option value="search">按书名查书</option>
                 <option value="workflow">试转并确认后转换</option>
                 <option value="history">找回任务和结果</option>
+                <option value="delivery-status">查询下载和入库状态</option>
+                <option value="delivery-workflow">找版本并发送</option>
               </select>
               <button id="mcp-copy-sample" class="button" type="button">复制试用指令</button>
             </div>

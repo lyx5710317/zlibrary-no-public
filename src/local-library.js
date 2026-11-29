@@ -165,6 +165,30 @@ async function readIndex(file) {
   }
 }
 
+function indexEntries(entries) {
+  const byId = new Map(), byDownloadJob = new Map(), byConversionJob = new Map();
+  const bySource = new Map(), byEdition = new Map();
+  for (const entry of entries) {
+    byId.set(entry.id, entry);
+    for (const job of entry.jobs) if (!byDownloadJob.has(job)) byDownloadJob.set(job, entry.id);
+    const conversion = jobIdForConversion(entry);
+    if (conversion) byConversionJob.set(conversion, entry);
+    if (entry.derivedFrom) {
+      const related = bySource.get(entry.derivedFrom) || [];
+      related.push(entry);
+      bySource.set(entry.derivedFrom, related);
+    }
+    for (const { key, format } of entry.editions) {
+      const editions = byEdition.get(key) || [];
+      editions.push({ entry, format });
+      byEdition.set(key, editions);
+    }
+  }
+  const ordered = entries.slice().sort((a, b) => b.completedAt.localeCompare(a.completedAt))
+    .map(entry => ({ entry, text: (entry.title + ' ' + entry.author).normalize('NFKC').toLowerCase() }));
+  return { byId, byDownloadJob, byConversionJob, bySource, byEdition, ordered };
+}
+
 export async function createLocalLibrary({ dataDir, demo = false, getJobs, filePath }) {
   const indexFile = path.join(dataDir, 'local-library.json');
   const coverCache = createCoverCache(dataDir);
@@ -184,7 +208,7 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
   }
   if (readOnly) warning = '书库索引暂时无法写入，当前列出可以读取的记录。';
   let serialized = Promise.resolve();
-  let indexedJobs = new Set(entries.flatMap(entry => entry.jobs));
+  let lookup = indexEntries(entries);
 
   function change(work) {
     const pending = serialized.then(work);
@@ -203,14 +227,14 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
       }
     } else if (!transient) throw new Error('书库索引暂时无法写入，请检查数据目录权限后重新启动应用');
     entries = next;
-    indexedJobs = new Set(next.flatMap(entry => entry.jobs));
+    lookup = indexEntries(next);
     rebuild = false;
   }
 
   function sync(snapshot = getJobs()) {
     const jobs = [];
     for (const job of snapshot) {
-      if (job.status !== 'completed' || !normalized(job.id, 128) || !job.book || indexedJobs.has(job.id)) continue;
+      if (job.status !== 'completed' || !normalized(job.id, 128) || !job.book || lookup.byDownloadJob.has(job.id)) continue;
       const filename = normalized(job.filename, 255);
       if (!filename || filename === '.' || filename === '..' || /[\\/:\u0000]/u.test(filename)) continue;
       let file;
@@ -219,7 +243,7 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
     }
     if (!jobs.length && !rebuild) return serialized.then(() => false);
     return change(async () => {
-      const pending = jobs.filter(job => !indexedJobs.has(job.id));
+      const pending = jobs.filter(job => !lookup.byDownloadJob.has(job.id));
       if (!pending.length && !rebuild) return false;
       const next = structuredClone(entries);
       const files = new Map(next.filter(item => item.file).map(item => [pathKey(item.file), item]));
@@ -267,12 +291,10 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
     const normalizedQuery = query.normalize('NFKC').toLowerCase();
     const format = bookFormat(rawFormat);
     const page = Math.max(1, Number.isSafeInteger(Number(rawPage)) ? Number(rawPage) : 1);
-    const matching = entries.filter(entry => (!format || entry.format === format)
-      && (entry.title + ' ' + entry.author).normalize('NFKC').toLowerCase().includes(normalizedQuery))
-      .sort((a, b) => b.completedAt.localeCompare(a.completedAt));
+    const matching = lookup.ordered.filter(({ entry, text }) => (!format || entry.format === format) && text.includes(normalizedQuery));
     const pages = Math.max(1, Math.ceil(matching.length / pageSize));
     const current = Math.min(page, pages);
-    const items = await Promise.all(matching.slice((current - 1) * pageSize, current * pageSize).map(async entry => {
+    const items = await Promise.all(matching.slice((current - 1) * pageSize, current * pageSize).map(async ({ entry }) => {
       const { id, title, author, format, year, language, filename, derivedFrom } = entry;
       const file = await inspectFile(entry.file, format, demo);
       const embedded = file.availability === 'available' && format === 'EPUB' ? file : null;
@@ -286,17 +308,9 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
 
   async function bookDetails(id, requestedPage = 1) {
     await sync();
-    const byId = new Map(entries.map(entry => [entry.id, entry]));
+    const { byId, bySource } = lookup;
     const book = byId.get(id);
     if (!book) return null;
-
-    const children = new Map();
-    for (const entry of entries) {
-      if (!entry.derivedFrom) continue;
-      const siblings = children.get(entry.derivedFrom) || [];
-      siblings.push(entry);
-      children.set(entry.derivedFrom, siblings);
-    }
 
     const ancestors = new Set([book.id]);
     let anchor = book;
@@ -310,7 +324,7 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
     const branch = [anchor];
     const seen = new Set([anchor.id]);
     for (let index = 0; index < branch.length; index++) {
-      for (const child of children.get(branch[index].id) || []) {
+      for (const child of bySource.get(branch[index].id) || []) {
         if (seen.has(child.id)) continue;
         seen.add(child.id);
         branch.push(child);
@@ -347,12 +361,7 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
   async function matchBooks(books, limit) {
     if (!Array.isArray(books) || books.length > limit) throw new Error('每次可检查最多 ' + limit + ' 个书籍版本');
     await sync();
-    const byEdition = new Map();
-    for (const entry of entries) for (const edition of entry.editions) {
-      const candidates = byEdition.get(edition.key) || [];
-      candidates.push({ ...edition, entry });
-      byEdition.set(edition.key, candidates);
-    }
+    const { byEdition } = lookup;
     const cache = new Map();
     async function match(book) {
       const key = editionKey(book?.url);
@@ -386,7 +395,7 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
   async function resolveEntry(id) {
     if (!validId(id)) return null;
     await serialized;
-    const entry = entries.find(item => item.id === id);
+    const entry = lookup.byId.get(id);
     if (!entry) return null;
     const file = await inspectFile(entry.file, entry.format, demo);
     return file.availability === 'available' ? { entry, file } : null;
@@ -408,11 +417,11 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
     if (demo || !validId(id)) return undefined;
     await serialized;
     const seen = new Set();
-    let entry = entries.find(item => item.id === id);
+    let entry = lookup.byId.get(id);
     while (entry?.derivedFrom && !seen.has(id)) {
       seen.add(id);
       id = entry.derivedFrom;
-      entry = entries.find(item => item.id === id);
+      entry = lookup.byId.get(id);
     }
     if (entry?.localConversionJobId) return `conversion:${entry.localConversionJobId}`;
     return `library:${seen.has(id) ? [...seen].sort()[0] : id}`;
@@ -421,7 +430,7 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
   async function derivedIdForJob(jobId) {
     if (demo || !validId(jobId)) return null;
     await serialized;
-    return entries.find(entry => jobIdForConversion(entry) === jobId)?.id || null;
+    return lookup.byConversionJob.get(jobId)?.id || null;
   }
 
   async function addDerived({ sourceId, sourceTitle, jobId, file, format }) {
@@ -430,14 +439,14 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
     const localTitle = normalized(sourceTitle, 500);
     if (!validId(jobId) || (fromLocalFile ? !localTitle : !validId(sourceId))) throw new Error('转换任务或原书籍无效');
     return change(async () => {
-      const existing = entries.find(entry => jobIdForConversion(entry) === jobId);
+      const existing = lookup.byConversionJob.get(jobId);
       if (existing) {
         if (existing.derivedFrom !== sourceId || existing.format !== format || (fromLocalFile && existing.title !== localTitle)) {
           throw new Error('转换任务与已登记结果不匹配');
         }
         return existing.id;
       }
-      const source = fromLocalFile ? { title: localTitle, author: '', year: '', language: '' } : entries.find(entry => entry.id === sourceId);
+      const source = fromLocalFile ? { title: localTitle, author: '', year: '', language: '' } : lookup.byId.get(sourceId);
       if (!source) throw new Error('找不到转换来源书籍');
       const output = await inspectFile(file, format, false);
       if (output.availability !== 'available') throw new Error('无法读取转换结果或转换文件格式不匹配');
@@ -459,7 +468,7 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
   async function cover(id) {
     if (demo || !idPattern.test(id)) return null;
     await serialized;
-    const entry = entries.find(item => item.id === id);
+    const entry = lookup.byId.get(id);
     if (!entry) return null;
     const file = entry.format === 'EPUB' ? await inspectFile(entry.file, entry.format, demo) : null;
     const embedded = file?.availability === 'available' ? file : null;
@@ -471,8 +480,13 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
 
   async function idForJob(jobId) {
     if (typeof jobId !== 'string' || !normalized(jobId, 128) || jobId.length > 128) return null;
-    await sync();
-    return entries.find(entry => entry.jobs.includes(jobId))?.id || null;
+    await serialized;
+    const indexed = lookup.byDownloadJob.get(jobId);
+    if (indexed) return indexed;
+    const job = getJobs().find(item => item.id === jobId && item.status === 'completed');
+    if (!job) return null;
+    await sync([job]);
+    return lookup.byDownloadJob.get(jobId) || null;
   }
 
   async function relink(id, file) {

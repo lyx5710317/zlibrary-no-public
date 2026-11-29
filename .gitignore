@@ -3,6 +3,7 @@ node_modules/
 downloads/
 test-results/
 *.log
+__pycache__/
 
 # Local-only backups and clean publication exports
 .local/

@@ -94,6 +94,7 @@ function receiptFor(record, receipt) {
       || (receipt.libraryId !== undefined && !validId(receipt.libraryId))
       || (record.targetLibraryId && receipt.libraryId?.toLowerCase() !== record.targetLibraryId)
       || (receipt.bookId !== undefined && (!Number.isSafeInteger(receipt.bookId) || receipt.bookId < 1))) return null;
+  if (['added', 'duplicate'].includes(receipt.status) && (!receipt.libraryId || !receipt.bookId)) return null;
   return receipt;
 }
 
@@ -228,18 +229,40 @@ export function createCalibreNoHandoff({ dataDir, demo, directory, preferencesPa
     return validId(libraryId) ? libraryId : null;
   }
 
-  async function snapshot(input = {}) {
-    if (!available) return { available, formats: [], items: [] };
-    if (input.capability === '1') return { available, formats, items: [] };
+  async function pageOfRecords(input, size, requestedPage) {
+    if (!available) return { directory: null, items: [], page: 1, pages: 1, total: 0 };
     try {
       const directory = await getDirectory();
       const filter = input.jobId !== undefined || input.libraryId !== undefined;
       const libraryId = filter ? await sourceId(input) : null;
-      const recent = (await history()).filter(item => !filter || item.libraryId === libraryId).slice(0, 100);
-      return { available, configured: directory !== null, directory, formats, items: await Promise.all(recent.map(present)) };
+      const filtered = (await history()).filter(item => !filter || item.libraryId === libraryId
+        || (input.jobId !== undefined && item.jobId === input.jobId));
+      const total = filtered.length;
+      const pages = Math.max(1, Math.ceil(total / size));
+      const page = Math.min(requestedPage, pages);
+      const records = filtered.slice((page - 1) * size, page * size);
+      return { directory, page, pages, total, items: await Promise.all(records.map(present)) };
     } catch (error) {
       throw new Error('无法读取本机 CalibreNo 收件箱或交接记录。', { cause: error });
     }
+  }
+
+  async function snapshot(input = {}) {
+    if (!available) return { available, formats: [], items: [] };
+    if (input.capability === '1') return { available, formats, items: [] };
+    const { directory, items } = await pageOfRecords(input, 100, 1);
+    return { available, configured: directory !== null, directory, formats, items };
+  }
+
+  async function listPage(input = {}) {
+    const { directory, ...results } = await pageOfRecords(input, 20, input.page ?? 1);
+    return { ...results, available, configured: directory !== null };
+  }
+
+  async function get(handoffId) {
+    if (!available || !validId(handoffId)) return null;
+    const record = (await history()).find(item => item.id === handoffId);
+    return record ? present(record) : null;
   }
 
   async function publish(input) {
@@ -323,5 +346,5 @@ export function createCalibreNoHandoff({ dataDir, demo, directory, preferencesPa
     await active?.catch(() => {});
   }
 
-  return { send, snapshot, close, getDirectory, setDirectory };
+  return { send, snapshot, listPage, get, close, getDirectory, setDirectory };
 }

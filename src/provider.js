@@ -18,14 +18,27 @@ import { TaskLimiter } from './task-limiter.js';
 import { downloadLimitOnPage, downloadLimitFromText, dailyQuotaFromText, extractDownloadLimitNotice } from './download-limit.js';
 import { findExistingDownload } from './existing-download.js';
 
-async function closePage(page, timeoutMs = 2000) {
-  if (!page || page.isClosed()) return;
+async function settleBrowserCleanup(work, timeoutMs = 2000) {
   let timer;
   await Promise.race([
-    page.close().catch(() => {}),
+    work.catch(() => {}),
     new Promise(resolve => { timer = setTimeout(resolve, timeoutMs); }),
   ]);
   clearTimeout(timer);
+}
+
+async function closePage(page) {
+  if (page && !page.isClosed()) await settleBrowserCleanup(page.close());
+}
+
+async function pageTargetId(context, page) {
+  const session = await context.newCDPSession(page);
+  try { return (await session.send('Target.getTargetInfo')).targetInfo.targetId; }
+  finally { await settleBrowserCleanup(session.detach()); }
+}
+
+function browserClosingError() {
+  return new Error('浏览器正在关闭，请稍后重试');
 }
 
 function emptySearch(result) {
@@ -115,6 +128,7 @@ export class LibraryProvider {
   }
 
   async operationPage(context, forceBackground = false) {
+    if (this.closed || this.closing) throw browserClosingError();
     if (this.headless) return context.newPage();
     if (!forceBackground && !this.backgroundMode()) {
       const page = await context.newPage();
@@ -122,29 +136,50 @@ export class LibraryProvider {
       return page;
     }
     const create = this.pageCreation.then(async () => {
+      if (this.closed || this.closing) throw browserClosingError();
       const anchor = context.pages().find(page => !page.isClosed()) || await context.newPage();
-      let session;
+      let session, targetId, page, abandonTarget = false;
       try {
         session = await context.newCDPSession(anchor);
-        const [page, { targetId }] = await Promise.all([
-          context.waitForEvent('page', forceBackground ? { timeout: 5000 } : undefined),
-          session.send('Target.createTarget', { url: 'about:blank', background: true }),
-        ]);
+        const target = Promise.resolve().then(async () => {
+          const { targetId: id } = await session.send('Target.createTarget', { url: 'about:blank', background: true });
+          if (abandonTarget) await settleBrowserCleanup(session.send('Target.closeTarget', { targetId: id }));
+          else targetId = id;
+          return id;
+        });
+        const match = context.waitForEvent('page', {
+          timeout: forceBackground ? 5000 : 30000,
+          predicate: async candidate => {
+            // Another download can produce its own popup before this tab is ready.
+            const wanted = await target;
+            return await pageTargetId(context, candidate).catch(() => null) === wanted;
+          },
+        });
+        [page] = await Promise.all([match, target]);
+        if (this.closed || this.closing) throw browserClosingError();
         await this.hideWindowWithSession(session, targetId);
         this.sessionMessage = `${this.browserName} 正在后台运行；搜索、书单读取和下载不会主动弹出窗口。`;
         return page;
-      } finally { await session?.detach().catch(() => {}); }
+      } catch (error) {
+        abandonTarget = true;
+        if (page) await closePage(page);
+        else if (targetId) await settleBrowserCleanup(session.send('Target.closeTarget', { targetId }));
+        throw error;
+      } finally { if (session) await settleBrowserCleanup(session.detach()); }
     });
     this.pageCreation = create.catch(() => {});
     return create;
   }
 
   async browser(interactive = false, forceBackground = false) {
+    if (this.closed || this.closing) throw browserClosingError();
     if (this.launching) await this.launching;
+    if (this.closed || this.closing) throw browserClosingError();
     if (this.context && interactive && this.active && !this.visible) throw new Error('正在搜索或下载，请等待完成后打开登录浏览器');
     if (this.context) return this.context;
     this.launching = (async () => {
       const selected = await resolveBrowser(this.getSettings().browser || 'chrome');
+      if (this.closed || this.closing) throw browserClosingError();
       const background = !this.headless && !interactive && (forceBackground || this.backgroundMode());
       this.context = await chromium.launchPersistentContext(path.join(this.dataDir, selected.profile), { executablePath: selected.executablePath, headless: this.headless, args: background ? ['--start-minimized', '--window-position=-32000,-32000', '--window-size=1280,900', '--no-first-run', '--no-default-browser-check'] : [], acceptDownloads: true, downloadsPath: path.join(this.dataDir, 'transfers'), viewport: { width: 1280, height: 900 }, locale: 'zh-CN', ...(forceBackground ? { timeout: 10000 } : {}) });
       this.browserName = selected.name;
@@ -152,10 +187,15 @@ export class LibraryProvider {
       this.sessionMessage = background ? `${selected.name} 正在后台运行；搜索、书单读取和下载不会主动弹出窗口。` : '浏览器已打开；请在独立窗口中登录，搜索和下载将共用此会话。';
       const context = this.context;
       context.on('close', () => { if (this.context === context) { this.context = null; this.recoveryPage = null; this.sessionProbePage = null; this.sessionMessage = '浏览器已关闭，已保存的会话可在下次打开时使用。'; } });
+      if (this.closed || this.closing) return context;
       if (background) await this.hideWindow(context.pages()[0]);
       return context;
     })();
-    try { return await this.launching; } finally { this.launching = null; }
+    try {
+      const context = await this.launching;
+      if (this.closed || this.closing || this.context !== context) throw browserClosingError();
+      return context;
+    } finally { this.launching = null; }
   }
 
   async login() {
@@ -642,5 +682,15 @@ export class LibraryProvider {
     } finally { if (directRoute) await page?.unroute('**/*', directRoute).catch(() => {}); await watch?.dispose(); signal.removeEventListener('abort', cancel); this.active--; if (!retained) await closePage(page); }
   }
 
-  async close() { await this.context?.close(); this.context = null; }
+  close({ shutdown = false } = {}) {
+    if (shutdown) this.closed = true;
+    if (this.closing) return this.closing;
+    const launching = this.launching;
+    this.closing = Promise.resolve().then(async () => {
+      const context = this.context ?? await launching?.catch(() => null);
+      await context?.close();
+      if (this.context === context) this.context = null;
+    }).finally(() => { this.closing = null; });
+    return this.closing;
+  }
 }

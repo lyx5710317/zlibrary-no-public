@@ -103,6 +103,8 @@ Windows 的最小化、最大化和关闭按钮位于应用右上角。拖动顶
 
 离线转换 Skill 可以安装到支持 `SKILL.md` 的 Agent。它涵盖找书、选页试转、确认后转全书和查找派生版本。 [离线转换 Skill](skills/zlibraryno-offline-conversion/SKILL.md) · [安装和试用](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#离线转换-skill)
 
+Agent 也可查下载状态和 CalibreNo 入库回执。要让 Agent 在线找版本、提交下载并发送，在「AI配置 → MCP 连接」分别启用对应权限。发送沿用桌面选好的待整理文件夹，CalibreNo 收取后可查回入库结果。 [下载与 CalibreNo 交接 Skill](skills/zlibraryno-calibreno-handoff/SKILL.md) · [流程和权限](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#下载与-calibreno-交接)
+
 ### 发送到阅读器
 
 在「我的书库」或「下载管理」的已完成书籍旁点击「发送到…」。连接配置和最近传书记录在「设置 → 传书」。

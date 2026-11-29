@@ -2,7 +2,6 @@ import { spawn } from 'node:child_process';
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
-import { writeEpub } from './convert-ebook.js';
 import { reflowPdfPages } from './pdf-ai.js';
 
 export const pdfUnavailable = '缺少内置 PDF 识别组件，请检查 Windows 安装。';
@@ -116,11 +115,15 @@ async function readPdf({ executable, input, signal = new AbortController().signa
     if (workerError) throw workerError;
     onProgress?.({ page: allPages.length, total: pages?.length ?? total });
   }
-  const abort = () => child.kill();
+  const abort = () => {
+    child.kill('SIGKILL');
+    // An inherited worker pipe can stay open after the direct child exits.
+    child.stdout.destroy();
+  };
   signal.addEventListener('abort', abort, { once: true });
   const timer = setTimeout(() => {
     workerError ??= new PdfWorkerError(imageOnly ? '读取 PDF 原页超时，请重试。' : 'PDF 转换超过 30 分钟，请拆分后重试。');
-    child.kill();
+    abort();
   }, (imageOnly ? 1 : 30) * 60 * 1000);
   try {
     for await (const chunk of child.stdout) {
@@ -143,7 +146,7 @@ async function readPdf({ executable, input, signal = new AbortController().signa
     }
     return allPages;
   } catch (error) {
-    child.kill();
+    abort();
     await completed;
     signal.throwIfAborted();
     if (workerError) throw workerError;
@@ -166,15 +169,6 @@ export async function renderPdfPage({ executable, input, signal, page, previewDi
   if (previewDirectory === undefined) throw new Error('无效的 PDF 原页预览目录。');
   const [result] = await readPdf({ executable, input, signal, pages: [page], previewDirectory, imageOnly: true });
   return result.image === true;
-}
-
-export async function convertPdf({ output, title, author, language, pdfLanguage, formatter, ...options }) {
-  const extracted = await extractPdfPages({ ...options, pdfLanguage });
-  const pages = extracted.filter(record => record.text).map(({ text, page }) => ({ text, label: `第 ${page} 页` }));
-  if (!pages.length) throw new Error('没有识别到可转换的文字，请检查扫描件是否清晰。');
-  const reflow = await reflowPdfPages(pages, { ...options, formatter, language: pdfLanguage || language });
-  await writeEpub(output, reflow.pages, { title, author, language: pdfLanguage || language, signal: options.signal });
-  return reflow.aiSummary;
 }
 
 export async function previewPdf({ pdfLanguage, formatter, ...options }) {

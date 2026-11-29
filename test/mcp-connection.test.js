@@ -51,7 +51,7 @@ test('MCP has explicit opt-in and routes a typed library job through an authenti
   const descriptor = JSON.parse(await readFile(registration, 'utf8'));
   assert.equal(configuration.mcpServers.zlibrary.args.at(-1), registration);
   assert.ok(!JSON.stringify(configuration).includes(descriptor.token));
-  assert.deepEqual(await (await post('/api/mcp/test', {}, local)).json(), { ok: true, toolCount: 5 });
+  assert.deepEqual(await (await post('/api/mcp/test', {}, local)).json(), { ok: true, toolCount: 9 });
   let snapshot = await (await get('/api/mcp')).json();
   assert.equal(snapshot.lastBridgeTest.ok, true);
   assert.equal(snapshot.lastAgentCall, undefined);
@@ -64,6 +64,14 @@ test('MCP has explicit opt-in and routes a typed library job through an authenti
   const denied = await post(bridge, submitted, auth);
   assert.equal(denied.status, 403);
   assert.deepEqual(await denied.json(), { code: 'PERMISSION_DENIED' });
+  for (const [name, args] of [['search_source_books', { query: '桥接' }], ['enqueue_download', { candidateId: randomUUID() }],
+    ['send_to_calibreno', { libraryId }]]) {
+    const result = await post(bridge, { name, arguments: args }, auth);
+    assert.equal(result.status, 403);
+    assert.deepEqual(await result.json(), { code: 'PERMISSION_DENIED' });
+  }
+  assert.deepEqual((await (await post(bridge, { name: 'list_download_jobs' }, auth)).json()).jobs, []);
+  assert.deepEqual((await (await post(bridge, { name: 'list_calibreno_handoffs' }, auth)).json()).items, []);
   const capabilities = await (await post(bridge, { name: 'get_app_capabilities' }, auth)).json();
   assert.deepEqual(capabilities.conversion.formats.TXT, ['EPUB']);
   assert.ok(!capabilities.conversion.formats.EPUB.includes('PDF'));
@@ -77,7 +85,8 @@ test('MCP has explicit opt-in and routes a typed library job through an authenti
   await runMcpStdio({ registrationPath: registration, input: Readable.from(rpcRequests),
     output: new Writable({ write(chunk, _encoding, done) { responses.push(JSON.parse(chunk.toString())); done(); } }) });
   const discovered = responses.find(reply => reply.id === 2).result.tools;
-  assert.deepEqual(discovered.map(tool => tool.name), ['get_app_capabilities', 'search_library', 'get_library_book', 'get_conversion_job', 'list_conversion_jobs']);
+  assert.deepEqual(discovered.map(tool => tool.name), ['get_app_capabilities', 'search_library', 'get_library_book', 'get_conversion_job', 'list_conversion_jobs',
+    'list_download_jobs', 'get_download_job', 'list_calibreno_handoffs', 'get_calibreno_handoff']);
   assert.equal(discovered.find(tool => tool.name === 'get_library_book').annotations.readOnlyHint, true);
   assert.ok(!Object.hasOwn(discovered.find(tool => tool.name === 'get_conversion_job').inputSchema.properties, 'previewText'));
   snapshot = await (await get('/api/mcp')).json();
@@ -153,6 +162,12 @@ test('previously enabled MCP settings keep their original access and new permiss
   assert.equal(restarted.snapshot().ready, true);
   assert.deepEqual(restarted.snapshot().permissions, defaultMcpPermissions);
   await restarted.close();
+  const older = { libraryRead: true, taskRead: false, previewText: false, conversionWrite: true };
+  await writeFile(preferenceFile, JSON.stringify({ enabled: true, permissions: older }));
+  const migrated = createMcpConnection({ dataDir, launcher });
+  await migrated.start(origin);
+  assert.deepEqual(migrated.snapshot().permissions, { ...defaultMcpPermissions, ...older, downloadRead: false, handoffRead: false });
+  await migrated.close();
 });
 
 test('MCP keeps PDF page maintenance jobs within the desktop workflow', async () => {

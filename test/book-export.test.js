@@ -265,6 +265,8 @@ test('optional PDF cross-page joins preserve both locators and skip headings, br
     '第二章　新標題\n\n正文起於本頁。',
     '這一頁的識別需要複查，',
     '後續文字收在這一頁中。',
+    'a'.repeat(64 * 1024),
+    'another paragraph on the last page.',
   ];
   const pdfPages = texts.map((text, index) => ({ page: index + 1, total: texts.length,
     text, rawText: text, ocr: false, lowConfidence: index === 6 ? ['需要複查'] : [], layout: 'horizontal', language: 'auto' }));
@@ -280,11 +282,12 @@ test('optional PDF cross-page joins preserve both locators and skip headings, br
   assert.deepEqual(joined.map(row => row.source.locators.map(locator => locator.page)), [[1, 2], [3, 4]]);
   assert.match(markdown, /PDF 第 1、2 页/u);
   assert.match(markdown, /## 第 2 页\n\n> 本页开头接续在第 1 页/u);
-  assert.equal(records.filter(row => row.source.locators[0].page >= 5).length, 4);
+  assert.deepEqual([...new Set(records.filter(row => row.source.locators[0].page >= 5)
+    .map(row => row.source.locators[0].page))], [5, 6, 7, 8, 9, 10]);
   const separate = path.join(options.base, 'separate');
   await mkdir(separate);
   await writeBookExport({ ...options, directory: separate, pdfPages, formats: ['markdown', 'jsonl'] });
   const otherwise = await results(separate);
-  assert.deepEqual(otherwise.records.map(row => row.source.locators[0].page), [1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.deepEqual([...new Set(otherwise.records.map(row => row.source.locators[0].page))], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
   assert.ok(otherwise.records.every(row => !row.source.cross_page));
 });

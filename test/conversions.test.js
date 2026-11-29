@@ -58,6 +58,16 @@ async function waitFor(service, id, status) {
   assert.fail(`Expected ${status}, got ${job?.status}: ${job?.error || ''}`);
 }
 
+test('format capability discovery is independent of the conversion journal', async t => {
+  const { open, dataDir } = await fixture(t);
+  await writeFile(path.join(dataDir, 'conversions.json'), 'incomplete');
+  const service = open();
+
+  const { conversion } = await callMcpTool({ name: 'get_app_capabilities' }, { conversions: service });
+  assert.deepEqual(conversion.formats.TXT, ['EPUB']);
+  await assert.rejects(service.snapshot(), /转换任务记录无法读取/u);
+});
+
 test('conversion requests are idempotent and finished jobs reference the derived book after restart', async t => {
   let invoked = 0;
   let libraryUpdates = 0;

@@ -67,7 +67,11 @@ function runWorker(executable, cwd, signal, writer = false) {
     child.stdout.on('data', absorb);
     child.stderr.on('data', absorb);
     child.once('error', error => { processError = error; });
-    const abort = () => child.kill();
+    const abort = () => {
+      child.kill('SIGKILL');
+      child.stdout.destroy();
+      child.stderr.destroy();
+    };
     const timer = setTimeout(() => { timedOut = true; abort(); }, 180_000);
     timer.unref();
     signal?.addEventListener('abort', abort, { once: true });

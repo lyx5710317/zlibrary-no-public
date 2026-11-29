@@ -8,21 +8,29 @@ import { atomicJson } from './utils.js';
 
 const recordedTools = new Set(mcpTools.map(({ name }) => name));
 const taskStatuses = new Set(['queued', 'running', 'completed', 'failed', 'cancelled', 'interrupted']);
+const handoffStates = new Set(['sending', 'published', 'waiting', 'added', 'duplicate', 'review', 'failed']);
 const activityLimit = 100;
 
 function safeId(value) {
   return typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value) ? value : undefined;
 }
 
-function activitySubject(result) {
+function activitySubject(tool, result) {
   const book = result?.book;
   const job = result?.job;
-  const taskId = safeId(job?.id ?? book?.conversionJobId);
-  const libraryId = safeId(job?.sourceLibraryId ?? book?.id);
+  const download = tool === 'get_download_job' || tool === 'enqueue_download';
+  const downloadJobId = download && typeof job?.id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(job.id) ? job.id : undefined;
+  const taskId = !download && safeId(job?.id ?? book?.conversionJobId);
+  const handoffId = safeId(result?.item?.id ?? result?.attempt?.handoffId);
+  const handoffAttemptId = safeId(result?.attempt?.id);
+  const handoffState = result?.item?.state ?? result?.attempt?.state;
+  const libraryId = safeId(job?.sourceLibraryId ?? job?.libraryId ?? book?.id ?? result?.item?.libraryId ?? result?.attempt?.libraryId);
   const resultLibraryId = safeId(job?.resultLibraryId);
   return {
     ...(taskId && { taskId }), ...(taskStatuses.has(job?.status) && { taskStatus: job.status }),
     ...(libraryId && { libraryId }), ...(resultLibraryId && { resultLibraryId }),
+    ...(downloadJobId && { downloadJobId }), ...(handoffId && { handoffId }), ...(handoffAttemptId && { handoffAttemptId }),
+    ...(handoffStates.has(handoffState) && { handoffState }),
   };
 }
 
@@ -199,7 +207,7 @@ export function createMcpConnection({ dataDir, demo, launcher }) {
       const call = { at: new Date().toISOString(), tool, ...(clientName && { clientName }) };
       if (outcome === 'succeeded') lastAgentCall = call;
       entries.unshift({ id: ++activityId, ...call, outcome, durationMs: Math.round(performance.now() - started),
-        ...activitySubject(result) });
+        ...activitySubject(tool, result) });
       if (entries.length > activityLimit) entries.pop();
       return true;
     };

@@ -444,13 +444,18 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
     } };
   }
 
-  async function snapshot({ focusJobId } = {}) {
-    await change(() => ({}));
+  async function availability() {
     const [pdfAvailable, kindleAvailable, epubAzw3Available] = demo ? [false, false, false]
       : await Promise.all([pdfWorkerAvailable(pdfWorkerPath), kindleWorkerAvailable(kindleWorkerPath), kindleWorkerAvailable(kindleWriterPath)]);
-    const pdfAi = await pdfAiPreference(pdfAvailable);
-    return { available: !demo, pdfAvailable, kindleAvailable, epubAzw3Available, epubPdfAvailable: !demo && typeof epubPdfRenderer === 'function',
-      exportAvailable: !demo && allowExports, pdfAi,
+    return { available: !demo, pdfAvailable, kindleAvailable, epubAzw3Available,
+      epubPdfAvailable: !demo && typeof epubPdfRenderer === 'function', exportAvailable: !demo && allowExports };
+  }
+
+  async function snapshot({ focusJobId } = {}) {
+    if (!jobs) await change(() => ({}));
+    const formats = await availability();
+    const pdfAi = await pdfAiPreference(formats.pdfAvailable);
+    return { ...formats, pdfAi,
       ...(pdfAi.sources.api.available && { aiAvailable: true }), ...(pdfAi.sources.local.available && { localAiAvailable: true }),
       jobs: jobs.filter((job, index) => pending(job) || (job.pdfWorkspace && job.pageCount)
         || index >= jobs.length - 30 || job.id === focusJobId).reverse().map(viewJob) };
@@ -1334,7 +1339,7 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
     return closeTask;
   }
 
-  return { snapshot, pdfAiPreference, job, listMcpJobs, selectLocalFile, selectExportDirectory, openableExportDirectory, start, startCorpus, corpusPdfs, cancel,
+  return { availability, snapshot, pdfAiPreference, job, listMcpJobs, selectLocalFile, selectExportDirectory, openableExportDirectory, start, startCorpus, corpusPdfs, cancel,
     previewResult, previewImage, pdfWorkspace, pdfPage, pdfPageImage, rerunPdfPage, rerunPdfBatch, resumePdf, relinkPdfSource,
     close, isWorking: () => Boolean(worker) };
 }

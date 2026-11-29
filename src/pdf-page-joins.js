@@ -28,6 +28,7 @@ export function joinPdfPageParagraphs(sections, characterLimit, signal) {
     if (previous?.type !== 'paragraph' || next?.type !== 'paragraph' || previous.locators || !canJoin(left, right)) continue;
     const first = previous.text.trimEnd();
     const second = next.text.trimStart();
+    if (first.length + second.length > characterLimit) continue;
     const separator = continuation(first, second);
     if (separator === null || first.length + second.length + separator.length > characterLimit) continue;
 

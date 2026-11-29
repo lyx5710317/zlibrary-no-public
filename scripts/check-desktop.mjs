@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { spawn } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout } from 'node:timers/promises';
@@ -10,7 +10,8 @@ import { _electron as electron } from 'playwright-core';
 
 const projectRoot = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
 const packagedExecutable = process.argv[2] && path.resolve(process.argv[2]);
-const dataRoot = await mkdtemp(path.join(tmpdir(), 'zlib-desktop-smoke-'));
+const temp = await realpath(tmpdir());
+const dataRoot = await mkdtemp(path.join(temp, 'zlib-desktop-smoke-'));
 const args = [
   ...(packagedExecutable ? [] : [projectRoot]),
   '--demo',
@@ -52,17 +53,26 @@ try {
   };
   const mcpSnapshot = {
     available: true, enabled: true, ready: true, configuration: { mcpServers: { zlibrary: launcher } },
-    permissions: { libraryRead: true, taskRead: true, previewText: false, conversionWrite: false },
+    permissions: { libraryRead: true, taskRead: true, previewText: false, conversionWrite: false,
+      downloadRead: true, handoffRead: true, sourceSearch: false, downloadWrite: false, handoffWrite: false },
   };
-  await page.route('**/api/mcp', route => route.fulfill({ json: mcpSnapshot }));
+  let blockedMcpRead;
+  let mcpReadsDuringBurst = 0;
+  await page.route('**/api/mcp', async route => {
+    if (blockedMcpRead) {
+      mcpReadsDuringBurst++;
+      await blockedMcpRead;
+    }
+    return route.fulfill({ json: mcpSnapshot });
+  });
   await page.route('**/api/mcp/settings', route => {
     const { permissions } = route.request().postDataJSON();
     mcpSnapshot.permissions = permissions;
     return route.fulfill({ json: mcpSnapshot });
   });
   await page.route('**/api/mcp/test', route => {
-    mcpSnapshot.lastBridgeTest = { ok: true, toolCount: 5, at: '2026-11-26T00:00:00.000Z' };
-    return route.fulfill({ json: { ok: true, toolCount: 5 } });
+    mcpSnapshot.lastBridgeTest = { ok: true, toolCount: 9, at: '2026-11-26T00:00:00.000Z' };
+    return route.fulfill({ json: { ok: true, toolCount: 9 } });
   });
   await page.getByRole('button', { name: 'AI配置', exact: true }).click();
   await page.getByRole('heading', { name: 'AI配置', exact: true }).waitFor();
@@ -107,11 +117,29 @@ try {
   const sample = page.locator('#mcp-sample');
   assert.match(await sample.inputValue(), /get_app_capabilities/);
   assert.ok(await sampleType.locator('[value="workflow"]').isDisabled());
+  assert.ok(await sampleType.locator('[value="delivery-workflow"]').isDisabled());
+  await sampleType.selectOption('delivery-status');
+  assert.match(await sample.inputValue(), /下载任务和CalibreNo 发送及入库回执/);
   await page.locator('#mcp-test').click();
   await bridgeCheck.filter({ hasText: '本机桥接测试通过' }).waitFor();
   assert.match(await agentCheck.innerText(), /尚未收到 Agent 调用/);
   mcpSnapshot.lastAgentCall = { tool: 'get_app_capabilities', clientName: 'Windows 验收会话', at: '2026-11-26T00:01:00.000Z' };
-  await page.locator('#mcp-refresh').click();
+  let releaseMcpRead;
+  blockedMcpRead = new Promise(resolve => { releaseMcpRead = resolve; });
+  try {
+    await Promise.all([page.waitForRequest('**/api/mcp'), page.locator('#mcp-refresh').click()]);
+    await page.evaluate(() => {
+      for (let index = 0; index < 5; index++) {
+        document.querySelector('#mcp-refresh').click();
+        window.dispatchEvent(new Event('mcp:activity'));
+      }
+    });
+    await setTimeout(400);
+    assert.equal(mcpReadsDuringBurst, 1);
+  } finally {
+    blockedMcpRead = undefined;
+    releaseMcpRead();
+  }
   await agentCheck.filter({ hasText: 'Windows 验收会话' }).waitFor();
   const agentTask = '9c5b0755-7b85-4b28-9aa6-4584f450e764';
   const agentCall = { at: '2026-11-26T00:01:00.000Z', clientName: 'Windows 验收会话', durationMs: 6 };
@@ -145,6 +173,13 @@ try {
   assert.equal(mcpSnapshot.permissions.previewText, false);
   await sampleType.selectOption('workflow');
   assert.match(await sample.inputValue(), /等我确认后再转全书/);
+  for (const permission of ['sourceSearch', 'downloadWrite', 'handoffWrite']) {
+    await page.locator(`#mcp-permissions input[name="${permission}"]`).check();
+  }
+  await page.locator('#mcp-save-permissions').click();
+  await page.waitForFunction(() => !document.querySelector('#mcp-sample-type [value="delivery-workflow"]').disabled);
+  await sampleType.selectOption('delivery-workflow');
+  assert.match(await sample.inputValue(), /等我选定后再下载并发送到 CalibreNo/);
   await page.unroute('**/api/mcp');
   await page.unroute('**/api/mcp/settings');
   await page.unroute('**/api/mcp/test');
@@ -376,10 +411,39 @@ try {
     }, target);
     assert.equal(result.final, result.initial, `Blocked navigation to ${target}`);
   }
+  const healthUrl = new URL('/api/health', reopened.url());
+  const beforeCrash = await fetch(healthUrl).then(response => response.json());
+  await Promise.race([
+    application.evaluate(async ({ BrowserWindow }) => {
+      const { webContents } = BrowserWindow.getAllWindows()[0];
+      const recovered = new Promise(resolve => webContents.once('did-finish-load', resolve));
+      webContents.forcefullyCrashRenderer();
+      await recovered;
+      if (webContents.isCrashed()) throw new Error('The renderer did not recover.');
+    }),
+    setTimeout(15_000, null, { ref: false }).then(() => { throw new Error('Timed out recovering the renderer.'); }),
+  ]);
+  assert.deepEqual(await fetch(healthUrl).then(response => response.json()), beforeCrash);
+  const recovered = await application.evaluate(async ({ BrowserWindow }) => {
+    // Playwright's original page stays marked as crashed. Inspect the new renderer through Electron.
+    const { webContents } = BrowserWindow.getAllWindows()[0];
+    const deadline = performance.now() + 10_000;
+    await webContents.executeJavaScript('document.querySelector(\'.nav[data-view="queue"]\').click()');
+    while (performance.now() < deadline) {
+      const state = await webContents.executeJavaScript(`({ theme: document.documentElement.dataset.theme,
+        demo: !document.querySelector('#demo-banner').hidden,
+        queueVisible: Boolean(document.querySelector('#queue-list .status-completed')?.getClientRects().length) })`);
+      if (state.demo && state.queueVisible) return state;
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    throw new Error('The recovered renderer did not restore the download queue.');
+  });
+  assert.deepEqual(recovered, { theme: 'dark', demo: true, queueVisible: true });
   await application.close();
   application = undefined;
-  console.log('PASS: desktop menus, persistent theme and search/library views, single instance, navigation guard, demo download, library relink, manual WeRead confirmation, completion notices, safe exit and queue persistence.');
+  console.log('PASS: desktop menus, persistent theme and search/library views, single instance, navigation guard, demo download, library relink, manual WeRead confirmation, completion notices, safe exit, queue persistence and renderer crash recovery.');
 } finally {
   await application?.close();
+  assert.equal(path.dirname(await realpath(dataRoot)), temp);
   await rm(dataRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }

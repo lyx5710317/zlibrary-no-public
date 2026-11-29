@@ -98,12 +98,12 @@ function matchingLocalEnv() {
     .filter(([key]) => !/^(?:LLAMA_|GGML_|(?:HTTP|HTTPS|ALL|NO)_PROXY$)/i.test(key)));
 }
 
-function waitUntilReady(worker, signal) {
+function waitFor(operation, signal) {
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
     const abort = () => reject(signal.reason);
     signal.addEventListener('abort', abort, { once: true });
-    void worker.ready.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+    void operation.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
   });
 }
 
@@ -161,7 +161,6 @@ export function createLocalModel({ dataDir, demo, runtimePath, startProcess = sp
   }
 
   async function profile() {
-    await writes;
     const record = await available() ? await readModel() : null;
     return record ? { id: record.id, model: record.model } : null;
   }
@@ -315,6 +314,7 @@ export function createLocalModel({ dataDir, demo, runtimePath, startProcess = sp
         if (!Array.isArray(messages) || messages.length === 0 || messages.length > 32
             || !messages.every(message => ['system', 'user', 'assistant'].includes(message?.role) && typeof message.content === 'string')
             || !Number.isInteger(maxTokens) || maxTokens < 1 || maxTokens > 4096) throw new Error('本地模型请求无效。');
+        await waitFor(writes, requested);
         if ((await profile())?.id !== id) throw new Error('已安装的本地模型已变更，请重新选择。');
         requested.throwIfAborted();
         if (!worker || worker.id !== id || worker.controller.signal.aborted) worker = launch(record);
@@ -323,7 +323,7 @@ export function createLocalModel({ dataDir, demo, runtimePath, startProcess = sp
         clearTimeout(active.idle);
         const combined = AbortSignal.any([requested, active.controller.signal, AbortSignal.timeout(loadTimeout)]);
         try {
-          await waitUntilReady(active, combined);
+          await waitFor(active.ready, combined);
           const body = JSON.stringify({
             model: active.alias, messages: messages.map(({ role, content }) => ({ role, content })),
             max_tokens: maxTokens, stream: false, temperature: 0, reasoning_effort: 'none',
@@ -353,11 +353,13 @@ export function createLocalModel({ dataDir, demo, runtimePath, startProcess = sp
   }
 
   async function test({ signal } = {}) {
+    const requested = signal ? AbortSignal.any([signal, appSignal.signal]) : appSignal.signal;
+    await waitFor(writes, requested);
     const record = await profile();
     if (!record) throw new Error('请先导入应用内 GGUF 模型。');
     const local = await formatter(record.id);
     const response = await local.complete({
-      messages: [{ role: 'user', content: '请返回 {"joins":[]}。' }], signal, maxTokens: 64, schema: jsonSchema,
+      messages: [{ role: 'user', content: '请返回 {"joins":[]}。' }], signal: requested, maxTokens: 64, schema: jsonSchema,
     });
     try {
       const value = JSON.parse(response);

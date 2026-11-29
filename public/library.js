@@ -200,7 +200,7 @@ async function loadLibrary(target = requestedPage, feedback = '') {
   refresh.disabled = previous.disabled = next.disabled = true;
   try {
     const search = new URLSearchParams({ ...criteria, page: target });
-    const response = await fetch('/api/library?' + search, { signal: current.signal });
+    const response = await fetch('/api/library?' + search, { signal: AbortSignal.any([current.signal, AbortSignal.timeout(12_000)]) });
     const data = await response.json();
     if (request !== current || current.signal.aborted) return;
     if (!response.ok || !Array.isArray(data.items)) throw new Error(data.error || '暂时无法读取本地书库');

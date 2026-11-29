@@ -9,6 +9,7 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as pause } from 'node:timers/promises';
 import { _electron as electron } from 'playwright-core';
+import { defaultMcpPermissions } from '../src/mcp-tool-access.js';
 
 const executable = process.argv[2] && path.resolve(process.argv[2]);
 assert.ok(executable, 'Supply the packaged Windows executable.');
@@ -230,7 +231,7 @@ try {
   await page.locator('#ai-mcp-title').click();
   await page.locator('#mcp-toggle').click();
   const ready = await until(async () => { const status = await request('/api/mcp'); return status.ready && status; }, 'MCP not enabled');
-  assert.deepEqual(ready.permissions, { libraryRead: true, taskRead: true, previewText: false, conversionWrite: false });
+  assert.deepEqual(ready.permissions, defaultMcpPermissions);
   assert.equal(ready.lastAgentCall, undefined);
   await page.locator('#mcp-test').click();
   await until(async () => (await request('/api/mcp')).lastBridgeTest?.ok, 'MCP built-in bridge test did not succeed');

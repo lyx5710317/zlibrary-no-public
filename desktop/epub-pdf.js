@@ -81,9 +81,9 @@ async function render(book, signal) {
     }), stopped.promise]);
   } finally {
     signal.removeEventListener('abort', onAbort);
-    window.destroy();
     printResources.delete(address);
     for (const asset of book.assets) printResources.delete(base + asset.name);
+    if (!window.isDestroyed()) window.destroy();
   }
 }
 

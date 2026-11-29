@@ -21,6 +21,7 @@
 | AI 默认来源 | 保存新建 PDF 任务的默认方式，显示实际来源和模型，支持单次覆盖 | 验证跨重启保留、不可用提示、模型版本绑定、页级回退及试转转全书 |
 | MCP 操作体验 | 提供国内外客户端预设、权限可选、桥接自检、外部调用状态、任务历史和书库结果定位 | Windows 验证版已通过默认授权和端到端工具流程。智谱 ZCode 已验证两组权限的工具发现 |
 | Agent 书籍详情和离线转换 Skill | 查书籍的原书、直接来源和派生版本。从活动列表定位转换任务。随桌面包分发首个 `SKILL.md` | Codex CLI 和 Kimi Code CLI 均用 Windows 打包版完成隔离样书的 PDF 试转、全书转 EPUB、成品定位及来源核对 |
+| Agent 下载与 CalibreNo 交接 | 查询下载与入库结果。授权后通过桌面书源找版本、按候选 ID 提交下载，再发送到已选交接目录 | Windows 打包版通过选版本、下载、发送、实际测试入库与重启回查。验收使用隔离书源和书库 |
 | EPUB 转 PDF | 桌面版从书库或本地文件把可重排 EPUB 转为 A4 横排 PDF，使用随包字体 | 核对繁体与日文文字层、插图、纸型、章节分页和重启后的结果 |
 | EPUB 转 AZW3 | Windows x64 可从书库或本地文件离线生成无 DRM 的 KF8 文件，也可经 MCP 对书库 EPUB 提交任务 | 检查正文、目录层级、包内封面、竖排注音和派生版本。Kindle 实机验收待完成 |
 | 小模型准备好后 · PDF 校订 | 用训练完成的小模型处理代表性样页，根据结果设计建议、人工确认及校订版输出 | 对照现有本地规则，检查断行、错漏字与注释的处理，以及确认后的原页定位 |
@@ -159,8 +160,16 @@ Windows x64 打包版已导入 `Qwen2.5-0.5B-Instruct` 的 Q4_K_M GGUF，使用�
 | `list_conversion_jobs` | 书名、状态或书库 ID，可分页 | 从书库发起的转换任务和结果引用 |
 | `get_conversion_job` | 任务 ID，获授权时可请求试转文本 | 当前阶段、进度、警告与结果编号。试转摘要最多五页，每页最多 1,200 字符 |
 | `cancel_conversion` | 任务 ID | 取消请求的处理结果和当前状态 |
+| `list_download_jobs` | 可选书名、作者、状态和页码 | 下载任务摘要及队列暂停状态 |
+| `get_download_job` | 下载任务 ID | 下载进度、结果和已完成文件关联的书库 ID |
+| `list_calibreno_handoffs` | 可选书库 ID 或下载任务 ID、页码 | 发送记录及已收到的入库回执 |
+| `get_calibreno_handoff` | 发送操作 ID 或交接 ID | 发送进度或回执状态。有效入库回执附目标书库 ID 和目标书籍 ID |
+| `search_source_books` | 书名、作者或 ISBN，可选格式、语言、页码 | 桌面所配置书源的搜索操作 ID |
+| `get_source_search` | 搜索操作 ID | 搜索状态、版本候选及候选 ID |
+| `enqueue_download` | 选定的候选 ID | 桌面下载任务 ID 和当前状态 |
+| `send_to_calibreno` | 书库 ID 或已完成的下载任务 ID | 后台发送操作 ID |
 
-工具通过书库 ID 或任务 ID 操作本地书库中的条目。调用长任务后返回任务 ID，客户端按需查询进度。试转可按请求返回有限文本用于人工比较，普通查询返回书库元数据和任务状态。MCP 转换统一使用本地规则，云端 AI 与离线模型的任务选择由桌面界面管理。 [MCP 工具实现](../src/mcp-tools.js)
+转换和发送分别通过书库 ID、任务 ID 或交接 ID 定位。联网找书使用桌面已有书源和浏览器会话，候选由应用签发 ID。长任务可通过相应的查询工具跟进。试转可按请求返回有限文本用于人工比较。MCP 转换统一使用本地规则，云端 AI 与离线模型的任务选择由桌面界面管理。 [MCP 工具实现](../src/mcp-tools.js)
 
 ### Agent 接入与操作
 
@@ -179,6 +188,21 @@ Codex CLI 已用打包版中的 Skill 和隔离书库完成两页 PDF 验收。�
 
 Kimi Code CLI 2.8.0 使用 Ollama 上的本机 Qwen 3.5 4B，从 Windows 包加载同一份 Skill。在 4,096 token 上下文下，用六轮短对话完成查书、详情核对、试转、读取第 1 页、用户确认后提交全书，以及定位成品。已核对两页都在 EPUB 内、原 PDF 字节一致，桌面「Agent 活动」显示 Kimi Code 的调用与任务引用。
 
+### 下载与 CalibreNo 交接
+
+在「AI配置 → MCP 连接」可分别设置「查询下载状态」「查询 CalibreNo 回执」「联网查找版本」「加入下载队列」「发送到 CalibreNo」。首次启用时开放状态查询，联网和写操作由用户勾选。旧配置的两项查询权限沿用原有的转换任务查询设置。客户端如缓存了工具列表，可刷新或重新连接。
+
+1. Agent 用已配置的书源找书，从搜索状态取得书名、作者、语言、年份、格式、大小和候选 ID。一页最多返回 20 个有效候选。查询和候选 ID 在应用本次运行中保留，搜索完成后 15 分钟过期。换书源后重新搜索。
+2. 确定版本后，把候选 ID 加入现有下载队列。Agent 使用桌面的浏览器会话、暂停状态和额度规则。通过下载任务 ID 查询进度，完成后可找回书库 ID。同一候选重复提交会复用相应的下载任务。
+3. 用户在桌面「发送记录」首次选好待整理文件夹。Agent 用书库 ID 或已完成的下载任务 ID 把文件发送到这个目录并保留原名。发送过程中用操作 ID 查询，发布后取得可重启找回的交接 ID。
+4. 文件送达先显示「待入库」。在 CalibreNo 的目标书库完成收取后，Agent 可查到「已入库」「已存在」「待复核」或「失败」的回执。成功类回执可用目标书库和目标书籍两个 ID 定位。
+
+第二个 Skill `zlibraryno-calibreno-handoff` 也随桌面包分发。例「请在 ZlibraryNo 找这本书的中文 EPUB。若有多个版本先列出来，等我选定后下载并发送到 CalibreNo」。 [下载与交接 Skill](../skills/zlibraryno-calibreno-handoff/SKILL.md)
+
+Windows 测试包用合成书源和两个版本候选验收。浏览器适配器下载选定版本后关联到书库，重复提交复用下载任务。发送时保留原文件名，原件与交接副本校验值一致。用 CalibreNo 导入流程在隔离书库收取并核对回执，重复收取只保留一本。重启 ZlibraryNo 后仍可查询原下载任务和入库回执。 [跨应用验收脚本](../scripts/check-agent-download-handoff.mjs)
+
+另用真实 Codex CLI 会话加载打包里的交接 Skill。首轮只列出两个候选，第二轮按用户选定的中文 TXT 版本完成下载和发送。CalibreNo 收取前报告「待入库」，收取后在新会话查到「已入库」及目标书库和书籍 ID。会话使用同一合成书源和隔离书库。
+
 ### 国内外客户端验收
 
 | 批次 | 待验收客户端与参考 |
@@ -188,7 +212,7 @@ Kimi Code CLI 2.8.0 使用 Ollama 上的本机 Qwen 3.5 4B，从 Windows 包加�
 | 国际客户端 | Claude Code、VS Code Copilot。 [Claude Code](https://code.claude.com/docs/en/mcp#option-3-add-a-local-stdio-server) · [VS Code Copilot](https://code.visualstudio.com/docs/agents/reference/mcp-configuration) |
 | 后续远程客户端 | 扣子等平台单独评估带授权的 Streamable HTTP 接入。扣子目前支持 HTTP 和 SSE 接入，须有客户端可达的服务地址。 [扣子 MCP 文档](https://docs.coze.cn/mcp) |
 
-已用独立 MCP SDK 客户端连接实际 Windows 打包版，验证中文路径下的配置、工具发现、Unicode 查询、选页试转、提交全书、任务查询、重复提交、取消和撤销连接。SDK 2.4.0 还验证了自动协商、指定 `2026-07-28` 和旧版三种连接模式。新版打包测试进一步覆盖权限更新、按书名找回任务、结果定位以及重启后重新查询。前一轮 VS Code 1.109.0 已用合成书库验证桥接启动和中文查询。前一轮智谱 ZCode 0.17.1 的内置 MCP 客户端在当时版本发现了默认四项和完整七项工具。Qwen Code 0.28.6 的 `qwen mcp list` 验证了 stdio 连接。当前增加详情工具后，默认发现五项，完整权限八项。Copilot、ZCode 和 Qwen Code 的实际聊天会话继续验收。 [打包版验收脚本](../scripts/check-ai-agent-workflows.mjs)
+已用独立 MCP SDK 客户端连接实际 Windows 打包版，验证中文路径下的配置、工具发现、Unicode 查询、选页试转、提交全书、任务查询、重复提交、取消和撤销连接。SDK 2.4.0 还验证了自动协商、指定 `2026-07-28` 和旧版三种连接模式。新版打包测试进一步覆盖权限更新、按书名找回任务、结果定位以及重启后重新查询。前一轮 VS Code 1.109.0 已用合成书库验证桥接启动和中文查询。前一轮智谱 ZCode 0.17.1 的内置 MCP 客户端在当时版本发现了默认四项和完整七项工具。Qwen Code 0.28.6 的 `qwen mcp list` 验证了 stdio 连接。当前默认发现九项工具，完整授权后可发现十六项。Copilot、ZCode 和 Qwen Code 的实际聊天会话继续验收。 [打包版验收脚本](../scripts/check-ai-agent-workflows.mjs)
 
 早期 Kimi Code CLI 2.8.0 验收使用本机 Qwen2.5-0.5B-Instruct 验证中文查书，并用模拟模型响应验证 EPUB 与 PDF 转换工具链。当前的真实模型工作流见「离线转换 Skill」一节。
 

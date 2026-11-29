@@ -5,23 +5,31 @@ export function validateBooklistUrl(value, base) {
   return url.href;
 }
 
-export function summarizeJobs(jobs) {
-  const counts = Object.fromEntries(['queued', 'running', 'completed', 'failed', 'cancelled'].map(status => [status, jobs.filter(j => j.status === status).length]));
+function jobCounts() {
+  return { queued: 0, running: 0, completed: 0, failed: 0, cancelled: 0 };
+}
+
+function summarizeCounts(total, counts) {
   const finished = counts.completed + counts.failed + counts.cancelled;
-  return { total: jobs.length, ...counts, finished, percent: jobs.length ? Math.round(finished / jobs.length * 100) : 0 };
+  return { total, ...counts, finished, percent: total ? Math.round(finished / total * 100) : 0 };
+}
+
+export function summarizeJobs(jobs) {
+  const counts = jobCounts();
+  for (const job of jobs) if (Object.hasOwn(counts, job.status)) counts[job.status]++;
+  return summarizeCounts(jobs.length, counts);
 }
 
 export function summarizeBatches(jobs) {
   const groups = new Map();
   for (const job of jobs) for (const source of job.sources || []) {
-    if (!groups.has(source.id)) groups.set(source.id, { ...source, states: [], jobs: [] });
+    if (!groups.has(source.id)) groups.set(source.id, { source, state: 'cancelled', total: 0, counts: jobCounts() });
     const group = groups.get(source.id);
-    group.states.push(source.state || 'active');
-    group.jobs.push(job);
+    group.total++;
+    if (Object.hasOwn(group.counts, job.status)) group.counts[job.status]++;
+    const state = source.state || 'active';
+    if (state === 'active') group.state = 'active';
+    else if (state !== 'cancelled' && group.state === 'cancelled') group.state = 'paused';
   }
-  return [...groups.values()].map(({ jobs, states, ...source }) => ({
-    ...source,
-    state: states.every(state => state === 'cancelled') ? 'cancelled' : states.some(state => state === 'active') ? 'active' : 'paused',
-    ...summarizeJobs(jobs),
-  }));
+  return [...groups.values()].map(({ source, state, total, counts }) => ({ ...source, state, ...summarizeCounts(total, counts) }));
 }

@@ -12,7 +12,7 @@
 | 本地服务 | `src/server.js` 提供 API、静态页面和 SSE 事件 | 继续发布队列和书单状态，保留回环访问和请求来源校验 |
 | 站点与浏览器 | `src/provider.js`、`src/browser-config.js` 通过 Playwright 驱动 Chrome 或 Edge | 专用浏览器配置，用户手动登录和验证，搜索与下载共用会话 |
 | 书单与队列 | `src/booklist*.js`、`src/queue.js`、`src/queue-storage.js`、`src/quota-recovery.js` | 保留部分导入结果、全局与书单级控制、去重、备份及额度保护 |
-| 文件传输 | `src/http-download.js`、`src/browser-download.js`、`src/browser-stream-download.js` | 临时文件、安全落盘、取消、超时和按传输方式如实报告进度 |
+| 文件传输 | `src/http-download.js`、`src/browser-stream-download.js`、`src/download-watch.js` | 临时文件、安全落盘、取消、超时和按传输方式如实报告进度 |
 
 源码发布脚本生成 ZIP。桌面构建提供 Windows 与 macOS 安装包，两端的真实站点流程另行验收。核心 CI 覆盖 Windows、Ubuntu 和 macOS。 [项目说明](../README.md) · [现有 CI](../.github/workflows/ci.yml) · [发布指南](RELEASING.md)
 

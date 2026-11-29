@@ -1,6 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, safeStorage, shell, Tray } from 'electron';
 import squirrelStartup from 'electron-squirrel-startup';
-import { existsSync, mkdirSync } from 'node:fs';
+import { constants, existsSync, mkdirSync } from 'node:fs';
 import { open, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,6 +16,7 @@ const displayName = 'ZlibraryNo';
 const installedWindowsAppId = 'com.squirrel.zlibrary_local_library.Z-Library';
 const windows = process.platform === 'win32';
 const demo = process.argv.includes('--demo');
+const maxBooklistBytes = 1024 * 1024;
 const selectionChannel = 'desktop-library:choose-directory';
 const revealChannel = 'desktop-library:reveal-file';
 const libraryFormats = new Map([
@@ -156,7 +157,7 @@ async function quit(reason, serviceAlreadyClosed = false) {
 }
 
 function restoreWindow() {
-  if (quitting || !mainWindow) return;
+  if (quitting || !mainWindow || mainWindow.isDestroyed()) return;
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
@@ -175,9 +176,9 @@ function showCompletionNotification(record) {
   notification.once('failed', () => visibleNotifications.delete(notification));
   notification.once('click', () => {
     visibleNotifications.delete(notification);
-    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (!mainWindow || mainWindow.isDestroyed() || quitting || importing) return;
     restoreWindow();
-    mainWindow.webContents.send('desktop-library:show-completion', record.id);
+    if (!mainWindow.webContents.isCrashed()) mainWindow.webContents.send('desktop-library:show-completion', record.id);
   });
   notification.show();
 }
@@ -290,11 +291,21 @@ function installDirectoryActions() {
       title: '从文件导入书单', properties: ['openFile'],
       filters: [{ name: 'TXT / CSV 书单', extensions: ['txt', 'csv'] }],
     });
-    if (result.canceled || !result.filePaths[0] || !trustedRenderer(event)) return null;
-    const handle = await open(result.filePaths[0], 'r');
+    if (result.canceled || !result.filePaths[0] || importing || quitting || !trustedRenderer(event)) return null;
+    const handle = await open(result.filePaths[0], constants.O_RDONLY | constants.O_NONBLOCK);
     try {
-      if ((await handle.stat()).size > 1024 * 1024) throw new Error('书单不能超过 1 MB');
-      return await handle.readFile('utf8');
+      const metadata = await handle.stat();
+      if (!metadata.isFile()) throw new Error('请选择书单文件');
+      if (metadata.size > maxBooklistBytes) throw new Error('书单不能超过 1 MB');
+      const bytes = Buffer.allocUnsafe(maxBooklistBytes + 1);
+      let length = 0;
+      while (length < bytes.length) {
+        const { bytesRead } = await handle.read(bytes, length, bytes.length - length, null);
+        if (!bytesRead) break;
+        length += bytesRead;
+      }
+      if (length > maxBooklistBytes) throw new Error('书单不能超过 1 MB');
+      return bytes.toString('utf8', 0, length);
     } finally { await handle.close(); }
   });
   ipcMain.handle('desktop-library:open-boox-transfer', async event => {
@@ -504,9 +515,11 @@ async function importLegacyData() {
 }
 
 function menuCommand(name) {
-  if (!mainWindow || importing || quitting || !isAppPage(parseUrl(mainWindow.webContents.getURL()))) return;
+  if (!mainWindow || mainWindow.isDestroyed() || importing || quitting) return;
+  const contents = mainWindow.webContents;
+  if (contents.isCrashed() || !isAppPage(parseUrl(contents.getURL()))) return;
   restoreWindow();
-  mainWindow.webContents.send('desktop-library:menu-command', name);
+  contents.send('desktop-library:menu-command', name);
 }
 
 function fileCommands() {
@@ -610,7 +623,35 @@ async function openWindow(appId) {
     event.preventDefault();
     void requestWindowClose();
   });
-  await mainWindow.loadURL(service.origin);
+  const window = mainWindow;
+  await window.loadURL(service.origin);
+  let lastRecovery = -Infinity;
+  let recovering = false;
+  const canRecover = () => service && window === mainWindow && !window.isDestroyed() && !quitting && !importing;
+  window.webContents.on('render-process-gone', async (_event, details) => {
+    if (details.reason === 'clean-exit' || recovering || !canRecover()) return;
+    recovering = true;
+    try {
+      const now = performance.now();
+      if (now - lastRecovery >= 30_000) {
+        lastRecovery = now;
+        try { await window.loadURL(service.origin); return; } catch { if (!canRecover()) return; }
+      }
+      const { response } = await dialog.showMessageBox(window, {
+        type: 'warning', message: '界面进程已退出',
+        detail: '后台服务仍在运行。可以重新加载界面，继续查询下载和转换任务。',
+        buttons: ['重新加载', '关闭提示'], defaultId: 0, cancelId: 1,
+      });
+      if (response === 0 && canRecover()) {
+        lastRecovery = performance.now();
+        await window.loadURL(service.origin);
+      }
+    } catch (error) {
+      if (canRecover()) dialog.showErrorBox('无法恢复界面', error.message);
+    } finally {
+      recovering = false;
+    }
+  });
   restoreWindow();
 }
 

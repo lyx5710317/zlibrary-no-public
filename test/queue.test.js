@@ -29,6 +29,77 @@ test('initial persistence failure pauses the pump and releases active controller
   assert.equal(queue.jobs[0].status, 'failed'); assert.ok(queue.lastError);
 });
 
+test('a failure saving one completed download keeps shutdown waiting for sibling cleanup', async t => {
+  const first = Promise.withResolvers(), second = Promise.withResolvers();
+  let entered = 0, stopped = false;
+  const queue = await setup(t, async item => {
+    entered++;
+    await (item.url === book().url ? first.promise : second.promise);
+    return { filename: item.title + '.epub', bytes: 1 };
+  }, { concurrency: 2, onPersist(jobs) {
+    if (jobs[0].status === 'completed') throw new Error('disk unavailable');
+  } });
+  try {
+    await queue.add([book(), book(2)]);
+    await until(() => entered === 2);
+    first.resolve();
+    await until(() => queue.paused && queue.lastError.includes('disk unavailable'));
+    assert.equal(queue.busy, true);
+    const shutdown = queue.close().then(() => { stopped = true; });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(stopped, false);
+    second.resolve();
+    await shutdown;
+    assert.equal(queue.tasks.size, 0);
+  } finally { first.resolve(); second.resolve(); }
+});
+
+test('shutdown interrupts the delay between queued downloads', { timeout: 7000 }, async t => {
+  const queue = await setup(t, async () => ({ filename: 'book.epub', bytes: 1 }), { delayMs: 30000 });
+  await queue.add([book(), book(2)]);
+  await until(() => queue.busy && queue.tasks.size === 0 && queue.jobs[0].status === 'completed');
+  await queue.close();
+  assert.equal(queue.jobs[1].status, 'queued');
+});
+
+test('a disconnected legacy download directory preserves history and allows startup', async t => {
+  const queue = await setup(t, async () => assert.fail('startup must not download'));
+  const unavailable = path.join(queue.directory, 'unavailable-drive');
+  await writeFile(unavailable, 'Simulate an inaccessible directory');
+  const original = { id: 'legacy', book: book(), status: 'completed', filename: 'old.epub', downloadRoot: unavailable,
+    sources: [{ id: 'old-list', title: 'Old list', state: 'active' }] };
+  await writeFile(queue.file, JSON.stringify([original]));
+  await queue.init();
+  assert.deepEqual(queue.jobs, [original]);
+});
+
+test('malformed legacy paths cannot block startup or reuse an unavailable file', async t => {
+  const queue = await setup(t, async () => assert.fail('a verified local file should be reused'));
+  const local = { filename: 'book.epub', file: path.join(queue.directory, 'book.epub'), root: queue.directory, bytes: 1 };
+  const malformed = [
+    { id: 'bad-filename', book: book(), status: 'completed', downloadRoot: queue.directory, filename: 42, sources: [{ id: 'old-list', title: 'Old list' }] },
+    { id: 'bad-folder', book: book(), status: 'completed', downloadRoot: queue.directory, filename: local.filename, folder: 42, linkedFile: true },
+    { id: 'bad-root', book: book(), status: 'completed', downloadRoot: 42, filename: local.filename },
+  ];
+  await writeFile(queue.file, JSON.stringify(malformed));
+  await queue.init();
+  assert.equal(queue.filePath(queue.jobs[0]), null);
+  assert.equal(queue.filePath({ filename: '..' }), null);
+  assert.deepEqual(await queue.add([book()], { existingFiles: new Map([[book().url, local]]) }), { added: 0, skipped: 1, reused: 1 });
+  assert.equal(queue.jobs.length, 4);
+});
+
+test('an enqueue interrupted during file discovery cannot mutate a closed queue', async t => {
+  const queue = await setup(t, async () => assert.fail('closed queue must not download'));
+  const pending = Promise.withResolvers();
+  queue.knownCompletedJobs = () => pending.promise;
+  const enqueued = queue.add([book()], { includeJobs: true });
+  await queue.close();
+  pending.resolve(new Set());
+  await assert.rejects(enqueued, /正在退出/u);
+  assert.deepEqual(queue.jobs, []);
+});
+
 test('downloads serially, skips duplicates and persists completion', async t => {
   let active = 0, peak = 0;
   const queue = await setup(t, async () => { active++; peak = Math.max(peak, active); await new Promise(r => setTimeout(r, 15)); active--; return { filename: 'book.epub', bytes: 10 }; });

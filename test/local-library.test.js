@@ -49,6 +49,32 @@ test('backfills, deduplicates one physical path and keeps the saved index after 
   ]), []);
 });
 
+test('download lookups reuse the catalog and register only the requested newly completed book', async t => {
+  const temp = await realpath(tmpdir());
+  const { dataDir, jobs, options } = await fixture();
+  t.after(async () => {
+    assert.equal(path.dirname(await realpath(dataDir)), temp);
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  let queueReads = 0;
+  options.getJobs = () => { queueReads++; return jobs; };
+  for (const id of ['1', '2', '3']) await writeFile(path.join(dataDir, `${id}.pdf`), pdf);
+  jobs.push(completed(path.join(dataDir, '1.pdf'), '1'));
+  const library = await createLocalLibrary(options);
+  const readsAfterStartup = queueReads;
+  const firstId = await library.idForJob('1');
+  assert.equal(await library.idForJob('1'), firstId);
+  assert.equal(queueReads, readsAfterStartup);
+
+  jobs.push(completed(path.join(dataDir, '2.pdf'), '2'), completed(path.join(dataDir, '3.pdf'), '3'));
+  const secondId = await library.idForJob('2');
+  assert.ok(secondId && secondId !== firstId);
+  assert.equal(queueReads, readsAfterStartup + 1);
+  const saved = JSON.parse(await readFile(path.join(dataDir, 'local-library.json'), 'utf8'));
+  assert.deepEqual(new Set(saved.entries.map(item => item.id)), new Set([firstId, secondId]));
+  assert.ok(await library.idForJob('3'));
+});
+
 test('a moved book remains visible and accepts a format-verified relink that survives restart', async () => {
   const { dataDir, jobs, options } = await fixture();
   const file = path.join(dataDir, 'original.pdf');

@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { setTimeout } from 'node:timers/promises';
 import { createLocalModel } from '../src/local-model.js';
 
 const simulatedLlama = `
@@ -140,4 +141,33 @@ test('cancellation stops managed inference and leaves the imported file availabl
   await app.close();
   assert.equal(processes[0].exitCode !== null || processes[0].signalCode !== null, true);
   assert.deepEqual(await readFile(file), model);
+});
+
+test('reading the model profile stays responsive while the runtime is stopping', async t => {
+  const { service, model, source, processes } = await fixture(t);
+  const file = source('committed-model');
+  await writeFile(file, model);
+  const app = service();
+  await app.install(file);
+  await app.test();
+  const profile = await app.profile();
+  const formatter = await app.formatter(profile.id);
+  const child = processes[0];
+  const kill = child.kill.bind(child);
+  const stopping = new Promise(resolve => { child.kill = resolve; });
+  const removal = app.remove();
+  try {
+    await stopping;
+    assert.deepEqual(await Promise.race([
+      app.profile(),
+      setTimeout(1000, undefined, { ref: false }).then(() => assert.fail('reading the profile waited for the pending write')),
+    ]), profile);
+    await assert.rejects(formatter.complete({
+      messages: [{ role: 'user', content: 'pending' }], signal: AbortSignal.timeout(50),
+    }), { name: 'TimeoutError' });
+  } finally {
+    kill();
+    await removal;
+  }
+  assert.equal(await app.profile(), null);
 });

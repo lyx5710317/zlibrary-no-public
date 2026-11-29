@@ -1,6 +1,7 @@
-import { createWriteStream, constants } from 'node:fs';
-import { open } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { open, unlink } from 'node:fs/promises';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { randomUUID } from 'node:crypto';
 import { DOMParser } from '@xmldom/xmldom';
@@ -159,6 +160,22 @@ export function bookLanguage(value) {
   return typeof language === 'string' && /^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/i.test(language) ? language : 'und';
 }
 
+function* sectionXhtml(text, heading, lang) {
+  let chunk = `${xmlHeader}<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="${lang}" lang="${lang}"><head><title>${heading}</title><link href="layout.css" rel="stylesheet" type="text/css"/></head><body>`;
+  const body = text.trim();
+  const paragraph = part => `<p>${escapeXml(part).replaceAll('\n', '<br/>')}</p>`;
+  let start = 0;
+  for (const separator of body.matchAll(/\n[\t ]*\n+/gu)) {
+    chunk += paragraph(body.slice(start, separator.index));
+    start = separator.index + separator[0].length;
+    if (chunk.length >= 64 * 1024) {
+      yield chunk;
+      chunk = '';
+    }
+  }
+  yield chunk + paragraph(body.slice(start)) + '</body></html>';
+}
+
 export async function writeEpub(output, sections, { title, author, language, signal } = {}) {
   signal?.throwIfAborted();
   const identifier = 'urn:uuid:' + randomUUID();
@@ -166,27 +183,41 @@ export async function writeEpub(output, sections, { title, author, language, sig
   const name = escapeXml(title?.replace(new RegExp(invalidCharacters, 'gu'), '') || '电子书');
   const creator = author?.replace(new RegExp(invalidCharacters, 'gu'), '');
   const lang = bookLanguage(language);
+  const file = await open(output, 'wx');
   const archive = new yazl.ZipFile();
+  let active, complete = false;
+  archive.on('error', error => archive.outputStream.destroy(error));
   const add = (file, value, options) => archive.addBuffer(Buffer.from(value), file, { forceDosTimestamp: true, ...options });
-  add('mimetype', zipType, { compress: false });
-  add('META-INF/container.xml', `${xmlHeader}<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`);
-  const items = [], refs = [], links = [];
-  for (const [index, { text, label }] of sections.entries()) {
-    signal?.throwIfAborted();
-    const id = `section-${index + 1}`;
-    const heading = escapeXml(label || (index ? `第 ${index + 1} 节` : title || '正文'));
-    const content = text.trim().split(/\n[\t ]*\n+/u).map(part => `<p>${escapeXml(part).replaceAll('\n', '<br/>')}</p>`).join('');
-    add(`OEBPS/${id}.xhtml`, `${xmlHeader}<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="${lang}" lang="${lang}"><head><title>${heading}</title><link href="layout.css" rel="stylesheet" type="text/css"/></head><body>${content}</body></html>`);
-    items.push(`<item id="${id}" href="${id}.xhtml" media-type="application/xhtml+xml"/>`);
-    refs.push(`<itemref idref="${id}"/>`);
-    links.push(`<li><a href="${id}.xhtml">${heading}</a></li>`);
+  try {
+    add('mimetype', zipType, { compress: false });
+    add('META-INF/container.xml', `${xmlHeader}<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`);
+    const items = [], refs = [], links = [];
+    for (const [index, { text, label }] of sections.entries()) {
+      signal?.throwIfAborted();
+      const id = `section-${index + 1}`;
+      const heading = escapeXml(label || (index ? `第 ${index + 1} 节` : title || '正文'));
+      archive.addReadStreamLazy(`OEBPS/${id}.xhtml`, { forceDosTimestamp: true }, callback => {
+        if (archive.outputStream.destroyed) return;
+        active = Readable.from(sectionXhtml(text, heading, lang), { objectMode: false });
+        active.once('error', error => archive.outputStream.destroy(error));
+        callback(null, active);
+      });
+      items.push(`<item id="${id}" href="${id}.xhtml" media-type="application/xhtml+xml"/>`);
+      refs.push(`<itemref idref="${id}"/>`);
+      links.push(`<li><a href="${id}.xhtml">${heading}</a></li>`);
+    }
+    add('OEBPS/layout.css', 'p { white-space: pre-wrap; overflow-wrap: break-word; }');
+    add('OEBPS/nav.xhtml', `${xmlHeader}<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="${lang}" lang="${lang}"><head><title>目录</title></head><body><nav epub:type="toc"><h1>目录</h1><ol>${links.join('')}</ol></nav></body></html>`);
+    add('OEBPS/book.opf', `${xmlHeader}<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">${identifier}</dc:identifier><dc:title>${name}</dc:title>${creator ? `<dc:creator>${escapeXml(creator)}</dc:creator>` : ''}<dc:language>${lang}</dc:language><meta property="dcterms:modified">${modified}</meta></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="layout" href="layout.css" media-type="text/css"/>${items.join('')}</manifest><spine>${refs.join('')}</spine></package>`);
+    const written = pipeline(archive.outputStream, file.createWriteStream(), { signal });
+    archive.end();
+    await written;
+    complete = true;
+  } finally {
+    active?.destroy();
+    await file.close().catch(() => {});
+    if (!complete) await unlink(output).catch(() => {});
   }
-  add('OEBPS/layout.css', 'p { white-space: pre-wrap; overflow-wrap: break-word; }');
-  add('OEBPS/nav.xhtml', `${xmlHeader}<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="${lang}" lang="${lang}"><head><title>目录</title></head><body><nav epub:type="toc"><h1>目录</h1><ol>${links.join('')}</ol></nav></body></html>`);
-  add('OEBPS/book.opf', `${xmlHeader}<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">${identifier}</dc:identifier><dc:title>${name}</dc:title>${creator ? `<dc:creator>${escapeXml(creator)}</dc:creator>` : ''}<dc:language>${lang}</dc:language><meta property="dcterms:modified">${modified}</meta></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="layout" href="layout.css" media-type="text/css"/>${items.join('')}</manifest><spine>${refs.join('')}</spine></package>`);
-  const written = pipeline(archive.outputStream, createWriteStream(output, { flags: 'wx' }), { signal });
-  archive.end();
-  await written;
 }
 
 function textSections(text) {

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { setTimeout } from 'node:timers/promises';
-import { convertPdf, extractPdfPages, renderPdfPage } from '../src/convert-pdf.js';
+import { extractPdfPages, renderPdfPage } from '../src/convert-pdf.js';
 
 async function fakePdfWorker(t) {
   const root = await mkdtemp(path.join(tmpdir(), 'zlib-pdf-pages-'));
@@ -38,7 +38,7 @@ async function fakePdfWorker(t) {
 }
 
 test('PDF checkpoints await each physical page and retain blank and failed selected pages', async t => {
-  const { executable, input, root } = await fakePdfWorker(t);
+  const { executable, input } = await fakePdfWorker(t);
   const options = { executable, input, pages: [2, 3], continueOnPageError: true };
   const events = [];
   const result = await extractPdfPages({ ...options,
@@ -52,8 +52,7 @@ test('PDF checkpoints await each physical page and retain blank and failed selec
   assert.deepEqual(result.map(({ page, total, text, warning }) => [page, total, text, warning]),
     [[2, 3, '', 'EMPTY'], [3, 3, '', 'PAGE_READ']]);
   assert.deepEqual(events, ['save:2', 'saved:2', 'progress:1/2', 'save:3', 'saved:3', 'progress:2/2']);
-  await assert.rejects(convertPdf({ executable, input, output: path.join(root, 'should-not-exist.epub') }), /有页面无法读取/);
-  await assert.rejects(convertPdf({ ...options, output: path.join(root, 'should-not-exist.epub') }), /没有识别到可转换的文字/);
+  await assert.rejects(extractPdfPages({ executable, input }), /有页面无法读取/);
 
   const controller = new AbortController();
   const aborted = [];
@@ -62,6 +61,33 @@ test('PDF checkpoints await each physical page and retain blank and failed selec
     controller.abort();
   } }), { name: 'AbortError' });
   assert.deepEqual(aborted, [2]);
+});
+
+test('PDF cancellation closes a worker pipe even when a descendant inherited it', async t => {
+  const { executable, input, root } = await fakePdfWorker(t);
+  const pidFile = path.join(root, 'descendant.pid');
+  await writeFile(input, `
+    const { spawn } = require('node:child_process');
+    const { writeFileSync } = require('node:fs');
+    const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 5000)'], { stdio: ['ignore', process.stdout, 'ignore'], windowsHide: true });
+    writeFileSync(${JSON.stringify(pidFile)}, String(child.pid));
+    child.unref();
+    process.stdout.write(JSON.stringify({page:1,total:1,text:'text',ocr:false}) + '\\n');
+    setTimeout(() => {}, 5000);
+  `);
+  const controller = new AbortController();
+  const extraction = extractPdfPages({ executable, input, signal: controller.signal, onPage: () => controller.abort() });
+  try {
+    await Promise.race([
+      assert.rejects(extraction, { name: 'AbortError' }),
+      setTimeout(3000, undefined, { ref: false }).then(() => assert.fail('the inherited pipe delayed cancellation')),
+    ]);
+  } finally {
+    const pid = Number(await readFile(pidFile, 'utf8').catch(() => ''));
+    if (pid) {
+      try { process.kill(pid); } catch (error) { if (error.code !== 'ESRCH') throw error; }
+    }
+  }
 });
 
 test('PDF image-only rendering runs separately without recognizing text', async t => {

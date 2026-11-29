@@ -34,7 +34,7 @@
     "test:download": "node scripts/check-browser-stream.mjs && node scripts/check-parallel-browser-stream.mjs",
     "test:quota": "node scripts/check-download-limit.mjs",
     "cleanup:duplicates": "node scripts/archive-identical-downloads.mjs",
-    "check": "node --check src/server.js && node --check src/provider.js && node --check src/browser-download.js && node --check src/browser-stream-download.js && node --check src/download-start.js && node --check src/queue.js && node --check src/existing-download.js && node --check src/browser-config.js && node --check src/download-link.js && node --check src/startup.js && node --check scripts/archive-identical-downloads.mjs && node --check public/app.js && node --check desktop/main.js && node --check desktop/preload.cjs && node --check desktop/forge.config.cjs && node --check scripts/check-desktop.mjs"
+    "check": "node --check src/server.js && node --check src/provider.js && node --check src/browser-stream-download.js && node --check src/download-start.js && node --check src/queue.js && node --check src/existing-download.js && node --check src/browser-config.js && node --check src/download-link.js && node --check src/startup.js && node --check scripts/archive-identical-downloads.mjs && node --check public/app.js && node --check desktop/main.js && node --check desktop/preload.cjs && node --check desktop/forge.config.cjs && node --check scripts/check-desktop.mjs"
   },
   "dependencies": {
     "@fontsource-variable/noto-serif-jp": "5.3.1",

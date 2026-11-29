@@ -39,6 +39,48 @@ test('a failed Chrome fallback does not block the next transfer', async () => {
   assert.equal(await library.runBrowserTransfer(async () => 'second completed'), 'second completed');
 });
 
+test('a background tab uses its own Chromium target even when another transfer opens first', async () => {
+  const library = provider();
+  const anchor = { id: 'anchor', isClosed: () => false };
+  const otherDownload = { id: 'other-download' };
+  const wanted = { id: 'operation-page' };
+  let hiddenId;
+  const calls = [];
+  const context = {
+    pages: () => [anchor],
+    async newCDPSession(page) {
+      return { async send(method) {
+        calls.push([page.id, method]);
+        if (method === 'Target.createTarget') return { targetId: wanted.id };
+        if (method === 'Target.getTargetInfo') return { targetInfo: { targetId: page.id } };
+        throw new Error('Unexpected browser command');
+      }, async detach() {} };
+    },
+    async waitForEvent(event, { predicate }) {
+      assert.equal(event, 'page');
+      return await predicate(otherDownload) ? otherDownload : await predicate(wanted) ? wanted : null;
+    },
+  };
+  library.hideWindowWithSession = async (_session, id) => { hiddenId = id; };
+  assert.equal(await library.operationPage(context), wanted);
+  assert.equal(hiddenId, wanted.id);
+  assert.deepEqual(calls, [[anchor.id, 'Target.createTarget'], [otherDownload.id, 'Target.getTargetInfo'], [wanted.id, 'Target.getTargetInfo']]);
+});
+
+test('terminal browser shutdown closes a late launch and refuses new work', async () => {
+  const library = provider();
+  const pending = Promise.withResolvers();
+  let closed = 0;
+  library.launching = pending.promise;
+  const stopped = library.close({ shutdown: true });
+  await assert.rejects(library.browser(), /正在关闭/u);
+  pending.resolve({ async close() { closed++; } });
+  await stopped;
+  assert.equal(closed, 1);
+  await assert.rejects(library.operationPage({}), /正在关闭/u);
+  await assert.rejects(library.browser(), /正在关闭/u);
+});
+
 test('cancellation while creating the operation tab closes it before navigating', async () => {
   const library = provider();
   const directory = await mkdtemp(path.join(os.tmpdir(), 'zlib-provider-cancel-'));

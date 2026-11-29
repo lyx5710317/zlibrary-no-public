@@ -24,6 +24,9 @@ import { createConversions } from './conversions.js';
 import { createAiSettings } from './ai-settings.js';
 import { createMcpConnection } from './mcp-connection.js';
 import { callMcpTool, mcpToolFailure } from './mcp-tools.js';
+import { McpToolError } from './mcp-tool-access.js';
+import { createMcpDownloads } from './mcp-downloads.js';
+import { createMcpHandoffs } from './mcp-handoffs.js';
 import { createLocalModel } from './local-model.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -112,11 +115,14 @@ export async function startLibrary({
   const changedProgress = new Map();
   let queueEventTimer, needsQueueSnapshot = false;
   function broadcast(event, data, allow = () => true) {
-    const message = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+    let message;
     for (const [client, incremental] of clients) {
       if (!allow(incremental)) continue;
       if (client.writableLength > 2 * 1024 * 1024) { client.destroy(); clients.delete(client); }
-      else client.write(message);
+      else {
+        message ??= `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+        client.write(message);
+      }
     }
   }
   function queueChanged(progressJob) {
@@ -179,7 +185,14 @@ export async function startLibrary({
   let searchFailed = false;
   const websiteBooklistFile = path.join(dataDir, 'website-booklist.json');
   let websiteBooklist = null, importController = null, importTask = null;
-  try { websiteBooklist = JSON.parse(await readFile(websiteBooklistFile, 'utf8')); websiteBooklist.running = false; } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  try {
+    const saved = JSON.parse(await readFile(websiteBooklistFile, 'utf8'));
+    if (Array.isArray(saved?.books)) websiteBooklist = { ...saved, running: false };
+  } catch (error) {
+    if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) {
+      console.warn('无法恢复网站书单记录：', error.code || 'UNKNOWN');
+    }
+  }
   const startupSessionController = new AbortController();
   let startupSessionTask;
   async function stopStartupSessionCheck() {
@@ -207,6 +220,21 @@ export async function startLibrary({
   const aiRequest = new AbortController();
   const aiSettings = createAiSettings({ dataDir, demo, credentials: aiCredentials });
   const mcp = createMcpConnection({ dataDir, demo, launcher: mcpLauncher });
+  const mcpDownloads = createMcpDownloads({
+    queue, library, getSite: () => settings.site,
+    searchBooks: (query, filters, page) => withMcpSettings('SOURCE_SEARCH_BUSY', () => {
+      if (matching?.running) throw new McpToolError('SOURCE_SEARCH_BUSY', 409);
+      return searchSite(query, filters, page);
+    }),
+    enqueueBook: (book, expectedSite) => withMcpSettings('DOWNLOAD_QUEUE_UNAVAILABLE', () => {
+      if (expectedSite !== settings.site) throw new McpToolError('SOURCE_CANDIDATE_EXPIRED', 409);
+      let selected;
+      try { selected = validateBook(book, settings.site); }
+      catch { throw new McpToolError('SOURCE_CANDIDATE_EXPIRED', 409); }
+      return addBooks([selected], undefined, { includeJobs: true, preservePause: true });
+    }),
+  });
+  const mcpHandoffs = createMcpHandoffs({ calibreNoHandoff });
   const localModel = createLocalModel({ dataDir, demo, runtimePath: localModelRuntime });
   const diagnostics = startRuntimeDiagnostics({ directory: path.join(dataDir, 'logs'), getStatus: () => ({ paused: queue.paused, busy: queue.busy, running: queue.controllers.size, jobs: queue.jobs.length }) });
   const conversions = createConversions({
@@ -220,9 +248,31 @@ export async function startLibrary({
     return queue.filePath(job);
   }
 
-  async function addBooks(books, source) {
+  async function addBooks(books, source, options) {
     const existingFiles = await library.findExisting(books);
-    return queue.add(books, { source, existingFiles });
+    return queue.add(books, { ...options, source, existingFiles });
+  }
+
+  async function withMcpSettings(busyCode, work) {
+    if (closing || savingSettings) throw new McpToolError(busyCode, 409);
+    settingsDependentRequests++;
+    try {
+      if (startupSessionTask) await stopStartupSessionCheck();
+      if (closing) throw new McpToolError(busyCode, 409);
+      return await work();
+    }
+    finally { settingsDependentRequests--; }
+  }
+
+  async function searchSite(query, filters, page) {
+    try {
+      const result = await provider.search(query, filters, page);
+      searchFailed = false;
+      return result;
+    } catch (error) {
+      searchFailed = true;
+      throw error;
+    }
   }
 
   function json(res, status, value) {
@@ -289,18 +339,9 @@ export async function startLibrary({
       if (req.method === 'GET' && url.pathname === '/api/calibreno-handoff') {
         return json(res, 200, await calibreNoHandoff.snapshot(Object.fromEntries(url.searchParams)));
       }
-      if (req.method === 'GET' && url.pathname === '/api/ai') {
-        res.setHeader('Cache-Control', 'no-store');
-        return json(res, 200, await aiSettings.snapshot());
-      }
-      if (req.method === 'GET' && url.pathname === '/api/ai/preference') {
-        res.setHeader('Cache-Control', 'no-store');
-        return json(res, 200, await conversions.pdfAiPreference());
-      }
-      if (req.method === 'GET' && url.pathname === '/api/mcp') {
-        res.setHeader('Cache-Control', 'no-store');
-        return json(res, 200, mcp.snapshot());
-      }
+      if (req.method === 'GET' && url.pathname === '/api/ai') return json(res, 200, await aiSettings.snapshot());
+      if (req.method === 'GET' && url.pathname === '/api/ai/preference') return json(res, 200, await conversions.pdfAiPreference());
+      if (req.method === 'GET' && url.pathname === '/api/mcp') return json(res, 200, mcp.snapshot());
       if (req.method === 'GET' && url.pathname === '/api/local-model') return json(res, 200, await localModel.snapshot());
       if (req.method === 'POST' && url.pathname === '/api/mcp/call') {
         if (!mcp.authorized(req.headers.authorization)) return json(res, 403, { error: '本地 MCP 连接未启用或凭证无效。' });
@@ -310,7 +351,9 @@ export async function startLibrary({
         let result;
         let failure;
         try {
-          result = await callMcpTool(input, { library, conversions, permissions: mcp.permissions });
+          result = await callMcpTool(input, {
+            library, conversions, downloads: mcpDownloads, handoffs: mcpHandoffs, permissions: mcp.permissions,
+          });
         } catch (error) {
           failure = mcpToolFailure(error);
         }
@@ -416,14 +459,7 @@ export async function startLibrary({
             const page = Number(input.page || 1);
             if (!Number.isInteger(page) || page < 1 || page > 1000) throw new Error('页码无效');
             const filters = filtersFrom(input.filters);
-            try {
-              const result = await provider.search(query, filters, page);
-              searchFailed = false;
-              return json(res, 200, result);
-            } catch (error) {
-              searchFailed = true;
-              throw error;
-            }
+            return json(res, 200, await searchSite(query, filters, page));
           }
           case '/api/login': return json(res, 200, await provider.login());
           case '/api/browser/check': return json(res, 200, await provider.inspectSession());
@@ -624,15 +660,17 @@ export async function startLibrary({
       if (matching) matching.cancelled = true;
       importController?.abort();
       aiRequest.abort();
+      mcpDownloads.close();
       clearTimeout(queueEventTimer);
       for (const client of clients.keys()) client.end();
       const stopped = new Promise(resolve => server.close(() => resolve()));
       server.closeAllConnections();
-      const results = await Promise.allSettled([quotaRecovery.close(), transfers.close(), calibreNoHandoff.close(), conversions.close(), mcp.close(), localModel.close(),
-        stopStartupSessionCheck(), ...requests]);
-      results.push(...await Promise.allSettled([queue.close()]));
-      results.push(...await Promise.allSettled([provider.close()]));
-      results.push(...await Promise.allSettled([importTask, matchingTask, stopped]));
+      // Abort transfers before closing their browser and before joining the requests waiting on it.
+      const queueStopped = queue.close();
+      const browserStopped = provider.close({ shutdown: true });
+      const results = await Promise.allSettled([queueStopped, browserStopped, quotaRecovery.close(), transfers.close(),
+        calibreNoHandoff.close(), conversions.close(), mcp.close(), localModel.close(), stopStartupSessionCheck(),
+        importTask, matchingTask, ...requests, stopped]);
       const failures = results.filter(result => result.status === 'rejected').map(result => result.reason);
       if (failures.length) throw new AggregateError(failures, '未能安全关闭全部下载服务');
       diagnostics.record('shutdown_complete');

@@ -1,14 +1,21 @@
 export const defaultMcpPermissions = Object.freeze({
   libraryRead: true, taskRead: true, previewText: false, conversionWrite: false,
+  downloadRead: true, handoffRead: true, sourceSearch: false, downloadWrite: false, handoffWrite: false,
 });
 export const legacyMcpPermissions = Object.freeze({
-  libraryRead: true, taskRead: true, previewText: true, conversionWrite: true,
+  ...defaultMcpPermissions, previewText: true, conversionWrite: true,
 });
+const previousPermissionKeys = ['libraryRead', 'taskRead', 'previewText', 'conversionWrite'];
 
 export function parseMcpPermissions(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const keys = Object.keys(defaultMcpPermissions);
-  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== keys.length
-      || !keys.every(key => Object.hasOwn(value, key) && typeof value[key] === 'boolean')) return null;
+  const hasBooleans = fields => Object.keys(value).length === fields.length
+    && fields.every(key => Object.hasOwn(value, key) && typeof value[key] === 'boolean');
+  if (hasBooleans(previousPermissionKeys)) {
+    return { ...defaultMcpPermissions, ...value, downloadRead: value.taskRead, handoffRead: value.taskRead };
+  }
+  if (!hasBooleans(keys)) return null;
   return Object.fromEntries(keys.map(key => [key, value[key]]));
 }
 
@@ -16,6 +23,10 @@ const requiredPermission = new Map([
   ['get_app_capabilities', null], ['search_library', 'libraryRead'], ['get_library_book', 'libraryRead'], ['list_conversion_jobs', 'taskRead'],
   ['get_conversion_job', 'taskRead'], ['preview_conversion', 'conversionWrite'],
   ['submit_conversion', 'conversionWrite'], ['cancel_conversion', 'conversionWrite'],
+  ['list_download_jobs', 'downloadRead'], ['get_download_job', 'downloadRead'],
+  ['list_calibreno_handoffs', 'handoffRead'], ['get_calibreno_handoff', 'handoffRead'],
+  ['search_source_books', 'sourceSearch'], ['get_source_search', 'sourceSearch'],
+  ['enqueue_download', 'downloadWrite'], ['send_to_calibreno', 'handoffWrite'],
 ]);
 
 export function mcpCanUseTool(name, args, permissions) {
@@ -43,4 +54,30 @@ export const mcpErrorMessages = Object.freeze({
   PAGE_SELECTION_INVALID: '试转页码无效。请检查物理页码范围，试转最多选择 20 页。',
   JOB_FINISHED: '该转换任务已结束。可查询任务状态和结果。',
   JOB_FAILED: '转换未完成，请在桌面版「转换与导出」查看任务详情。',
+  DOWNLOAD_JOB_NOT_FOUND: '找不到下载任务。请用 list_download_jobs 按书名查找。',
+  DOWNLOAD_QUEUE_UNAVAILABLE: '下载队列暂不可用，请在桌面「下载管理」查看。',
+  DOWNLOAD_FAILED: '下载未完成，请在桌面「下载管理」查看任务详情。',
+  SOURCE_SEARCH_NOT_FOUND: '找不到这次查找，请重新提交书源搜索。',
+  SOURCE_SEARCH_BUSY: '书源正在处理其他操作，请完成后重新搜索。',
+  SOURCE_CANDIDATE_EXPIRED: '该版本候选已过期或书源已变更，请重新搜索并选择。',
+  SOURCE_SEARCH_FAILED: '书源搜索失败，请在桌面核对站点和连接状态。',
+  SOURCE_LOGIN_REQUIRED: '请在桌面使用已配置的浏览器登录书源后重试。',
+  SOURCE_VERIFICATION_REQUIRED: '书源需要在桌面完成浏览器验证。',
+  SOURCE_ACCESS_DENIED: '当前书源拒绝访问，请在桌面确认站点状态。',
+  HANDOFF_UNAVAILABLE: '此模式无法发送到 CalibreNo，请使用支持交接的桌面版。',
+  HANDOFF_NOT_CONFIGURED: '请先在桌面「发送记录」选择 CalibreNo 待整理文件夹。',
+  HANDOFF_NOT_FOUND: '找不到交接记录，请按书库或下载任务查询发送记录。',
+  HANDOFF_ATTEMPT_NOT_FOUND: '找不到本次发送状态。请按书库或下载任务查询已发布的交接记录。',
+  HANDOFF_BUSY: '另一册正在发送到 CalibreNo，请稍候。',
+  HANDOFF_READ_FAILED: '暂时无法读取本地 CalibreNo 交接记录。',
+  HANDOFF_SOURCE_UNAVAILABLE: '请完成下载或在书库重新关联文件后发送。',
+  HANDOFF_SEND_FAILED: '交接文件未发布，请在桌面检查待整理目录、文件格式和磁盘空间。',
 });
+
+export class McpToolError extends Error {
+  constructor(code, status) {
+    super(mcpErrorMessages[code]);
+    this.code = code;
+    this.status = status;
+  }
+}

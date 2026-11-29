@@ -5,9 +5,10 @@ import { lstat, readdir, readFile, mkdir, copyFile } from 'node:fs/promises';
 export const releaseEntries = [
   '.gitignore', 'LICENSE', 'README.md', 'SECURITY.md', 'CONTRIBUTING.md',
   'THIRD_PARTY_NOTICES.md', 'package.json', 'package-lock.json', 'start.bat',
-  '.github', 'desktop', 'src', 'public', 'scripts', 'test', 'examples', 'docs',
+  '.github', 'desktop', 'src', 'public', 'scripts', 'skills', 'test', 'examples', 'docs',
 ];
-const blockedNames = new Set(['.git', '.data', '.local', 'node_modules', 'downloads', 'test-results', 'release', '.npmrc', 'cookies', 'login data']);
+const pythonCache = '__pycache__';
+const blockedNames = new Set(['.git', '.data', '.local', 'node_modules', 'downloads', 'test-results', 'release', '.npmrc', 'cookies', 'login data', pythonCache]);
 const imageExtensions = new Set(['.png', '.ico']);
 const allowedExtensions = new Set(['.js', '.cjs', '.mjs', '.py', '.json', '.md', '.svg', ...imageExtensions, '.css', '.html', '.txt', '.csv', '.bat', '.yml', '.yaml']);
 
@@ -29,7 +30,9 @@ export async function collectReleaseFiles(root, entries = releaseEntries) {
     const info = await lstat(path.join(root, relative));
     if (info.isSymbolicLink()) throw new Error('Symlinks are not allowed in publication files');
     if (info.isDirectory()) {
-      for (const item of (await readdir(path.join(root, relative))).sort()) await visit(path.join(relative, item));
+      for (const item of (await readdir(path.join(root, relative))).sort()) {
+        if (item.toLowerCase() !== pythonCache) await visit(path.join(relative, item));
+      }
     } else if (info.isFile()) files.push(assertReleasePath(relative));
     else throw new Error('Unsupported publication entry');
   }

@@ -122,4 +122,12 @@ test('MCP activity is bounded and ignores completions from a prior permission se
   await connection.save({ enabled: true, permissions: { ...defaultMcpPermissions, libraryRead: false } });
   assert.equal(pending('succeeded'), false);
   assert.equal(connection.snapshot().agentActivity, undefined);
+  const downloadId = randomUUID(), handoffId = randomUUID();
+  connection.beginCall({ ...input, name: 'get_download_job' })('succeeded', { job: { id: downloadId, status: 'completed' } });
+  connection.beginCall({ ...input, name: 'get_calibreno_handoff' })('succeeded', { item: { id: handoffId, state: 'waiting' } });
+  const [handoff, download] = connection.snapshot().agentActivity;
+  assert.equal(download.downloadJobId, downloadId);
+  assert.equal(download.taskId, undefined, 'A download should not link to the conversion queue');
+  assert.equal(handoff.handoffId, handoffId);
+  assert.equal(handoff.handoffState, 'waiting');
 });

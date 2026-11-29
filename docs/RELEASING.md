@@ -2,7 +2,7 @@
 
 ## 当前验证版本
 
-Windows x64 1.1.8 曾生成未签名安装包，并通过安装包完整性和桌面演示冒烟检查。Agent 书籍详情和 Skill 阶段使用 Windows 便携测试包，当前源码 319 项自动化测试中 318 项通过，1 项跳过。正式签名、全新机器安装及覆盖升级以各自的发布验收记录为准。
+Windows x64 1.1.8 曾生成未签名安装包，并通过安装包完整性和桌面演示冒烟检查。最新代码使用 Windows x64 便携包验证。源码自动化测试 335 项，334 项通过，Windows 上跳过 1 项符号链接测试。正式签名、全新机器安装及覆盖升级以各自的发布验收记录为准。
 
 - 转换支持 TXT 与 EPUB 互转、可重排 EPUB 横竖排切换和普通 FB2 转 EPUB。Windows 随包提供 PDF 文字层提取与离线 OCR。
 - Windows 打包版已验证从书库和本地文件断网将 EPUB 转为 PDF。中日混排样本输出四页 A4，PDF 中可找到两套随包字体、可提取的正文和可见插图。已核对固定版式文件的失败提示，以及重启后重新打开成品。源码桌面版另以《こころ》四页 EPUB 样本核对 2,971 个非空白字符，逐页与输入一致，并以独立样本验证振假名和脚注往返链接。 [打包版回归](../scripts/check-epub-pdf.mjs)
@@ -12,7 +12,8 @@ Windows x64 1.1.8 曾生成未签名安装包，并通过安装包完整性和�
 - 本地 MCP 提供书库查询、试转、提交转换、查询进度和取消。已用独立客户端验证工具调用，并验证了 VS Code 的只读查询和智谱 ZCode 的工具发现。Windows 包内带本地 GGUF 推理运行时，模型权重由用户导入。 [转换、AI 与 MCP 验收记录](CONVERSION_AI_MCP_DEVELOPMENT.md)
 - PDF 默认处理方式已验证重启保留、任务覆盖、模型绑定、API 回退和真实 GGUF 推理。Windows MCP 验收覆盖分项授权、外部调用状态、任务历史和入库结果定位。智谱 ZCode 已对照默认和完整权限验证新版工具发现。 [打包版验收脚本](../scripts/check-ai-agent-workflows.mjs)
 - Agent 书籍详情、活动与首个离线转换 Skill 已在 Windows 便携包验证。Codex CLI 与 Kimi Code CLI 均通过真实隔离会话完成 PDF 试转、全书转 EPUB 和成品定位。另验证了默认五项、完整权限八项工具，以及从新会话找回任务。 [Agent 验收记录](CONVERSION_AI_MCP_DEVELOPMENT.md#离线转换-skill)
-- 本轮审计回归覆盖并行下载错误归属、文件完整性、传书表单状态、PDF 续跑与结果保留、EPUB 脚注、章节文件完整性、旧版 MCP 取消及 GGUF 导入。Windows 打包版复验了断网转换、按章导出、PDF 续跑、新旧 MCP 协议与真实 GGUF 本地推理。
+- Agent 下载与 CalibreNo 交接在 Windows 便携包通过模拟书源和隔离书库验收，覆盖两版本择一、下载状态、重复提交、原文件名和内容，以及重启后查回入库回执。 [跨应用验收脚本](../scripts/check-agent-download-handoff.mjs)
+- 本轮审计验证了后台标签页归属、浏览器请求中退出、历史下载路径失效、损坏的网站书单记录，以及 GGUF 导入期间的状态查询。Windows 便携包强制终止界面进程后可自动恢复，同一后台服务继续提供下载状态。包内复验了离线 OCR、PDF 逐页重跑、语料导出与 MCP 权限。 [桌面回归](../scripts/check-desktop.mjs) · [离线转换回归](../scripts/check-offline-conversion.mjs)
 - PDF 多页重跑验收覆盖同批部分失败、取消、退出恢复、待复核页和重跑后双格式导出的原页定位。Windows 导出目录发布通过短时文件锁和已有目标目录保护验证。 [PDF 多页重跑](CONVERSION_AI_MCP_DEVELOPMENT.md#pdf-多页重跑)
 - Windows 打包版验证了多书批量语料导出，覆盖 EPUB、普通 FB2、TXT 和已处理 PDF、质量筛选、去重、按作品分集与原文定位。已完成的任务可在重启后查看。 [多书批量语料导出](CONVERSION_AI_MCP_DEVELOPMENT.md#多书批量语料导出)
 

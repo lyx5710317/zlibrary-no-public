@@ -23,6 +23,9 @@ const maxResultBytes = 256 * 1024;
 const maxRegistrationBytes = 4096;
 const fixedUuid = '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$';
 const uuid = { type: 'string', pattern: fixedUuid };
+const downloadId = { type: 'string', pattern: '^[A-Za-z0-9_-]{1,128}$' };
+const listPage = { type: 'integer', minimum: 1, maximum: 10_000 };
+const bookFormat = { type: 'string', enum: ['EPUB', 'PDF', 'MOBI', 'AZW3', 'TXT', 'DJVU', 'FB2'] };
 const layout = { type: 'string', enum: ['horizontal', 'vertical-rtl'] };
 const originalPdfOptions = {
   layout,
@@ -35,19 +38,25 @@ function tool(name, description, properties, required = [], constraint = {}) {
   return { name, description, inputSchema: { type: 'object', properties, required, additionalProperties: false, ...constraint } };
 }
 
+function localRead(name, description, properties, required, constraint) {
+  return { ...tool(name, description, properties, required, constraint),
+    annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false } };
+}
+
+function eitherId(first, second) {
+  return { oneOf: [{ required: [first] }, { required: [second] }] };
+}
+
 export const mcpTools = [
   tool('get_app_capabilities', '查看已授权的本地书库操作、可转换格式及使用流程。可用来检查 Agent 连接。', {}),
   tool('search_library', '按书名、作者或格式查询本地书库，返回书籍 ID 和可用状态。', {
     query: { type: 'string', maxLength: 300 },
-    format: { type: 'string', enum: ['EPUB', 'PDF', 'MOBI', 'AZW3', 'TXT', 'DJVU', 'FB2'] },
+    format: bookFormat,
     page: { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
   }),
-  {
-    ...tool('get_library_book', '按书库 ID 查看书籍详情、文件可用状态、原件和转换版本。可通过 page 查询更多关联版本。', {
-      libraryId: uuid, page: { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
-    }, ['libraryId']),
-    annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
-  },
+  localRead('get_library_book', '按书库 ID 查看书籍详情、文件可用状态、原件和转换版本。可通过 page 查询更多关联版本。', {
+    libraryId: uuid, page: { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
+  }, ['libraryId']),
   tool('preview_conversion', '用离线规则试转书库内 PDF 的指定页，返回任务 ID。', {
     libraryId: uuid, requestId: uuid, pages: { type: 'string', minLength: 1, maxLength: 200 }, ...originalPdfOptions,
   }, ['libraryId', 'pages']),
@@ -74,6 +83,40 @@ export const mcpTools = [
     page: { type: 'integer', minimum: 1, maximum: 10_000 },
   }),
   tool('cancel_conversion', '取消指定的排队或运行中的转换任务。', { id: uuid }, ['id']),
+  localRead('list_download_jobs', '按书名、作者或状态查询桌面下载队列。用 get_download_job 读取已完成任务的书库 ID。', {
+    query: { type: 'string', maxLength: 300 },
+    status: { type: 'string', enum: ['queued', 'running', 'completed', 'failed', 'cancelled'] }, page: listPage,
+  }),
+  localRead('get_download_job', '按下载任务 ID 查询状态、进度及完成后的书库 ID。', { jobId: downloadId }, ['jobId']),
+  localRead('list_calibreno_handoffs', '分页查询 CalibreNo 发送记录和入库回执。可选书库 ID 或下载任务 ID。', {
+    libraryId: uuid, jobId: downloadId, page: listPage,
+  }, [], { not: { required: ['libraryId', 'jobId'] } }),
+  localRead('get_calibreno_handoff', '查询 CalibreNo 的发送状态或入库回执。使用发送操作返回的 attemptId，或发送记录中的 handoffId。waiting 表示仍待入库。', {
+    handoffId: uuid, attemptId: uuid,
+  }, [], eitherId('handoffId', 'attemptId')),
+  {
+    ...tool('search_source_books', '使用桌面配置的书源联网查书。返回搜索 ID，再用 get_source_search 查看版本候选。', {
+      query: { type: 'string', minLength: 1, maxLength: 300 }, format: bookFormat,
+      language: { type: 'string', enum: ['chinese', 'english', 'japanese', 'french', 'german', 'spanish'] },
+      page: { type: 'integer', minimum: 1, maximum: 1000 },
+    }, ['query']),
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  localRead('get_source_search', '按搜索 ID 查看搜索状态及可下载版本。用选定的 candidateId 提交下载。', {
+    searchId: uuid,
+  }, ['searchId']),
+  {
+    ...tool('enqueue_download', '把一个已选定的书源候选加入桌面下载队列。返回下载任务 ID，沿用队列的暂停和额度状态。', {
+      candidateId: uuid,
+    }, ['candidateId']),
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+  },
+  {
+    ...tool('send_to_calibreno', '把一册书送到桌面已选择的 CalibreNo 待整理文件夹。使用书库 ID 或已完成的下载任务 ID，返回发送操作 ID。', {
+      libraryId: uuid, jobId: downloadId,
+    }, [], eitherId('libraryId', 'jobId')),
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  },
 ];
 
 export function mcpToolsForPermissions(permissions) {
@@ -101,6 +144,9 @@ export function validMcpArguments(name, args) {
   if (!rules || !isObject(args) || !rules.required.every(key => Object.hasOwn(args, key))) return false;
   if (!Object.entries(args).every(([key, value]) =>
     Object.hasOwn(rules.properties, key) && matchesType(value, rules.properties[key]))) return false;
+  if (name === 'send_to_calibreno') return Boolean(args.libraryId) !== Boolean(args.jobId);
+  if (name === 'get_calibreno_handoff') return Boolean(args.handoffId) !== Boolean(args.attemptId);
+  if (name === 'list_calibreno_handoffs') return !args.libraryId || !args.jobId;
   if (name !== 'submit_conversion') return true;
   if (!args.previewJobId) return Boolean(args.libraryId && args.format);
   return !args.libraryId && (!args.format || args.format === 'EPUB')

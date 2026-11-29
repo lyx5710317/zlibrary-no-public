@@ -3,15 +3,7 @@ import { epubPdfUnavailable } from './conversions.js';
 import { kindleUnavailable, kindleWriterUnavailable } from './convert-kindle.js';
 import { parsePdfPages, pdfUnavailable } from './convert-pdf.js';
 import { mcpToolsForPermissions, validMcpArguments } from './mcp-stdio.js';
-import { legacyMcpPermissions, mcpCanUseTool, mcpErrorMessages } from './mcp-tool-access.js';
-
-class McpToolError extends Error {
-  constructor(code, status) {
-    super(mcpErrorMessages[code]);
-    this.code = code;
-    this.status = status;
-  }
-}
+import { legacyMcpPermissions, mcpCanUseTool, mcpErrorMessages, McpToolError } from './mcp-tool-access.js';
 
 const expectedFailures = new Map([
   ['转换参数无效，请重新选择源文件。', ['INVALID_ARGUMENTS', 400]],
@@ -55,7 +47,7 @@ function isLibraryConversion(job) {
 }
 
 async function capabilities(conversions, permissions) {
-  const { pdfAvailable, kindleAvailable, epubPdfAvailable, epubAzw3Available } = await conversions.snapshot();
+  const { pdfAvailable, kindleAvailable, epubPdfAvailable, epubAzw3Available } = await conversions.availability();
   return {
     application: 'ZlibraryNo',
     tools: mcpToolsForPermissions(permissions).map(({ name }) => name),
@@ -70,15 +62,32 @@ async function capabilities(conversions, permissions) {
       epubLayouts: ['horizontal', 'vertical-rtl'],
       pdfPreview: Boolean(pdfAvailable),
     },
-    workflow: '按书名查询并取得书库 ID，查看详情可核对原件和转换版本。PDF 可选择几页离线试转，确认后用试转任务 ID 转换全书。长任务提交后按任务 ID 查进度。',
+    workflow: '按书名查询并取得书库 ID，查看详情可核对原件和转换版本。PDF 可先离线试转再转换全书。'
+      + '联网找书、加入下载队列和发送分别授权。用候选 ID 选择版本，用任务 ID 查状态。已发送的书要等 CalibreNo 回执确认入库。',
   };
 }
 
-export async function callMcpTool(input, { library, conversions, permissions = legacyMcpPermissions }) {
+const downloadTools = new Map([
+  ['list_download_jobs', 'listJobs'], ['get_download_job', 'getJob'],
+  ['search_source_books', 'startSearch'], ['get_source_search', 'getSearch'], ['enqueue_download', 'enqueue'],
+]);
+const handoffTools = new Map([
+  ['list_calibreno_handoffs', 'list'], ['get_calibreno_handoff', 'get'], ['send_to_calibreno', 'send'],
+]);
+
+export async function callMcpTool(input, { library, conversions, downloads, handoffs, permissions = legacyMcpPermissions }) {
   const { name, arguments: args = {} } = input ?? {};
   if (!validMcpArguments(name, args)) throw new McpToolError('INVALID_ARGUMENTS', 400);
   if (!mcpCanUseTool(name, args, permissions)) throw new McpToolError('PERMISSION_DENIED', 403);
   if (name === 'get_app_capabilities') return capabilities(conversions, permissions);
+  if (downloadTools.has(name)) {
+    if (!downloads) throw new McpToolError('DOWNLOAD_QUEUE_UNAVAILABLE', 409);
+    return downloads[downloadTools.get(name)](args);
+  }
+  if (handoffTools.has(name)) {
+    if (!handoffs) throw new McpToolError('HANDOFF_UNAVAILABLE', 409);
+    return handoffs[handoffTools.get(name)](args);
+  }
   if (name === 'search_library') {
     const { query = '', format = '', page = 1 } = args;
     const books = await library.list({ query, format, page });

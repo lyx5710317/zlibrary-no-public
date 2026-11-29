@@ -296,6 +296,12 @@ try {
   await reviewed.getByRole('button', { name: '查看全部任务' }).click();
   assert.equal(await reviewed.locator('.batch-book-row').count(), 4);
   assert.equal(await reviewed.locator('[data-queue-job="failed-book"] .status-pill').innerText(), '随总队列暂停');
+  await reviewed.locator('summary').click();
+  await reviewed.locator('.batch-book-row').first().waitFor({ state: 'detached' });
+  assert.equal(await reviewed.locator('.batch-book-row').count(), 0);
+  await reviewed.locator('summary').click();
+  await reviewed.locator('.batch-book-row').first().waitFor({ state: 'visible' });
+  assert.equal(await reviewed.locator('.batch-book-row').count(), 4);
   await page.locator('.nav[data-view="search"]').click();
   await page.evaluate(() => window.showTestCompletion('completion-test-record'));
   assert.equal(await page.locator('#view-queue').isVisible(), true);
