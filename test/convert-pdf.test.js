@@ -29,6 +29,14 @@ async function fakePdfWorker(t) {
       const lines = page === 1 ? [] : ['前文', '① 日本語的註。'];
       const boxes = page === 1 ? [] : [[0.12345, 0.2, 0.9, 0.25], [0.11111, 0.8, 0.92222, 0.86667]];
       process.stdout.write(JSON.stringify({page,total:3,text:'',ocr:true,lines,boxes}) + '\n');
+    } else if (args.includes('--include-note-geometry')) {
+      const boxes = [[0.1, 0.2, 0.9, 0.25], [0.1, 0.8, 0.9, 0.9]];
+      const frames = [
+        {page:1,total:3,text:'Embedded text',ocr:false},
+        {page:2,total:3,text:'正文①\n① 脚注。',ocr:true,lines:['正文①','① 脚注。'],boxes},
+        {page:3,total:3,text:'Preserved OCR text',ocr:true,lines:['Preserved OCR text'],boxes:[[0.2,0.2,0.1,0.1]]},
+      ];
+      process.stdout.write(frames.map(frame => JSON.stringify(frame)).join('\n') + '\n');
     } else if (args.includes('--image-only')) {
       writeFileSync(path.join(args[args.indexOf('--preview-dir') + 1], 'page-' + selected[0] + '.jpg'), 'fixture image');
       process.stdout.write(JSON.stringify({page:selected[0],total:3,text:'',ocr:false,image:true}) + '\n');
@@ -42,6 +50,15 @@ async function fakePdfWorker(t) {
   `);
   return { executable, input, previewDirectory, root };
 }
+
+test('whole PDF extraction attaches optional aligned OCR geometry without losing other text', async t => {
+  const { executable, input } = await fakePdfWorker(t);
+  const pages = await extractPdfPages({ executable, input, includeNoteGeometry: true, continueOnPageError: true });
+  assert.deepEqual(pages.map(({ text, lines }) => [text, lines]), [
+    ['Embedded text', undefined], ['正文①\n① 脚注。', ['正文①', '① 脚注。']], ['Preserved OCR text', undefined],
+  ]);
+  assert.deepEqual(pages[1].boxes, [[0.1, 0.2, 0.9, 0.25], [0.1, 0.8, 0.9, 0.9]]);
+});
 
 test('PDF checkpoints await each physical page and retain blank and failed selected pages', async t => {
   const { executable, input } = await fakePdfWorker(t);
@@ -130,4 +147,17 @@ test('PDF rejects an oversized multibyte worker frame before persisting its page
   const saved = [];
   await assert.rejects(extractPdfPages({ executable, input, onPage: frame => saved.push(frame.page) }), /无法读取的页面结果/u);
   assert.deepEqual(saved, []);
+});
+
+test('PDF worker frames preserve Unicode split across pipe reads', async t => {
+  const { executable, input } = await fakePdfWorker(t);
+  await writeFile(input, `
+    const frame = Buffer.from(JSON.stringify({page:1,total:1,text:'界𠀀',ocr:true}) + '\\n');
+    const split = frame.indexOf(Buffer.from('𠀀')) + 1;
+    process.stdout.write(frame.subarray(0, split), () => {
+      setTimeout(() => process.stdout.write(frame.subarray(split)), 50);
+    });
+  `);
+  const [page] = await extractPdfPages({ executable, input });
+  assert.equal(page.text, '界𠀀');
 });

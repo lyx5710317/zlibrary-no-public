@@ -48,9 +48,14 @@ async function readJson(file, limit) {
       const stats = await handle.stat();
       if (!stats.isFile() || stats.size > limit) throw new Error('交接记录超过大小限制。');
       const buffer = Buffer.alloc(stats.size + 1);
-      const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
-      if (bytesRead !== stats.size) throw new Error('交接记录读取期间已变更。');
-      return JSON.parse(buffer.subarray(0, bytesRead).toString('utf8'));
+      let size = 0;
+      while (size < buffer.length) {
+        const { bytesRead } = await handle.read(buffer, size, buffer.length - size, size);
+        if (!bytesRead) break;
+        size += bytesRead;
+      }
+      if (size !== stats.size) throw new Error('交接记录读取期间已变更。');
+      return JSON.parse(buffer.subarray(0, size).toString('utf8'));
     } finally { await handle.close(); }
   } catch (error) {
     if (missing(error)) return undefined;
@@ -205,13 +210,13 @@ export function createCalibreNoHandoff({ dataDir, demo, directory, preferencesPa
     }
   }
 
-  async function present(record) {
+  async function present(record, spoolFor = existingSpool) {
     const { id, libraryId, jobId, title, format, createdAt } = record;
     const directory = recordDirectory(record);
     const item = { id, libraryId, ...(jobId && { jobId }), title, format, createdAt, state: 'waiting',
       filename: record.filename ?? record.sourceName, directory };
     try {
-      const root = await existingSpool(directory);
+      const root = await spoolFor(directory);
       if (!await existingPublication(root, record)) return { ...item, state: 'failed', retryable: true };
       const raw = await readJson(path.join(root, id, 'receipt.json'), maxMetadataBytes).catch(() => undefined);
       const receipt = receiptFor(record, raw);
@@ -241,7 +246,12 @@ export function createCalibreNoHandoff({ dataDir, demo, directory, preferencesPa
       const pages = Math.max(1, Math.ceil(total / size));
       const page = Math.min(requestedPage, pages);
       const records = filtered.slice((page - 1) * size, page * size);
-      return { directory, page, pages, total, items: await Promise.all(records.map(present)) };
+      const spools = new Map();
+      function spoolFor(directory) {
+        if (!spools.has(directory)) spools.set(directory, existingSpool(directory));
+        return spools.get(directory);
+      }
+      return { directory, page, pages, total, items: await Promise.all(records.map(record => present(record, spoolFor))) };
     } catch (error) {
       throw new Error('无法读取本机 CalibreNo 收件箱或交接记录。', { cause: error });
     }

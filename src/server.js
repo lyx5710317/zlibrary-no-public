@@ -108,11 +108,15 @@ export async function startLibrary({
     return target;
   }
   let settings = { site: 'https://zh.z-library.sk', browser: 'chrome', browserMode: 'background', restoreSessionOnStart: false, downloadDirectory: defaultDirectory, downloadConcurrency: 2, ...quotaRecoverySettings() };
+  let hasSavedSettings = false;
   try {
     const saved = JSON.parse(await readFile(configFile, 'utf8'));
     settings = { site: siteUrl(saved.site), browser: browserPreference(saved.browser), browserMode: browserMode(saved.browserMode), restoreSessionOnStart: saved.restoreSessionOnStart === true, downloadDirectory: downloadDirectoryPath(saved.downloadDirectory || defaultDirectory), downloadConcurrency: downloadConcurrency(saved.downloadConcurrency), ...quotaRecoverySettings(saved) };
+    hasSavedSettings = true;
   } catch (e) { if (e.code !== 'ENOENT') throw e; }
-  let directory = await prepareDownloadDirectory(settings.downloadDirectory);
+  // Validate saved paths when the user changes them or starts a download. An offline drive
+  // must not prevent opening the library, changing settings, or converting local books.
+  let directory = hasSavedSettings ? settings.downloadDirectory : await prepareDownloadDirectory(settings.downloadDirectory);
   const downloadNetwork = demo ? { active: false, source: 'demo', message: '演示模式无需外部下载网络。' } : await configureDownloadProxy();
   const provider = new LibraryProvider({ getSettings: () => settings, dataDir, demo });
   const clients = new Map();
@@ -240,11 +244,6 @@ export async function startLibrary({
   });
   const mcpHandoffs = createMcpHandoffs({ calibreNoHandoff });
   const diagnostics = startRuntimeDiagnostics({ directory: path.join(dataDir, 'logs'), getStatus: () => ({ paused: queue.paused, busy: queue.busy, running: queue.controllers.size, jobs: queue.jobs.length }) });
-  const conversions = createConversions({
-    dataDir, demo, library, pdfWorkerPath, kindleWorkerPath, kindleWriterPath, epubPdfRenderer, aiSettings, allowExports,
-    onLibraryChange: () => { if (clients.size && !closing) broadcast('library', {}); },
-    onError: error => diagnostics.record('conversion_state_save_failed', { code: error.code }),
-  });
   const jupiterModel = createJupiterModel({ dataDir, demo, source: jupiterModelSource, fetchModel: jupiterModelFetch,
     runtimeAvailable: () => jupiterRuntime.available(),
     async onInactive() {
@@ -253,6 +252,18 @@ export async function startLibrary({
     },
   });
   const jupiterRuntime = createManagedModelRuntime({ demo, runtimePath: localModelRuntime, profile: jupiterModel.activeProfile });
+  const conversions = createConversions({
+    dataDir, demo, library, pdfWorkerPath, kindleWorkerPath, kindleWriterPath, epubPdfRenderer, aiSettings, allowExports,
+    pdfNoteModel: { snapshot: jupiterModel.snapshot, scoreTokens: jupiterRuntime.scoreTokens,
+      async profile() {
+        if (!await jupiterRuntime.available()) return null;
+        const profile = await jupiterModel.activeProfile();
+        return profile && { id: profile.id, model: profile.model, version: jupiterAsset.version };
+      },
+    },
+    onLibraryChange: () => { if (clients.size && !closing) broadcast('library', {}); },
+    onError: error => diagnostics.record('conversion_state_save_failed', { code: error.code }),
+  });
   const jupiterPreview = createJupiterPreview({ dataDir, demo, asset: jupiterAsset, pdfWorkerPath,
     sourceForPreview: conversions.sourceForJupiterPreview, model: jupiterModel, runtime: jupiterRuntime });
 
@@ -452,10 +463,7 @@ export async function startLibrary({
           case '/api/transfers/confirm': return json(res, 200, await transfers.confirmImport(input.id));
           case '/api/calibreno-handoff/send': return json(res, 200, await calibreNoHandoff.send(input));
           case '/api/ai/settings': return json(res, 200, await aiSettings.save(input));
-          case '/api/ai/preference': {
-            await aiSettings.savePreference(input);
-            return json(res, 200, await conversions.pdfAiPreference());
-          }
+          case '/api/ai/preference': return json(res, 200, await conversions.savePdfAiPreference(input));
           case '/api/ai/test': return json(res, 200, await aiSettings.test({ signal: aiRequest.signal }));
           case '/api/mcp/settings': return json(res, 200, await mcp.save(input));
           case '/api/mcp/test': return json(res, 200, await mcp.test(aiRequest.signal));
@@ -596,7 +604,10 @@ export async function startLibrary({
         }
       }
       if (req.method === 'GET' && url.pathname.startsWith('/api/library/covers/')) {
-        const cover = await library.cover(decodeURIComponent(url.pathname.slice('/api/library/covers/'.length)));
+        const controller = new AbortController();
+        res.once('close', () => controller.abort());
+        const cover = await library.cover(decodeURIComponent(url.pathname.slice('/api/library/covers/'.length)), controller.signal);
+        if (controller.signal.aborted) return;
         if (!cover) return json(res, 404, { error: '暂无书籍封面' });
         if (cover.source) {
           // Let Chromium load the original image under the same rules as search thumbnails.

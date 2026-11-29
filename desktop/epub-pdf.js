@@ -1,7 +1,7 @@
 import { BrowserWindow, session } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { open, unlink } from 'node:fs/promises';
-import { readEpubForPrint } from '../src/read-epub-export.js';
+import { Worker } from 'node:worker_threads';
 import { printFontResource, printFontStyles } from './epub-print-fonts.js';
 
 const printResources = new Map();
@@ -22,6 +22,22 @@ const stylesheet = `
   th, td { border: .5pt solid #999; padding: .2em .4em; }
   a { color: inherit; } rt { font-size: 50%; }
 `;
+
+async function readPrintSource(source, signal) {
+  signal.throwIfAborted();
+  const worker = new Worker(new URL('./epub-print-source.js', import.meta.url), { workerData: source, execArgv: [] });
+  const result = Promise.withResolvers();
+  const abort = () => result.reject(signal.reason);
+  worker.once('message', result.resolve);
+  worker.once('error', result.reject);
+  worker.once('exit', () => result.reject(new Error('EPUB 读取进程提前退出。')));
+  signal.addEventListener('abort', abort, { once: true });
+  try { return await result.promise; }
+  finally {
+    signal.removeEventListener('abort', abort);
+    await worker.terminate();
+  }
+}
 
 function getPrintSession() {
   if (printSession) return printSession;
@@ -51,7 +67,9 @@ async function render(book, signal) {
   const address = base + 'book';
   const title = book.title.replace(/[&<>]/gu, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[ch]);
   const lang = /^[a-zA-Z][a-zA-Z0-9-]{0,40}$/u.test(book.language) ? ` lang="${book.language}"` : '';
-  const html = `<!doctype html><html${lang}><head><meta charset="utf-8"><title>${title}</title><style>${printFontStyles()}${stylesheet}</style></head><body>${book.sections.join('')}</body></html>`;
+  const fonts = await printFontStyles();
+  signal.throwIfAborted();
+  const html = `<!doctype html><html${lang}><head><meta charset="utf-8"><title>${title}</title><style>${fonts}${stylesheet}</style></head><body>${book.sections.join('')}</body></html>`;
   const window = new BrowserWindow({ show: false, focusable: false, skipTaskbar: true, webPreferences: {
     session: getPrintSession(), sandbox: true, contextIsolation: true, nodeIntegration: false,
     devTools: false, backgroundThrottling: false, plugins: false, spellcheck: false,
@@ -92,7 +110,7 @@ export async function epubPdfRenderer({ input, output, signal, title, author, la
   const active = signal ? AbortSignal.any([signal, timeout]) : timeout;
   let created = false;
   try {
-    const book = await readEpubForPrint(input, { signal: active, title, author, language });
+    const book = await readPrintSource({ input, title, author, language }, active);
     active.throwIfAborted();
     const pdf = await render(book, active);
     active.throwIfAborted();

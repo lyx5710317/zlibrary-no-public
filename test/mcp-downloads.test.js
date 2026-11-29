@@ -169,6 +169,11 @@ test('Agent selection creates one real queue job, resolves library ID and keeps 
   assert.equal(downloads, 1);
   assert.equal((await library.bookDetails(completed.libraryId)).book.title, first.title);
   assert.equal((await service.enqueue(first)).job.libraryId, completed.libraryId);
+  await queue.action('clear-selected', undefined, [completed.id]);
+  const restored = await service.enqueue(first);
+  assert.notEqual(restored.job.id, completed.id);
+  assert.equal(restored.job.libraryId, completed.libraryId);
+  assert.equal(restored.reused, true);
 
   await queue.action('pause');
   const queued = await service.enqueue(second);

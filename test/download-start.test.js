@@ -107,3 +107,20 @@ test('a known download is cancelled when clicking fails after the download begin
   }), /click failed/);
   assert.equal(cancelled, true);
 });
+
+test('download-start deadline still applies after Chromium reports the file', async () => {
+  const page = new EventEmitter();
+  let cancelled = false;
+  const click = Promise.withResolvers();
+  try {
+    await assert.rejects(waitForDownloadStart({
+      page, signal: new AbortController().signal, timeoutMs: 20,
+      trigger() {
+        page.emit('download', { async cancel() { cancelled = true; } });
+        return click.promise;
+      },
+    }), { code: 'DOWNLOAD_START_TIMEOUT' });
+    assert.equal(cancelled, true);
+    assert.equal(page.listenerCount('download'), 0);
+  } finally { click.resolve(); }
+});

@@ -78,9 +78,10 @@ try {
     return route.fulfill({ json: { ok: true, toolCount: 9 } });
   });
   await page.getByRole('button', { name: 'AI配置', exact: true }).click();
-  await page.getByRole('heading', { name: 'AI配置', exact: true }).waitFor();
-  await page.locator('#ai-api-title').waitFor();
-  await page.locator('#ai-mcp-title').click();
+  await page.getByRole('heading', { name: 'AI 配置', exact: true }).waitFor();
+  await page.locator('#ai-preference-pane').waitFor();
+  assert.equal(await page.locator('[data-ai-settings="preference"]').getAttribute('aria-pressed'), 'true');
+  await page.locator('[data-ai-settings="mcp"]').click();
   const clients = page.locator('#mcp-client-table');
   const clientRow = key => clients.locator(`[data-mcp-client="${key}"]`);
   const chooseClient = key => clientRow(key).locator('.mcp-client-configure').click();

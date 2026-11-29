@@ -465,7 +465,7 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
     });
   }
 
-  async function cover(id) {
+  async function cover(id, signal) {
     if (demo || !idPattern.test(id)) return null;
     await serialized;
     const entry = lookup.byId.get(id);
@@ -474,7 +474,7 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
     const embedded = file?.availability === 'available' ? file : null;
     const source = bookCoverUrl(entry.coverSource);
     const version = coverVersion(embedded, source);
-    const image = embedded ? await coverCache.get(id, version, embedded.file) : null;
+    const image = embedded ? await coverCache.get(id, version, embedded.file, signal) : null;
     return image ? { image, version } : source ? { source } : null;
   }
 

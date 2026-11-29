@@ -10,7 +10,7 @@ const maxResponseBytes = 256 * 1024;
 const timeoutMs = 60_000;
 const idPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const badSettings = 'AI 配置无法读取，请检查数据目录中的 ai-settings.json。';
-const pdfSources = new Set(['rules', 'api']);
+const pdfSources = new Set(['rules', 'api', 'model']);
 
 function modelName(value) {
   if (typeof value !== 'string' || value.length > 200 || /[\u0000-\u001f\u007f]/u.test(value)) {

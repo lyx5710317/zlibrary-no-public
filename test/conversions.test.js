@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -116,6 +116,41 @@ test('cancelling a running job aborts conversion and removes its staged file bef
   assert.deepEqual(await readdir(path.join(dataDir, 'converted-books')), [second.id]);
 });
 
+test('a temporarily blocked conversion journal does not strand jobs already in the queue', async t => {
+  const begun = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  let calls = 0;
+  const { open, libraryId, dataDir } = await fixture(t, async ({ output }) => {
+    if (++calls === 1) {
+      begun.resolve();
+      await finish.promise;
+    }
+    await writeFile(output, '转换结果');
+  });
+  const saveErrors = [];
+  const service = open({ onError: error => saveErrors.push(error) });
+  const start = () => service.start({ libraryId, format: 'TXT', requestId: randomUUID() });
+  const first = await start();
+  await begun.promise;
+  const second = await start();
+  const journal = path.join(dataDir, 'conversions.json');
+  const backup = journal + '.saved';
+  await rename(journal, backup);
+  await mkdir(journal);
+  finish.resolve();
+  try {
+    await waitFor(service, first.job.id, 'completed');
+    await waitFor(service, second.job.id, 'completed');
+    assert.equal(calls, 2);
+    assert.ok(saveErrors.length >= 2);
+  } finally {
+    await rmdir(journal);
+    await rename(backup, journal);
+  }
+  await service.close();
+  assert.deepEqual(JSON.parse(await readFile(journal, 'utf8')).jobs.map(job => job.status), ['completed', 'completed']);
+});
+
 test('restart reconciles indexed output and cleans interrupted staging files', async t => {
   const { open, dataDir, libraryId, published } = await fixture(t);
   const committed = randomUUID();
@@ -147,6 +182,7 @@ test('TXT and EPUB are available without an external worker and missing PDF OCR 
   const pdfAi = { available: false, source: 'rules', sources: {
     rules: { available: false, location: 'local' },
     api: { available: false, model: '', location: 'remote' },
+    model: { available: false, enabled: false, model: '', location: 'local', state: 'unavailable' },
   } };
   assert.deepEqual(await service.snapshot(), { available: true, pdfAvailable: false, epubPdfAvailable: false,
     kindleAvailable: false, epubAzw3Available: false, exportAvailable: false, pdfAi, jobs: [] });

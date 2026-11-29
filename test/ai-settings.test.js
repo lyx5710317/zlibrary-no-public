@@ -101,6 +101,8 @@ test('the PDF default survives restart independently of the API configuration re
   await reopened.save(cloud);
   assert.equal((await reopened.profile()).location, 'remote');
   assert.equal(await reopened.getPreference(), 'api');
+  await reopened.savePreference({ source: 'model' });
+  assert.equal(await create().getPreference(), 'model');
   await reopened.savePreference({ source: 'rules' });
   await assert.rejects(reopened.savePreference({ source: 'local' }), /有效的 PDF 默认处理方式/);
   await assert.rejects(reopened.savePreference({ source: 'auto' }), /有效的 PDF 默认处理方式/);

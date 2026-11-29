@@ -1,14 +1,18 @@
 // Pure queue presentation helpers. Keep before the DOM bindings for isolated tests.
+function queueStatusCount(queue, status) {
+  return queue.summary?.[status] ?? queue.jobs.filter(job => job.status === status).length;
+}
 function queueControlState(queue) {
-  const queued = queue.summary?.queued ?? queue.jobs.filter(job => job.status === 'queued').length;
-  const running = queue.summary?.running ?? queue.jobs.filter(job => job.status === 'running').length;
+  const queued = queueStatusCount(queue, 'queued');
+  const running = queueStatusCount(queue, 'running');
   const pending = queued + running;
   if (queue.recovery) return { title: '下载记录已恢复，等待确认', description: queue.recovery.message, pending };
   if (queue.autoPause) return { title: queue.autoPause.manual ? '已手动保持暂停' : queue.autoPause.kind === 'quota' ? '下载额度已满，已自动暂停' : '网站限制请求，已自动暂停', description: (queue.autoPause.manual ? '不会自动恢复，请手动继续。' : queue.quotaRecovery?.enabled && queue.autoPause.kind === 'quota' ? (queue.quotaRecovery.message || '等待检查额度恢复') + '。' + (queue.quotaRecovery.nextCheckAt ? '下次检查：' + new Date(queue.quotaRecovery.nextCheckAt).toLocaleString() + '。' : '') : queue.autoPause.message) + (running ? '已有 ' + running + ' 本正在处理，已接收字节的文件会继续保存。' : '等待任务已保留，不会自动按本机日期恢复。'), pending };
   if (queue.paused) return { title: '总队列已暂停', description: queue.error ? '发生异常后队列已暂停，请先处理错误提示，再继续下载。' : pending ? `还有 ${pending} 本待下载。登录验证不会自动开始，请点击“继续全部下载”。` : '暂无待下载任务，添加书单或书籍后即可开始。', pending };
-  const runnable = queue.jobs.some(job => job.status === 'queued' && (!job.sources?.length || job.sources.some(source => (source.state || 'active') === 'active')));
   if (running) return { title: `正在下载 · ${running} 本处理中`, description: `队列已开启，最多同时处理 ${queue.concurrency || 1} 本。单独暂停的书单仍保持暂停。`, pending };
-  if (queued && !runnable) return { title: '待下载书单均已暂停', description: '总队列已经开启。请在需要下载的书单上点击“继续本书单”，其他暂停书单不会启动。', pending };
+  if (queued && !queue.jobs.some(job => job.status === 'queued' && (!job.sources?.length || job.sources.some(source => (source.state || 'active') === 'active')))) {
+    return { title: '待下载书单均已暂停', description: '总队列已经开启。请在需要下载的书单上点击“继续本书单”，其他暂停书单不会启动。', pending };
+  }
   return { title: pending ? '下载队列已开启' : '暂无待下载任务', description: pending ? '待下载任务会按顺序处理；单独暂停的书单不会自动恢复。' : '可以添加新的书单或书籍。已完成的文件会保留，不会自动重新下载。', pending };
 }
 function batchStatus(batch, queue) {
@@ -19,7 +23,7 @@ function batchStatus(batch, queue) {
   return batch.failed ? '完成，有失败' : '下载完成';
 }
 function queueResumeState(queue) {
-  const { pending } = queueControlState(queue);
+  const pending = queueStatusCount(queue, 'queued') + queueStatusCount(queue, 'running');
   return { disabled: !queue.paused || (!pending && !queue.recovery), label: queue.recovery && !pending ? '确认恢复并开启队列' : '继续全部下载' };
 }
 const batchResumeLabel = queue => queue.paused ? '解除本书单暂停' : '继续本书单';
@@ -91,12 +95,25 @@ function syncControls() {
   setDisabled('#delete-selected-batches', !state.batchSelected.size);
   setDisabled('#clear-selected-queue', !state.queueSelected.size);
   for (const selector of ['#match-list', '#parse-list']) setDisabled(selector, !!state.app?.matching?.running);
-  if (state.app) { setDisabled('#pause-queue', state.app.queue.paused && !state.app.queue.jobs.some(job => job.status === 'running') && !(state.app.queue.autoPause?.kind === 'quota' && !state.app.queue.autoPause.manual && state.app.queue.quotaRecovery?.enabled)); setDisabled('#resume-queue', queueResumeState(state.app.queue).disabled); }
+  if (state.app) { setDisabled('#pause-queue', state.app.queue.paused && !queueStatusCount(state.app.queue, 'running') && !(state.app.queue.autoPause?.kind === 'quota' && !state.app.queue.autoPause.manual && state.app.queue.quotaRecovery?.enabled)); setDisabled('#resume-queue', queueResumeState(state.app.queue).disabled); }
   selection();
   websiteControls();
 }
+const aiSettingsView = $('#view-ai');
+const aiSettingsButtons = $$('#view-ai [data-ai-settings]');
+
+function notifyAiSettings() {
+  const active = aiSettingsView.hidden ? null : aiSettingsButtons.find(button => button.getAttribute('aria-pressed') === 'true');
+  if (active) aiSettingsView.querySelector('.settings-content').scrollTo(0, 0);
+  document.dispatchEvent(new CustomEvent('zlib:ai-settings-change', { detail: { section: active?.dataset.aiSettings ?? null } }));
+}
+
 function view(name) {
-  $$('.view').forEach(el => el.hidden = el.id !== `view-${name}`);
+  const aiWasVisible = !aiSettingsView.hidden;
+  for (const el of $$('.view')) {
+    const hidden = el.id !== `view-${name}`;
+    if (el.hidden !== hidden) el.hidden = hidden;
+  }
   $$('.nav').forEach(el => {
     const current = el.classList.toggle('active', el.dataset.view === name);
     if (current) el.setAttribute('aria-current', 'page');
@@ -107,6 +124,7 @@ function view(name) {
     renderMatching(state.app.matching);
     renderWebsiteBooklist(state.app.websiteBooklist);
   }
+  if (name === 'ai' || aiWasVisible) notifyAiSettings();
 }
 $$('[data-view]').forEach(button => button.addEventListener('click', () => view(button.dataset.view)));
 
@@ -119,8 +137,23 @@ function selectSection(buttons, current) {
 }
 for (const selector of ['[data-settings]', '[data-source]']) {
   const buttons = $$(selector);
-  for (const button of buttons) button.onclick = () => selectSection(buttons, button);
+  for (const button of buttons) button.onclick = () => {
+    selectSection(buttons, button);
+    if (button.hasAttribute('data-settings')) $('#view-settings .settings-content')?.scrollTo(0, 0);
+  };
 }
+for (const button of aiSettingsButtons) button.addEventListener('click', () => {
+  selectSection(aiSettingsButtons, button);
+  notifyAiSettings();
+});
+document.addEventListener('zlib:open-ai-settings', event => {
+  const button = aiSettingsButtons.find(item => item.dataset.aiSettings === event.detail?.section);
+  if (!button) return;
+  selectSection(aiSettingsButtons, button);
+  view('ai');
+  button.focus();
+});
+
 const desktop = window.desktopLibrary;
 const windowControls = navigator.windowControlsOverlay;
 if (desktop && windowControls) {
@@ -950,6 +983,23 @@ function websiteTaskDetails(job, batch, queue) {
   return `<p class="task-detail">${escapeHtml(queuedJobMessage(job, batch, queue))}</p>${fileProgress(job)}`;
 }
 
+const renderedTransferDetails = new WeakMap();
+function updateTransferRows(job, queue, websiteBooklist, queueVisible, booklistVisible) {
+  for (const row of $$('[data-queue-job="' + CSS.escape(job.id) + '"]')) {
+    const isWebsiteRow = row.classList.contains('website-book-row');
+    if (isWebsiteRow ? !booklistVisible : !queueVisible) continue;
+    const transfer = row.querySelector('.queue-transfer');
+    if (!transfer) continue;
+    const batchId = isWebsiteRow ? websiteBooklist?.id : row.dataset.attentionBatch || row.closest('[data-batch-details]')?.dataset.batchDetails;
+    const batch = batchId ? queue.batches?.find(item => item.id === batchId) : null;
+    const details = isWebsiteRow ? websiteTaskDetails(job, batch, queue)
+      : transferDetails(job, batch, queue, row.classList.contains('download-current-row'));
+    if (renderedTransferDetails.get(transfer) === details) continue;
+    transfer.innerHTML = details;
+    renderedTransferDetails.set(transfer, details);
+  }
+}
+
 function renderProgress(updates) {
   const { queue, websiteBooklist } = state.app;
   const queueVisible = !$('#view-queue').hidden;
@@ -958,14 +1008,7 @@ function renderProgress(updates) {
     const job = queueJobsById.get(id);
     if (!job || job.status !== 'running') continue;
     Object.assign(job, { message, progress });
-    if (!queueVisible && !booklistVisible) continue;
-    for (const row of $$('[data-queue-job="' + CSS.escape(id) + '"]')) {
-      const isWebsiteRow = row.classList.contains('website-book-row');
-      if (isWebsiteRow ? !booklistVisible : !queueVisible) continue;
-      const batchId = isWebsiteRow ? websiteBooklist?.id : row.dataset.attentionBatch || row.closest('[data-batch-details]')?.dataset.batchDetails;
-      const batch = batchId ? queue.batches?.find(item => item.id === batchId) : null;
-      row.querySelector('.queue-transfer').innerHTML = isWebsiteRow ? websiteTaskDetails(job, batch, queue) : transferDetails(job, batch, queue, row.classList.contains('download-current-row'));
-    }
+    if (queueVisible || booklistVisible) updateTransferRows(job, queue, websiteBooklist, queueVisible, booklistVisible);
   }
 }
 
@@ -1147,7 +1190,7 @@ function renderBatch(batch, queue, jobs) {
 function renderQueue(queue) {
   queueJobsById = new Map(queue.jobs.map(job => [job.id, job]));
   renderCompletionNotices(queue);
-  const count = status => queue.summary?.[status] ?? queue.jobs.filter(j => j.status === status).length;
+  const count = status => queueStatusCount(queue, status);
   const activeCount = count('queued') + count('running');
   if ($('#queue-count').textContent !== String(activeCount)) $('#queue-count').textContent = activeCount;
   $('#queue-count').hidden = activeCount === 0;
@@ -1170,7 +1213,7 @@ function renderQueue(queue) {
   for (const id of state.queueSelected) if (!clearable.has(id)) state.queueSelected.delete(id);
   $('#queue-selected-count').textContent = state.queueSelected.size;
   setDisabled('#clear-selected-queue', !state.queueSelected.size);
-  const { completions, ...queueListState } = queue;
+  const { completions, jobs, ...queueListState } = queue;
   const hasJobs = queue.jobs.length > 0;
   const needsControl = Boolean(queue.error || queue.recovery || queue.autoPause);
   $('#queue-empty').hidden = hasJobs || batches.length > 0 || needsControl;
@@ -1182,7 +1225,19 @@ function renderQueue(queue) {
   $('.queue-filter').hidden = !hasJobs;
   $('#batch-toolbar').hidden = $('#booklist-queue-list').hidden = !batches.length;
   $('#single-toolbar').hidden = $('#queue-list').hidden = !standalone.length;
-  const signature = JSON.stringify(queueListState); if (signature === queueSignature) return; queueSignature = signature;
+  // Snapshots also carry current progress. Update those rows without recreating the history.
+  const running = [];
+  const signature = JSON.stringify([queueListState, jobs.map(job => {
+    if (job.status !== 'running') return job;
+    running.push(job);
+    const { message, progress, ...entry } = job;
+    return entry;
+  })]);
+  if (signature === queueSignature) {
+    for (const job of running) updateTransferRows(job, queue, null, true, false);
+    return;
+  }
+  queueSignature = signature;
   const controls = queueControlState(queue);
   const canHold = queue.autoPause?.kind === 'quota' && !queue.autoPause.manual && recovery?.enabled;
   $('#queue-control-title').textContent = controls.title;
@@ -1194,13 +1249,14 @@ function renderQueue(queue) {
   $('#check-queue-quota').hidden = !checkQuota;
   $('#resume-queue').classList.toggle('primary', !checkQuota);
   if (!checkQuota) notice('#queue-quota-result', '');
+  const resume = queueResumeState(queue);
   $('#resume-queue').hidden = !queue.paused;
-  $('#resume-queue span').textContent = queueResumeState(queue).label;
+  $('#resume-queue span').textContent = resume.label;
   $('#pause-queue').hidden = queue.paused && !count('running') && !canHold;
   $('#pause-queue span').textContent = canHold ? '保持暂停（不自动恢复）' : queue.paused && count('running') ? '暂停剩余传输' : '暂停全部下载';
   $('#queue-meta').textContent = `${standalone.length} 个单本任务`;
   setDisabled('#pause-queue', queue.paused && !count('running') && !canHold);
-  setDisabled('#resume-queue', queueResumeState(queue).disabled);
+  setDisabled('#resume-queue', resume.disabled);
   notice('#queue-error', queue.error && !queue.autoPause && queue.error !== queue.recovery?.message ? queue.error : '', true);
   renderDownloadOverview(queue, batchesById, {
     total: queue.jobs.length, running: count('running'), queued: count('queued'), failed: count('failed'), completed: count('completed'),

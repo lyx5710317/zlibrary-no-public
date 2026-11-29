@@ -29,6 +29,17 @@ test('queued cancellation removes task without running it later', async () => {
   controller.abort(); await assert.rejects(next, /已取消/); await tick(); release(); await first; await tick(); assert.equal(ran, false); assert.equal(pool.pending.length, 0);
 });
 
+test('cancelling just after receiving a permit skips the callback', async () => {
+  const pool = new TaskLimiter(1);
+  const controller = new AbortController();
+  let started = false;
+  const pending = pool.run(() => { started = true; }, controller.signal);
+  controller.abort();
+  await assert.rejects(pending, /已取消/);
+  assert.equal(await pool.run(() => 'next'), 'next');
+  assert.equal(started, false);
+});
+
 test('active cancellation does not release a permit until underlying cleanup settles', async () => {
   const pool = new TaskLimiter(1); let finish, second = false;
   const controller = new AbortController();

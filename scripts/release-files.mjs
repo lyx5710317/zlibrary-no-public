@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { constants } from 'node:fs';
 import { lstat, readdir, readFile, mkdir, copyFile } from 'node:fs/promises';
+import { rendererFontFiles } from '../src/renderer-assets.js';
 
 export const releaseEntries = [
   '.gitignore', 'LICENSE', 'README.md', 'SECURITY.md', 'CONTRIBUTING.md',
@@ -10,6 +11,7 @@ export const releaseEntries = [
 const pythonCache = '__pycache__';
 const blockedNames = new Set(['.git', '.data', '.local', 'node_modules', 'downloads', 'test-results', 'release', '.npmrc', 'cookies', 'login data', pythonCache]);
 const imageExtensions = new Set(['.png', '.ico', '.icns']);
+const bundledFontPaths = new Set(rendererFontFiles.map(file => `public/${file}`));
 const allowedExtensions = new Set(['.js', '.cjs', '.mjs', '.py', '.json', '.md', '.svg', ...imageExtensions, '.css', '.html', '.txt', '.csv', '.bat', '.yml', '.yaml']);
 
 export function assertReleasePath(relative) {
@@ -17,7 +19,8 @@ export function assertReleasePath(relative) {
   const parts = normalized.split('/');
   if (!normalized || path.isAbsolute(relative) || /^[a-z]:/i.test(relative) || parts.some(part => !part || part === '.' || part === '..')) throw new Error('Unsafe release path');
   if (parts.some(part => blockedNames.has(part.toLowerCase()) || /^\.env(?:\.|$)/i.test(part) || /storage[-_]?state/i.test(part))) throw new Error('Sensitive path is not allowed');
-  if (normalized !== 'LICENSE' && normalized !== '.gitignore' && !allowedExtensions.has(path.extname(normalized).toLowerCase())) throw new Error('Unexpected file type');
+  if (normalized !== 'LICENSE' && normalized !== '.gitignore' && !bundledFontPaths.has(normalized)
+      && !allowedExtensions.has(path.extname(normalized).toLowerCase())) throw new Error('Unexpected file type');
   return normalized;
 }
 
@@ -62,7 +65,7 @@ export async function auditRelease(root, files) {
     const full = path.join(root, file), info = await lstat(full);
     if (!info.isFile() || info.isSymbolicLink()) { findings.push({ file, reason: 'Not a regular file' }); continue; }
     if (info.size > 8 * 1024 * 1024) { findings.push({ file, reason: 'File exceeds publication size limit' }); continue; }
-    if (imageExtensions.has(path.extname(file).toLowerCase())) continue; // Images require human review.
+    if (imageExtensions.has(path.extname(file).toLowerCase()) || bundledFontPaths.has(file)) continue;
     const text = await readFile(full, 'utf8');
     for (const reason of textFindings(text)) findings.push({ file, reason });
     if (file.endsWith('.md')) for (const match of text.matchAll(/\]\(([^)]+)\)/g)) {

@@ -1,7 +1,7 @@
 import { openConversionTask } from './conversion.js';
 
 const aiView = document.querySelector('#view-ai');
-const mcpPanel = document.querySelector('#ai-mcp-title').parentElement;
+const mcpPanel = document.querySelector('#ai-mcp-pane');
 const mcpStatus = document.querySelector('#mcp-status');
 const mcpToggle = document.querySelector('#mcp-toggle');
 const mcpTest = document.querySelector('#mcp-test');
@@ -26,8 +26,7 @@ const mcpCopy = document.querySelector('#mcp-copy');
 const mcpSampleType = document.querySelector('#mcp-sample-type');
 const mcpSample = document.querySelector('#mcp-sample');
 const mcpCopySample = document.querySelector('#mcp-copy-sample');
-const modelPanel = document.querySelector('#ai-local-model-title').parentElement;
-const modelSummary = modelPanel.querySelector('[data-summary="ai-local-model-title"]');
+const modelPanel = document.querySelector('#ai-model-pane');
 const jupiterModelName = modelPanel.querySelector('#jupiter-model-name').textContent;
 const jupiterModelEnabled = modelPanel.querySelector('#jupiter-model-enabled');
 const jupiterModelState = modelPanel.querySelector('#jupiter-model-state');
@@ -100,10 +99,12 @@ let activityRefresh;
 let catalogSignature;
 
 async function request(url, payload, signal) {
+  const timeout = AbortSignal.timeout(payload === undefined ? 12_000 : 45_000);
+  const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout;
   const result = await fetch(url, payload === undefined ? {
-    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(12_000)]) : AbortSignal.timeout(12_000),
+    signal: deadline,
   } : {
-    method: 'POST', headers: { 'content-type': 'application/json', 'x-local-client': '1' }, body: JSON.stringify(payload), signal,
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-local-client': '1' }, body: JSON.stringify(payload), signal: deadline,
   });
   const data = await result.json().catch(() => null);
   if (!result.ok || !data) throw new Error(data?.error || '暂时无法连接本地服务。');
@@ -331,14 +332,13 @@ function renderMcpActivity() {
 }
 
 function renderMcp(message) {
-  document.querySelector('[data-summary="ai-mcp-title"]').textContent = mcp?.ready ? '已启用' : mcp?.enabled ? '待连接' : '已关闭';
   mcpStatus.textContent = message || mcp?.error || (mcp?.ready
     ? '本地 MCP 已启用。使用 Agent 时请保持本应用运行。'
     : mcp?.available ? '启用后可让本机 Agent 使用已授权的书库和转换工具。' : '本地 MCP 由桌面版提供。');
   mcpToggle.textContent = mcp?.enabled ? '关闭本地 MCP' : '启用本地 MCP';
   mcpToggle.disabled = testingMcp || !mcp?.available;
   mcpTest.disabled = testingMcp || !mcp?.ready;
-  mcpRefresh.disabled = testingMcp || !mcp?.ready;
+  mcpRefresh.disabled = testingMcp;
   mcpActivity.hidden = !mcp?.ready;
   mcpSetup.hidden = !mcp?.ready;
   const bridge = mcp?.lastBridgeTest;
@@ -356,8 +356,8 @@ function renderMcp(message) {
   renderSamples();
 }
 
-function isJupiterModelVisible() {
-  return !aiView.hidden && modelPanel.open && !document.hidden;
+function isAiPaneVisible(panel) {
+  return !aiView.hidden && !panel.hidden && !document.hidden;
 }
 
 function renderJupiterModel(message, error = false) {
@@ -401,7 +401,6 @@ function renderJupiterModel(message, error = false) {
   jupiterModelRemove.disabled = Boolean(jupiterModelAction);
   jupiterModelRemove.textContent = installed ? '移除已下载模型' : '清除下载进度';
   jupiterModelActions.hidden = jupiterModelRemove.hidden;
-  modelSummary.textContent = installed ? jupiterModelName : stateLabel;
 }
 
 function updateJupiterModel(snapshot) {
@@ -415,13 +414,13 @@ function updateJupiterModel(snapshot) {
 
 function scheduleJupiterModelRefresh() {
   clearTimeout(jupiterModelTimer);
-  if (jupiterModel?.state === 'downloading' && isJupiterModelVisible()) {
+  if (jupiterModel?.state === 'downloading' && isAiPaneVisible(modelPanel)) {
     jupiterModelTimer = setTimeout(() => void refreshJupiterModel(), 900);
   }
 }
 
 async function refreshJupiterModel() {
-  if (jupiterModelRead || jupiterModelAction || !isJupiterModelVisible()) return;
+  if (jupiterModelRead || jupiterModelAction || !isAiPaneVisible(modelPanel)) return;
   const read = new AbortController();
   jupiterModelRead = read;
   try {
@@ -430,8 +429,10 @@ async function refreshJupiterModel() {
   } catch (error) {
     if (!read.signal.aborted) renderJupiterModel(error.message, true);
   } finally {
-    jupiterModelRead = undefined;
-    scheduleJupiterModelRefresh();
+    if (jupiterModelRead === read) {
+      jupiterModelRead = undefined;
+      scheduleJupiterModelRefresh();
+    }
   }
 }
 
@@ -442,7 +443,7 @@ async function actJupiterModel(action, message, payload = {}) {
   clearTimeout(jupiterModelTimer);
   renderJupiterModel(message);
   let error;
-  try { updateJupiterModel(await request(`/api/jupiter/model/${action}`, payload, AbortSignal.timeout(45_000))); }
+  try { updateJupiterModel(await request(`/api/jupiter/model/${action}`, payload)); }
   catch (failure) {
     error = failure.message;
     if (action === 'enabled') {
@@ -460,6 +461,7 @@ async function actJupiterModel(action, message, payload = {}) {
 }
 
 async function refreshMcp() {
+  if (!isAiPaneVisible(mcpPanel)) return;
   if (testingMcp || mcpReadRequest) {
     mcpReadPending = true;
     return;
@@ -473,8 +475,10 @@ async function refreshMcp() {
   } catch (error) {
     if (!read.signal.aborted) renderMcp(error.message);
   } finally {
-    mcpReadRequest = null;
-    if (mcpReadPending && !testingMcp && !aiView.hidden) void refreshMcp();
+    if (mcpReadRequest === read) {
+      mcpReadRequest = null;
+      if (mcpReadPending && !testingMcp) void refreshMcp();
+    }
   }
 }
 
@@ -489,23 +493,30 @@ async function actMcp(message, action) {
   finally {
     testingMcp = false;
     renderMcp(nextMessage);
-    if (mcpReadPending && !aiView.hidden) void refreshMcp();
+    if (mcpReadPending) void refreshMcp();
   }
 }
 
-document.querySelector('.nav[data-view="ai"]').addEventListener('click', () => {
-  void refreshMcp();
-  void refreshJupiterModel();
-});
-window.addEventListener('focus', () => {
-  if (mcp?.ready && !aiView.hidden) void refreshMcp();
-  void refreshJupiterModel();
-});
-modelPanel.addEventListener('toggle', () => {
-  if (modelPanel.open) void refreshJupiterModel();
-  else clearTimeout(jupiterModelTimer);
-});
-document.addEventListener('visibilitychange', () => void refreshJupiterModel());
+function refreshVisibleAiPane() {
+  if (isAiPaneVisible(modelPanel)) void refreshJupiterModel();
+  else {
+    clearTimeout(jupiterModelTimer);
+    jupiterModelRead?.abort();
+    jupiterModelRead = undefined;
+  }
+  if (isAiPaneVisible(mcpPanel)) void refreshMcp();
+  else {
+    clearTimeout(activityRefresh);
+    activityRefresh = undefined;
+    mcpReadPending = false;
+    mcpReadRequest?.abort();
+    mcpReadRequest = null;
+  }
+}
+
+document.addEventListener('zlib:ai-settings-change', refreshVisibleAiPane);
+window.addEventListener('focus', refreshVisibleAiPane);
+document.addEventListener('visibilitychange', refreshVisibleAiPane);
 jupiterModelEnabled.addEventListener('change', () => {
   if (jupiterModelEnabled.disabled) return;
   const enabled = jupiterModelEnabled.checked;
@@ -517,12 +528,11 @@ jupiterModelRemove.addEventListener('click', () => {
   if (jupiterModel?.state === 'installed' && !confirm(`移除已下载的 ${jupiterModelName}？再次使用需要重新下载。`)) return;
   void actJupiterModel('remove', '正在移除模型…');
 });
-mcpPanel.addEventListener('toggle', () => { if (mcpPanel.open && !aiView.hidden) void refreshMcp(); });
 window.addEventListener('mcp:activity', () => {
-  if (activityRefresh || !mcp?.ready || aiView.hidden || !mcpPanel.open) return;
+  if (activityRefresh || !mcp?.ready || !isAiPaneVisible(mcpPanel)) return;
   activityRefresh = setTimeout(() => {
     activityRefresh = undefined;
-    if (!aiView.hidden && mcpPanel.open) void refreshMcp();
+    void refreshMcp();
   }, 250);
 });
 mcpSampleType.addEventListener('change', renderSamples);

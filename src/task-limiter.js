@@ -19,10 +19,11 @@ export class TaskLimiter {
       const item = this.pending.shift();
       if (item.cancelled || item.signal?.aborted) { item.reject(new Error('已取消')); item.signal?.removeEventListener('abort', item.abort); continue; }
       this.active++; item.started = true;
-      void Promise.resolve().then(item.task).then(
-        result => item.cancelled ? item.reject(new Error('已取消')) : item.resolve(result),
-        error => item.reject(error),
-      ).finally(() => { this.active--; item.signal?.removeEventListener('abort', item.abort); this.pump(); }).catch(() => {});
+      void Promise.resolve().then(() => {
+        if (item.cancelled) throw new Error('已取消');
+        return item.task();
+      }).then(item.resolve, item.reject)
+        .finally(() => { this.active--; item.signal?.removeEventListener('abort', item.abort); this.pump(); }).catch(() => {});
     }
   }
 }

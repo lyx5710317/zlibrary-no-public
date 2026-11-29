@@ -11,6 +11,7 @@ import { plannedCorpusFiles, writeCorpusExport } from './corpus-export.js';
 import { exportChapterPath, maxExportChapters } from './export-chapter-paths.js';
 import { extractPdfPages, maxPdfPages, maxPdfTextBytes, parsePdfPages, pdfLanguages, pdfLayouts, pdfWorkerAvailable, pdfUnavailable,
   PdfWorkerError, previewPdf, renderPdfPage, validPageDetails, validPreviewPages } from './convert-pdf.js';
+import { analyzeJupiterNotes, maxJupiterLines } from './jupiter-notes.js';
 import { createPdfWorkspaces } from './pdf-workspace.js';
 import { reflowPdfPages } from './pdf-ai.js';
 import { limitDownloadFilename } from './download-name.js';
@@ -28,6 +29,8 @@ const idPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const interruptedMessage = '转换已中断，请重新选择源文件并提交。';
 const pdfInterruptedMessage = 'PDF 处理已中断，已保存的页面可在「查看逐页结果」中继续查看。';
 const legacyLocalAiMessage = '此任务使用了旧版自备 GGUF。请重新选择原 PDF，使用离线规则或自定义 API Key 处理。';
+const modelRequired = '请先在「AI配置」下载并启用此版本的本地小模型。';
+const modelSources = new Set(['rules', 'api', 'model']);
 const maxPreviewManifest = 24 * 1024 * 1024;
 const corpusSourceLimit = 20;
 const corpusTitle = '批量语料';
@@ -81,6 +84,19 @@ function sourceFingerprint(source) {
 function validAiSummary(summary) {
   return summary && Number.isInteger(summary.checked) && Number.isInteger(summary.fallback)
     && summary.checked >= 0 && summary.fallback >= 0 && summary.checked + summary.fallback <= 3000;
+}
+
+function validAnnotationModel(profile) {
+  return profile && /^[a-f0-9]{64}$/u.test(profile.id) && typeof profile.model === 'string'
+    && profile.model.length > 0 && profile.model.length <= 200
+    && typeof profile.version === 'string' && /^[\w.-]{1,80}$/u.test(profile.version);
+}
+
+function currentNoteGeometry(frame) {
+  if (frame.noteGeometry) return frame.noteGeometry;
+  const { lines, boxes } = frame;
+  if (!Array.isArray(lines) || !lines.length || lines.length > maxJupiterLines || !Array.isArray(boxes) || boxes.length !== lines.length) return undefined;
+  return { lines, boxes };
 }
 
 function normalizeExportFormats(formats) {
@@ -205,7 +221,9 @@ function validJob(job) {
       && typeof job.ai.model === 'string' && job.ai.model.length > 0 && job.ai.model.length <= 200
       && (job.ai.location === undefined || job.ai.location === 'local' || job.ai.location === 'remote')))
     && (job.aiProvider === undefined || (Boolean(job.ai) && job.aiProvider === 'local'))
-    && (job.aiSummary === undefined || (job.ai && validAiSummary(job.aiSummary)))
+    && (job.annotationModel === undefined || (job.pdfWorkspace && !job.ai && job.previewJobId === undefined
+      && (job.layout === undefined || job.layout === 'horizontal') && validAnnotationModel(job.annotationModel)))
+    && (job.aiSummary === undefined || ((job.ai || job.annotationModel) && validAiSummary(job.aiSummary)))
     && (job.pages === undefined || (job.sourceFormat === 'PDF' && (isPdfPreview(job) || job.format === 'PDF_PAGES')
       && validPreviewPages(job.pages) && job.resultLibraryId === undefined))
     && (job.pdfWorkspace === undefined || (job.pdfWorkspace === true && job.sourceFormat === 'PDF'
@@ -228,7 +246,7 @@ function validJob(job) {
 
 function present(job) {
   const { id, local, sourceLibraryId, sourceTitle, sourceFormat, format, status, createdAt, updatedAt, resultLibraryId, error,
-    pages, layout, language, ocr, ai, aiSummary, aiProvider, outputLayout, exportFormats, exportFiles, exportRecords, markdownLayout,
+    pages, layout, language, ocr, ai, aiSummary, aiProvider, annotationModel, outputLayout, exportFormats, exportFiles, exportRecords, markdownLayout,
     pdfWorkspace, pageCount, pdfJobId, page, pdfMergeAcrossPages, succeededPages, failedPages, azw3Warnings } = job;
   const aiLocation = aiProvider === 'local' ? 'local' : ai?.location;
   if (format === 'CORPUS') return { id, sourceTitle, sourceFormat, format, status, createdAt, updatedAt, sourceCount: job.corpusSources.length,
@@ -239,6 +257,7 @@ function present(job) {
     ...(layout && { layout }), ...(language && { language }), ...(ocr && { ocr }),
     ...(ai && { aiModel: ai.model, ...(aiLocation && { aiLocation }),
       ...(aiProvider && { aiProvider }) }), ...(aiSummary && { aiSummary }),
+    ...(annotationModel && { aiModel: annotationModel.model, aiLocation: 'local', aiProvider: 'model', aiVersion: annotationModel.version }),
     ...(outputLayout && { outputLayout }), ...(exportFormats && { exportFormats }),
     ...(markdownLayout && { markdownLayout }),
     ...(pdfMergeAcrossPages && { pdfMergeAcrossPages }),
@@ -262,7 +281,7 @@ function completedRerunBatch(job, message = '所选 PDF 页面均未重跑成功
 export const epubPdfUnavailable = '请在带有内置排版引擎的桌面版中将 EPUB 转为 PDF。';
 
 export function createConversions({ dataDir, demo, library, onLibraryChange = () => {}, onError = () => {},
-  pdfWorkerPath, kindleWorkerPath, kindleWriterPath, epubPdfRenderer, aiSettings, allowExports = false,
+  pdfWorkerPath, kindleWorkerPath, kindleWriterPath, epubPdfRenderer, aiSettings, pdfNoteModel, allowExports = false,
   convert = convertEbook, convertAzw3 = convertEpubToAzw3, exportBook = writeBookExport,
   exportCorpus = writeCorpusExport, extractPdf = extractPdfPages, renderPdf = renderPdfPage }) {
   const storage = path.join(dataDir, 'conversions.json');
@@ -435,14 +454,65 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
 
   async function pdfAiPreference(pdfAvailable) {
     const canProcess = pdfAvailable ?? (!demo && await pdfWorkerAvailable(pdfWorkerPath));
-    const [source, api] = await Promise.all([
+    const [source, api, model] = await Promise.all([
       demo ? 'rules' : aiSettings?.getPreference?.().catch(() => 'rules'),
       canProcess && aiSettings?.profile?.().catch(() => null),
+      canProcess && pdfNoteModel?.snapshot().catch(() => null),
     ]);
-    return { available: canProcess, source: source === 'api' ? 'api' : 'rules', sources: {
+    return { available: canProcess, source: modelSources.has(source) ? source : 'rules', sources: {
       rules: { available: canProcess, location: 'local' },
       api: { available: Boolean(api), model: api?.model || '', location: api?.location || 'remote', ...(api && { revision: api.id }) },
+      model: { available: Boolean(model?.available && model.enabled && model.state === 'installed'),
+        enabled: Boolean(model?.enabled), model: model?.name || '', location: 'local', state: model?.state || 'unavailable',
+        ...(model?.version && { version: model.version }) },
     } };
+  }
+
+  async function savePdfAiPreference(input) {
+    if (input?.source === 'model') {
+      const state = await pdfAiPreference();
+      if (!state.sources.model.available) throw new Error(modelRequired);
+    }
+    await aiSettings.savePreference(input);
+    return pdfAiPreference();
+  }
+
+  async function requireNoteModel(expected) {
+    const profile = await pdfNoteModel?.profile();
+    if (!validAnnotationModel(profile) || (expected && (profile.id !== expected.id || profile.version !== expected.version))) {
+      throw new Error(modelRequired);
+    }
+    const { id, model, version } = profile;
+    return { id, model, version };
+  }
+
+  async function annotatePdfPage(model, frame, signal) {
+    signal.throwIfAborted();
+    const { version } = model;
+    if (!frame.ocr || !frame.text.trim() || frame.layout === 'vertical-rtl') {
+      return { ...frame, noteGeometry: undefined, modelNotes: { state: 'skipped', version } };
+    }
+    const noteGeometry = currentNoteGeometry(frame);
+    const { lines, boxes } = noteGeometry ?? {};
+    if (!Array.isArray(lines) || lines.join('\n') !== frame.text) {
+      const error = '本页缺少可匹配的 OCR 行，已保留正文，可重跑本页。';
+      return { ...frame, noteGeometry, modelNotes: { state: 'failed', version, error } };
+    }
+    const analysisSignal = AbortSignal.any([signal, AbortSignal.timeout(6 * 60_000)]);
+    try {
+      await requireNoteModel(model);
+      const result = await analyzeJupiterNotes(lines, { boxes, signal: analysisSignal,
+        score: (prompts, labels, requestSignal) => pdfNoteModel.scoreTokens(model.id, prompts, labels, requestSignal) });
+      const modelNotes = { state: 'completed', version, lines, ...result };
+      if (Buffer.byteLength(JSON.stringify(modelNotes)) > 512 * 1024) throw new Error('PDF 注释结果超出大小限制。');
+      return { ...frame, noteGeometry: undefined, modelNotes };
+    } catch (error) {
+      signal.throwIfAborted();
+      const message = analysisSignal.reason?.name === 'TimeoutError' ? '本页模型识别超时，已保留正文，可重跑本页。'
+        : error?.message === modelRequired ? '本地小模型未启用或版本已变更，已保留本页正文。'
+        : '本页模型识别失败，已保留正文，可重跑本页。';
+      return { ...frame, noteGeometry, modelNotes: { state: 'failed', version, error: message } };
+    }
   }
 
   async function availability() {
@@ -577,7 +647,7 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
     return { job: viewJob(job) };
   }
 
-  async function start({ libraryId, selectionId, previewJobId, pdfJobId, format, requestId, ocr, pages, layout, language, ai, aiRevision, outputLayout,
+  async function start({ libraryId, selectionId, previewJobId, pdfJobId, format, requestId, ocr, pages, layout, language, ai, aiSource, aiRevision, outputLayout,
     destinationId, exportFormats: requestedFormats, pdfMergeAcrossPages, markdownLayout } = {}) {
     if (demo) throw new Error('演示书籍无法转换，请使用真实书库。');
     if (ai === 'local') throw new Error(legacyLocalAiMessage);
@@ -586,16 +656,17 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
     const outputFormats = exporting ? normalizeExportFormats(requestedFormats) : null;
     if (ids.length !== 1 || !isId(ids[0]) || !isId(requestId) || !['EPUB', 'TXT', 'PDF', 'AZW3', 'EXPORT'].includes(format)
         || (exporting ? (!allowExports || !outputFormats || !isId(destinationId) || previewJobId !== undefined
-          || [ocr, pages, layout, language, ai, outputLayout].some(option => option !== undefined))
+          || [ocr, pages, layout, language, ai, aiSource, outputLayout].some(option => option !== undefined))
           : (destinationId !== undefined || requestedFormats !== undefined || pdfJobId !== undefined))
         || (pdfMergeAcrossPages !== undefined && (!exporting || !pdfJobId || typeof pdfMergeAcrossPages !== 'boolean'))
         || (markdownLayout !== undefined && (markdownLayout !== 'chapters' || !outputFormats?.includes('markdown') || pdfJobId !== undefined))
         || (ocr !== undefined && typeof ocr !== 'boolean') || (layout !== undefined && !pdfLayouts.has(layout))
         || (language !== undefined && !pdfLanguages.has(language)) || (ai !== undefined && typeof ai !== 'boolean')
-        || (aiRevision !== undefined && (!isId(aiRevision) || ai !== true))
+        || (aiSource !== undefined && (!modelSources.has(aiSource) || ai !== undefined))
+        || (aiRevision !== undefined && (!isId(aiRevision) || (ai !== true && aiSource !== 'api')))
         || (outputLayout !== undefined && !pdfLayouts.has(outputLayout))
         || (previewJobId && (pages !== undefined || ocr !== undefined || layout !== undefined || language !== undefined
-          || ai !== undefined || outputLayout !== undefined))) {
+          || ai !== undefined || aiSource !== undefined || outputLayout !== undefined))) {
       throw new Error('转换参数无效，请重新选择源文件。');
     }
     const pageNumbers = pages === undefined ? undefined : parsePdfPages(pages);
@@ -610,13 +681,15 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
       const forceOcr = Boolean(parent ? parent.ocr : ocr);
       const sourceLayout = (parent ? parent.layout : layout) ?? 'horizontal';
       const sourceLanguage = (parent ? parent.language : language) ?? 'auto';
-      const useAi = parent ? Boolean(parent.ai) : ai === true;
+      const useAi = parent ? Boolean(parent.ai) : ai === true || aiSource === 'api';
+      const useModel = aiSource === 'model';
       const previous = requestJob(current, requestId);
       if (previous) {
         if (previous.requestId !== requestId || previous.sourceLibraryId !== sourceId
             || Boolean(previous.local) !== local || previous.format !== format
             || previous.previewJobId !== previewJobId || previous.pdfJobId !== pdfJobId || Boolean(previous.ocr) !== forceOcr
             || Boolean(previous.ai) !== useAi || (aiRevision !== undefined && previous.ai?.id !== aiRevision)
+            || Boolean(previous.annotationModel) !== useModel
             || previous.aiProvider === 'local' || previous.outputLayout !== outputLayout
             || previous.exportDestination?.id !== destinationId || previous.exportFormats?.join(',') !== outputFormats?.join(',')
             || Boolean(previous.pdfMergeAcrossPages) !== Boolean(pdfMergeAcrossPages) || previous.markdownLayout !== markdownLayout
@@ -639,17 +712,19 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
         : parent ? await inspectLocalConversionSource(previewSources.get(parent.id)) : selected?.source;
       if (!source) throw new Error(local ? '请重新选择本地文件。' : '源文件无法读取，请在书库中检查或重新关联。');
       if (parent && sourceFingerprint(source) !== parent.fingerprint) throw new Error('PDF 在试转后已变更，请重新试转。');
-      const pdfOptions = pageNumbers || forceOcr || useAi || sourceLayout !== 'horizontal' || sourceLanguage !== 'auto';
+      const pdfOptions = pageNumbers || forceOcr || useAi || aiSource !== undefined || sourceLayout !== 'horizontal' || sourceLanguage !== 'auto';
       const kindle = kindleSources.has(source.format);
       if (!supportedOutput(source.format, format, outputLayout) || (pdfOptions && source.format !== 'PDF')
           || (exporting && source.format === 'PDF' && !processedPdf)) {
         throw new Error('此书籍不支持所选的转换方式。');
       }
+      if (useModel && (pageNumbers || sourceLayout !== 'horizontal')) throw new Error('本地小模型适用于横排 PDF 的全书转换。');
       if (source.format === 'PDF' && !processedPdf && !await pdfWorkerAvailable(pdfWorkerPath)) throw new Error(pdfUnavailable);
       if (kindle && !await kindleWorkerAvailable(kindleWorkerPath)) throw new Error(kindleUnavailable);
       if (format === 'PDF' && typeof epubPdfRenderer !== 'function') throw new Error(epubPdfUnavailable);
       if (format === 'AZW3' && !await kindleWorkerAvailable(kindleWriterPath)) throw new Error(kindleWriterUnavailable);
       const aiProfile = useAi ? await aiSettings?.profile() : null;
+      const annotationModel = useModel ? await requireNoteModel() : null;
       if (useAi && !aiProfile) throw new Error('请先在「AI配置」中保存自定义API Key 配置。');
       if (aiRevision !== undefined && aiProfile?.id !== aiRevision) throw new Error('AI 配置已变更，请确认目前显示的来源和模型后重试。');
       if (parent?.ai && parent.ai.id !== aiProfile.id) throw new Error('AI 配置已变更，请用新配置重新试转。');
@@ -665,6 +740,7 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
         ...(forceOcr && { ocr: true }), ...(local && { local }), ...(pageNumbers && { pages: pageNumbers }),
         ...(sourceLayout !== 'horizontal' && { layout: sourceLayout }), ...(sourceLanguage !== 'auto' && { language: sourceLanguage }),
         ...(previewJobId && { previewJobId }), ...(aiProfile && { ai: aiProfile }),
+        ...(annotationModel && { annotationModel }),
         ...(outputLayout && { outputLayout }) };
       return {
         next: [...current, job], value: job,
@@ -740,7 +816,7 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
       pdfWorkspaces.loadPage(id, page, job.pageCount).catch(() => null), workspaceSource(job), pdfWorkerAvailable(pdfWorkerPath),
     ]);
     const imageAvailable = available && knownWorkspaceSource(job, source);
-    const { updatedBy, ...visible } = record ?? { page, total: job.pageCount, text: '', rawText: '', ocr: false, warning: 'PAGE_READ' };
+    const { updatedBy, noteGeometry, ...visible } = record ?? { page, total: job.pageCount, text: '', rawText: '', ocr: false, warning: 'PAGE_READ' };
     return { ...visible, saved: Boolean(record), imageAvailable,
       ...(imageAvailable && { image: `/api/conversions/pdf/${id}/${page}.jpg` }) };
   }
@@ -887,6 +963,7 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
       if (resultLibraryId) {
         return replace(current, found, withStatus(found, 'completed', { resultLibraryId, error: undefined, resumeRequestIds }));
       }
+      if (found.annotationModel) await requireNoteModel(found.annotationModel);
       const updated = withStatus(found, 'queued', { fingerprint, error: undefined, aiSummary: undefined, resumeRequestIds });
       // A continuation keeps its original ID but follows tasks that are already queued.
       return { next: [...current.filter(item => item.id !== id), updated], value: updated, afterCommit: () => {
@@ -911,10 +988,13 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
         throw new Error();
       }
       const fingerprint = sourceFingerprint(source);
+      const annotationModel = job.layout === 'horizontal' ? parent.annotationModel : undefined;
       message = batch ? undefined : '无法重跑所选 PDF 页。';
       async function processPage(page, frame) {
         signal.throwIfAborted();
         if (!validPageNumber(page, info.total)) throw new Error();
+        const valid = validPageDetails(frame) && frame.warning !== 'PAGE_READ' && frame.page === page && frame.total === info.total;
+        const result = annotationModel && valid ? await annotatePdfPage(annotationModel, frame, signal) : frame;
         const original = await resolveSource(job);
         if (!original || sourceFingerprint(original) !== fingerprint) {
           message = '重跑时原 PDF 已变更，请重新选择原文件。';
@@ -924,7 +1004,7 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
           const found = current.find(item => item.id === job.id);
           if (!pending(found) || signal.aborted || closing) return {};
           let error;
-          if (!validPageDetails(frame) || frame.warning === 'PAGE_READ' || frame.page !== page || frame.total !== info.total) {
+          if (!valid) {
             error = `第 ${page} 页无法识别，已保留此前的结果。`;
           } else {
             try {
@@ -935,7 +1015,7 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
               if (saved?.text.trim()) error = `第 ${page} 页未识别到文字，已保留此前的结果。`;
               else {
                 if (signal.aborted || closing) return {};
-                await pdfWorkspaces.savePage(parent.id, frame, pageDefaults(job), frame.text, job.id);
+                await pdfWorkspaces.savePage(parent.id, result, pageDefaults(job), frame.text, job.id);
                 pdfSources.set(parent.id, { file: source.file, fingerprint });
               }
             } catch {
@@ -951,11 +1031,15 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
           total: job.pages.length, currentPage: page };
       }
       const options = { executable: pdfWorkerPath, input: source.file, signal, ocr: job.ocr,
-        layout: job.layout, pdfLanguage: job.language, continueOnPageError: true };
+        layout: job.layout, pdfLanguage: job.language, continueOnPageError: true,
+        ...(annotationModel && { includeNoteGeometry: true }) };
       if (batch) {
         let index = 0;
         active.progress = { page: 0, total: job.pages.length };
-        await extractPdf({ ...options, pages: job.pages, onPage: frame => processPage(job.pages[index++], frame) });
+        if (annotationModel) {
+          const frames = await extractPdf({ ...options, pages: job.pages, onProgress: progress => { active.progress = progress; } });
+          for (const frame of frames) await processPage(job.pages[index++], frame);
+        } else await extractPdf({ ...options, pages: job.pages, onPage: frame => processPage(job.pages[index++], frame) });
       } else {
         const [frame] = await extractPdf({ ...options, pages: [job.page], onProgress: progress => { active.progress = progress; } });
         await processPage(job.page, frame);
@@ -1027,11 +1111,13 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
     if (textBytes > maxPdfTextBytes) throw new Error('PDF 提取的文字超过 64 MB，请拆分后转换。');
     let pageCount = checkpoint?.total;
     if (pageCount) onProgress({ phase: 'ocr', page: saved.length, total: pageCount });
+    const annotationModel = job.annotationModel;
     let extracted = [];
     if (!missing || missing.length > 0) {
       const written = [];
       try {
         extracted = await extractPdf({ ...options, pages: missing, continueOnPageError: true,
+          ...(annotationModel && { includeNoteGeometry: true }),
           onProgress: progress => onProgress({ phase: 'ocr', page: saved.length + progress.page, total: pageCount ?? progress.total }),
           async onPage(frame) {
             if (pageCount === undefined) {
@@ -1042,7 +1128,8 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
             textBytes += Buffer.byteLength(frame.text);
             if (textBytes > maxPdfTextBytes) throw new Error('PDF 提取的文字超过 64 MB，请拆分后转换。');
             if (checkpoint) written.push(frame.page);
-            await pdfWorkspaces.savePage(job.id, frame, defaults);
+            const noteGeometry = annotationModel ? currentNoteGeometry(frame) : undefined;
+            await pdfWorkspaces.savePage(job.id, noteGeometry ? { ...frame, noteGeometry } : frame, defaults);
           },
         });
       } finally {
@@ -1060,7 +1147,25 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
     if (failedPage) throw new Error(`PDF 第 ${failedPage.page} 页无法识别，请在「查看逐页结果」中重跑该页。`);
     if (!pages.some(frame => frame.text)) throw new Error('没有识别到可转换的文字，请在「查看逐页结果」中检查扫描件。');
     let aiSummary;
-    if (job.ai) {
+    if (annotationModel) {
+      aiSummary = { checked: 0, fallback: 0 };
+      onProgress({ phase: 'notes', page: 0, total: pages.length });
+      for (const [index, frame] of pages.entries()) {
+        signal.throwIfAborted();
+        const savedNotes = frame.modelNotes;
+        const reusable = savedNotes?.version === annotationModel.version && ['completed', 'skipped'].includes(savedNotes.state);
+        if (!reusable) {
+          pages[index] = await annotatePdfPage(annotationModel, frame, signal);
+          const pageOptions = { layout: frame.layout ?? defaults.layout, language: frame.language ?? defaults.language,
+            ocr: frame.forceOcr ?? defaults.ocr };
+          await pdfWorkspaces.savePage(job.id, pages[index], pageOptions, frame.rawText ?? frame.text, frame.updatedBy);
+        }
+        const state = pages[index].modelNotes?.state;
+        if (state === 'completed') aiSummary.checked++;
+        else if (state === 'failed') aiSummary.fallback++;
+        onProgress({ phase: 'notes', page: index + 1, total: pages.length });
+      }
+    } else if (job.ai) {
       const pendingPages = pages.filter(page => page.text && !page.ai && !page.updatedBy);
       let selectedFormatter;
       const formatter = { async complete(input) {
@@ -1078,7 +1183,8 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
       aiSummary = { checked: 0, fallback: 0 };
       for (const frame of pages) if (frame.ai) aiSummary[frame.ai]++;
     }
-    const sections = pages.filter(frame => frame.text).map(frame => ({ text: frame.text, label: `第 ${frame.page} 页` }));
+    const sections = pages.filter(frame => frame.text).map(frame => ({ text: frame.text, label: `第 ${frame.page} 页`,
+      ...(annotationModel && frame.modelNotes?.state === 'completed' && { annotations: frame.modelNotes }) }));
     await writeEpub(options.output, sections, { title: source.title, author: source.author,
       language: options.pdfLanguage || source.language, signal });
     return { aiSummary, pageCount };
@@ -1312,13 +1418,15 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
 
   async function pump() {
     while (!closing) {
+      // The queued job is already durable. Recovery checks its output even
+      // if a locked journal prevents recording the running status.
       const job = await change(current => {
         if (closing) return {};
         const found = current.find(item => item.status === 'queued');
         if (!found) return {};
         active = { id: found.id, controller: new AbortController() };
         return replace(current, found, withStatus(found, 'running'));
-      });
+      }, { keepOnError: true });
       if (!job) return;
       await run(job, active.controller.signal);
       active = undefined;
@@ -1356,7 +1464,7 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
     return closeTask;
   }
 
-  return { availability, snapshot, pdfAiPreference, job, listMcpJobs, selectLocalFile, selectExportDirectory, openableExportDirectory, start, startCorpus, corpusPdfs, cancel,
+  return { availability, snapshot, pdfAiPreference, savePdfAiPreference, job, listMcpJobs, selectLocalFile, selectExportDirectory, openableExportDirectory, start, startCorpus, corpusPdfs, cancel,
     previewResult, sourceForJupiterPreview, previewImage, pdfWorkspace, pdfPage, pdfPageImage, rerunPdfPage, rerunPdfBatch, resumePdf, relinkPdfSource,
     close, isWorking: () => Boolean(worker) };
 }

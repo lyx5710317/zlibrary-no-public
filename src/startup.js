@@ -41,6 +41,18 @@ export async function isOurServer(port, { directory, demo, workspace, profile })
   return !!(sameWorkspace(state) && typeof state.settings?.site === 'string' && Array.isArray(state.queue?.jobs));
 }
 
+export async function findLocalServer(firstPort, lastPort, identity) {
+  const batchSize = 12;
+  for (let first = firstPort; first <= lastPort; first += batchSize) {
+    const size = Math.min(batchSize, lastPort - first + 1);
+    const matches = Array.from({ length: size }, (_, offset) => isOurServer(first + offset, identity));
+    // Preserve the lowest matching port even when higher ports answer first.
+    for (const [offset, match] of matches.entries()) {
+      if (await match) return first + offset;
+    }
+  }
+}
+
 function listen(server, port) {
   return new Promise((resolve, reject) => {
     const cleanup = () => { server.off('error', onError); server.off('listening', onListening); };
@@ -58,9 +70,8 @@ export async function startLocalServer(server, { port, attempts = 200, ...identi
   }
   const lastPort = Math.min(65535, port + attempts - 1);
   // Look for an already-running instance before opening another one on a free port.
-  for (let candidate = port; candidate <= lastPort; candidate++) {
-    if (await isOurServer(candidate, identity)) return { port: candidate, reused: true };
-  }
+  const existingPort = await findLocalServer(port, lastPort, identity);
+  if (existingPort !== undefined) return { port: existingPort, reused: true };
   for (let candidate = port; candidate <= lastPort; candidate++) {
     try { await listen(server, candidate); return { port: candidate, reused: false }; }
     catch (error) {

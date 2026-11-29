@@ -178,305 +178,427 @@
         <form method="dialog"><button type="submit" class="button small">关闭</button></form>
       </dialog></div>
     </section>
-    <section id="view-ai" class="view" hidden>
-      <div class="section-heading workflow-heading settings-heading"><h1>AI配置</h1></div>
-      <section class="settings-group" aria-labelledby="ai-preference-title">
-        <h2 id="ai-preference-title" class="settings-section-title">PDF 默认处理方式</h2>
-        <form id="ai-preference-form" class="panel settings-panel">
-          <div class="settings-fields">
-            <label>新建 PDF 任务
-              <select id="ai-preference-source" aria-describedby="ai-preference-status" disabled>
-                <option value="rules">本地规则（不使用模型）</option>
-                <option value="api">自定义 API</option>
-              </select>
-            </label>
-          </div>
-          <p id="ai-preference-status" role="status">正在读取默认处理方式…</p>
-          <div class="settings-actions">
-            <button id="ai-preference-save" class="button primary" type="submit" disabled>保存默认方式</button>
-          </div>
-          <p id="ai-preference-notice" class="notice" role="status" hidden></p>
-        </form>
-      </section>
-      <details class="settings-group ai-disclosure"><summary id="ai-api-title">自定义API Key <small data-summary="ai-api-title"></small></summary>
-        <form id="ai-api-form" class="panel settings-panel">
-          <p>配置兼容 OpenAI 的 API，可在 PDF 转换时选择 AI 辅助重排。</p>
-          <fieldset id="ai-api-controls" class="ai-api-controls" aria-label="API 配置" disabled>
-            <div class="settings-fields">
-              <label>API 地址<input name="baseUrl" type="url" required maxlength="2048" placeholder="https://api.example.com/v1" autocomplete="off" spellcheck="false"></label>
-              <label>模型名称<input name="model" type="text" required maxlength="200" autocomplete="off" spellcheck="false"></label>
-              <label>API Key<input name="apiKey" type="password" maxlength="4096" autocomplete="new-password" aria-describedby="ai-key-help"></label>
-            </div>
-            <p id="ai-key-help"></p>
-            <label id="ai-clear-key" class="ai-clear-key" hidden><input name="clearApiKey" type="checkbox"> 保存时清除已有密钥</label>
-            <p>测试连接使用示例文字。选用 AI 重排时，用于分段的书页文字会发送到所配置的服务。</p>
-            <div class="settings-actions">
-              <button class="button primary" type="submit">保存 API 配置</button>
-              <button class="button" id="ai-api-test" type="button" disabled>测试连接</button>
-            </div>
-          </fieldset>
-          <p id="ai-api-notice" class="notice" role="status" hidden></p>
-        </form>
-      </details>
-      <details class="settings-group ai-disclosure"><summary id="ai-mcp-title">MCP 连接 <small data-summary="ai-mcp-title"></small></summary>
-        <div class="panel settings-panel">
-          <p id="mcp-status" role="status">正在读取本地 MCP 状态…</p>
-          <div class="settings-actions">
-            <button id="mcp-toggle" class="button" type="button" disabled>启用本地 MCP</button>
-            <button id="mcp-test" class="button" type="button" disabled>测试本机桥接</button>
-            <button id="mcp-refresh" class="button" type="button" disabled>刷新调用状态</button>
-          </div>
-          <div id="mcp-activity" aria-live="polite" hidden>
-            <p id="mcp-bridge-check"></p>
-            <p id="mcp-agent-check"></p>
-          </div>
-          <section id="mcp-agent-activity" aria-labelledby="mcp-agent-activity-title" hidden>
-            <h3 id="mcp-agent-activity-title">Agent 活动</h3>
-            <ol id="mcp-agent-calls" aria-labelledby="mcp-agent-activity-title" tabindex="0"></ol>
-          </section>
-          <form id="mcp-permissions" hidden>
-            <fieldset aria-describedby="mcp-permissions-help">
-              <legend>Agent 操作权限</legend>
-              <div class="mcp-permission-options">
-                <label class="ai-clear-key"><input type="checkbox" name="libraryRead"> 查询书库</label>
-                <label class="ai-clear-key"><input type="checkbox" name="taskRead"> 查询转换任务</label>
-                <label class="ai-clear-key"><input type="checkbox" name="previewText"> 读取试转文字</label>
-                <label class="ai-clear-key"><input type="checkbox" name="conversionWrite"> 试转、提交及取消任务</label>
-                <label class="ai-clear-key"><input type="checkbox" name="downloadRead"> 查询下载状态</label>
-                <label class="ai-clear-key"><input type="checkbox" name="handoffRead"> 查询 CalibreNo 回执</label>
-                <label class="ai-clear-key"><input type="checkbox" name="sourceSearch"> 联网查找版本</label>
-                <label class="ai-clear-key"><input type="checkbox" name="downloadWrite"> 加入下载队列</label>
-                <label class="ai-clear-key"><input type="checkbox" name="handoffWrite"> 发送到 CalibreNo</label>
-              </div>
-              <p id="mcp-permissions-help">权限适用于接入的 Agent。读取试转文字同时需要查询转换任务权限。</p>
-              <button id="mcp-save-permissions" class="button" type="submit" disabled>保存权限</button>
-            </fieldset>
-          </form>
-          <section id="mcp-tool-catalog" class="mcp-section" aria-labelledby="mcp-tool-title">
-            <header class="mcp-section-header">
-              <h3 id="mcp-tool-title">工具</h3>
-              <p id="mcp-tool-count" aria-live="polite"></p>
-            </header>
-            <div id="mcp-tool-groups"></div>
-          </section>
-          <section class="mcp-section" aria-labelledby="mcp-client-title">
-            <h3 id="mcp-client-title">Agent 客户端</h3>
-            <div class="mcp-table-shell">
-              <table id="mcp-client-table" class="mcp-table" aria-labelledby="mcp-client-title">
-                <thead><tr><th scope="col">客户端</th><th scope="col">配置位置</th><th scope="col">操作</th></tr></thead>
-                <tbody></tbody>
-              </table>
-            </div>
-            <div id="mcp-setup" hidden>
-              <div class="settings-actions">
-                <h4 id="mcp-client-config-title"></h4>
-                <button id="mcp-copy" class="button" type="button">复制配置</button>
-                <a id="mcp-client-docs" class="button small" target="_blank" rel="noopener noreferrer" hidden>客户端文档 ↗</a>
-              </div>
-              <p id="mcp-client-hint" hidden></p>
-              <textarea id="mcp-config" aria-label="本地 MCP 配置" readonly rows="5" spellcheck="false"></textarea>
-              <div class="settings-actions">
-                <label for="mcp-sample-type">试用指令</label>
-                <select id="mcp-sample-type">
-                  <option value="capabilities">验证连接</option>
-                  <option value="search">按书名查书</option>
-                  <option value="workflow">试转并确认后转换</option>
-                  <option value="history">找回任务和结果</option>
-                  <option value="delivery-status">查询下载和入库状态</option>
-                  <option value="delivery-workflow">找版本并发送</option>
-                </select>
-                <button id="mcp-copy-sample" class="button" type="button">复制试用指令</button>
-              </div>
-              <textarea id="mcp-sample" aria-label="Agent 试用指令" readonly rows="2" spellcheck="false"></textarea>
-            </div>
-          </section>
+    <section id="view-ai" class="view settings-view" hidden>
+      <div class="section-heading workflow-heading settings-heading"><h1>AI 配置</h1></div>
+      <div class="settings-shell">
+        <div class="settings-navigation section-switch" role="group" aria-label="AI 配置分类">
+          <button type="button" data-ai-settings="preference" aria-controls="ai-preference-pane" aria-pressed="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#sliders"></use></svg>PDF 默认处理方式</button>
+          <button type="button" data-ai-settings="model" aria-controls="ai-model-pane" aria-pressed="false"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#bot"></use></svg>应用内小模型</button>
+          <button type="button" data-ai-settings="api" aria-controls="ai-api-pane" aria-pressed="false"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#globe"></use></svg>自定义 API</button>
+          <button type="button" data-ai-settings="mcp" aria-controls="ai-mcp-pane" aria-pressed="false"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#layers"></use></svg>MCP 连接</button>
         </div>
-      </details>
-      <details class="settings-group ai-disclosure" open><summary id="ai-local-model-title">应用内小模型 <small data-summary="ai-local-model-title"></small></summary>
-        <div class="panel settings-panel">
-          <section id="jupiter-model-card" class="jupiter-model-card" aria-labelledby="jupiter-model-title">
-            <header class="jupiter-model-header">
-              <div class="jupiter-model-heading">
-                <h3 id="jupiter-model-title"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#bot"></use></svg>PDF 注释识别</h3>
-                <p>模型按需下载。启用后可在本机离线标注横排扫描 PDF 的脚注、尾注和正文引用。</p>
-              </div>
-              <input id="jupiter-model-enabled" class="jupiter-model-switch" type="checkbox" role="switch" aria-label="启用 qwen35-08b-zlibrary-pdf-reflow" aria-describedby="jupiter-model-state" disabled>
-            </header>
-            <div class="jupiter-model-content">
-              <div class="jupiter-model-row">
-                <span class="jupiter-model-file"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#file"></use></svg></span>
-                <div class="jupiter-model-info">
-                  <h4 id="jupiter-model-name">qwen35-08b-zlibrary-pdf-reflow</h4>
-                  <p class="jupiter-model-meta"><span id="jupiter-model-state">读取状态…</span><span id="jupiter-model-details" hidden></span></p>
+        <div class="settings-content">
+          <section id="ai-preference-pane" class="settings-group" aria-labelledby="ai-preference-title">
+            <h2 id="ai-preference-title" class="settings-section-title">PDF 默认处理方式</h2>
+            <form id="ai-preference-form" class="panel settings-panel">
+              <div class="setting-row">
+                <div class="setting-copy">
+                  <label class="setting-title" for="ai-preference-source">新建 PDF 任务</label>
+                  <p id="ai-preference-status" class="setting-description" role="status">正在读取默认处理方式…</p>
                 </div>
-                <button id="jupiter-model-download" class="button jupiter-download-button" type="button" disabled><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#download"></use></svg><span>下载模型</span></button>
-                <button id="jupiter-model-pause" class="button small jupiter-pause-button" type="button" hidden><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#pause"></use></svg>暂停下载</button>
+                <div class="setting-control">
+                  <select id="ai-preference-source" aria-describedby="ai-preference-status" disabled>
+                    <option value="rules">本地规则</option>
+                    <option value="model">本地小模型</option>
+                    <option value="api">自定义 API</option>
+                  </select>
+                </div>
+              </div>
+              <div class="settings-actions setting-form-actions">
+                <button id="ai-preference-save" class="button primary" type="submit" disabled>保存默认方式</button>
+              </div>
+              <p id="ai-preference-notice" class="notice" role="status" hidden></p>
+            </form>
+          </section>
+          <section id="ai-model-pane" class="settings-group" aria-labelledby="ai-local-model-title" hidden>
+            <h2 id="ai-local-model-title" class="settings-section-title">应用内小模型</h2>
+            <section id="jupiter-model-card" class="panel settings-panel" aria-labelledby="jupiter-model-title">
+              <div class="setting-row">
+                <div class="setting-copy">
+                  <h3 id="jupiter-model-title" class="setting-title">PDF 注释识别</h3>
+                  <p class="setting-description">离线识别横排扫描 PDF 的脚注、尾注和正文引用。</p>
+                </div>
+                <div class="setting-control settings-actions">
+                  <input id="jupiter-model-enabled" class="jupiter-model-switch" type="checkbox" role="switch" aria-label="启用 qwen35-08b-zlibrary-pdf-reflow" aria-describedby="jupiter-model-state" disabled>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-copy">
+                  <h3 id="jupiter-model-name" class="setting-title setting-monospace">qwen35-08b-zlibrary-pdf-reflow</h3>
+                  <p class="jupiter-model-meta setting-description"><span id="jupiter-model-state">读取状态…</span><span id="jupiter-model-details" hidden></span></p>
+                </div>
+                <div class="setting-control settings-actions">
+                  <button id="jupiter-model-download" class="button primary" type="button" disabled><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#download"></use></svg><span>下载模型</span></button>
+                  <button id="jupiter-model-pause" class="button" type="button" hidden><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#pause"></use></svg>暂停下载</button>
+                  <div id="jupiter-model-actions" class="settings-actions" hidden>
+                    <button id="jupiter-model-remove" class="button danger-text" type="button" hidden>移除已下载模型</button>
+                  </div>
+                </div>
               </div>
               <div class="jupiter-model-footer">
                 <progress id="jupiter-model-progress" aria-label="模型下载进度" hidden></progress>
                 <p id="jupiter-model-status" role="status" hidden></p>
-                <div id="jupiter-model-actions" class="settings-actions" hidden>
-                  <button id="jupiter-model-remove" class="button small danger-text" type="button" hidden>移除已下载模型</button>
+              </div>
+            </section>
+          </section>
+          <section id="ai-api-pane" class="settings-group" aria-labelledby="ai-api-title" hidden>
+            <h2 id="ai-api-title" class="settings-section-title">自定义 API <small class="setting-description" data-summary="ai-api-title"></small></h2>
+            <form id="ai-api-form" class="panel settings-panel">
+              <fieldset id="ai-api-controls" class="ai-api-controls" aria-label="API 配置" disabled>
+                <div class="setting-row">
+                  <div class="setting-copy">
+                    <label class="setting-title" for="ai-api-base-url">API 地址</label>
+                    <p id="ai-api-address-help" class="setting-description">填写兼容 OpenAI 的服务地址。</p>
+                  </div>
+                  <div class="setting-control"><input id="ai-api-base-url" class="setting-monospace" name="baseUrl" type="url" required maxlength="2048" placeholder="https://api.example.com/v1" autocomplete="off" spellcheck="false" aria-describedby="ai-api-address-help"></div>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-copy"><label class="setting-title" for="ai-api-model-name">模型名称</label></div>
+                  <div class="setting-control"><input id="ai-api-model-name" class="setting-monospace" name="model" type="text" required maxlength="200" autocomplete="off" spellcheck="false"></div>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-copy">
+                    <label class="setting-title" for="ai-api-key">API Key</label>
+                    <p id="ai-key-help" class="setting-description"></p>
+                  </div>
+                  <div class="setting-control">
+                    <input id="ai-api-key" name="apiKey" type="password" maxlength="4096" autocomplete="new-password" aria-describedby="ai-key-help">
+                    <label id="ai-clear-key" class="ai-clear-key" hidden><input name="clearApiKey" type="checkbox"> 保存时清除已有密钥</label>
+                  </div>
+                </div>
+                <p class="setting-description">测试连接使用示例文字。选用 API 重排时，书页文字会发送到所填服务。</p>
+                <div class="settings-actions setting-form-actions">
+                  <button class="button primary" type="submit">保存 API 配置</button>
+                  <button class="button" id="ai-api-test" type="button" disabled>测试连接</button>
+                </div>
+              </fieldset>
+              <p id="ai-api-notice" class="notice" role="status" hidden></p>
+            </form>
+          </section>
+          <section id="ai-mcp-pane" class="settings-group" aria-labelledby="ai-mcp-title" hidden>
+            <h2 id="ai-mcp-title" class="settings-section-title">MCP 连接</h2>
+            <div class="panel settings-panel">
+              <div class="setting-row">
+                <div class="setting-copy">
+                  <h3 class="setting-title">本地连接</h3>
+                  <p id="mcp-status" class="setting-description" role="status">正在读取本地 MCP 状态…</p>
+                </div>
+                <div class="setting-control settings-actions">
+                  <button id="mcp-toggle" class="button primary" type="button" disabled>启用本地 MCP</button>
+                  <button id="mcp-test" class="button" type="button" disabled>测试本机桥接</button>
+                  <button id="mcp-refresh" class="button" type="button" disabled>刷新调用状态</button>
+                </div>
+              </div>
+              <form id="mcp-permissions" hidden>
+                <fieldset aria-describedby="mcp-permissions-help">
+                  <legend>Agent 操作权限</legend>
+                  <div class="mcp-permission-options">
+                    <label class="ai-clear-key"><input type="checkbox" name="libraryRead"> 查询书库</label>
+                    <label class="ai-clear-key"><input type="checkbox" name="taskRead"> 查询转换任务</label>
+                    <label class="ai-clear-key"><input type="checkbox" name="previewText"> 读取试转文字</label>
+                    <label class="ai-clear-key"><input type="checkbox" name="conversionWrite"> 试转、提交及取消任务</label>
+                    <label class="ai-clear-key"><input type="checkbox" name="downloadRead"> 查询下载状态</label>
+                    <label class="ai-clear-key"><input type="checkbox" name="handoffRead"> 查询 CalibreNo 回执</label>
+                    <label class="ai-clear-key"><input type="checkbox" name="sourceSearch"> 联网查找版本</label>
+                    <label class="ai-clear-key"><input type="checkbox" name="downloadWrite"> 加入下载队列</label>
+                    <label class="ai-clear-key"><input type="checkbox" name="handoffWrite"> 发送到 CalibreNo</label>
+                  </div>
+                  <p id="mcp-permissions-help" class="setting-description">读取试转文字同时需要查询转换任务权限。</p>
+                  <div class="settings-actions setting-form-actions"><button id="mcp-save-permissions" class="button" type="submit" disabled>保存权限</button></div>
+                </fieldset>
+              </form>
+              <section id="mcp-tool-catalog" class="mcp-section" aria-labelledby="mcp-tool-title">
+                <header class="mcp-section-header">
+                  <h3 id="mcp-tool-title" class="setting-title">工具</h3>
+                  <p id="mcp-tool-count" class="setting-description" aria-live="polite"></p>
+                </header>
+                <div id="mcp-tool-groups"></div>
+              </section>
+              <section class="mcp-section" aria-labelledby="mcp-client-title">
+                <h3 id="mcp-client-title" class="setting-title">Agent 客户端</h3>
+                <div class="mcp-table-shell">
+                  <table id="mcp-client-table" class="mcp-table" aria-labelledby="mcp-client-title">
+                    <thead><tr><th scope="col">客户端</th><th scope="col">配置位置</th><th scope="col">操作</th></tr></thead>
+                    <tbody></tbody>
+                  </table>
+                </div>
+                <div id="mcp-setup" hidden>
+                  <div class="settings-actions">
+                    <h4 id="mcp-client-config-title" class="setting-title"></h4>
+                    <button id="mcp-copy" class="button" type="button">复制配置</button>
+                    <a id="mcp-client-docs" class="button small" target="_blank" rel="noopener noreferrer" hidden>客户端文档 ↗</a>
+                  </div>
+                  <p id="mcp-client-hint" class="setting-description" hidden></p>
+                  <textarea id="mcp-config" class="setting-monospace" aria-label="本地 MCP 配置" readonly rows="5" spellcheck="false"></textarea>
+                  <div class="settings-actions">
+                    <label class="setting-title" for="mcp-sample-type">试用指令</label>
+                    <select id="mcp-sample-type">
+                      <option value="capabilities">验证连接</option>
+                      <option value="search">按书名查书</option>
+                      <option value="workflow">试转并确认后转换</option>
+                      <option value="history">找回任务和结果</option>
+                      <option value="delivery-status">查询下载和入库状态</option>
+                      <option value="delivery-workflow">找版本并发送</option>
+                    </select>
+                    <button id="mcp-copy-sample" class="button" type="button">复制试用指令</button>
+                  </div>
+                  <textarea id="mcp-sample" aria-label="Agent 试用指令" readonly rows="2" spellcheck="false"></textarea>
+                </div>
+              </section>
+              <div id="mcp-activity" aria-live="polite" hidden>
+                <p id="mcp-bridge-check" class="setting-description"></p>
+                <p id="mcp-agent-check" class="setting-description"></p>
+              </div>
+              <section id="mcp-agent-activity" class="mcp-section" aria-labelledby="mcp-agent-activity-title" hidden>
+                <h3 id="mcp-agent-activity-title" class="setting-title">Agent 活动</h3>
+                <ol id="mcp-agent-calls" aria-labelledby="mcp-agent-activity-title" tabindex="0"></ol>
+              </section>
+            </div>
+          </section>
+        </div>
+      </div>
+    </section>
+    <section id="view-settings" class="view settings-view" hidden>
+      <div class="section-heading workflow-heading settings-heading"><h1>设置</h1></div>
+      <div class="settings-shell">
+        <div class="settings-navigation section-switch" role="group" aria-label="设置分类">
+          <button type="button" data-settings="site-settings-title" aria-controls="group-site-settings-title" aria-pressed="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#globe"></use></svg>账号与站点</button>
+          <button type="button" data-settings="download-settings-title" aria-controls="group-download-settings-title" aria-pressed="false"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#download"></use></svg>下载</button>
+          <button type="button" data-settings="transfer-settings-title" aria-controls="transfer-settings" aria-pressed="false"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#send"></use></svg>传书</button>
+          <button type="button" data-settings="appearance-title" aria-controls="group-appearance-title" aria-pressed="false"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#image"></use></svg>外观</button>
+          <button type="button" data-settings="diagnostics-title" aria-controls="group-diagnostics-title" aria-pressed="false"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#bug"></use></svg>诊断与本地数据</button>
+        </div>
+        <div class="settings-content">
+          <section class="settings-group" id="group-site-settings-title" aria-labelledby="site-settings-title">
+            <h2 id="site-settings-title" class="settings-section-title">账号与站点</h2>
+            <form id="settings-form" class="panel settings-panel">
+              <div class="setting-row">
+                <div class="setting-copy">
+                  <p class="setting-title" id="settings-account-status" role="status">账号状态 · 待检查账号</p>
+                  <p class="setting-description" id="browser-session">尚未打开登录浏览器。</p>
+                </div>
+                <div class="setting-control settings-actions">
+                  <button class="button small" id="settings-login" type="button">打开登录浏览器 ↗</button>
+                  <button class="button small" id="settings-recheck" type="button">检查登录状态</button>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-copy">
+                  <label class="setting-title" for="restore-session-on-start">启动时恢复登录会话</label>
+                  <p class="setting-description" id="restore-session-help">开启后，启动时在后台检查已保存的会话。</p>
+                </div>
+                <div class="setting-control">
+                  <select id="restore-session-on-start" aria-describedby="restore-session-help"><option value="off">关闭</option><option value="on">开启</option></select>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-copy"><label class="setting-title" for="site-url">站点地址</label></div>
+                <div class="setting-control"><input id="site-url" class="setting-monospace" type="url" required placeholder="https://zh.z-library.sk/"></div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-copy">
+                  <label class="setting-title" for="browser-choice">登录与搜索使用的浏览器</label>
+                  <p class="setting-description" id="browser-choice-help">切换后，请在对应浏览器中登录。</p>
+                </div>
+                <div class="setting-control">
+                  <select id="browser-choice" aria-describedby="browser-choice-help">
+                    <option value="chrome">Google Chrome（推荐）</option>
+                    <option value="edge">Microsoft Edge</option>
+                    <option value="auto">自动选择（Chrome 优先）</option>
+                  </select>
+                </div>
+              </div>
+              <details class="settings-details setting-disclosure">
+                <summary>高级浏览器设置</summary>
+                <div class="setting-row settings-details-content">
+                  <div class="setting-copy"><label class="setting-title" for="browser-mode">浏览器运行方式</label></div>
+                  <div class="setting-control">
+                    <select id="browser-mode">
+                      <option value="background">后台静默（推荐）</option>
+                      <option value="visible">显示窗口（排查问题）</option>
+                    </select>
+                  </div>
+                </div>
+              </details>
+              <div class="settings-actions setting-form-actions"><button class="button primary" type="submit">保存账号与站点设置</button></div>
+            </form>
+          </section>
+          <section class="settings-group" id="group-download-settings-title" hidden aria-labelledby="download-settings-title">
+            <h2 id="download-settings-title" class="settings-section-title">下载</h2>
+            <form id="download-settings-form" class="panel settings-panel">
+              <div class="setting-row">
+                <div class="setting-copy">
+                  <label class="setting-title" for="download-directory-input">下载根目录</label>
+                  <p class="setting-description" id="download-directory-help">目录更改后，新任务使用新目录。</p>
+                </div>
+                <div class="setting-control settings-directory-picker">
+                  <input id="download-directory-input" class="setting-monospace" type="text" required placeholder="D:\Books" aria-describedby="download-directory-help">
+                  <button type="button" class="button" id="choose-download-directory" hidden>选择目录</button>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-copy"><label class="setting-title" for="download-concurrency">同时下载数</label></div>
+                <div class="setting-control">
+                  <select id="download-concurrency">
+                    <option value="1">1 本（最稳）</option>
+                    <option value="2">2 本（推荐）</option>
+                    <option value="3">3 本（较快）</option>
+                  </select>
+                </div>
+              </div>
+              <div class="settings-actions setting-form-actions"><button class="button primary" type="submit">保存下载设置</button></div>
+            </form>
+            <details id="quota-recovery-options" class="panel settings-panel settings-details setting-disclosure">
+              <summary>额度恢复后自动继续</summary>
+              <form id="quota-recovery-form" class="settings-details-content">
+                <div class="setting-row">
+                  <div class="setting-copy">
+                    <label class="setting-title" for="quota-auto-resume">自动恢复</label>
+                    <p class="setting-description" id="quota-auto-resume-help">确认额度恢复后继续下载。未登录、需要验证或检查失败时保持暂停。</p>
+                  </div>
+                  <div class="setting-control">
+                    <select id="quota-auto-resume" aria-describedby="quota-auto-resume-help">
+                      <option value="off">关闭（手动继续）</option>
+                      <option value="on">开启</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-copy"><label class="setting-title" for="quota-check-minutes">检查间隔（分钟）</label></div>
+                  <div class="setting-control"><input id="quota-check-minutes" type="number" min="5" max="1440" step="1" value="30" required></div>
+                </div>
+                <p class="setting-description" id="quota-recovery-status"></p>
+                <p class="setting-description" id="quota-check-result" hidden></p>
+                <div class="settings-actions setting-form-actions">
+                  <button class="button primary" type="submit">保存自动恢复设置</button>
+                  <button class="button" type="button" id="quota-check-now">只检查当前额度</button>
+                </div>
+              </form>
+              <section class="setting-row settings-quota-wait" aria-labelledby="quota-wait-title">
+                <div class="setting-copy">
+                  <h3 class="setting-title" id="quota-wait-title">当前队列等待额度</h3>
+                  <p class="setting-description">让手动暂停的总队列等到额度恢复。单独暂停的书单继续保持暂停。</p>
+                </div>
+                <div class="setting-control"><button type="button" class="button" id="quota-wait-current">让当前队列等待额度恢复</button></div>
+              </section>
+            </details>
+          </section>
+          <section id="transfer-settings" class="settings-group transfer-settings" hidden aria-labelledby="transfer-settings-title">
+            <h2 id="transfer-settings-title" class="settings-section-title">传书</h2>
+            <p id="transfer-settings-status" class="notice" role="status" hidden></p>
+            <details class="panel settings-panel transfer-panel setting-disclosure">
+              <summary>Kindle · 邮件传书</summary>
+              <form id="kindle-transfer-settings" class="transfer-config" data-transfer-target="kindle">
+                <p>将发件邮箱加入亚马逊个人文档的允许列表。<a href="https://digprjsurvey.amazon.co.uk/csad/help/node/G7NECT4B4ZWHQ8WV" target="_blank" rel="noopener noreferrer">查看配置方法 ↗</a></p>
+                <div class="transfer-fields">
+                  <label>Kindle 收件地址<input class="setting-monospace" name="recipient" type="email" placeholder="name@kindle.com" maxlength="254" required></label>
+                  <label>发件邮箱<input class="setting-monospace" name="sender" type="email" placeholder="name@example.com" maxlength="254" required></label>
+                  <label id="kindle-secret-field">SMTP 授权码<input name="secret" type="password" autocomplete="new-password" maxlength="4096"></label>
+                </div>
+                <details id="kindle-advanced" class="advanced-fields">
+                  <summary>高级 SMTP 设置</summary>
+                  <div class="transfer-fields">
+                    <label>SMTP 服务器<input class="setting-monospace" name="host" placeholder="smtp.example.com" maxlength="253" required></label>
+                    <label>SMTP 端口<input name="port" type="number" min="1" max="65535" step="1" value="465" required></label>
+                    <label>SMTP 用户名<input name="username" placeholder="默认使用发件邮箱" maxlength="254"></label>
+                  </div>
+                </details>
+                <p>常用端口为 465（TLS）或 587（STARTTLS）。<span id="kindle-secret-help"></span></p>
+                <div class="transfer-actions">
+                  <button class="button primary" type="submit">保存 Kindle 设置</button>
+                  <button class="button" type="button" data-transfer-test="kindle">测试 SMTP 连接</button>
+                  <button class="text-button" type="button" data-transfer-remove="kindle" hidden>清除 Kindle 设置</button>
+                </div>
+              </form>
+            </details>
+            <details class="panel settings-panel transfer-panel setting-disclosure">
+              <summary>微信读书 · 传书到手机</summary>
+              <div class="transfer-config">
+                <div class="setting-row">
+                  <div class="setting-copy">
+                    <p class="setting-title">扫码登录</p>
+                    <p class="setting-description">发送 EPUB 时，程序会在微信读书页面选中本地文件。</p>
+                  </div>
+                  <div class="setting-control"><button class="button" type="button" data-transfer-test="weread">打开微信读书登录</button></div>
+                </div>
+              </div>
+            </details>
+            <details class="panel settings-panel transfer-panel setting-disclosure">
+              <summary>BOOX · 局域网传书</summary>
+              <form id="boox-transfer-settings" class="transfer-config" data-transfer-target="boox">
+                <div class="setting-row">
+                  <div class="setting-copy">
+                    <label class="setting-title" for="boox-address">BOOXDrop 设备地址</label>
+                    <p class="setting-description" id="boox-address-help">将电脑和 BOOX 接入同一网络，填写 BOOXDrop 显示的网址。</p>
+                  </div>
+                  <div class="setting-control"><input id="boox-address" class="setting-monospace" name="url" type="url" placeholder="http://192.168.1.20:8085" maxlength="200" required aria-describedby="boox-address-help"></div>
+                </div>
+                <p>跨网传书 <a href="https://send2boox.com/" target="_blank" rel="noopener noreferrer">中国</a> · <a href="https://push.boox.com/" target="_blank" rel="noopener noreferrer">美国／越南</a> · <a href="https://eur.boox.com/" target="_blank" rel="noopener noreferrer">欧洲</a></p>
+                <div class="transfer-actions">
+                  <button class="button primary" type="submit">保存设备地址</button>
+                  <button class="button" type="button" data-transfer-test="boox">测试设备连接</button>
+                  <button class="text-button" type="button" data-transfer-remove="boox" hidden>清除设备地址</button>
+                </div>
+              </form>
+            </details>
+            <details class="panel settings-panel transfer-panel setting-disclosure">
+              <summary>最近传书记录</summary>
+              <ul id="transfer-history" class="transfer-history"></ul>
+            </details>
+          </section>
+          <section class="settings-group" id="group-appearance-title" hidden aria-labelledby="appearance-title">
+            <h2 id="appearance-title" class="settings-section-title">外观</h2>
+            <div class="panel settings-panel">
+              <div class="setting-row">
+                <div class="setting-copy"><p class="setting-title" id="appearance-theme-title">界面主题</p></div>
+                <div class="setting-control">
+                  <div id="appearance-options" class="theme-options" role="group" aria-labelledby="appearance-theme-title">
+                    <label class="theme-option"><input type="radio" name="appearance-theme" value="light" checked><span>明亮主题</span></label>
+                    <label class="theme-option"><input type="radio" name="appearance-theme" value="dark"><span>暗色主题</span></label>
+                  </div>
                 </div>
               </div>
             </div>
           </section>
-        </div>
-      </details>
-    </section>
-    <section id="view-settings" class="view" hidden>
-      <div class="section-heading workflow-heading settings-heading"><h1>设置</h1></div>
-      <div class="section-switch" role="group" aria-label="设置分类">
-        <button type="button" data-settings="site-settings-title" aria-controls="group-site-settings-title" aria-pressed="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#globe"></use></svg>账号与站点</button>
-        <button type="button" data-settings="download-settings-title" aria-controls="group-download-settings-title" aria-pressed="false"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#download"></use></svg>下载</button>
-        <button type="button" data-settings="transfer-settings-title" aria-controls="transfer-settings" aria-pressed="false"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#send"></use></svg>传书</button>
-        <button type="button" data-settings="appearance-title" aria-controls="group-appearance-title" aria-pressed="false"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#image"></use></svg>外观</button>
-        <button type="button" data-settings="diagnostics-title" aria-controls="group-diagnostics-title" aria-pressed="false"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#bug"></use></svg>诊断与本地数据</button>
-      </div>
-      <section class="settings-group" id="group-site-settings-title" aria-labelledby="site-settings-title">
-        <h2 id="site-settings-title" class="settings-section-title">账号与站点</h2>
-        <form id="settings-form" class="panel settings-panel">
-          <div class="settings-account">
-            <div>
-              <p id="settings-account-status" role="status">账号状态 · 待检查账号</p>
-              <p id="browser-session">尚未打开登录浏览器。</p>
-            </div>
-            <div class="settings-actions">
-              <button class="button" id="settings-login" type="button">打开登录浏览器 ↗</button>
-              <button class="button" id="settings-recheck" type="button">检查登录状态</button>
-            </div>
-          </div>
-          <div class="settings-fields">
-            <label>启动时恢复登录会话<select id="restore-session-on-start"><option value="off">关闭（使用时读取会话）</option><option value="on">开启（启动时后台核验）</option></select></label>
-            <label>站点地址<input id="site-url" type="url" required placeholder="https://zh.z-library.sk/"></label>
-            <label>登录与搜索使用的浏览器<select id="browser-choice"><option value="chrome">Google Chrome（推荐）</option><option value="edge">Microsoft Edge</option><option value="auto">自动选择（Chrome 优先）</option></select></label>
-            <label>浏览器运行方式<select id="browser-mode"><option value="background">后台静默（推荐）</option><option value="visible">显示浏览器窗口（排查问题）</option></select></label>
-          </div>
-          <p>启动时可在后台检查本机已保存的登录会话。切换浏览器后，请在对应浏览器中登录。</p>
-          <button class="button primary" type="submit">保存账号与站点设置</button>
-        </form>
-      </section>
-      <section class="settings-group" id="group-download-settings-title" hidden aria-labelledby="download-settings-title">
-        <h2 id="download-settings-title" class="settings-section-title">下载</h2>
-        <form id="download-settings-form" class="panel settings-panel">
-          <div class="settings-fields settings-download-fields">
-            <div class="settings-field">
-              <label for="download-directory-input">下载根目录</label>
-              <div class="settings-directory-picker">
-                <input id="download-directory-input" type="text" required placeholder="D:\Books">
-                <button type="button" class="button" id="choose-download-directory" hidden>选择目录</button>
+          <section class="settings-group" id="group-diagnostics-title" hidden aria-labelledby="diagnostics-title">
+            <h2 id="diagnostics-title" class="settings-section-title">诊断与本地数据</h2>
+            <div class="panel settings-panel">
+              <div class="setting-row">
+                <div class="setting-copy">
+                  <h3 class="setting-title">运行检查</h3>
+                  <p class="setting-description">检查站点、下载目录、专用浏览器和账号状态。</p>
+                </div>
+                <div class="setting-control diagnostics-actions">
+                  <button type="button" class="button primary" id="check-environment">检查运行环境</button>
+                  <button type="button" class="button" id="check-browser">检查当前页面</button>
+                  <button type="button" class="button" id="copy-diagnostics" hidden>复制诊断信息</button>
+                </div>
               </div>
+              <p id="diagnostics-status" role="status" hidden></p>
+              <ul id="diagnostics-checks" class="diagnostics-checks" hidden></ul>
+              <textarea id="diagnostics-report" class="setting-monospace" aria-label="脱敏诊断信息" rows="7" readonly hidden></textarea>
             </div>
-            <label>同时下载数<select id="download-concurrency"><option value="1">1 本（最稳）</option><option value="2">2 本（推荐）</option><option value="3">3 本（较快）</option></select></label>
-          </div>
-          <p>下载目录的更改从新任务开始生效。</p>
-          <button class="button primary" type="submit">保存下载设置</button>
-        </form>
-        <details id="quota-recovery-options" class="panel settings-panel settings-details">
-          <summary>额度恢复后自动继续</summary>
-          <form id="quota-recovery-form" class="settings-details-content">
-            <div class="settings-fields">
-              <label>自动恢复<select id="quota-auto-resume"><option value="off">关闭（手动继续）</option><option value="on">开启（确认额度恢复后继续）</option></select></label>
-              <label>检查间隔（分钟）<input id="quota-check-minutes" type="number" min="5" max="1440" step="1" value="30" required></label>
-            </div>
-            <p>总队列因每日额度用完而自动暂停时，按设置检查额度。确认额度恢复后继续下载。未登录、需要验证或检查失败时保持暂停。</p>
-            <p id="quota-recovery-status"></p>
-            <p id="quota-check-result" hidden></p>
-            <div class="settings-actions">
-              <button class="button primary" type="submit">保存自动恢复设置</button>
-              <button class="button" type="button" id="quota-check-now">只检查当前额度</button>
-            </div>
-          </form>
-          <section class="settings-quota-wait" aria-labelledby="quota-wait-title">
-            <h3 id="quota-wait-title">当前队列等待额度</h3>
-            <p>可将手动暂停的总队列设为等待额度恢复，并开启上方的定时检查。单独暂停的书单仍保持暂停。</p>
-            <button type="button" class="button" id="quota-wait-current">让当前队列等待额度恢复</button>
+            <details class="panel settings-panel settings-details setting-disclosure">
+              <summary>本地文件与会话</summary>
+              <div class="settings-details-content">
+                <div class="setting-row">
+                  <div class="setting-copy"><p class="setting-title">下载位置</p></div>
+                  <p class="setting-control setting-monospace" id="download-directory"></p>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-copy">
+                    <p class="setting-title">会话存储</p>
+                    <p class="setting-description">数据目录内的独立浏览器配置。</p>
+                  </div>
+                  <p class="setting-control">Chrome <code class="setting-monospace">browser-profile-chrome</code><br>Edge <code class="setting-monospace">browser-profile</code></p>
+                </div>
+                <p class="setting-description">下载记录和网站书单可在重启后查看。TXT／CSV 匹配结果仅在本次运行中保留。</p>
+                <button id="import-legacy" type="button" class="button small" hidden>导入旧版数据…</button>
+              </div>
+            </details>
           </section>
-        </details>
-      </section>
-      <section id="transfer-settings" class="settings-group transfer-settings" hidden aria-labelledby="transfer-settings-title">
-        <h2 id="transfer-settings-title" class="settings-section-title">传书</h2>
-        <p id="transfer-settings-status" class="notice" role="status" hidden></p>
-        <details class="panel settings-panel transfer-panel">
-          <summary>Kindle · 邮件传书</summary>
-          <form id="kindle-transfer-settings" class="transfer-config" data-transfer-target="kindle">
-            <p>在亚马逊的个人文档设置里，将发件邮箱加入允许列表。<a href="https://digprjsurvey.amazon.co.uk/csad/help/node/G7NECT4B4ZWHQ8WV" target="_blank" rel="noopener noreferrer">查看配置方法 ↗</a></p>
-            <div class="transfer-fields">
-              <label>Kindle 收件地址<input name="recipient" type="email" placeholder="name@kindle.com" maxlength="254" required></label>
-              <label>发件邮箱<input name="sender" type="email" maxlength="254" required></label>
-              <label id="kindle-secret-field">SMTP 授权码<input name="secret" type="password" autocomplete="new-password" maxlength="4096"></label>
-            </div>
-            <details id="kindle-advanced" class="advanced-fields"><summary>高级 SMTP 设置</summary><div class="transfer-fields">
-              <label>SMTP 服务器<input name="host" placeholder="smtp.example.com" maxlength="253" required></label>
-              <label>SMTP 端口<input name="port" type="number" min="1" max="65535" step="1" value="465" required></label>
-              <label>SMTP 用户名<input name="username" placeholder="默认使用发件邮箱" maxlength="254"></label>
-
-            </div></details>
-            <p>常用端口为 465（TLS）或 587（STARTTLS）。<span id="kindle-secret-help"></span></p>
-            <div class="transfer-actions">
-              <button class="button primary" type="submit">保存 Kindle 设置</button>
-              <button class="button" type="button" data-transfer-test="kindle">测试 SMTP 连接</button>
-              <button class="text-button" type="button" data-transfer-remove="kindle" hidden>清除 Kindle 设置</button>
-            </div>
-          </form>
-        </details>
-        <details class="panel settings-panel transfer-panel">
-          <summary>微信读书 · 传书到手机</summary>
-          <div class="transfer-config">
-            <p>用专用浏览器扫码登录微信读书。发送 EPUB 时，程序会在官方页面选中本地文件。</p>
-            <div class="transfer-actions"><button class="button" type="button" data-transfer-test="weread">打开微信读书登录</button></div>
-          </div>
-        </details>
-        <details class="panel settings-panel transfer-panel">
-          <summary>BOOX · 局域网传书</summary>
-          <form id="boox-transfer-settings" class="transfer-config" data-transfer-target="boox">
-            <p>让电脑和 BOOX 接入同一网络，在设备上打开 BOOXDrop，然后填写屏幕显示的网址。</p>
-            <p>跨网发送可使用设备所在服务器的云端传书页。<a href="https://send2boox.com/" target="_blank" rel="noopener noreferrer">中国</a> · <a href="https://push.boox.com/" target="_blank" rel="noopener noreferrer">美国／越南</a> · <a href="https://eur.boox.com/" target="_blank" rel="noopener noreferrer">欧洲</a></p>
-            <label>BOOXDrop 设备地址<input name="url" type="url" placeholder="http://192.168.1.20:8085" maxlength="200" required></label>
-            <div class="transfer-actions">
-              <button class="button primary" type="submit">保存设备地址</button>
-              <button class="button" type="button" data-transfer-test="boox">测试设备连接</button>
-              <button class="text-button" type="button" data-transfer-remove="boox" hidden>清除设备地址</button>
-            </div>
-          </form>
-        </details>
-        <details class="panel settings-panel transfer-panel">
-          <summary>最近传书记录</summary>
-          <ul id="transfer-history" class="transfer-history"></ul>
-        </details>
-      </section>
-      <section class="settings-group" id="group-appearance-title" hidden aria-labelledby="appearance-title">
-        <h2 id="appearance-title" class="settings-section-title">外观</h2>
-        <div class="panel settings-panel">
-          <div id="appearance-options" class="theme-options" role="group" aria-label="界面主题">
-            <label class="theme-option"><input type="radio" name="appearance-theme" value="light" checked><span>明亮主题</span></label>
-            <label class="theme-option"><input type="radio" name="appearance-theme" value="dark"><span>暗色主题</span></label>
-          </div>
         </div>
-      </section>
-      <section class="settings-group" id="group-diagnostics-title" hidden aria-labelledby="diagnostics-title">
-        <h2 id="diagnostics-title" class="settings-section-title">诊断与本地数据</h2>
-        <div class="panel settings-panel">
-          <p>检查当前已保存的站点和目录设置、专用浏览器及账号状态。检查期间保留下载队列。</p>
-          <div class="diagnostics-actions">
-            <button type="button" class="button primary" id="check-environment">检查运行环境</button>
-            <button type="button" class="button" id="check-browser">检查当前页面</button>
-            <button type="button" class="button" id="copy-diagnostics" hidden>复制诊断信息</button>
-          </div>
-          <p id="diagnostics-status" role="status" hidden></p>
-          <ul id="diagnostics-checks" class="diagnostics-checks" hidden></ul>
-          <textarea id="diagnostics-report" aria-label="脱敏诊断信息" rows="7" readonly hidden></textarea>
-        </div>
-        <details class="panel settings-panel settings-details">
-          <summary>本地文件与会话</summary>
-          <button id="import-legacy" type="button" class="button small" hidden>导入旧版数据…</button>
-          <dl>
-            <dt>下载位置</dt><dd id="download-directory"></dd>
-            <dt>会话存储</dt><dd>程序数据目录中的独立浏览器配置。Chrome 使用 browser-profile-chrome，Edge 使用 browser-profile。</dd>
-          </dl>
-          <p>下载记录和网站书单可在重启后查看。TXT／CSV 匹配结果仅在本次运行中保留。</p>
-        </details>
-      </section>
+      </div>
     </section>
     <footer class="page-footer"><span>@ZlibraryNo</span></footer>
   </main><div id="toast" role="status" aria-live="polite" hidden></div>
@@ -526,41 +648,38 @@
           </select>
         </label>
         <div id="conversion-pdf-options" hidden>
-            <label>试转页码
-              <input type="text" id="conversion-preview-pages" placeholder="5, 12–15" aria-describedby="conversion-preview-pages-help" autocomplete="off" spellcheck="false">
-            </label>
-          <p id="conversion-preview-pages-help">按 PDF 文件页码填写，单次最多试转 20 页。</p>
-          <details class="advanced-fields"><summary>识别设置</summary>
-          <div class="conversion-pdf-fields">
-            <label>原件排版
-              <select id="conversion-pdf-layout">
-                <option value="horizontal">横排</option>
-                <option value="vertical-rtl">右起竖排</option>
-              </select>
-            </label>
-            <label>原文语言
-              <select id="conversion-pdf-language">
-                <option value="auto">自动</option>
-                <option value="zh-Hant">繁体中文</option>
-                <option value="ja">日文</option>
-              </select>
-            </label>
-
-          </div>
-
-          <label class="conversion-force-ocr"><input type="checkbox" id="conversion-force-ocr"> 所有页面使用 OCR</label>
-          <label class="conversion-force-ocr">断行和分段
+          <label class="conversion-pdf-source">处理方式
             <select id="conversion-ai-provider" aria-describedby="conversion-pdf-ai-help" disabled>
-              <option value="rules">本地规则（不使用模型）</option>
+              <option value="rules">本地规则</option>
+              <option value="model">本地小模型</option>
               <option value="api">自定义 API</option>
             </select>
           </label>
-          <p id="conversion-pdf-ai-help" role="status"></p>
+          <div class="conversion-pdf-source-status">
+            <p id="conversion-pdf-ai-help" role="status" hidden></p>
+            <button type="button" class="text-button" id="conversion-pdf-model-settings" hidden>查看模型设置</button>
+          </div>
+          <details class="advanced-fields" id="conversion-pdf-advanced"><summary>高级设置</summary>
+            <div class="conversion-pdf-fields">
+              <label>原件排版
+                <select id="conversion-pdf-layout">
+                  <option value="horizontal">横排</option>
+                  <option value="vertical-rtl">右起竖排</option>
+                </select>
+              </label>
+              <label>原文语言
+                <select id="conversion-pdf-language">
+                  <option value="auto">自动</option>
+                  <option value="zh-Hant">繁体中文</option>
+                  <option value="ja">日文</option>
+                </select>
+              </label>
+            </div>
+            <label class="conversion-force-ocr"><input type="checkbox" id="conversion-force-ocr"> 所有页面使用 OCR</label>
           </details>
         </div>
       </div>
       <div class="conversion-submit-actions">
-        <button type="button" class="button" id="conversion-start-preview" hidden disabled>试转指定页</button>
         <button type="submit" class="button primary" id="conversion-start" disabled>开始转换</button>
       </div>
     </form>
@@ -718,9 +837,9 @@
               <ul id="conversion-preview-low-lines"></ul>
             </details>
             <section id="conversion-jupiter-preview" class="conversion-jupiter-preview" aria-labelledby="conversion-jupiter-title" hidden>
-              <h5 id="conversion-jupiter-title">脚注与尾注预览</h5>
+              <h5 id="conversion-jupiter-title">脚注与尾注</h5>
               <p id="conversion-jupiter-status" role="status"></p>
-              <div class="settings-actions">
+              <div class="settings-actions" id="conversion-jupiter-actions">
                 <button id="conversion-jupiter-start" type="button" class="button small" disabled>识别本页脚注与尾注</button>
                 <button id="conversion-jupiter-cancel" type="button" class="button small" hidden>取消识别</button>
                 <button id="conversion-jupiter-settings" type="button" class="text-button" hidden>查看模型设置</button>

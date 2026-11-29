@@ -12,8 +12,11 @@ import { epubCrc32 } from './epub-crc.js';
 
 const textLimit = 64 * 1024 * 1024;
 const chapterLimit = 8 * 1024 * 1024;
+const textSectionLength = 48_000;
 const zipType = 'application/epub+zip';
 const xmlHeader = '<?xml version="1.0" encoding="UTF-8"?>';
+const epubNamespace = 'http://www.idpf.org/2007/ops';
+const noteMarker = /^\s*([①-⑳])(?![①-⑳])/u;
 const invalidCharacters = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/u;
 const blockTags = new Set(['address', 'article', 'aside', 'blockquote', 'caption', 'dd', 'div', 'dl', 'dt', 'figcaption', 'figure',
   'footer', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'li', 'main', 'ol', 'p', 'pre', 'section', 'table', 'tr', 'ul']);
@@ -160,8 +163,108 @@ export function bookLanguage(value) {
   return typeof language === 'string' && /^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/i.test(language) ? language : 'und';
 }
 
-function* sectionXhtml(text, heading, lang) {
-  let chunk = `${xmlHeader}<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="${lang}" lang="${lang}"><head><title>${heading}</title><link href="layout.css" rel="stylesheet" type="text/css"/></head><body>`;
+function verifiedAnnotations(text, annotations) {
+  const { lines, notes, links } = annotations ?? {};
+  if (!Array.isArray(lines) || !Array.isArray(notes) || !notes.length || notes.length > lines.length) return null;
+  const source = text.replace(/\r\n?/gu, '\n').split('\n');
+  if (source.length !== lines.length || source.some((line, index) => line !== lines[index] || !line.trim()
+      || invalidCharacters.test(line))) return null;
+
+  const notesByStart = new Map();
+  const covered = new Set();
+  let previousEnd = 0;
+  for (const note of notes) {
+    if (!note || !Number.isSafeInteger(note.start) || !Number.isSafeInteger(note.end) || note.start <= previousEnd
+        || note.end < note.start || note.end > lines.length || !['footnote', 'endnote'].includes(note.kind)) return null;
+    notesByStart.set(note.start, note);
+    for (let row = note.start; row <= note.end; row++) covered.add(row);
+    previousEnd = note.end;
+  }
+
+  const references = new Map();
+  const backlinks = new Map();
+  if (!Array.isArray(links) || links.length > lines.length) return { lines, notesByStart, references, backlinks };
+  for (const link of links) {
+    if (!link || !Number.isSafeInteger(link.line) || !Number.isSafeInteger(link.offset) || link.offset < 0
+        || link.line < 1 || link.line > lines.length || covered.has(link.line) || typeof link.symbol !== 'string'
+        || !/^[①-⑳]$/u.test(link.symbol)) continue;
+    const { start, end, line, offset, symbol } = link;
+    const note = notesByStart.get(start);
+    const body = lines[line - 1];
+    const noteText = note && lines[note.start - 1];
+    if (note?.kind !== 'footnote' || note.end !== end || noteMarker.exec(noteText)?.[1] !== symbol
+        || body.indexOf(symbol) !== offset || body.lastIndexOf(symbol) !== offset
+        || links.filter(candidate => candidate?.start === start).length !== 1
+        || notes.some(other => other !== note && noteMarker.exec(lines[other.start - 1])?.[1] === symbol)
+        || lines.slice(start, end).some(value => noteMarker.test(value))
+        || lines.some((value, index) => index + 1 !== line && !covered.has(index + 1) && value.includes(symbol))) continue;
+    const refs = references.get(line) ?? [];
+    refs.push(link);
+    references.set(line, refs);
+    backlinks.set(start, { offset: noteText.indexOf(symbol), symbol });
+  }
+  return { lines, notesByStart, references, backlinks };
+}
+
+function* annotatedBody({ lines, notesByStart, references, backlinks }) {
+  let body = [];
+  const paragraph = fragments => `<p>${fragments.join('<br/>')}</p>`;
+  for (let line = 1; line <= lines.length;) {
+    const note = notesByStart.get(line);
+    if (note) {
+      if (body.length) {
+        yield paragraph(body);
+        body = [];
+      }
+      if (note.kind === 'endnote') {
+        yield '<section epub:type="endnotes" role="doc-endnotes"><ul role="list" style="list-style:none">';
+        let endnote = note;
+        while (endnote?.kind === 'endnote') {
+          yield `<li id="note-${line}">${paragraph(lines.slice(line - 1, endnote.end).map(escapeXml))}</li>`;
+          line = endnote.end + 1;
+          endnote = notesByStart.get(line);
+        }
+        yield '</ul></section>';
+        continue;
+      }
+      const fragments = lines.slice(line - 1, note.end).map(escapeXml);
+      const backlink = backlinks.get(line);
+      if (backlink) {
+        const { offset, symbol } = backlink;
+        const value = lines[line - 1];
+        fragments[0] = `${escapeXml(value.slice(0, offset))}<a href="#note-ref-${line}" epub:type="backlink" role="doc-backlink">${escapeXml(symbol)}</a>${escapeXml(value.slice(offset + symbol.length))}`;
+      }
+      yield `<aside id="note-${line}" epub:type="footnote" role="doc-footnote">${paragraph(fragments)}</aside>`;
+      line = note.end + 1;
+      continue;
+    }
+
+    const value = lines[line - 1];
+    const refs = references.get(line);
+    if (refs) {
+      let start = 0;
+      let fragment = '';
+      for (const { offset, symbol, start: target } of refs.sort((first, second) => first.offset - second.offset)) {
+        fragment += `${escapeXml(value.slice(start, offset))}<a id="note-ref-${target}" href="#note-${target}" epub:type="noteref" role="doc-noteref">${escapeXml(symbol)}</a>`;
+        start = offset + symbol.length;
+      }
+      body.push(fragment + escapeXml(value.slice(start)));
+    } else body.push(escapeXml(value));
+    line++;
+  }
+  if (body.length) yield paragraph(body);
+}
+
+function* sectionXhtml(text, heading, lang, annotations) {
+  const verified = verifiedAnnotations(text, annotations);
+  const namespace = verified ? ` xmlns:epub="${epubNamespace}"` : '';
+  let chunk = `${xmlHeader}<html xmlns="http://www.w3.org/1999/xhtml"${namespace} xml:lang="${lang}" lang="${lang}"><head><title>${heading}</title><link href="layout.css" rel="stylesheet" type="text/css"/></head><body>`;
+  if (verified) {
+    yield chunk;
+    yield* annotatedBody(verified);
+    yield '</body></html>';
+    return;
+  }
   const body = text.trim();
   const paragraph = part => `<p>${escapeXml(part).replaceAll('\n', '<br/>')}</p>`;
   let start = 0;
@@ -192,13 +295,13 @@ export async function writeEpub(output, sections, { title, author, language, sig
     add('mimetype', zipType, { compress: false });
     add('META-INF/container.xml', `${xmlHeader}<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`);
     const items = [], refs = [], links = [];
-    for (const [index, { text, label }] of sections.entries()) {
+    for (const [index, { text, label, annotations }] of sections.entries()) {
       signal?.throwIfAborted();
       const id = `section-${index + 1}`;
       const heading = escapeXml(label || (index ? `第 ${index + 1} 节` : title || '正文'));
       archive.addReadStreamLazy(`OEBPS/${id}.xhtml`, { forceDosTimestamp: true }, callback => {
         if (archive.outputStream.destroyed) return;
-        active = Readable.from(sectionXhtml(text, heading, lang), { objectMode: false });
+        active = Readable.from(sectionXhtml(text, heading, lang, annotations), { objectMode: false });
         active.once('error', error => archive.outputStream.destroy(error));
         callback(null, active);
       });
@@ -223,9 +326,11 @@ export async function writeEpub(output, sections, { title, author, language, sig
 function textSections(text) {
   const sections = [];
   let start = 0;
-  while (text.length - start > 48000) {
-    let end = text.lastIndexOf('\n', start + 48000);
-    if (end <= start) end = start + 48000 - (/[\ud800-\udbff]/u.test(text[start + 47999]) ? 1 : 0);
+  while (text.length - start > textSectionLength) {
+    const boundary = start + textSectionLength;
+    const lineBreak = text.slice(start, boundary + 1).lastIndexOf('\n');
+    const end = lineBreak > 0 ? start + lineBreak
+      : boundary - (/[\ud800-\udbff]/u.test(text[boundary - 1]) ? 1 : 0);
     const part = text.slice(start, end);
     if (part.trim()) sections.push({ text: part });
     start = end;
@@ -276,7 +381,14 @@ export async function convertEbook({ input, output, signal, title, author, langu
       throw new Error(`无法提取 EPUB 正文。${error.message}`, { cause: error });
     }
     const file = await open(output, 'wx');
-    try { await file.writeFile(text, { signal }); } finally { await file.close(); }
+    try {
+      try { await file.writeFile(text, { signal }); }
+      finally { await file.close(); }
+      signal?.throwIfAborted();
+    } catch (error) {
+      await unlink(output).catch(() => {});
+      throw error;
+    }
     return;
   }
   throw new Error('当前内置电子书引擎支持 TXT 与 EPUB 互转。');

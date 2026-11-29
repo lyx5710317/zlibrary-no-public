@@ -9,6 +9,8 @@ test('publication paths reject runtime data, credentials, books, archives and tr
   for (const file of ['.data/live/queue.json', '.git/config', '.local/private.md', 'src/.env', 'docs/book.epub', 'docs/book.pdf', 'src/key.pem', 'docs/archive.zip', '../README.md', '/tmp/private.md', 'src/storageState.json', 'node_modules/lib.js', 'scripts/__pycache__/ignored.md']) assert.throws(() => assertReleasePath(file));
   assert.equal(assertReleasePath('.github/workflows/ci.yml'), '.github/workflows/ci.yml');
   assert.equal(assertReleasePath('src\\server.js'), 'src/server.js');
+  assert.equal(assertReleasePath('public/fonts/Inter-400.ttf'), 'public/fonts/Inter-400.ttf');
+  assert.throws(() => assertReleasePath('public/fonts/unlisted.ttf'), /Unexpected file type/);
 });
 
 test('limited credential checks classify findings without returning their values', () => {

@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
-import { StringDecoder } from 'node:string_decoder';
+import { maxJupiterLines } from './jupiter-notes.js';
 import { reflowPdfPages } from './pdf-ai.js';
 
 export const pdfUnavailable = '缺少内置 PDF 识别组件，请检查 Windows 安装。';
@@ -75,8 +75,12 @@ function validNoteGeometry({ lines, boxes }) {
       && box.every(value => Number.isFinite(value) && value >= 0 && value <= 1) && box[0] < box[2] && box[1] < box[3]);
 }
 
+function cleanPdfText(text) {
+  return text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/gu, '').trim();
+}
+
 async function readPdf({ executable, input, signal = new AbortController().signal, ocr, onProgress, layout, language,
-  pages, previewDirectory, continueOnPageError, onPage, imageOnly = false, noteLines = false }) {
+  pages, previewDirectory, continueOnPageError, onPage, imageOnly = false, noteLines = false, includeNoteGeometry = false }) {
   signal.throwIfAborted();
   if (pages !== undefined && !validPdfPages(pages)) throw new Error(messages.PAGE_RANGE);
   if (previewDirectory !== undefined && (typeof previewDirectory !== 'string' || !path.isAbsolute(previewDirectory)
@@ -89,14 +93,15 @@ async function readPdf({ executable, input, signal = new AbortController().signa
   if (continueOnPageError) args.push('--continue-on-page-error');
   if (imageOnly) args.push('--image-only');
   if (noteLines) args.push('--note-lines');
+  if (includeNoteGeometry) args.push('--include-note-geometry');
   const child = spawn(executable, args, {
     cwd: path.dirname(executable), windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'],
   });
   const allPages = [];
   const textLimit = previewDirectory ? 8 * 1024 * 1024 : maxPdfTextBytes;
   let total = 0, textSize = 0, workerError;
-  let buffer = '';
-  const decoder = new StringDecoder('utf8');
+  let frameChunks = [];
+  let frameBytes = 0;
   const completed = new Promise(resolve => child.once('close', resolve));
   child.once('error', () => { workerError ??= new PdfWorkerError('无法启动内置 PDF 识别组件，请检查应用安装。'); });
   const invalidFrame = () => new PdfWorkerError('内置 PDF 组件返回了无法读取的页面结果。');
@@ -114,10 +119,16 @@ async function readPdf({ executable, input, signal = new AbortController().signa
     if (textSize > textLimit) {
       throw new PdfWorkerError(previewDirectory ? '试转文字过多，请缩小页码范围。' : 'PDF 提取的文字超过 64 MB，请拆分后转换。');
     }
-    const text = frame.text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/gu, '').trim();
+    const text = cleanPdfText(frame.text);
     const { page, ocr, lowConfidence = [], image, warning } = frame;
     const record = { page, total, text, ocr, lowConfidence, ...(image && { image }), ...(warning && { warning }),
       ...(noteLines && { lines: frame.lines, boxes: frame.boxes }) };
+    if (includeNoteGeometry && ocr && text && frame.lines?.length <= maxJupiterLines && validNoteGeometry(frame)) {
+      const lines = frame.lines.map(cleanPdfText);
+      if (lines.every(line => line && !/[\r\n]/u.test(line)) && lines.join('\n') === text) {
+        Object.assign(record, { lines, boxes: frame.boxes });
+      }
+    }
     allPages.push(record);
     // Pause pipe consumption while the caller writes an ordered page checkpoint.
     await onPage?.(record);
@@ -140,20 +151,28 @@ async function readPdf({ executable, input, signal = new AbortController().signa
     for await (const chunk of child.stdout) {
       signal.throwIfAborted();
       if (workerError) throw workerError;
-      buffer += decoder.write(chunk);
-      for (let end; (end = buffer.indexOf('\n')) !== -1;) {
-        const line = buffer.slice(0, end);
-        if (Buffer.byteLength(line) > maxFrame) throw invalidFrame();
-        buffer = buffer.slice(end + 1);
+      let start = 0;
+      while (start < chunk.length) {
+        const newline = chunk.indexOf(0x0a, start);
+        const segment = chunk.subarray(start, newline === -1 ? chunk.length : newline);
+        frameBytes += segment.length;
+        if (frameBytes > maxFrame) throw invalidFrame();
+        if (newline === -1) {
+          frameChunks.push(segment);
+          break;
+        }
+        const line = (frameChunks.length ? Buffer.concat([...frameChunks, segment], frameBytes) : segment).toString('utf8');
+        frameChunks = [];
+        frameBytes = 0;
         await accept(line);
+        start = newline + 1;
       }
-      if (Buffer.byteLength(buffer) > maxFrame) throw invalidFrame();
     }
     const code = await completed;
     signal.throwIfAborted();
     if (workerError) throw workerError;
-    if (noteLines && code === 2 && !total) throw new PdfWorkerError('当前 PDF 识别组件不支持脚注行定位，请更新 Windows 应用。');
-    if (code !== 0 || !total || allPages.length !== (pages?.length ?? total) || buffer || decoder.end()) {
+    if ((noteLines || includeNoteGeometry) && code === 2 && !total) throw new PdfWorkerError('当前 PDF 识别组件不支持脚注行定位，请更新 Windows 应用。');
+    if (code !== 0 || !total || allPages.length !== (pages?.length ?? total) || frameBytes) {
       throw new PdfWorkerError('内置 PDF 组件未能完成所有页面，请检查文件或应用安装。');
     }
     return allPages;

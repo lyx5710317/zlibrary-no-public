@@ -99,6 +99,7 @@ async function launch() {
 }
 
 async function selectDefault(source) {
+  await page.locator('[data-ai-settings="preference"]').click();
   const select = page.locator('#ai-preference-source');
   await select.selectOption(source);
   const settled = page.waitForResponse(response => response.url() === apiPath('/api/ai/preference') && response.request().method() === 'POST');
@@ -132,8 +133,9 @@ async function openPdf() {
     const files = Menu.getApplicationMenu().items.find(item => item.label === '文件').submenu;
     files.items.find(item => item.label === '转换本地电子书…').click(undefined, BrowserWindow.getAllWindows()[0]);
   });
-  await page.locator('#conversion-preview-pages').fill('1');
-  if (!await page.locator('#conversion-ai-provider').isVisible()) await page.getByText('识别设置', { exact: true }).click();
+  await page.locator('#conversion-ai-provider').waitFor();
+  assert.equal(await page.locator('#conversion-preview-pages, #conversion-start-preview').count(), 0);
+  assert.equal(await page.getByText('高级设置', { exact: true }).evaluate(summary => summary.parentElement.open), false);
 }
 
 async function startBridge(configuration) {
@@ -194,14 +196,17 @@ try {
   await writeFile(path.join(live, 'local-library.json'), JSON.stringify({ version: 1, entries }));
   await launch();
   await page.locator('.nav[data-view="ai"]').click();
+  await page.locator('#ai-preference-pane').waitFor();
+  assert.equal(await page.locator('[data-ai-settings="preference"]').getAttribute('aria-pressed'), 'true');
   const migrated = await request('/api/ai/preference');
   assert.equal(migrated.source, 'rules');
-  assert.deepEqual(Object.keys(migrated.sources).sort(), ['api', 'rules']);
+  assert.deepEqual(Object.keys(migrated.sources).sort(), ['api', 'model', 'rules']);
+  assert.equal(migrated.sources.model.available, false);
   assert.equal(JSON.parse(await readFile(legacyPreference, 'utf8')).source, 'rules');
   assert.equal(await page.locator('#ai-custom-gguf-title, #local-model-import').count(), 0);
   assert.equal(await page.evaluate(() => window.desktopLibrary.installLocalModel), undefined);
   assert.equal((await page.request.get(new URL('/api/local-model', page.url()).href)).status(), 404);
-  await page.locator('#ai-api-title').click();
+  await page.locator('[data-ai-settings="api"]').click();
   await page.getByLabel('API 地址', { exact: true }).fill(`http://127.0.0.1:${provider.address().port}/v1`);
   await page.getByLabel('模型名称', { exact: true }).fill(modelName);
   await page.getByLabel('API Key', { exact: true }).fill(key);
@@ -211,31 +216,36 @@ try {
   await openPdf();
   assert.equal(await page.locator('#conversion-ai-provider').inputValue(), 'api');
   await page.locator('#conversion-ai-provider').selectOption('rules');
-  const baseline = await startFromUi('conversion-start-preview');
+  const baseline = await startFromUi('conversion-start');
   assert.equal(baseline.aiModel, undefined);
   assert.equal(called.length, 0);
   await page.locator('#conversion-dialog').getByRole('button', { name: '关闭', exact: true }).click();
 
   await openPdf();
   assert.equal(await page.locator('#conversion-ai-provider').inputValue(), 'api');
-  const preview = await startFromUi('conversion-start-preview');
+  const direct = await startFromUi('conversion-start');
+  assert.equal(direct.aiModel, modelName);
+  assert.deepEqual(direct.aiSummary, { checked: 1, fallback: 0 });
+  const preview = await waitJob((await request('/api/conversions/start', {
+    libraryId: pdfId, format: 'EPUB', requestId: randomUUID(), pages: '1', ai: true,
+  })).job.id);
   assert.equal(preview.aiModel, modelName);
   assert.deepEqual(preview.aiSummary, { checked: 1, fallback: 0 });
   await request('/api/ai/preference', { source: 'rules' });
   await page.locator(`[data-conversion-job="${preview.id}"]`).getByRole('button', { name: '查看试转' }).click();
   assert.equal((await startFromUi('conversion-preview-full')).aiModel, modelName);
-  assert.equal(called.length, 2);
+  assert.equal(called.length, 3);
   await page.locator('#conversion-dialog').getByRole('button', { name: '关闭', exact: true }).click();
   await request('/api/ai/preference', { source: 'api' });
   validProviderResponse = false;
   await openPdf();
-  assert.deepEqual((await startFromUi('conversion-start-preview')).aiSummary, { checked: 0, fallback: 1 });
+  assert.deepEqual((await startFromUi('conversion-start')).aiSummary, { checked: 0, fallback: 1 });
   validProviderResponse = true;
   await page.locator('#conversion-dialog').getByRole('button', { name: '关闭', exact: true }).click();
   const apiCallsBeforeMcp = called.length;
 
   await page.locator('.nav[data-view="ai"]').click();
-  await page.locator('#ai-mcp-title').click();
+  await page.locator('[data-ai-settings="mcp"]').click();
   assert.equal((await request('/api/mcp')).toolCatalog.availableCount, 0);
   await page.locator('#mcp-toggle').click();
   const ready = await until(async () => { const status = await request('/api/mcp'); return status.ready && status; }, 'MCP not enabled');
@@ -325,6 +335,7 @@ try {
 
   await launch();
   await page.locator('.nav[data-view="ai"]').click();
+  await page.waitForFunction(() => document.querySelector('#ai-preference-source')?.value === 'api');
   assert.equal((await request('/api/ai/preference')).source, 'api');
   const current = await request('/api/mcp');
   assert.equal(current.permissions.previewText, true);

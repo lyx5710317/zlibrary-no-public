@@ -70,3 +70,27 @@ test('a damaged optional website booklist leaves the service and the saved file 
     await remove();
   }
 });
+
+test('an unavailable saved download directory does not block opening the app or changing settings', async () => {
+  const { options, remove } = await fixture();
+  const unavailable = path.join(options.dataDir, 'detached-drive');
+  const downloadDirectory = path.join(unavailable, 'books');
+  let service;
+  try {
+    await writeFile(unavailable, 'A disconnected path surrogate');
+    await writeFile(path.join(options.dataDir, 'settings.json'), JSON.stringify({
+      site: 'https://library.example', downloadDirectory,
+    }));
+    service = await startLibrary(options);
+    assert.equal(service.directory, downloadDirectory);
+    const changed = await fetch(new URL('/api/settings', service.origin), {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-local-client': '1' },
+      body: JSON.stringify({ downloadDirectory: options.defaultDirectory }),
+    });
+    assert.equal(changed.status, 200);
+    assert.equal(service.directory, options.defaultDirectory);
+  } finally {
+    await service?.close();
+    await remove();
+  }
+});

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import path from 'node:path';
-import { APP_ID, serviceProfile, startLocalServer } from '../src/startup.js';
+import { APP_ID, findLocalServer, serviceProfile, startLocalServer } from '../src/startup.js';
 
 const directory = path.resolve('downloads/books');
 async function fixture(t, handler) {
@@ -17,6 +17,17 @@ function unusedServer(t) {
   return server;
 }
 function respond(res, value) { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(value)); }
+
+test('probes ports concurrently while choosing the lowest matching service', { timeout: 2000 }, async t => {
+  const laterProbe = Promise.withResolvers();
+  t.mock.method(globalThis, 'fetch', async url => {
+    const port = Number(new URL(url).port);
+    if (port === 3210) await laterProbe.promise;
+    else laterProbe.resolve();
+    return Response.json({ app: APP_ID, demo: false, directory });
+  });
+  assert.equal(await findLocalServer(3210, 3211, { directory, demo: false }), 3210);
+});
 
 test('reuses the same application and workspace without binding another port', async t => {
   const port = await fixture(t, (req, res) => respond(res, { app: APP_ID, demo: false, directory }));

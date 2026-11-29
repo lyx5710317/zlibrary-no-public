@@ -25,7 +25,7 @@ const statuses = { sending: '正在传书', sent: '已发送', imported: '已导
 let state;
 let selected;
 let settingsBusy = false;
-let settingsRevision = 0;
+let settingsRevision = 0, settingsRead;
 const editedFields = new WeakSet();
 const pendingConfirmations = new Set();
 
@@ -35,9 +35,12 @@ function notice(node, message, error = false) {
   node.classList.toggle('danger', error);
 }
 
-async function api(action = '', input) {
-  const response = await fetch(`/api/transfers${action ? `/${action}` : ''}`, input === undefined ? {} : {
+async function api(action = '', input, signal) {
+  const timeout = AbortSignal.timeout(action === 'send' ? 660_000 : input === undefined ? 12_000 : 75_000);
+  const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  const response = await fetch(`/api/transfers${action ? `/${action}` : ''}`, input === undefined ? { signal: deadline } : {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Local-Client': '1' }, body: JSON.stringify(input),
+    signal: deadline,
   });
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || '传书请求失败');
@@ -118,14 +121,19 @@ function renderSettings(next, saved) {
 }
 
 async function refreshSettings() {
+  settingsRead?.abort();
+  const read = new AbortController();
+  settingsRead = read;
   const revision = ++settingsRevision;
   try {
-    const snapshot = await api();
-    if (revision !== settingsRevision) return;
+    const snapshot = await api('', undefined, read.signal);
+    if (read.signal.aborted || revision !== settingsRevision) return;
     renderSettings(snapshot);
     if (state.demo) notice(settingsStatus, '演示模式只模拟传书。');
   } catch (error) {
-    if (revision === settingsRevision) notice(settingsStatus, error.message, true);
+    if (!read.signal.aborted && revision === settingsRevision) notice(settingsStatus, error.message, true);
+  } finally {
+    if (settingsRead === read) settingsRead = undefined;
   }
 }
 
@@ -184,9 +192,13 @@ settingsSection.addEventListener('click', event => {
   else void settingsAction(button, 'settings', { target: button.dataset.transferRemove, remove: true });
 });
 
-new MutationObserver(() => {
-  if (!settingsView.hidden && !settingsBusy) void refreshSettings();
-}).observe(settingsView, { attributes: true, attributeFilter: ['hidden'] });
+const settingsObserver = new MutationObserver(() => {
+  if (settingsView.hidden || settingsSection.hidden) settingsRead?.abort();
+  else if (!settingsBusy) void refreshSettings();
+});
+for (const panel of [settingsView, settingsSection]) {
+  settingsObserver.observe(panel, { attributes: true, attributeFilter: ['hidden'] });
+}
 
 function activeTarget() {
   return selected?.targets?.find(target => target.id === targetField.value);

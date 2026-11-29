@@ -73,13 +73,133 @@ test('PDF submissions use the displayed model revision and omitted AI still uses
   const displayed = await service.pdfAiPreference();
   assert.equal(displayed.source, 'api');
   assert.deepEqual(displayed.sources.api, { available: true, model: api.model, location: 'local', revision: api.id });
-  assert.deepEqual(Object.keys(displayed.sources), ['rules', 'api']);
+  assert.deepEqual(Object.keys(displayed.sources), ['rules', 'api', 'model']);
   api = { id: randomUUID(), model: '远程模型', location: 'remote' };
   const { selectionId } = await service.selectLocalFile(source);
   const input = { selectionId, format: 'EPUB', requestId: randomUUID() };
   await assert.rejects(service.start({ ...input, ai: true, aiRevision: displayed.sources.api.revision }), /AI 配置已变更/);
   const { job } = await service.start(input);
   assert.equal((await waitFor(service, job.id, 'completed')).aiModel, undefined);
+});
+
+const noteProfile = { id: '1'.repeat(64), model: 'qwen35-08b-zlibrary-pdf-reflow', version: 'test.1' };
+
+function scanFrame(page, total = 3) {
+  const lines = [`第${page}頁正文提到①。`, '第二行', '①腳註第一行', '注釋延續。', '附錄說明'];
+  const boxes = [[0.125, 0.30, 0.75, 0.34], [0.125, 0.37, 0.80, 0.41], [0.08, 0.75, 0.61, 0.77],
+    [0.08, 0.79, 0.53, 0.81], [0.48, 0.96, 0.51, 0.98]];
+  return { page, total, lines, boxes, text: lines.join('\n'), ocr: true, lowConfidence: [] };
+}
+
+function focusNoteScores(prompts, labels) {
+  return prompts.map(prompt => {
+    if (labels.length === 4) return [7, 0, 0, 0];
+    const data = JSON.parse(prompt.split('\n').at(-2));
+    if (labels.length === 2) return data.distance === 1 ? [-7, 7] : [7, -7];
+    return labels.map((label, index) => index === 3 && prompt.startsWith('Does a page footnote')
+      && data.TARGET[0] === '①腳註第一行' ? 5 : label === '0' ? 0 : -7);
+  });
+}
+
+test('direct model PDF conversion preserves the original text, records page fallbacks and supports page reruns', async t => {
+  const frames = [scanFrame(1), scanFrame(2), { page: 3, total: 3, text: '原生正文。', ocr: false }];
+  const { open, source } = await fixture(t, async ({ pages, onPage, includeNoteGeometry }) => {
+    assert.equal(includeNoteGeometry, true);
+    const selected = pages ? pages.map(page => frames[page - 1]) : frames;
+    for (const frame of selected) await onPage?.(frame);
+    return selected;
+  });
+  let enabled = false, failSecond = true, savedDefault = 'rules';
+  const service = open({
+    aiSettings: { getPreference: async () => savedDefault, async savePreference({ source }) { savedDefault = source; } },
+    pdfNoteModel: {
+      async snapshot() { return { ...noteProfile, name: noteProfile.model, available: true, enabled, state: 'installed' }; },
+      async profile() { return enabled ? noteProfile : null; },
+      async scoreTokens(id, prompts, labels) {
+        assert.equal(id, noteProfile.id);
+        if (failSecond && prompts.some(prompt => prompt.includes('第2頁正文'))) throw new Error('scorer unavailable');
+        return focusNoteScores(prompts, labels);
+      },
+    },
+  });
+  const input = { ...(await service.selectLocalFile(source)), requestId: randomUUID(), format: 'EPUB', aiSource: 'model' };
+  await assert.rejects(service.savePdfAiPreference({ source: 'model' }), /下载并启用/);
+  await assert.rejects(service.start(input), /下载并启用/);
+  enabled = true;
+  const preference = await service.savePdfAiPreference({ source: 'model' });
+  assert.equal(preference.source, 'model');
+  assert.deepEqual(preference.sources.model, { available: true, enabled: true, model: noteProfile.model,
+    location: 'local', state: 'installed', version: noteProfile.version });
+  await assert.rejects(service.start({ ...input, layout: 'vertical-rtl' }), /横排 PDF 的全书转换/);
+  await assert.rejects(service.start({ ...input, pages: '1' }), /横排 PDF 的全书转换/);
+  const { job } = await service.start(input);
+  assert.equal(job.aiProvider, 'model');
+  assert.equal(job.aiVersion, noteProfile.version);
+  assert.equal((await service.start(input)).job.id, job.id);
+  await assert.rejects(service.start({ ...input, aiSource: 'rules' }), /已用于其他/);
+  const completed = await waitFor(service, job.id, 'completed');
+  assert.deepEqual(completed.aiSummary, { checked: 1, fallback: 1 });
+  const [accepted, fallback, skipped] = await Promise.all([1, 2, 3].map(page => service.pdfPage(job.id, page)));
+  assert.deepEqual(accepted.modelNotes.notes, [{ start: 3, end: 4, kind: 'footnote' }]);
+  assert.equal(accepted.modelNotes.links[0].symbol, '①');
+  assert.equal(accepted.rawText, frames[0].text);
+  assert.equal(fallback.text, frames[1].text);
+  assert.equal(fallback.modelNotes.state, 'failed');
+  assert.equal(fallback.noteGeometry, undefined);
+  assert.equal(skipped.modelNotes.state, 'skipped');
+  assert.deepEqual((await service.pdfWorkspace(job.id)).reviewPages, [2]);
+  failSecond = false;
+  const { job: rerun } = await service.rerunPdfPage({ id: job.id, page: 2, requestId: randomUUID() });
+  await waitFor(service, rerun.id, 'completed');
+  assert.equal((await service.pdfPage(job.id, 2)).modelNotes.state, 'completed');
+  assert.deepEqual((await service.pdfWorkspace(job.id)).reviewPages, []);
+});
+
+test('an interrupted model PDF reuses finished annotations and OCR checkpoints with the same model version', async t => {
+  const frames = [scanFrame(1, 2), scanFrame(2, 2)];
+  const processingSecond = Promise.withResolvers();
+  let extractionCalls = 0;
+  const { open, source } = await fixture(t, async ({ onPage, includeNoteGeometry }) => {
+    assert.equal(includeNoteGeometry, true);
+    extractionCalls++;
+    for (const frame of frames) await onPage(frame);
+    return frames;
+  });
+  const first = open({ pdfNoteModel: { profile: async () => noteProfile,
+    async scoreTokens(_id, prompts, labels, signal) {
+      if (prompts.some(prompt => prompt.includes('第2頁正文'))) {
+        processingSecond.resolve();
+        return pause(2000, undefined, { signal });
+      }
+      return focusNoteScores(prompts, labels);
+    },
+  } });
+  const { selectionId } = await first.selectLocalFile(source);
+  const { job: { id } } = await first.start({ selectionId, format: 'EPUB', aiSource: 'model', requestId: randomUUID() });
+  await processingSecond.promise;
+  assert.deepEqual((await first.job(id)).progress, { phase: 'notes', page: 1, total: 2 });
+  await first.close();
+  let profile = { ...noteProfile, version: 'test.2' };
+  let firstPageReprocessed = false;
+  const service = open({ pdfNoteModel: { profile: async () => profile,
+    async scoreTokens(id, prompts, labels) {
+      assert.equal(id, noteProfile.id);
+      if (prompts.some(prompt => prompt.includes('第1頁正文'))) firstPageReprocessed = true;
+      return focusNoteScores(prompts, labels);
+    },
+  } });
+  const selected = await service.selectLocalFile(source);
+  assert.equal((await service.job(id)).status, 'interrupted');
+  assert.equal((await service.pdfPage(id, 1)).modelNotes.state, 'completed');
+  assert.equal((await service.pdfPage(id, 2)).modelNotes, undefined);
+  const resume = { id, selectionId: selected.selectionId, requestId: randomUUID() };
+  await assert.rejects(service.resumePdf(resume), /下载并启用/);
+  profile = noteProfile;
+  await service.resumePdf(resume);
+  const completed = await waitFor(service, id, 'completed');
+  assert.deepEqual(completed.aiSummary, { checked: 2, fallback: 0 });
+  assert.equal(extractionCalls, 1);
+  assert.equal(firstPageReprocessed, false);
 });
 
 test('legacy GGUF previews and checkpoints remain readable without running their retired provider', async t => {

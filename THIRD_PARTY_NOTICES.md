@@ -3,6 +3,7 @@
 本项目源码使用 MIT 许可证，依赖与外部服务的授权分别处理。
 
 - **Lucide 图标**用于导航、视图和操作菜单，随应用本地提供。图标使用 ISC 许可证，其中源自 Feather 的图形使用 MIT 许可证。[随附许可证](public/icons-LICENSE.txt)
+- **Inter 4.001 和 Geist Mono 1.701** 用于设置界面，沿用 CalibreNo 所用的字体文件。两套字体均以 SIL Open Font License 1.1 随应用分发，可离线加载。 [Inter 项目](https://github.com/rsms/inter) · [Inter 许可证](public/fonts/Inter-OFL.txt) · [Geist 项目](https://github.com/vercel/geist-font) · [Geist Mono 许可证](public/fonts/GeistMono-OFL.txt)
 - **playwright-core**：由 Microsoft 及贡献者维护，Apache-2.0。依赖版本以 package-lock.json 为准。源码：[microsoft/playwright](https://github.com/microsoft/playwright)，许可证随 npm 安装保存在 node_modules/playwright-core/LICENSE。桌面包保留依赖中的许可证和 NOTICE，源码 ZIP 不包含 node_modules。
 - **Electron**：桌面运行时采用 MIT 许可证，包含 Chromium、Node.js 和其他组件。桌面包保留 Electron 随附的运行时许可证与 Chromium 第三方声明。[Electron 源码与许可证](https://github.com/electron/electron)
 - **Electron Forge**：采用 MIT 许可证，用于桌面打包。Windows 安装程序使用 MIT 许可证的 Squirrel.Windows。 [Electron Forge](https://github.com/electron/forge) · [Squirrel.Windows](https://github.com/Squirrel/Squirrel.Windows/blob/develop/COPYING)

@@ -1,4 +1,5 @@
 import './ai-local.js';
+import { unavailablePdfModelReason } from './conversion.js';
 
 const form = document.querySelector('#ai-api-form');
 const controls = document.querySelector('#ai-api-controls');
@@ -32,7 +33,8 @@ async function request(action = '', input) {
     headers: { 'Content-Type': 'application/json', 'X-Local-Client': '1' },
     body: JSON.stringify(input),
   };
-  const response = await fetch('/api/ai' + action, options);
+  const signal = AbortSignal.timeout(input === undefined ? 12_000 : 75_000);
+  const response = await fetch('/api/ai' + action, { ...options, signal });
   const data = await response.json().catch(() => null);
   if (!response.ok || !data) throw new Error(data?.error || '无法读取 AI 服务，请稍后重试。');
   return data;
@@ -49,9 +51,10 @@ function syncPreference() {
   const selected = preference?.sources[source];
   for (const option of preferenceSource.options) {
     const info = preference?.sources[option.value];
-    option.disabled = info?.available === false;
+    option.disabled = option.value !== 'rules' && !info?.available;
     const model = info?.model ? `（${info.model}）` : '';
-    option.textContent = preferenceLabels.get(option.value) + model + (option.disabled ? ' · 暂不可用' : '');
+    const reason = option.value === 'model' ? unavailablePdfModelReason(info) : '暂不可用';
+    option.textContent = preferenceLabels.get(option.value) + model + (option.disabled ? ` · ${reason}` : '');
   }
   preferenceSource.disabled = preferenceBusy || preference?.available !== true;
   preferenceSave.disabled = preferenceSource.disabled || !selected?.available || source === preference.source;
@@ -63,14 +66,20 @@ function syncPreference() {
   const label = preferenceLabels.get(source);
   const model = selected?.model ? ` · ${selected.model}` : '';
   const context = source === preference.source ? '已保存的默认方式' : '保存后新建任务将使用';
-  const detail = selected?.available ? selected.location === 'remote'
-    ? '分段所需的书页文字会发送给已配置的服务。' : '在本机处理。'
-    : '请先配置自定义 API，或选择本地规则。';
+  let detail;
+  if (source === 'model') {
+    detail = selected?.available ? '在本机识别横排扫描 PDF 的脚注、尾注及引用。'
+      : `本地小模型${unavailablePdfModelReason(selected)}。`;
+  } else {
+    detail = selected?.available ? (selected.location === 'remote'
+      ? '分段所需的书页文字会发送给已配置的服务。' : '在本机处理。')
+      : '请先配置自定义 API，或选择本地规则。';
+  }
   preferenceStatus.textContent = `${context}为${label}${model}。${detail}每次转换仍可单独选择。`;
 }
 
 async function refreshPreference() {
-  if (preferenceBusy) return;
+  if (preferenceBusy || preferenceForm.closest('[hidden]')) return;
   const version = ++preferenceRequest;
   try {
     const latest = await request('/preference');
@@ -146,14 +155,15 @@ async function run(pendingMessage, action) {
   }
 }
 
-document.querySelector('.nav[data-view="ai"]').addEventListener('click', () => {
-  void refreshPreference();
-  if (saved) return;
+document.addEventListener('zlib:ai-settings-change', ({ detail: { section } }) => {
+  if (section === 'preference') void refreshPreference();
+  if (section !== 'api' || saved) return;
   void run('正在读取 API 配置…', async () => {
     renderSettings(await request());
     showNotice(saved.available ? '' : '当前运行模式无法保存 API 配置。');
   });
 });
+document.addEventListener('zlib:jupiter-model-change', () => void refreshPreference());
 
 form.addEventListener('input', syncControls);
 form.addEventListener('change', syncControls);

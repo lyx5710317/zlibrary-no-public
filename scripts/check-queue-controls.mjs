@@ -201,6 +201,14 @@ try {
   assert.equal(await page.locator('#pause-queue').isEnabled(), true);
   assert.match(await page.locator('#queue-control-description').innerText(), /继续保存/);
   assert.equal(await page.locator('#queue-attention progress').getAttribute('value'), '12');
+  const batchButton = action('a', 'batch-pause');
+  await batchButton.focus();
+  const previousBatchButton = await batchButton.elementHandle();
+  jobs[1].progress = { receivedBytes: 21, totalBytes: 42, percent: 50 };
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await page.waitForFunction(() => document.querySelector('#queue-attention progress')?.value === 50);
+  assert.equal(await previousBatchButton.evaluate(button => button === document.activeElement), true,
+    'Refreshing download progress must preserve focus on unaffected queue controls');
   await page.locator('#check-queue-quota').click();
   await page.locator('#queue-quota-result').waitFor();
   assert.match(await page.locator('#queue-quota-result').innerText(), /每日限额 999/);

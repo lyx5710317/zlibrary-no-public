@@ -157,7 +157,7 @@ export function createManagedModelRuntime({ demo, runtimePath, profile, startPro
     if (!instance.stop) {
       clearTimeout(instance.idle);
       instance.controller.abort();
-      instance.process?.kill();
+      instance.process?.kill('SIGKILL');
       instance.stop = instance.ready.catch(() => {}).then(() => instance.exited);
       stopped = instance.stop;
     }

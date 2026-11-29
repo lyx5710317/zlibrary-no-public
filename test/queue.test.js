@@ -100,6 +100,22 @@ test('an enqueue interrupted during file discovery cannot mutate a closed queue'
   assert.deepEqual(queue.jobs, []);
 });
 
+test('a completed history entry with a missing file does not block a new download', async t => {
+  let downloads = 0;
+  const queue = await setup(t, async () => {
+    downloads++;
+    return { filename: 'book.epub', bytes: 1 };
+  });
+  const original = { id: 'missing', book: book(), status: 'completed', filename: 'missing.epub', downloadRoot: queue.directory, sources: [] };
+  queue.jobs.push(original);
+  const result = await queue.add([book()], { existingFiles: new Map(), includeJobs: true });
+  assert.equal(result.added, 1);
+  assert.notEqual(result.jobIds[0], original.id);
+  await until(() => !queue.busy);
+  assert.equal(downloads, 1);
+  assert.equal(queue.jobs[0].status, 'completed');
+});
+
 test('downloads serially, skips duplicates and persists completion', async t => {
   let active = 0, peak = 0;
   const queue = await setup(t, async () => { active++; peak = Math.max(peak, active); await new Promise(r => setTimeout(r, 15)); active--; return { filename: 'book.epub', bytes: 10 }; });

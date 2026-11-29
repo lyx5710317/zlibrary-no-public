@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { launchBackgroundProcess } from '../src/background-start.js';
-import { APP_ID, isOurServer, openBrowser, readLocalJson, serviceProfile } from '../src/startup.js';
+import { APP_ID, findLocalServer, isOurServer, openBrowser, readLocalJson, serviceProfile } from '../src/startup.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const demo = process.argv.includes('--demo');
@@ -88,12 +88,11 @@ async function stopBackground() {
 }
 
 async function startBackground() {
-  for (let candidate = port; candidate <= lastPort; candidate++) {
-    if (await isOurServer(candidate, localIdentity)) {
-      console.log('Reusing the running service.');
-      show(`http://127.0.0.1:${candidate}`);
-      return;
-    }
+  const existingPort = await findLocalServer(port, lastPort, localIdentity);
+  if (existingPort !== undefined) {
+    console.log('Reusing the running service.');
+    show(`http://127.0.0.1:${existingPort}`);
+    return;
   }
   const launched = await launchBackgroundProcess({ args: [path.join(root, 'src/server.js'), ...(demo ? ['--demo'] : [])], cwd: root, logDirectory, env: { ...process.env, NODE_USE_SYSTEM_CA: '1', OPEN_BROWSER: '0' } });
   console.log(`Background service PID: ${launched.pid}\nOutput log: ${launched.stdout}\nError log: ${launched.stderr}`);

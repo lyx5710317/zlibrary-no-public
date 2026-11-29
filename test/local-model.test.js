@@ -8,6 +8,7 @@ import { createManagedModelRuntime } from '../src/local-model.js';
 
 const simulatedLlama = `
 import http from 'node:http';
+process.on('SIGTERM', () => {});
 const args = process.argv.slice(2);
 const alias = args[args.indexOf('--alias') + 1];
 const port = Number(args[args.indexOf('--port') + 1]);

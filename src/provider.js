@@ -67,25 +67,23 @@ async function navigateToBookDetail(page, navigate) {
 export class LibraryProvider {
   sessionProbePage = null;
 
-  constructor({ getSettings, dataDir, demo, headless = false }) { Object.assign(this, { getSettings, dataDir, demo, headless }); this.context = null; this.launching = null; this.active = 0; this.recoveryPage = null; this.browserName = ''; this.sessionMessage = ''; this.pageCreation = Promise.resolve(); this.browserTransferQueue = Promise.resolve(); this.chromeTransfers = new TaskLimiter(() => Math.min(2, this.getSettings().downloadConcurrency || 1)); this.booklistRetryDelays = [1500, 3000, 6000, 10000, 15000]; this.visible = false; this.visibleBounds = null; }
-
-  async runBrowserTransfer(task, signal) {
-    if (signal?.aborted) throw new Error('已取消');
-    const current = this.browserTransferQueue.then(() => {
-      if (signal?.aborted) throw new Error('已取消');
-      return task();
-    });
-    this.browserTransferQueue = current.catch(() => {});
-    if (!signal) return current;
-    let onAbort;
-    const aborted = new Promise((_, reject) => {
-      onAbort = () => reject(new Error('已取消'));
-      signal.addEventListener('abort', onAbort, { once: true });
-    });
-    try { return await Promise.race([current, aborted]); }
-    finally { signal.removeEventListener('abort', onAbort); }
+  constructor({ getSettings, dataDir, demo, headless = false }) {
+    Object.assign(this, { getSettings, dataDir, demo, headless });
+    this.context = null;
+    this.launching = null;
+    this.active = 0;
+    this.recoveryPage = null;
+    this.browserName = '';
+    this.sessionMessage = '';
+    this.pageCreation = Promise.resolve();
+    this.browserTransfers = new TaskLimiter(1);
+    this.chromeTransfers = new TaskLimiter(() => Math.min(2, this.getSettings().downloadConcurrency || 1));
+    this.booklistRetryDelays = [1500, 3000, 6000, 10000, 15000];
+    this.visible = false;
+    this.visibleBounds = null;
   }
 
+  runBrowserTransfer(task, signal) { return this.browserTransfers.run(task, signal); }
   transferHttp(options) { return downloadHttp(options); }
   runChromeTransfer(task, signal) { return this.chromeTransfers.run(task, signal); }
 

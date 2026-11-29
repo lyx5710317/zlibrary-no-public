@@ -274,6 +274,9 @@ try {
   await page.locator('[data-settings="download-settings-title"]').click();
   await page.locator('#download-concurrency').selectOption('3');
   await page.locator('[data-settings="site-settings-title"]').click();
+  const advancedBrowser = page.getByText('高级浏览器设置', { exact: true });
+  assert.equal(await advancedBrowser.evaluate(summary => summary.parentElement.open), false);
+  await advancedBrowser.click();
   await page.locator('#browser-mode').selectOption('visible');
   await page.locator('#settings-form button[type="submit"]').click();
   await page.getByText('账号与站点设置已保存', { exact: true }).waitFor();

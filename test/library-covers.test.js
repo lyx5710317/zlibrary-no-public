@@ -7,6 +7,7 @@ import { deflateRawSync } from 'node:zlib';
 import jpeg from 'jpeg-js';
 import { PNG } from 'pngjs';
 import { createLocalLibrary } from '../src/local-library.js';
+import { createCoverCache } from '../src/cover-cache.js';
 import { startLibrary } from '../src/server.js';
 import { validateBook } from '../src/utils.js';
 
@@ -106,6 +107,23 @@ test('derives and caches thumbnails for old EPUBs and refreshes them after relin
   assert.notEqual((await restarted.list()).items[0].cover, firstUrl);
   const secondImage = jpeg.decode((await restarted.cover(id)).image);
   assert.ok(secondImage.data[2] > secondImage.data[0]);
+});
+
+test('cancelling a cover request preserves a shared request and does not cache a false miss', async t => {
+  const { dataDir, defaultDirectory } = await fixture(t);
+  const file = path.join(defaultDirectory, 'cover.epub');
+  await writeFile(file, epub({ color: [220, 30, 25] }));
+  const cache = createCoverCache(dataDir);
+  const abandoned = new AbortController();
+  const first = cache.get('first', 'version', file, abandoned.signal);
+  abandoned.abort();
+  assert.equal(await first, null);
+  const duplicate = new AbortController();
+  const cancelled = cache.get('first', 'version', file, duplicate.signal);
+  const remaining = cache.get('first', 'version', file);
+  duplicate.abort();
+  assert.equal(await cancelled, null);
+  assert.ok(jpeg.decode(await remaining).height > 0);
 });
 
 test('served cover URLs prefer local thumbnails and fall back to eligible site covers', async t => {

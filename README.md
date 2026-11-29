@@ -80,7 +80,7 @@ Windows 的最小化、最大化和关闭按钮位于应用右上角。拖动顶
 - **EPUB 转 PDF。** 在桌面版选择可重排 EPUB，在「转换成」中选 PDF。应用按原书阅读顺序生成 A4 纵向、横排的 PDF，正文可选取和搜索，每个正文文件另起一页。可从书库或本地文件开始，完成后在书库打开 PDF。 [格式与验收](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#普通电子书转换)
 - **MOBI 和 AZW3。** Windows x64 可将无 DRM 的 MOBI 和 AZW3 转成 EPUB，保留可读取的书名、作者、章节目录、封面和插图。 [格式与验收](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#普通电子书转换)
 - **EPUB 转 AZW3。** Windows x64 可从书库或本地文件选择无 DRM 的 EPUB，在「转换成」中选「AZW3（Kindle）」。转换完成后从书库点「打开所在目录」，通过 USB 将 AZW3 复制到支持 KF8 的 Kindle。使用 Send to Kindle 邮件时选择 EPUB 或 PDF。部分互动内容、媒体或排版有变化时，转换记录会提醒检查成品。 [格式与验收](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#普通电子书转换)
-- **PDF 识别与试转。** 优先提取文字层，扫描页自动用本机 OCR，也可强制 OCR。试转按 PDF 文件的实际页码填写 `5, 12-15` 等范围，单次最多 20 页。可放大原页核对文字，再沿用设置「转全书」。繁体或日文的右起竖排原件可转换成横排 EPUB。
+- **PDF 直接转 EPUB。** 选择处理方式后点击「开始转换」。优先提取文字层，扫描页自动用本机 OCR。原件排版、原文语言和强制 OCR 在「高级设置」中，转换后可从任务详情查看逐页结果。繁体或日文的右起竖排原件可转换成横排 EPUB。
 - **全书逐页保存与重跑。** 在全书任务记录中点「查看逐页结果」，可对照原页、原始识别文字和整理后文字。更改当前页的语言、阅读方向或 OCR 设置后，点「重跑本页」。重启后仍可查看已保存的文字。查看原图或重跑时需要原 PDF，本地文件可重新关联。单页结果用于后续 PDF 文档导出。 [PDF 逐页处理与双格式导出](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#pdf-逐页处理与双格式导出)
 - **多页重跑。** 在逐页结果填入实际页码或范围，例如 `2, 5-8`，也可以点「填入待复核页」。设置本批的语言、阅读方向和识别方式后，点「重跑指定页」，每批最多 20 页。成功页逐页保存，失败页保留已有记录。任务结果可将失败页填入下一批。 [PDF 多页重跑](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#pdf-多页重跑)
 - **全书续跑。** 中断后从逐页结果点「继续转换全书」，应用用同一份原件继续处理缺失或此前读取失败的页，并从已保存的结果生成 EPUB。重启后的本地 PDF 需要重新选择原件。
@@ -95,7 +95,7 @@ Windows 的最小化、最大化和关闭按钮位于应用右上角。拖动顶
 
 ### 可选 AI 分段
 
-在「AI配置 → PDF 默认处理方式」可保存本地规则或自定义 API，新建 PDF 任务也可临时改选。Windows x64 的「应用内小模型」提供可选的 `qwen35-08b-zlibrary-pdf-reflow`，由用户点击「下载模型」后从 GitHub 获取。下载并启用后，可在横排扫描 PDF 的试转页离线识别脚注和尾注。 [AI 配置与 PDF 任务](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#4-ai-配置页)
+在「AI配置 → PDF 默认处理方式」可保存本地规则、本地小模型或自定义 API，新建 PDF 任务也可临时改选。Windows x64 的 `qwen35-08b-zlibrary-pdf-reflow` 按需从 GitHub 下载。启用后可在转换横排扫描 PDF 时离线识别脚注、尾注和正文引用，并将通过校验的标注写入 EPUB。 [AI 配置与 PDF 任务](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#4-ai-配置页)
 
 ### 本机 Agent 和 MCP
 

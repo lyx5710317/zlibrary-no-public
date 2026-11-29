@@ -10,13 +10,21 @@ export function coverVersion(file, source) {
   return createHash('sha256').update(JSON.stringify(fingerprint)).digest('hex').slice(0, 20);
 }
 
-function makeThumbnail(file) {
+function makeThumbnail(file, signal) {
   return new Promise((resolve, reject) => {
+    signal.throwIfAborted();
     const worker = new Worker(new URL('./epub-cover.js', import.meta.url), { workerData: file, execArgv: [] });
-    const timer = setTimeout(() => void worker.terminate().catch(reject), 10_000);
-    worker.on('message', value => resolve(value ? Buffer.from(value) : null));
-    worker.on('error', reject);
-    worker.on('exit', () => { clearTimeout(timer); resolve(null); });
+    const terminate = () => void worker.terminate().catch(reject);
+    const timer = setTimeout(terminate, 10_000);
+    let image;
+    worker.once('message', value => { image = value ? Buffer.from(value) : null; });
+    worker.once('error', reject);
+    worker.once('exit', code => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', terminate);
+      resolve(code === 0 && !signal.aborted ? image ?? null : null);
+    });
+    signal.addEventListener('abort', terminate, { once: true });
   });
 }
 
@@ -42,29 +50,56 @@ export function createCoverCache(dataDir) {
   const misses = new Map();
   const limiter = new TaskLimiter(2);
 
-  async function load(id, version, file) {
+  async function load(id, version, file, signal) {
     const cacheFile = path.join(dataDir, 'cover-cache', id + '.json');
     const saved = await readCover(cacheFile, version);
     if (saved) return saved;
-    const image = await makeThumbnail(file).catch(() => null);
+    const image = await makeThumbnail(file, signal).catch(() => null);
+    if (signal.aborted) return null;
     if (image) await atomicJson(cacheFile, { version, image: image.toString('base64') }).catch(() => {});
     return image;
   }
 
-  function get(id, version, file) {
+  async function get(id, version, file, signal) {
+    if (signal?.aborted) return null;
     const key = id + ':' + version;
-    if (pending.has(key)) return pending.get(key);
     if ((misses.get(key) || 0) > Date.now()) return null;
-    const result = limiter.run(() => load(id, version, file)).then(image => {
-      if (!image) {
-        misses.delete(key);
-        misses.set(key, Date.now() + 60_000);
-        if (misses.size > 256) misses.delete(misses.keys().next().value);
+    let entry = pending.get(key);
+    if (!entry) {
+      const controller = new AbortController();
+      entry = { controller, readers: 0, done: false };
+      entry.result = limiter.run(() => load(id, version, file, controller.signal), controller.signal).then(image => {
+        if (!image && !controller.signal.aborted) {
+          misses.delete(key);
+          misses.set(key, Date.now() + 60_000);
+          if (misses.size > 256) misses.delete(misses.keys().next().value);
+        }
+        return image;
+      }).catch(error => {
+        if (controller.signal.aborted) return null;
+        throw error;
+      }).finally(() => {
+        entry.done = true;
+        if (pending.get(key) === entry) pending.delete(key);
+      });
+      pending.set(key, entry);
+    }
+    entry.readers++;
+    let onAbort;
+    try {
+      if (!signal) return await entry.result;
+      const stopped = new Promise(resolve => {
+        onAbort = () => resolve(null);
+        signal.addEventListener('abort', onAbort, { once: true });
+      });
+      return await Promise.race([entry.result, stopped]);
+    } finally {
+      signal?.removeEventListener('abort', onAbort);
+      if (--entry.readers === 0 && !entry.done) {
+        pending.delete(key);
+        entry.controller.abort();
       }
-      return image;
-    }).finally(() => pending.delete(key));
-    pending.set(key, result);
-    return result;
+    }
   }
 
   return { get };

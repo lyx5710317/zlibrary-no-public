@@ -159,10 +159,9 @@ export function createMcpDownloads({ queue, library, getSite, searchBooks, enque
       if (typeof jobId !== 'string' || !jobIdPattern.test(jobId)) throw new McpToolError('DOWNLOAD_QUEUE_UNAVAILABLE', 409);
       return { jobId, reused: result.added === 0 };
     }).catch(error => {
-      candidate.enqueue = undefined;
       if (error instanceof McpToolError) throw error;
       throw new McpToolError('DOWNLOAD_QUEUE_UNAVAILABLE', 409);
-    });
+    }).finally(() => { candidate.enqueue = undefined; });
     const { jobId, reused } = await candidate.enqueue;
     return { ...await getJob({ jobId }), ...(alreadyQueued || reused ? { reused: true } : {}) };
   }

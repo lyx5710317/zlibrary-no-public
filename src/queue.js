@@ -209,7 +209,13 @@ export class DownloadQueue {
           return file && path.relative(file, local.file) === '';
         } catch { return false; }
       };
-      const existing = candidates.find(job => (sameDestination(job) || sameFile(job)) && ['queued', 'running', 'completed'].includes(job.status));
+      const existing = candidates.find(job => {
+        if (job.status === 'completed') {
+          // A completed record can outlive its file. Respect the library's verified matches.
+          return sameFile(job) || (sameDestination(job) && (!existingFiles || this.tasks.has(job.id)));
+        }
+        return ['queued', 'running'].includes(job.status) && sameDestination(job);
+      });
       if (existing) {
         jobIds?.push(existing.id);
         const linked = batchSource && existing.sources?.find(item => item.id === batchSource.id);

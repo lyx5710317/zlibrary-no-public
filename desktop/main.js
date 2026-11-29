@@ -54,6 +54,20 @@ function defaultDownloadDirectory() {
   return demo ? path.join(desktopDataDirectory(), 'books') : path.join(app.getPath('downloads'), 'Z-Library');
 }
 
+function prepareProfile() {
+  try {
+    const customData = app.commandLine.getSwitchValue('user-data-dir');
+    const userData = customData ? path.resolve(customData) : path.join(app.getPath('appData'), 'Z-Library Local Library');
+    mkdirSync(userData, { recursive: true });
+    app.setPath('userData', userData);
+    app.setPath('sessionData', userData);
+    return app.requestSingleInstanceLock();
+  } catch (error) {
+    dialog.showErrorBox('无法打开应用数据目录', error.message);
+    return false;
+  }
+}
+
 function bundledPdfWorker() {
   if (process.platform !== 'win32') return undefined;
   const resources = app.isPackaged ? process.resourcesPath : path.join(app.getAppPath(), '.local', 'pdf-runtime', 'dist');
@@ -439,8 +453,12 @@ function installDirectoryActions() {
 
 async function openDownloads() {
   if (!service || importing || quitting) return;
-  const error = await shell.openPath(service.directory);
-  if (error) dialog.showErrorBox('无法打开下载文件夹', error);
+  try {
+    const error = await shell.openPath(service.directory);
+    if (error) throw new Error(error);
+  } catch (error) {
+    dialog.showErrorBox('无法打开下载文件夹', error.message);
+  }
 }
 
 async function importLegacyData() {
@@ -655,34 +673,26 @@ async function openWindow(appId) {
   restoreWindow();
 }
 
-if (squirrelStartup) app.quit();
+if (squirrelStartup || !prepareProfile()) app.quit();
 else {
-  const customData = app.commandLine.getSwitchValue('user-data-dir');
-  const userData = customData ? path.resolve(customData) : path.join(app.getPath('appData'), 'Z-Library Local Library');
-  mkdirSync(userData, { recursive: true });
-  app.setPath('userData', userData);
-  app.setPath('sessionData', userData);
-  if (!app.requestSingleInstanceLock()) app.quit();
-  else {
-    const appId = process.platform === 'win32' ? windowsAppId() : undefined;
-    if (appId) app.setAppUserModelId(appId);
-    app.on('activate', restoreWindow);
-    app.on('second-instance', restoreWindow);
-    app.on('before-quit', event => {
-      if (allowQuit) return;
-      event.preventDefault();
-      void quit('desktop-quit');
-    });
-    app.whenReady().then(async () => {
-      if (!app.isPackaged) app.dock?.setIcon(appIconPath);
-      installDirectoryActions();
-      installMenu();
-      await startService();
-      if (!quitting) await openWindow(appId);
-    }).catch(error => {
-      if (quitting) return;
-      dialog.showErrorBox(`无法启动 ${displayName}`, error.message);
-      void quit('desktop-start-failed');
-    });
-  }
+  const appId = windows ? windowsAppId() : undefined;
+  if (appId) app.setAppUserModelId(appId);
+  app.on('activate', restoreWindow);
+  app.on('second-instance', restoreWindow);
+  app.on('before-quit', event => {
+    if (allowQuit) return;
+    event.preventDefault();
+    void quit('desktop-quit');
+  });
+  app.whenReady().then(async () => {
+    if (!app.isPackaged) app.dock?.setIcon(appIconPath);
+    installDirectoryActions();
+    installMenu();
+    await startService();
+    if (!quitting) await openWindow(appId);
+  }).catch(error => {
+    if (quitting) return;
+    dialog.showErrorBox(`无法启动 ${displayName}`, error.message);
+    void quit('desktop-start-failed');
+  });
 }

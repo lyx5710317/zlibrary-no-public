@@ -8,7 +8,8 @@ const maxWorkspaceText = 128 * 1024 * 1024;
 const revision = 1;
 
 function needsReview(record) {
-  return !record || record.warning === 'PAGE_READ' || Boolean(record.lowConfidence?.length) || record.ai === 'fallback';
+  return !record || record.warning === 'PAGE_READ' || Boolean(record.lowConfidence?.length)
+    || record.ai === 'fallback' || record.modelNotes?.state === 'failed';
 }
 
 async function readRecord(file, limit) {
@@ -59,9 +60,10 @@ export function createPdfWorkspaces(dataDir) {
   }
 
   async function savePage(id, frame, { layout, language, ocr }, rawText = frame.text, updatedBy) {
-    const { page, total, text, ocr: usedOcr, lowConfidence = [], warning, ai, aiFallback } = frame;
+    const { page, total, text, ocr: usedOcr, lowConfidence = [], warning, ai, aiFallback, noteGeometry, modelNotes } = frame;
     const value = { page, total, rawText, text, ocr: usedOcr, layout, language, forceOcr: ocr, lowConfidence,
-      ...(warning && { warning }), ...(ai && { ai }), ...(aiFallback && { aiFallback }), ...(updatedBy && { updatedBy }) };
+      ...(warning && { warning }), ...(ai && { ai }), ...(aiFallback && { aiFallback }), ...(updatedBy && { updatedBy }),
+      ...(noteGeometry && { noteGeometry }), ...(modelNotes && { modelNotes }) };
     await atomicJson(pagePath(id, page), value);
     markReview(id, page, needsReview(value));
   }

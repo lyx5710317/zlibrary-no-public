@@ -247,16 +247,21 @@ def join_fragments(lane):
     return "".join(parts)
 
 
-def recognize_band(image, engine, layout):
+def recognized_spans(image, engine):
     result = engine(image)
     if not result.txts:
-        return "", []
+        return []
     spans = []
     for text, box, score in zip(result.txts, result.boxes, result.scores):
         if text.strip():
             left, top = box.min(axis=0)
             right, bottom = box.max(axis=0)
             spans.append(Span.bounds(text.strip(), left, top, right, bottom, float(score)))
+    return spans
+
+
+def recognize_band(image, engine, layout):
+    spans = recognized_spans(image, engine)
     groups = [[span] for span in spans]
     if layout == "vertical-rtl":
         vertical = [span for span in spans if span.height > span.width * 1.4]
@@ -288,18 +293,14 @@ def recognize(page, engine, layout, bands):
 def recognize_note_lines(page, engine):
     image = render_page(page, max_side=OCR_MAX_SIDE, dpi=OCR_DPI)
     width, height = image.size
-    result = engine(image)
-    lines, boxes = [], []
-    if result.txts:
-        for text, box in zip(result.txts, result.boxes, strict=True):
-            text = text.strip()
-            if text:
-                left, top = box.min(axis=0)
-                right, bottom = box.max(axis=0)
-                lines.append(text)
-                boxes.append([round(float(value), 5) for value in
-                              (left / width, top / height, right / width, bottom / height)])
-    return lines, boxes
+    spans = recognized_spans(image, engine)
+    lines = [span.text for span in spans]
+    boxes = [[round(float(value), 5) for value in
+              ((span.x - span.width / 2) / width, span.top / height,
+               (span.x + span.width / 2) / width, span.bottom / height)]
+             for span in spans]
+    low_confidence = [span.text[:100] for span in spans if span.score < LOW_CONFIDENCE][:25]
+    return lines, boxes, low_confidence
 
 
 def fold_lines(text):
@@ -324,7 +325,7 @@ def select_pages(value, total):
 
 
 def main(filename, mode, pages=None, preview_dir=None, layout="horizontal", language="auto",
-         continue_on_page_error=False, image_only=False, note_lines=False):
+         continue_on_page_error=False, image_only=False, note_lines=False, include_note_geometry=False):
     try:
         import pypdfium2 as pdfium
     except Exception:
@@ -373,8 +374,14 @@ def main(filename, mode, pages=None, preview_dir=None, layout="horizontal", lang
                                 except Exception:
                                     emit(error="OCR_RUNTIME")
                                     return 1
-                            if note_lines:
-                                frame["lines"], frame["boxes"] = recognize_note_lines(page, engine)
+                            if note_lines or include_note_geometry:
+                                lines, boxes, low_confidence = recognize_note_lines(page, engine)
+                                # The annotation model accepts at most 256 OCR lines per page.
+                                if note_lines or len(lines) <= 256:
+                                    frame["lines"], frame["boxes"] = lines, boxes
+                                if include_note_geometry:
+                                    text = "\n".join(lines)
+                                    frame["lowConfidence"] = low_confidence
                             else:
                                 text, frame["lowConfidence"] = recognize(page, engine, layout, bands)
                         frame["text"] = fold_lines(text)
@@ -406,6 +413,7 @@ if __name__ == "__main__":
     parser.add_argument("--continue-on-page-error", action="store_true")
     parser.add_argument("--image-only", action="store_true")
     parser.add_argument("--note-lines", action="store_true")
+    parser.add_argument("--include-note-geometry", action="store_true")
     parser.add_argument("--layout", choices=("horizontal", "vertical-rtl"), default="horizontal")
     parser.add_argument("--language", choices=("auto", *LANGUAGES), default="auto")
     args = parser.parse_args()
@@ -417,5 +425,7 @@ if __name__ == "__main__":
                             or args.preview_dir is not None or args.image_only or args.continue_on_page_error
                             or not re.fullmatch(r"\d{1,4}", args.pages or "")):
         parser.error("--note-lines requires one horizontal page and default OCR")
+    if args.include_note_geometry and (args.layout != "horizontal" or args.image_only or args.note_lines):
+        parser.error("--include-note-geometry requires horizontal text extraction")
     raise SystemExit(main(args.filename, args.mode, args.pages, args.preview_dir, args.layout, args.language,
-                          args.continue_on_page_error, args.image_only, args.note_lines))
+                          args.continue_on_page_error, args.image_only, args.note_lines, args.include_note_geometry))

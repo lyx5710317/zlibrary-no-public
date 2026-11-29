@@ -114,10 +114,7 @@ try {
     return page.locator('#conversion-dialog').locator(`[data-conversion-job="${id}"]`);
   }
 
-  async function waitForConversion(button, target, expected = 'completed', action = 'start') {
-    const accepted = page.waitForResponse(response => response.url() === api('conversions/' + action));
-    await button.click();
-    const response = await accepted;
+  async function readConversionResult(response, target, expected) {
     const { job, error } = await response.json();
     assert.ok(response.ok(), error);
     assert.equal(job.format, target);
@@ -127,9 +124,24 @@ try {
     return result;
   }
 
+  async function waitForConversion(button, target, expected = 'completed', action = 'start') {
+    const [response] = await Promise.all([
+      page.waitForResponse(item => item.url() === api('conversions/' + action)), button.click(),
+    ]);
+    return readConversionResult(response, target, expected);
+  }
+
+  async function previewLocal(pages, expected = 'completed') {
+    const { selectionId } = await page.evaluate(() => window.desktopLibrary.chooseConversionFile());
+    const response = await page.request.post(api('conversions/start'), {
+      data: { selectionId, format: 'EPUB', requestId: randomUUID(), pages }, headers: { 'x-local-client': '1' },
+    });
+    return readConversionResult(response, 'EPUB', expected);
+  }
+
   async function submitConversion(target, expected, forceOcr = false) {
     if (forceOcr) {
-      if (!await conversionDialog.getByLabel('所有页面使用 OCR').isVisible()) await conversionDialog.getByText('识别设置', { exact: true }).click();
+      if (!await conversionDialog.getByLabel('所有页面使用 OCR').isVisible()) await conversionDialog.getByText('高级设置', { exact: true }).click();
       await conversionDialog.getByLabel('所有页面使用 OCR').check();
     }
     const result = await waitForConversion(conversionDialog.getByRole('button', { name: '开始转换' }), target, expected);
@@ -202,6 +214,7 @@ try {
   assert.equal(await readBook(localTxt.resultLibraryId), externalText);
 
   await chooseLocalFile(externalPdf);
+  assert.equal(await conversionDialog.locator('#conversion-preview-pages, #conversion-start-preview').count(), 0);
   const localPdfEpub = await submitConversion('EPUB');
   const localPdfText = await convert(localPdfEpub.resultLibraryId, 'TXT');
   assert.match(await readBook(localPdfText.resultLibraryId), /Offline book conversion/);
@@ -210,8 +223,7 @@ try {
   await writeFile(externalPreviewPdf, mixedPdf);
   const entriesBeforePreview = await libraryEntries();
   await chooseLocalFile(externalPreviewPdf);
-  await conversionDialog.locator('#conversion-preview-pages').fill('2');
-  const preview = await waitForConversion(conversionDialog.locator('#conversion-start-preview'), 'EPUB');
+  const preview = await previewLocal('2');
   assert.equal(preview.preview, true);
   assert.equal(preview.resultLibraryId, undefined);
   assert.deepEqual(await libraryEntries(), entriesBeforePreview, 'A preview cannot register a library item.');
@@ -260,8 +272,7 @@ try {
 
   const entriesBeforeRangeError = await libraryEntries();
   await chooseLocalFile(externalPreviewPdf);
-  await conversionDialog.locator('#conversion-preview-pages').fill('3');
-  const invalid = await waitForConversion(conversionDialog.locator('#conversion-start-preview'), 'EPUB', 'failed');
+  const invalid = await previewLocal('3', 'failed');
   assert.match(invalid.error, /页码/);
   assert.equal(invalid.resultLibraryId, undefined);
   assert.equal((await page.request.get(api('conversions/previews/' + invalid.id))).status(), 404);
