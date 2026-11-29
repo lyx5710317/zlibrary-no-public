@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -161,6 +161,7 @@ test('EPUB print jobs require the desktop renderer, keep their library result af
   const { open, dataDir } = await fixture(t);
   const file = path.join(dataDir, '本地样书.epub');
   await writeEpub(file, [{ text: '离线分页样书。' }]);
+  const canonicalFile = await realpath(file);
   const original = await readFile(file);
   const library = await createLocalLibrary({ dataDir, getJobs: () => [] });
   const libraryId = await library.addDerived({ sourceTitle: '本地样书', jobId: randomUUID(), file, format: 'EPUB' });
@@ -169,7 +170,7 @@ test('EPUB print jobs require the desktop renderer, keep their library result af
   await assert.rejects(standalone.start(request), /桌面版/);
   await standalone.close();
   const service = open({ library, epubPdfRenderer: async ({ input, output, signal }) => {
-    assert.equal(input, file);
+    assert.equal(input, canonicalFile);
     signal.throwIfAborted();
     await writeFile(output, '%PDF-1.7');
   } });
@@ -204,6 +205,7 @@ test('AZW3 output is independent from the Kindle reader and preserves job histor
   const kindleWriterPath = path.join(dataDir, 'writer.exe');
   await writeFile(kindleWriterPath, 'test worker');
   await writeEpub(file, [{ text: '繁體中文與日本語。' }]);
+  const canonicalFile = await realpath(file);
   const original = await readFile(file);
   const library = await createLocalLibrary({ dataDir, getJobs: () => [] });
   const libraryId = await library.addDerived({ sourceTitle: '書店', jobId: randomUUID(), file, format: 'EPUB' });
@@ -212,7 +214,7 @@ test('AZW3 output is independent from the Kindle reader and preserves job histor
   const cancelling = Promise.withResolvers();
   let attempts = 0;
   const service = open({ library, kindleWriterPath, convertAzw3: async ({ input, output, workerPath, signal }) => {
-    assert.equal(input, file);
+    assert.equal(input, canonicalFile);
     assert.equal(workerPath, kindleWriterPath);
     signal.throwIfAborted();
     attempts++;
