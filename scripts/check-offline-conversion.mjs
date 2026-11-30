@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { _electron as electron } from 'playwright-core';
 
 const executablePath = process.argv[2] && path.resolve(process.argv[2]);
 assert.ok(executablePath, 'Supply the packaged or installed Windows executable.');
-const userData = await mkdtemp(path.join(tmpdir(), 'zlib-offline-测试 '));
+const userData = await mkdtemp(path.join(await realpath(tmpdir()), 'zlib-offline-测试 '));
 const dataDir = path.join(userData, 'live');
 const externalDir = path.join(userData, '未入库文件');
 const original = '離線轉換\n\n日本語の本。\n';
