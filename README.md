@@ -21,15 +21,17 @@ ZlibraryNo 把电子书搜索、书单导入、下载和本地书库放在同一
 
 ## 安装与启动
 
-当前桌面验证版本为 1.1.8。
+从 [ZlibraryNo v1.1.8 桌面验证版](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.8) 下载对应系统的安装包。下载后可对照 [SHA-256 校验文件](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.8/SHA256SUMS.txt) 核验。
 
 | 环境 | 获取方式 | 适合使用的功能 |
 | --- | --- | --- |
-| Windows x64 | `desktop-validation-windows-x64` 中的 `Z-Library-Setup.exe` | 下载、书库、传书、CalibreNo、本机 MCP，以及随包提供的离线 OCR、Kindle 格式转换和小模型运行时 |
-| macOS Apple Silicon | `desktop-validation-macos-arm64` 中的 `.dmg` | 桌面下载、书库和本机 MCP。随包 OCR、部分 Kindle 格式转换及模型下载以 Windows x64 为准 |
+| Windows x64（Intel / AMD） | [下载 Windows 安装包（.exe）](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.8/ZlibraryNo-1.1.8-windows-x64-setup.exe) | 下载、书库、传书、CalibreNo、本机 MCP，以及随包提供的离线 OCR、Kindle 格式转换和小模型运行时 |
+| macOS Apple Silicon（arm64） | [下载 macOS 安装包（.dmg）](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.8/ZlibraryNo-1.1.8-macos-arm64.dmg) | 桌面下载、书库和本机 MCP。随包 OCR、部分 Kindle 格式转换及模型下载以 Windows x64 为准 |
 | 本地网页版 | 克隆源码后使用 Node.js 启动 | 在浏览器里搜索、管理下载和查看书库 |
 
-桌面测试包从 GitHub Actions 的 **Desktop validation builds** 获取。登录 GitHub，打开目标提交对应的成功构建，在 **Artifacts** 下载适合系统的 ZIP。解压后，Windows 运行 `Z-Library-Setup.exe`，macOS 打开 `.dmg` 并把应用拖到「应用程序」。校验文件 `SHA256SUMS.txt` 与构建记录 `build-evidence.json` 随产物提供。构建的 Git 提交决定包内的功能，验证包可能未签名，产物也会过期。 [桌面验证构建](https://github.com/lyx5710317/zlibrary-no-public/actions/workflows/desktop.yml) · [GitHub 产物下载说明](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts) · [发布与签名](docs/RELEASING.md)
+Windows 运行下载的 `.exe`。macOS 打开 `.dmg` 后，将应用拖到「应用程序」。
+
+若要验证指定 Git 提交，可从 GitHub Actions 的 **Desktop validation builds** 获取。登录 GitHub，打开目标提交对应的成功构建，在 **Artifacts** 下载适合系统的 ZIP。解压后，Windows 运行 `Z-Library-Setup.exe`，macOS 打开 `.dmg` 并把应用拖到「应用程序」。校验文件 `SHA256SUMS.txt` 与构建记录 `build-evidence.json` 随产物提供。构建的 Git 提交决定包内的功能，验证包可能未签名，产物也会过期。 [桌面验证构建](https://github.com/lyx5710317/zlibrary-no-public/actions/workflows/desktop.yml) · [GitHub 产物下载说明](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts) · [发布与签名](docs/RELEASING.md)
 
 本地网页版需要 Node.js 22+。如果希望 Node 下载通道读取系统的 HTTP/HTTPS 代理环境变量，建议用 Node.js 24.14+。在项目目录运行以下命令。Windows 也可使用 `start.bat`。
 
@@ -125,7 +127,7 @@ MCP 通过本机 `stdio` 把 Agent 接到桌面应用。ZlibraryNo 和客户端�
 
 在「AI 配置 → PDF 默认处理方式」选择本地规则、本地小模型或自定义 API。新任务可以临时改选。选择自定义 API 时，对应书页文字会提交给你配置的模型服务。
 
-打开「AI 配置 → 本地语义模型」查看 `qwen35-08b-zlibrary-pdf-reflow`。Windows x64 桌面版在点击「下载模型」后获取约 812 MB 权重。安装并启用后，在横排扫描 PDF 转 EPUB 时可断网识别脚注、尾注和可配对的正文引用。启用状态会在重启后保留。 [模型用法与限制](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#qwen35-08b-zlibrary-pdf-reflow-pdf-注释试用)
+打开「AI 配置 → 本地语义模型」查看 `qwen35-08b-zlibrary-pdf-reflow`。Windows x64 桌面版在点击「下载模型」后获取约 812 MB 权重。安装并启用后，在横排扫描 PDF 转 EPUB 时可断网识别脚注、尾注和可配对的正文引用。启用状态会在重启后保留。 [模型用法与限制](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#qwen35-08b-zlibrary-pdf-reflow-pdf-注释试用) · [模型发布与校验](https://github.com/lyx5710317/zlibrary-no-models/releases/tag/v0.1.0-preview.2)
 
 ![本地语义模型说明、下载体积和启用开关](docs/images/readme-local-model.png)
 
