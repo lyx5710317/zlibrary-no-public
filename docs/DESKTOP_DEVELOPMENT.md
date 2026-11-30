@@ -1,6 +1,6 @@
 # ZlibraryNo 开发技术文档
 
-以现有 Node.js 下载引擎为基础，先交付可安装的 Windows 和 macOS 应用，再改造高频操作。Android 需要先验证登录、文件保存和后台传输，再确定首版范围。本文记录桌面架构和后续验收计划，以 [上游 main 的基线提交](https://github.com/lcyy052/Zlib-downloader-public/tree/7ab047e6436e9f61d8597823987aa5a6f44ed1f9) 为起点。
+以现有 Node.js 下载引擎为基础，先交付可安装的 Windows 和 macOS 应用，再改造高频操作。Android 需要先验证登录、文件保存和后台传输，再确定首版范围。本文记录 ZlibraryNo 的桌面架构和后续验收计划。 [代码来源与许可](../THIRD_PARTY_NOTICES.md)
 
 当前 1.1.8 Windows x64 本地验证版已接入书库和传书、内置格式转换、PDF 逐页处理、Markdown／JSONL 导出、AI 辅助分段和本地 MCP。相关功能与验证边界另见 [转换、AI 与 MCP 开发计划](CONVERSION_AI_MCP_DEVELOPMENT.md) · [发布验收范围](RELEASING.md#当前验证版本)。
 

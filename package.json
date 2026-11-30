@@ -6,7 +6,15 @@
   "type": "module",
   "productName": "Z-Library",
   "author": "Z-Library Local Library contributors",
-  "description": "Local browser-assisted ebook search and download manager",
+  "description": "ZlibraryNo ebook download manager and local library with offline conversion and MCP",
+  "homepage": "https://github.com/lyx5710317/zlibrary-no-public#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lyx5710317/zlibrary-no-public.git"
+  },
+  "bugs": {
+    "url": "https://github.com/lyx5710317/zlibrary-no-public/issues"
+  },
   "main": "desktop/main.js",
   "config": {
     "forge": "./desktop/forge.config.cjs"

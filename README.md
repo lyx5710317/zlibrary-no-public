@@ -2,9 +2,22 @@
 
 ZlibraryNo 把电子书搜索、书单导入、下载和本地书库放在同一个桌面应用里。Windows x64 版可离线转换电子书、识别扫描 PDF、导出 Markdown 和 JSONL，也可以把书发送到阅读器或交给 CalibreNo 整理。支持本机 MCP 的 Agent 可查询书库，并按你授予的权限发起任务。
 
-这是独立的非官方项目。请只获取你有权下载的书籍，并在应用打开的专用浏览器中亲自完成登录和验证。
+这是独立的非官方项目。请只获取你有权下载的书籍。
 
-**快速入口**　[安装](#安装与启动) · [让 Agent 协助安装](#让-agent-协助安装) · [配置 MCP](#配置本机-mcp) · [转换与导出](#离线转换与导出)
+**快速入口**　[首次使用](#首次使用) · [安装](#安装与启动) · [让 Agent 协助安装](#让-agent-协助安装) · [配置 MCP](#配置本机-mcp) · [转换与导出](#离线转换与导出)
+
+## 首次使用
+
+先[安装并打开 ZlibraryNo](#安装与启动)，确认电脑上已安装 Google Chrome 或 Microsoft Edge。
+
+1. **填写或更换 Z-Library 地址。** 打开「设置 → 账号与站点」，在「站点地址」填入你已确认可以访问的 Z-Library 首页网址。填写 `https://域名/` 格式的根地址，然后点「保存账号与站点设置」。以后网站域名变动，回到这里更换地址。换域名后可能需要重新登录。
+2. **登录 Z-Library。** 在同一页点「打开登录浏览器」，在弹出的专用浏览器里登录你的 Z-Library 账号，按网站提示完成验证。回到应用点「检查登录状态」。搜索页显示「登录账号」时，也可以从那里打开登录浏览器。
+3. **下载第一本书。** 打开「搜索书籍」，输入书名或作者，选好版本后点「下载」。如果总队列暂停，到「下载管理」点「继续全部下载」。下载完成后可在「我的书库」打开书籍。
+4. **下次打开时恢复会话。** 可在「账号与站点」开启「启动时恢复登录会话」并保存。应用启动时会检查已保存的会话。会话过期或站点要求验证时，再打开登录浏览器处理。
+
+下图的 `https://demo.example` 用于演示填写格式。请使用你自己确认的站点地址。
+
+![账号与站点中的登录入口、站点地址和保存按钮](docs/images/readme-account-site.png)
 
 ## 安装与启动
 
@@ -17,8 +30,6 @@ ZlibraryNo 把电子书搜索、书单导入、下载和本地书库放在同一
 | 本地网页版 | 克隆源码后使用 Node.js 启动 | 在浏览器里搜索、管理下载和查看书库 |
 
 桌面测试包从 GitHub Actions 的 **Desktop validation builds** 获取。登录 GitHub，打开目标提交对应的成功构建，在 **Artifacts** 下载适合系统的 ZIP。解压后，Windows 运行 `Z-Library-Setup.exe`，macOS 打开 `.dmg` 并把应用拖到「应用程序」。校验文件 `SHA256SUMS.txt` 与构建记录 `build-evidence.json` 随产物提供。构建的 Git 提交决定包内的功能，验证包可能未签名，产物也会过期。 [桌面验证构建](https://github.com/lyx5710317/zlibrary-no-public/actions/workflows/desktop.yml) · [GitHub 产物下载说明](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts) · [发布与签名](docs/RELEASING.md)
-
-真实站点下载需要本机安装 Chrome 或 Edge。打开程序后，点「登录账号」，在独立浏览器窗口完成登录。可在「设置 → 账号与站点」打开启动时恢复登录会话。会话过期时，回到专用浏览器重新登录。
 
 本地网页版需要 Node.js 22+。如果希望 Node 下载通道读取系统的 HTTP/HTTPS 代理环境变量，建议用 Node.js 24.14+。在项目目录运行以下命令。Windows 也可使用 `start.bat`。
 
@@ -152,4 +163,4 @@ npm run desktop:make -- --arch=x64
 
 macOS 将打包参数改成 `--arch=arm64`。桌面和浏览器验收使用隔离数据。 [贡献与截图复现](CONTRIBUTING.md) · [桌面开发](docs/DESKTOP_DEVELOPMENT.md) · [转换、AI 和 MCP 开发文档](docs/CONVERSION_AI_MCP_DEVELOPMENT.md) · [发布指南](docs/RELEASING.md)
 
-项目采用 [MIT 许可证](LICENSE)。第三方组件见 [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.md)。上游项目为 [lcyy052/Zlib-downloader-public](https://github.com/lcyy052/Zlib-downloader-public)。
+项目采用 [MIT 许可证](LICENSE)。代码来源与第三方组件见[许可说明](THIRD_PARTY_NOTICES.md)。 [问题反馈](https://github.com/lyx5710317/zlibrary-no-public/issues)

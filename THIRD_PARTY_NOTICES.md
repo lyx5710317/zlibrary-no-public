@@ -2,6 +2,7 @@
 
 本项目源码使用 MIT 许可证，依赖与外部服务的授权分别处理。
 
+- **早期下载引擎**继承自 `lcyy052/Zlib-downloader-public` 的 `7ab047e` 基线，采用 MIT 许可证。项目随附的 `LICENSE` 保留原版权声明与许可文本。 [源码基线](https://github.com/lcyy052/Zlib-downloader-public/tree/7ab047e6436e9f61d8597823987aa5a6f44ed1f9) · [MIT 许可证](LICENSE)
 - **Lucide 图标**用于导航、视图和操作菜单，随应用本地提供。图标使用 ISC 许可证，其中源自 Feather 的图形使用 MIT 许可证。[随附许可证](public/icons-LICENSE.txt)
 - **Inter 4.001 和 Geist Mono 1.701** 用于设置界面，沿用 CalibreNo 所用的字体文件。两套字体均以 SIL Open Font License 1.1 随应用分发，可离线加载。 [Inter 项目](https://github.com/rsms/inter) · [Inter 许可证](public/fonts/Inter-OFL.txt) · [Geist 项目](https://github.com/vercel/geist-font) · [Geist Mono 许可证](public/fonts/GeistMono-OFL.txt)
 - **playwright-core**：由 Microsoft 及贡献者维护，Apache-2.0。依赖版本以 package-lock.json 为准。源码：[microsoft/playwright](https://github.com/microsoft/playwright)，许可证随 npm 安装保存在 node_modules/playwright-core/LICENSE。桌面包保留依赖中的许可证和 NOTICE，源码 ZIP 不包含 node_modules。

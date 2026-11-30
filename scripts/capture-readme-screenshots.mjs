@@ -17,18 +17,20 @@ const library = snapshot.queue.jobs.filter(job => knownBookIds.has(job.book.id))
   ...book, filename: `${book.title}.${book.format.toLowerCase()}`, available: true, editions: [],
 }));
 const loginShot = { view: 'search', filename: 'readme-open-login-browser.png' };
+const accountShot = { view: 'settings', filename: 'readme-account-site.png', category: '[data-settings="site-settings-title"]' };
 const settingsShot = { view: 'settings', filename: 'readme-settings.png', category: '[data-settings="download-settings-title"]' };
 const featureShots = [
   { view: 'booklist', filename: 'readme-booklist.png' },
   { view: 'queue', filename: 'readme-download-manager.png' },
   { view: 'library', filename: 'readme-library.png', ready: '#local-library-results .library-cover-tile' },
+  accountShot,
   settingsShot,
   { view: 'ai', filename: 'readme-local-model.png', category: '[data-ai-settings="model"]', ready: '#jupiter-model-download:enabled' },
   { view: 'ai', filename: 'readme-mcp.png', category: '[data-ai-settings="mcp"]', ready: '#mcp-tool-groups table' },
 ];
 let shots = [loginShot, ...featureShots];
 if (process.argv.includes('--session-only')) shots = [loginShot];
-if (process.argv.includes('--settings-only')) shots = [settingsShot];
+if (process.argv.includes('--settings-only')) shots = [accountShot, settingsShot];
 const server = createServer(async (req, res) => {
   const asset = rendererAssets[new URL(req.url, 'http://localhost').pathname];
   if (req.method !== 'GET' || !asset) { res.writeHead(404); res.end(); return; }
@@ -86,7 +88,7 @@ try {
     if (ready) await page.locator(ready).first().waitFor();
     await page.evaluate(() => scrollTo(0, 0));
     await page.evaluate(() => document.fonts.ready);
-    if (view === 'settings') {
+    if (category === settingsShot.category) {
       await page.locator('#view-settings').evaluate(section => {
         for (const selector of ['#site-url', '#download-directory-input']) {
           const input = section.querySelector(selector);
@@ -103,7 +105,12 @@ try {
     assert.equal(await page.locator('#demo-banner').isVisible(), true);
     if (view === 'booklist' || view === 'queue') assert.match(visibleText, /示例书单/);
     assert.doesNotMatch(visibleInputs, /https?:\/\/(?!demo\.example(?:\/|$))/i);
-    if (view === 'settings') {
+    if (category === accountShot.category) {
+      assert.equal(await page.locator('#site-url').inputValue(), snapshot.settings.site);
+      assert.equal(await page.locator('#settings-login').isVisible(), true);
+      assert.equal(await page.locator('#settings-form button[type="submit"]').isVisible(), true);
+    }
+    if (category === settingsShot.category) {
       assert.equal(await page.locator('#site-url').inputValue(), '（已隐藏）');
       assert.equal(await page.locator('#download-directory-input').inputValue(), '（已隐藏）');
       assert.doesNotMatch(visibleText + '\n' + visibleInputs, /https?:\/\/|[a-z]:[\\/]|downloads\/demo/i);
