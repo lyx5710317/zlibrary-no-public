@@ -94,14 +94,20 @@ const squirrelMetadata = [
   '} finally { $zip.Dispose() }',
 ].join('\n');
 
-async function checkBundle(archive, expected) {
+async function checkBundle(archive, expected, platform) {
   const { extractFile, listPackage } = await import('@electron/asar');
   const manifest = JSON.parse(extractFile(archive, 'package.json'));
   if (manifest.name !== expected.name || manifest.main !== expected.main || manifest.version !== expected.version) {
     throw new Error(`Packaged application manifest does not match ${expected.name} ${expected.version}`);
   }
-  if (listPackage(archive).some(entry => /(^|[\\/])model-feed([\\/]|$)|\.gguf$/i.test(entry))) {
+  const entries = listPackage(archive).map(entry => entry.replaceAll('\\', '/'));
+  if (entries.some(entry => /(^|\/)model-feed(\/|$)|\.gguf$/i.test(entry))) {
     throw new Error('Application archive contains model weights');
+  }
+  const windowIcon = platform === 'win32' ? '/desktop/app-icon.png' : '/desktop/tray.png';
+  if (!entries.includes(windowIcon) || entries.includes('/desktop/app-icon.ico') || entries.includes('/desktop/app-icon.icns')
+      || (platform === 'win32' && entries.includes('/desktop/tray.png'))) {
+    throw new Error(`Unexpected application archive icons for ${platform}`);
   }
 }
 
@@ -135,7 +141,7 @@ async function smokeTest(executable) {
 async function checkWindows(options, expected) {
   const { app, installer, arch, requireSigned, smoke } = options;
   const archive = path.join(path.dirname(app), 'resources', 'app.asar');
-  await checkBundle(archive, expected);
+  await checkBundle(archive, expected, 'win32');
   if (await readPeArchitecture(app) !== arch) throw new Error(`Windows application is not ${arch}`);
   const installerArch = await readPeArchitecture(installer);
   // The Squirrel bootstrap is commonly 32-bit even when its Electron payload is x64.
@@ -204,7 +210,7 @@ async function checkMac(options, expected) {
     if (slices.length !== 1 || slices[0] !== expectedSlice) throw new Error(`macOS app does not match architecture ${arch}`);
     const relativeArchive = path.join('Contents', 'Resources', 'app.asar');
     const archive = path.join(installed, relativeArchive);
-    await checkBundle(archive, expected);
+    await checkBundle(archive, expected, 'darwin');
     const appArchiveSha256 = await digest(archive);
     if (appArchiveSha256 !== await digest(path.join(app, relativeArchive))) throw new Error('Installed DMG app differs from the checked package');
     const appSignature = await macSignature(installed, requireSigned);

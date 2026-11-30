@@ -22,7 +22,7 @@ npm run test:booklist
 npm run test:download
 ```
 
-这些测试使用本地模拟资源与临时目录，不需要网站账号。生成公开示例截图：`npm run screenshots:public`，同样不连接真实服务。
+这些测试使用本地模拟资源与临时目录，不需要网站账号。`npm run screenshots:public` 将 README 示例截图写到 `out/readme-fixtures/`。人工核对后再更新 `docs/images/`。
 
 验证 Windows 随包 OCR 时，先构建桌面版，再运行 `node scripts/check-offline-conversion.mjs <打包后的应用路径>`。PDF 工作区与 Markdown／JSONL 写入器的独立回归可运行 `node --test test/pdf-workspace.test.js test/book-export.test.js`。 [桌面验收](docs/RELEASING.md)
 

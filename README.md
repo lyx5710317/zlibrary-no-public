@@ -1,174 +1,155 @@
 # ZlibraryNo
 
-在电脑上搜索电子书、导入书单、管理下载和整理本地书库。Windows 桌面版内置电子书转换、离线 PDF OCR、逐页重跑和续跑。EPUB、TXT、普通 FB2 与处理后的 PDF 可导出为 Markdown 和 JSONL。桌面版也可通过本机 MCP 连接 Agent。
+ZlibraryNo 把电子书搜索、书单导入、下载和本地书库放在同一个桌面应用里。Windows x64 版可离线转换电子书、识别扫描 PDF、导出 Markdown 和 JSONL，也可以把书发送到阅读器或交给 CalibreNo 整理。支持本机 MCP 的 Agent 可查询书库，并按你授予的权限发起任务。
 
-> 这是独立的非官方项目。请只下载你有权获取的内容，登录和验证由你在专用浏览器窗口里完成。程序按网站权限和额度工作。
+这是独立的非官方项目。请只获取你有权下载的书籍，并在应用打开的专用浏览器中亲自完成登录和验证。
+
+**快速入口**　[安装](#安装与启动) · [让 Agent 协助安装](#让-agent-协助安装) · [配置 MCP](#配置本机-mcp) · [转换与导出](#离线转换与导出)
 
 ## 安装与启动
 
-### 桌面版
+当前桌面验证版本为 1.1.8。
 
-| 平台 | 验证包 | 当前状态 |
+| 环境 | 获取方式 | 适合使用的功能 |
 | --- | --- | --- |
-| Windows x64 | `Z-Library-Setup.exe` | 1.1.8 验证构建，随包提供离线 PDF OCR 和 GGUF 推理运行时 |
-| macOS Apple Silicon | `.dmg` | 1.1.8 arm64 验证构建目标 |
-| Android | — | 处于规划阶段 |
+| Windows x64 | `desktop-validation-windows-x64` 中的 `Z-Library-Setup.exe` | 下载、书库、传书、CalibreNo、本机 MCP，以及随包提供的离线 OCR、Kindle 格式转换和小模型运行时 |
+| macOS Apple Silicon | `desktop-validation-macos-arm64` 中的 `.dmg` | 桌面下载、书库和本机 MCP。随包 OCR、部分 Kindle 格式转换及模型下载以 Windows x64 为准 |
+| 本地网页版 | 克隆源码后使用 Node.js 启动 | 在浏览器里搜索、管理下载和查看书库 |
 
-从对应提交的 **Desktop validation builds** 工作流运行中下载 `desktop-validation-windows-x64` 或 `desktop-validation-macos-arm64`，解压后打开安装器。若对应提交还没有产物，可通过工作流发起构建，或按下方开发说明自行打包。访问真实站点需要本机已安装 Chrome 或 Edge。Windows 验证包未签名，macOS 的签名和公证按正式发布流程执行。本文的 PDF 逐页处理、离线 OCR 和应用内模型验收以 Windows x64 为准。 [桌面验证构建](https://github.com/lyx5710317/zlibrary-no-public/actions/workflows/desktop.yml) · [发布指南](docs/RELEASING.md#桌面构建验收与正式签名)
+桌面测试包从 GitHub Actions 的 **Desktop validation builds** 获取。登录 GitHub，打开目标提交对应的成功构建，在 **Artifacts** 下载适合系统的 ZIP。解压后，Windows 运行 `Z-Library-Setup.exe`，macOS 打开 `.dmg` 并把应用拖到「应用程序」。校验文件 `SHA256SUMS.txt` 与构建记录 `build-evidence.json` 随产物提供。构建的 Git 提交决定包内的功能，验证包可能未签名，产物也会过期。 [桌面验证构建](https://github.com/lyx5710317/zlibrary-no-public/actions/workflows/desktop.yml) · [GitHub 产物下载说明](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts) · [发布与签名](docs/RELEASING.md)
 
-### 本地网页版
+真实站点下载需要本机安装 Chrome 或 Edge。打开程序后，点「登录账号」，在独立浏览器窗口完成登录。可在「设置 → 账号与站点」打开启动时恢复登录会话。会话过期时，回到专用浏览器重新登录。
 
-准备 Node.js 22+ 和 Chrome 或 Edge。需要由 Node 下载通道自动读取 HTTP/HTTPS 代理配置时，建议使用 Node.js 24.14+。从仓库下载源码后，在项目目录执行以下命令。
+本地网页版需要 Node.js 22+。如果希望 Node 下载通道读取系统的 HTTP/HTTPS 代理环境变量，建议用 Node.js 24.14+。在项目目录运行以下命令。Windows 也可使用 `start.bat`。
 
 ```sh
 npm ci --omit=dev
 npm run start:background
 ```
 
-Windows 也可以双击 `start.bat`。默认打开 [http://127.0.0.1:3210](http://127.0.0.1:3210)。遇到端口占用时，以终端显示的地址为准。退出时在同一目录运行 `npm run stop:background`。如果启动时指定了 `PORT`，停止时也使用相同的值。
+默认打开 `http://127.0.0.1:3210`，实际地址以终端输出为准。用 `npm run stop:background` 停止同一个项目的后台服务。只想体验界面可以运行 `npm run demo`，桌面源码演示使用 `npm run desktop:demo`。演示与真实数据分开保存。
 
-想先体验界面，可运行 `npm run demo`。安装开发依赖后，也可用 `npm run desktop:demo` 打开桌面演示。搜索 `Pride`、`Walden` 或「红楼梦」即可操作。演示下载只生成 `.demo.txt` 占位文件，演示数据与真实使用数据分别保存。
+## 让 Agent 协助安装
 
-## 使用流程
+将下面这段交给能操作你电脑或本地终端的 Agent。安装与 MCP 配置是两步，先确认应用能够打开。
 
-1. 点击搜索页的「登录账号」或侧栏的「请登录账号」，在程序打开的 Chrome 或 Edge 窗口里完成登录和验证。可在「设置 → 账号与站点」开启「启动时恢复登录会话」，让程序重启后在后台检查已有的浏览器会话。网站会话失效时，在专用浏览器中重新登录。
-2. 在「设置 → 账号与站点」确认 HTTPS 站点地址和浏览器运行方式，在「设置 → 下载」选择下载目录和同时下载数（1–3 本）。排查问题时可以切换为显示浏览器窗口。
-3. 搜索书籍或读取书单，确认版本后加入队列。如果总队列处于暂停状态，到「下载管理」点「继续全部下载」。
-4. 到「下载管理」看进度和暂停原因，或处理失败条目。已保存的文件可在「我的书库」里查找。
-5. Windows 桌面版可通过侧栏底部的「应用菜单 ⋯ → 退出 ZlibraryNo」安全结束程序。有任务运行时关闭窗口，可以选择继续后台运行或暂停并退出。网页版通过停止命令结束后台服务，关闭浏览器标签页后服务仍会运行。
+> 请帮我安装 ZlibraryNo。先确认本机系统和架构，从 `lyx5710317/zlibrary-no-public` 的 GitHub Actions 找到 **Desktop validation builds** 中与目标提交和本机平台匹配的成功构建。告诉我构建提交、安装包路径和 `build-evidence.json` 中的签名状态，并对照 `SHA256SUMS.txt` 核验下载文件。校验通过后请打开安装器，遇到系统确认或 GitHub 登录时由我处理。装好后启动应用，打开「AI 配置 → MCP 连接」，先等我确认授权范围。
 
-Windows 的最小化、最大化和关闭按钮位于应用右上角。拖动顶部空白处可移动窗口，双击可最大化或还原。侧栏底部的「应用菜单 ⋯」可导入 TXT / CSV 书单、选择本地电子书转换或打开下载文件夹。macOS 通过系统菜单栏执行相应操作。书单完成提醒可从侧栏底部的铃铛查看。
+Agent 使用已登录的 GitHub CLI 时，可按下面的顺序查找构建并下载。把 `RUN_ID` 换成第一条命令输出的目标构建 ID。macOS 将产物名改为 `desktop-validation-macos-arm64`。 [GitHub CLI 下载产物](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts#downloading-workflow-artifacts)
+
+```sh
+gh run list --repo lyx5710317/zlibrary-no-public --workflow desktop.yml --status success --limit 5
+gh run download RUN_ID --repo lyx5710317/zlibrary-no-public --name desktop-validation-windows-x64 --dir zlibraryno-setup
+```
+
+在 Windows 进入解压目录后可用 `Get-FileHash .\Z-Library-Setup.exe -Algorithm SHA256`，将结果与 `SHA256SUMS.txt` 中同名文件的摘要对照。校验不符或产物过期时，换用同一仓库里已验证的产物，或从所需提交自行构建。 [从源码构建](#开发与测试)
+
+## 配置本机 MCP
+
+MCP 通过本机 `stdio` 把 Agent 接到桌面应用。ZlibraryNo 和客户端需要在同一台电脑上运行。使用时保持 ZlibraryNo 打开。
+
+1. 打开「AI 配置 → MCP 连接」，点击「启用本地 MCP」，再点击「测试本机桥接」。通过后可以在「工具」表中查看可用工具和授权状态。
+2. 找到自己的客户端，点击「查看配置」和「复制配置」。使用应用在这台电脑上生成的内容，它包含当前可执行文件、桥接程序及注册文件的路径。
+3. 把 `zlibrary` 条目合并进客户端已有配置，然后新开会话或重启客户端。先做只读测试，例如「请使用 ZlibraryNo MCP 查询应用能力，并从我的书库按书名查找一本书」。
+4. 回到「MCP 连接」，点「刷新调用状态」，在「Agent 活动」中核对客户端、工具和调用结果。
+
+| 客户端 | 配置位置与验证 |
+| --- | --- |
+| Codex 桌面端 / CLI | 选择「Codex（TOML）」，将生成的 `[mcp_servers.zlibrary]` 和环境变量段合并到 `~/.codex/config.toml`。新开会话后用 `codex mcp list` 或 CLI 会话里的 `/mcp` 查看连接。也可按客户端中的 MCP 设置入口管理。 [Codex MCP 指南](https://learn.chatgpt.com/docs/extend/mcp?surface=cli) |
+| Qoder | 在「设置 → MCP 服务 → 我的服务 → 添加」打开 `~/.qoder-cn/mcp.json`，把生成的 `zlibrary` 条目合并到 `mcpServers`，再回到服务列表查看工具。 [Qoder MCP 指南](https://docs.qoder.cn/user-guide/guide-for-using-mcp) |
+| Kimi Code CLI | 选择「Kimi Code CLI」，合并到 `~/.kimi-code/mcp.json` 的 `mcpServers`。新开会话，用 `/mcp` 查看连接。 [本项目的 Kimi Code 验收记录](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#离线转换-skill) |
+| 其他本地客户端 | 应用列出千问办公、智谱 ZCode、TRAE、CodeBuddy CLI、Qwen Code、VS Code、Claude Code 和 Ollama + Codex 等配置。按客户端一行的提示使用对应 JSON 或 TOML，首次连接先做只读测试。 |
+
+可把这一段和应用复制出的配置一起交给 Agent。
+
+> 请把这份 ZlibraryNo MCP 配置合并到我当前客户端的用户配置，保留其他 MCP 服务和设置。先检查格式、文件路径和本机桥接结果。连接后只调用 `get_app_capabilities` 和 `search_library`，报告服务是否在线、有什么工具可用。需要新增权限时，先告诉我该在哪个选项里授权。
+
+默认授权支持查询书库、转换任务、下载状态和 CalibreNo 回执。要实际转换、联网查找版本、排队下载或发送到 CalibreNo，请分别启用需要的操作权限并保存。读取试转文字需要单独授权。应用关闭或 MCP 停用后，客户端连接会失效。重新安装、移动应用或停用后再启用时，建议重新复制配置。
+
+![MCP 本地连接、工具权限与工具表](docs/images/readme-mcp.png)
+
+### 给 Agent 安装 Skill
+
+从源码的 `skills/` 或应用包的 `resources/skills/` 复制所需的**整个目录**。Codex 可将目录放到项目的 `.agents/skills/`。Kimi Code CLI 可用 `--skills-dir` 指向包含 Skill 目录的父目录。已连接 MCP 后，在新会话按名称调用或直接描述任务。 [Skill 安装与实测](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#离线转换-skill)
+
+- **离线转换**。例如「在本地书库找这本 PDF，试转第 1 页给我看，经确认后转全书并告诉我 EPUB 在哪里」。 [zlibraryno-offline-conversion](skills/zlibraryno-offline-conversion/SKILL.md)
+- **下载与交接**。例如「找这本书的中文 EPUB，先列候选。我选择后，再下载并送到 CalibreNo，最后查入库回执」。首次发送前，在桌面选好 CalibreNo 的待整理目录。 [zlibraryno-calibreno-handoff](skills/zlibraryno-calibreno-handoff/SKILL.md)
 
 ## 当前功能与界面
 
-以下截图来自 1.1.6，书籍、书单、任务和额度状态均为隔离演示数据。
+截图使用 1.1.8 界面和隔离的演示数据。
 
-### 搜索书籍与比较版本
+### 搜书、书单和下载
 
-按书名、作者或 ISBN 搜索，按文件格式、语言和出版年份筛选。支持封面、网格和列表视图，可对比同一作品的不同版本、查看「本地已有」标记，再批量加入所选版本。
+按书名、作者或 ISBN 搜索，可按语言、格式和出版年份筛选。比较版本后选择所需文件，已有版本会标明「本地已有」。支持导入可访问的网站书单，或粘贴和导入 UTF-8 TXT / CSV 书目，由你确认匹配结果后入队。 [书单示例](examples/)
 
-![搜索书籍界面与打开登录浏览器入口](docs/images/readme-open-login-browser.png)
+![搜索结果与网格视图](docs/images/readme-open-login-browser.png)
 
-### 批量导入书单
+![书单读取及选择待下载书籍](docs/images/readme-booklist.png)
 
-支持可访问的网站书单，也能粘贴书目或导入 UTF-8 TXT / CSV 文件。网站书单分批读取，停止或出现中断时可查看并选择已读取的条目。TXT / CSV 书目会先匹配候选版本，由你确认后入队。网站书单单次最多读取 5,000 本，TXT / CSV 每批最多 200 本、1 MB。 [书单文件示例](examples/)
+「下载管理」显示进度、失败原因和书单完成提醒。总队列和各书单可分别暂停或继续。额度耗尽或站点限流时，任务保留在队列。下载目录、并发和额度恢复选项集中在「设置 → 下载」。
 
-![网站书单读取、书籍确认和批量加入](docs/images/readme-booklist.png)
+![下载管理的总控和书单记录](docs/images/readme-download-manager.png)
 
-### 下载控制与完成反馈
+### 本地书库
 
-- **各书单可独立管理。** 可在顶部暂停或继续总队列，也可单独暂停、继续或取消某个书单。恢复总队列时，单独暂停的书单仍保持暂停。
-- **进度和失败原因集中查看。** 下载页汇总当前任务、最近完成和书单记录。支持按状态筛选，并对失败条目单独重试或重新搜索同名版本。可读取传输字节时展示实际进度，浏览器原生下载期间显示等待状态。处理率包含失败和取消，成功数单独列出。
-- **保留因限额暂停的任务。** 明确识别到每日额度用完或网站返回 HTTP 429 时，暂停新下载并保留待处理任务，界面会显示对应原因。可在「设置 → 下载 → 额度恢复后自动继续」开启每日额度检查，默认关闭。只有确认账号的每日额度恢复后，程序才继续这类任务。
-- **完成结果可回看。** 书单结束后，应用内提醒会分别汇总成功、需处理、已存在和取消的数量，也可跳转到相关条目。桌面系统通知可在「提醒」中开启。
+用封面、网格或列表查看下载的书，按书名、作者或格式查找。桌面版可打开文件及文件夹，原件移动后可重新关联。转换结果以派生版本入库，任务记录与原件可以分别管理。
 
-![下载管理中的总控、进度、书单记录和完成反馈](docs/images/readme-download-manager.png)
+![书库封面视图和书籍操作](docs/images/readme-library.png)
 
-### 我的书库与文件整理
+### 离线转换与导出
 
-已保存的电子书可按书名、作者或格式查找，并可切换「封面」「网格」「列表」视图。书库会记住上次使用的视图。程序优先读取本地 EPUB 的封面，有可用的站点封面时可作为备选。桌面版可以直接打开文件、打开所在目录，文件移走后还可以重新关联。网页版可保存可用文件的副本。
+从「我的书库」打开书籍详情并选择「转换…」，或进「转换与导出 → 选择本地文件…」处理书库外的文件。Windows x64 桌面包可断网执行以下功能。 [格式细节与验收](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#普通电子书转换)
 
-网站书单按名称归档。匹配到可复用的本地文件时会跳过重复下载，保存新文件时避开已有文件名称。更改下载目录后，新任务使用新位置，历史记录保留原路径。清理下载记录会保留已经保存的文件。
+| 输入 | 可以得到的结果 |
+| --- | --- |
+| TXT、EPUB | TXT 与 EPUB 互转。可重排 EPUB 可切换为横排或右起竖排，也可导出 A4 PDF 或 Kindle AZW3 |
+| FB2、MOBI、AZW3 | 普通 FB2 及无 DRM 的 MOBI、AZW3 转 EPUB |
+| PDF | 用文字层或内置 OCR 转 EPUB。支持繁体和日文右起竖排原件的阅读顺序。全书逐页保存，可对照原页、单页或多页重跑，以及中断后补跑缺失页 |
+| EPUB、TXT、FB2、已处理的 PDF | 可一次导出 Markdown 和带原文定位的 JSONL。EPUB、TXT、FB2 的 Markdown 支持按章拆分，PDF JSONL 保留原页码 |
 
-![我的书库中的书籍查找及文件操作](docs/images/readme-library.png)
+「批量语料导出」可对 2–20 本书做质量筛选、去重和按作品划分训练集与验证集。 [PDF 工作区](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#pdf-逐页处理与双格式导出) · [批量语料导出](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#多书批量语料导出)
 
-### 离线转换与 PDF 逐页处理
+### PDF 的 AI 处理方式
 
-从「我的书库」选择一本书后点「转换…」，也可在「转换与导出 → 选择本地文件…」选择书库外的 TXT、EPUB、PDF、FB2、MOBI 或 AZW3。转换结果以新版本加入书库。Windows x64 安装包自带转换引擎和 OCR 模型，以下功能在断网时也可以使用。
+在「AI 配置 → PDF 默认处理方式」选择本地规则、本地小模型或自定义 API。新任务可以临时改选。选择自定义 API 时，对应书页文字会提交给你配置的模型服务。
 
-- **电子书格式。** 支持 TXT 与 EPUB 互转及普通 `.fb2` 转 EPUB。可重排 EPUB 可选择「EPUB 横排」或「EPUB 右起竖排」，保留章节、目录和资源。
-- **EPUB 转 PDF。** 在桌面版选择可重排 EPUB，在「转换成」中选 PDF。应用按原书阅读顺序生成 A4 纵向、横排的 PDF，正文可选取和搜索，每个正文文件另起一页。可从书库或本地文件开始，完成后在书库打开 PDF。 [格式与验收](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#普通电子书转换)
-- **MOBI 和 AZW3。** Windows x64 可将无 DRM 的 MOBI 和 AZW3 转成 EPUB，保留可读取的书名、作者、章节目录、封面和插图。 [格式与验收](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#普通电子书转换)
-- **EPUB 转 AZW3。** Windows x64 可从书库或本地文件选择无 DRM 的 EPUB，在「转换成」中选「AZW3（Kindle）」。转换完成后从书库点「打开所在目录」，通过 USB 将 AZW3 复制到支持 KF8 的 Kindle。使用 Send to Kindle 邮件时选择 EPUB 或 PDF。部分互动内容、媒体或排版有变化时，转换记录会提醒检查成品。 [格式与验收](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#普通电子书转换)
-- **PDF 直接转 EPUB。** 选择处理方式后点击「开始转换」。优先提取文字层，扫描页自动用本机 OCR。原件排版、原文语言和强制 OCR 在「高级设置」中，转换后可从任务详情查看逐页结果。繁体或日文的右起竖排原件可转换成横排 EPUB。
-- **全书逐页保存与重跑。** 在全书任务记录中点「查看逐页结果」，可对照原页、原始识别文字和整理后文字。更改当前页的语言、阅读方向或 OCR 设置后，点「重跑本页」。重启后仍可查看已保存的文字。查看原图或重跑时需要原 PDF，本地文件可重新关联。单页结果用于后续 PDF 文档导出。 [PDF 逐页处理与双格式导出](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#pdf-逐页处理与双格式导出)
-- **多页重跑。** 在逐页结果填入实际页码或范围，例如 `2, 5-8`，也可以点「填入待复核页」。设置本批的语言、阅读方向和识别方式后，点「重跑指定页」，每批最多 20 页。成功页逐页保存，失败页保留已有记录。任务结果可将失败页填入下一批。 [PDF 多页重跑](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#pdf-多页重跑)
-- **全书续跑。** 中断后从逐页结果点「继续转换全书」，应用用同一份原件继续处理缺失或此前读取失败的页，并从已保存的结果生成 EPUB。重启后的本地 PDF 需要重新选择原件。
+打开「AI 配置 → 本地语义模型」查看 `qwen35-08b-zlibrary-pdf-reflow`。Windows x64 桌面版在点击「下载模型」后获取约 812 MB 权重。安装并启用后，在横排扫描 PDF 转 EPUB 时可断网识别脚注、尾注和可配对的正文引用。启用状态会在重启后保留。 [模型用法与限制](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#qwen35-08b-zlibrary-pdf-reflow-pdf-注释试用)
 
-### Markdown 与 JSONL 导出
+![本地语义模型说明、下载体积和启用开关](docs/images/readme-local-model.png)
 
-在书库中对 EPUB、TXT 或普通 FB2 点「导出…」，也可选择本地文件后把操作切换到「导出文档」。PDF 在全书逐页结果齐全后，从任务中的「查看逐页结果」进入并点击「导出 Markdown / JSONL」。两种格式都可单选或一次导出到同一目录，任务完成后可直接打开结果目录。
+### 传到阅读器和 CalibreNo
 
-- **Markdown。** 默认生成全书 `book.md`。EPUB、TXT 和普通 FB2 可在「Markdown 文件」中选择「按章拆分」，打开 `index.md` 即可进入各章。章节之间使用相对链接，保留可提取的脚注和图片，可与 JSONL 同次导出。PDF 正文按物理页码组织，勾选「跨页合段」后，合并段落会标明涉及的原页。
-- **JSONL。** `corpus.jsonl` 包含逐条正文和原文定位。EPUB 保留书内锚点，TXT 保留源文件行号，FB2 使用章节 ID，PDF 使用 `source.locators[].page`。PDF 跨页片段包含两个原页的定位，已保存的 PDF 逐页文字可以在原件移动后继续导出。 [知识库与语料导出](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#8-知识库与语料导出)
-- **批量语料。** 在「转换与导出 → 批量语料导出」选取 2–20 个书库 EPUB、TXT、普通 FB2 或已处理的 PDF。可跳过待复核片段、检查正文重复，以及按作品划分训练集和验证集。输出包含 JSONL 和统计清单 `manifest.json`。 [多书批量语料导出](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#多书批量语料导出)
+- **Kindle**。在「设置 → 传书」填写已授权的发件邮箱、SMTP 和 Kindle 收件地址。邮件支持 EPUB、PDF、TXT。转换得到的 AZW3 可通过 USB 复制到兼容设备。
+- **微信读书**。通过专用浏览器扫码登录后发送 EPUB。在手机确认书已出现后，可在「最近传书记录」点「确认已导入」。
+- **BOOX**。电脑和阅读器在同一网络时，使用 BOOXDrop 显示的设备地址。也可打开相应的官方传书网页。
+- **CalibreNo**。第一次点「送到 CalibreNo」时手动选它的待整理目录。以后点击即发送，副本以原文件名保存。「发送记录」可查看待入库或已入库状态。
 
-### 可选 AI 分段
+### 设置与诊断
 
-在「AI配置 → PDF 默认处理方式」可保存本地规则、本地小模型或自定义 API，新建 PDF 任务也可临时改选。Windows x64 的 `qwen35-08b-zlibrary-pdf-reflow` 按需从 GitHub 下载。启用后可在转换横排扫描 PDF 时离线识别脚注、尾注和正文引用，并将通过校验的标注写入 EPUB。 [AI 配置与 PDF 任务](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#4-ai-配置页)
+「设置」使用左侧分类和右侧内容，集中管理账号与站点、下载、传书、外观和诊断。「AI 配置」采用同样的布局。在宽窗口中，两页内容框向下延伸到页脚上方，较长的内容在右侧滚动。
 
-### 本机 Agent 和 MCP
+![新版双栏设置的下载目录和队列选项](docs/images/readme-settings.png)
 
-在「AI配置 → MCP 连接」启用本地 MCP，选择客户端并按提示复制配置和试用指令。连接期间保持 ZlibraryNo 运行。首次启用可查书籍详情、派生版本和转换任务，提交、取消及读取试转正文可分别授权。页面显示桥接自检和本次运行的 Agent 活动，可从相关调用定位转换任务，再打开试转或成品。 [MCP 工具与客户端验收范围](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#6-本地-mcp-接入)
+运行有问题时，可到「设置 → 诊断与本地数据」检查站点、浏览器会话和磁盘。关窗时若有任务运行，可选择继续后台处理或保存状态后退出。
 
-离线转换 Skill 可以安装到支持 `SKILL.md` 的 Agent。它涵盖找书、选页试转、确认后转全书和查找派生版本。 [离线转换 Skill](skills/zlibraryno-offline-conversion/SKILL.md) · [安装和试用](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#离线转换-skill)
+## 本地数据
 
-Agent 也可查下载状态和 CalibreNo 入库回执。要让 Agent 在线找版本、提交下载并发送，在「AI配置 → MCP 连接」分别启用对应权限。发送沿用桌面选好的待整理文件夹，CalibreNo 收取后可查回入库结果。 [下载与 CalibreNo 交接 Skill](skills/zlibraryno-calibreno-handoff/SKILL.md) · [流程和权限](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#下载与-calibreno-交接)
-
-### 发送到阅读器
-
-在「我的书库」或「下载管理」的已完成书籍旁点击「发送到…」。连接配置和最近传书记录在「设置 → 传书」。
-
-- **Kindle**。在亚马逊的个人文档设置里添加允许的发件邮箱，再配置 Kindle 收件地址和发件邮箱的 SMTP 信息。支持 EPUB、PDF、TXT。邮件附件应小于 50 MB，也受发件邮箱的限制。大文件可用官方 Send to Kindle 网页手动上传。桌面版使用系统凭证存储保护授权码。使用源码启动的网页版从 `KINDLE_SMTP_SECRET` 环境变量读授权码。
-- **微信读书**。在传书设置中打开专用浏览器扫码登录，之后可从应用选择 EPUB，交由微信读书官网处理。待确认的书已在手机书架中时，可在「最近传书记录」点击「确认已导入」。该操作只更新本地记录。
-- **BOOX**。让设备和电脑连接同一网络，在设备上开启 BOOXDrop，将屏幕显示的局域网地址填入设置。兼容的固件可直接收书，其他固件可使用设备自带上传页。跨网发送可使用设备所选服务器对应的官方 Send2BOOX 网页。
-
-传书状态独立于下载。邮件已发送表示发件服务器已接受邮件，设备还需要同步。结果待确认时，请先检查目标。传书由用户手动选择，演示模式模拟结果。
-
-### 送到 CalibreNo
-
-在书籍菜单或下载管理点「送到 CalibreNo」。首次手动选择待整理文件夹后直接发送，以后沿用所选目录。发送的副本保留原文件名。
-
-在「发送记录」点「在 CalibreNo 中收取」，也可在 CalibreNo 的「待整理 → 添加文件夹」选取同一目录。在「发送记录」刷新可查看入库结果，也可更换文件夹。
-
-### 明暗主题与故障诊断
-
-在「设置 → 外观」切换明亮与暗色主题，重启后保留选择。Windows 右上角的窗口按钮与应用菜单随主题切换。Windows 版使用自定义应用和任务栏图标。站点地址、浏览器、下载位置、并发和额度检查集中在同一设置页。
-
-「设置 → 诊断与本地数据 → 检查运行环境」可以分项检查站点连接、浏览器、账号会话、目录可写性和存储空间，必要时可复制脱敏诊断摘要。
-
-![设置中的外观切换、站点和下载设置](docs/images/readme-settings.png)
-
-![Windows 版暗色主题下的顶部菜单](docs/images/readme-dark-menu.png)
-
-## 本地数据与使用限制
-
-- **本地数据。** 桌面版把设置、队列、日志、独立浏览器会话和 PDF 逐页记录保存在系统应用数据目录下的 `Z-Library Local Library`。真实模式使用 `live`，演示模式使用 `demo`。正式下载默认保存在系统下载文件夹中的 `Z-Library` 子目录。Markdown 和 JSONL 保存到用户选择的目录。PDF 分段选用「自定义API Key」时，应用向所配置的模型服务提交待判断的书页文字。
-- **网页版目录。** 项目目录的 `.data/live/` 和 `.data/demo/` 分别保存状态，默认下载目录为 `downloads/books/` 和 `downloads/demo/`。服务仅监听 `127.0.0.1`。分享诊断信息前请核对脱敏内容，并妥善保管登录会话。 [安全说明](SECURITY.md)
-- **可恢复的队列记录。** 退出时保存任务，重启后的待处理任务可以继续。队列文件有备份，从备份恢复后会暂停等待确认。暂停或退出会中断相关传输，恢复任务时可能从头传输该文件。
-- **旧版数据迁移。** 先安全停止旧版服务，再通过「设置 → 诊断与本地数据 → 本地文件与会话 → 导入旧版数据」选择旧项目目录。已保存的书籍保留原位置，迁移后请重新登录。
-- **网站状态会变化。** 可用资源、下载额度与速度由站点、账号、网络和代理决定。Windows 上已验证本地演示流程，站点登录与真实下载按各次环境验收。
+桌面版把会话、任务、设置及 PDF 逐页结果保存在系统应用数据目录的 `Z-Library Local Library/live` 下。演示使用 `demo`。默认下载位置为系统下载文件夹下的 `Z-Library`。网页版使用项目内的 `.data/live` 和 `downloads/books`，服务仅监听回环地址。需要迁移旧记录时，可先退出旧程序，再用「设置 → 诊断与本地数据 → 本地文件与会话 → 导入旧版数据」。 [安全说明](SECURITY.md) · [维护与数据目录](docs/HANDOFF.md)
 
 ## 开发与测试
 
-推荐用 Node.js 24 和 npm 10.9+。应用由 Electron 桌面壳、本地 Node.js 服务、原生网页界面和 Playwright 浏览器协作组成。
+建议使用 Node.js 24、npm 10.9+ 和 Chrome。Windows x64 打包还需要 64 位 Python 3.11。macOS Apple Silicon 请在原生 arm64 环境打包。构建产物位于 `out/make/`。
 
 ```sh
 npm ci
 npm run check
 npm test
-npm run test:release
 npm run release:check
 npm run test:desktop
-npm run test:queue-controls
-node scripts/check-appearance.mjs
+npm run desktop:make -- --arch=x64
 ```
 
-桌面测试使用隔离演示数据。浏览器界面及浏览器传输测试需要本机 Chrome。`npm run test:ui` 会修改它连接的演示队列，请使用 `TEST_ORIGIN` 指向单独启动的演示服务。 [贡献指南](CONTRIBUTING.md) · [本地检查流程](.github/workflows/ci.yml)
+macOS 将打包参数改成 `--arch=arm64`。桌面和浏览器验收使用隔离数据。 [贡献与截图复现](CONTRIBUTING.md) · [桌面开发](docs/DESKTOP_DEVELOPMENT.md) · [转换、AI 和 MCP 开发文档](docs/CONVERSION_AI_MCP_DEVELOPMENT.md) · [发布指南](docs/RELEASING.md)
 
-Windows x64 上准备 64 位 Python 3.11，再运行 `npm run desktop:make -- --arch=x64`。安装包随附 PDF 识别组件、OCR 模型和固定版本的 `llama.cpp` CPU 运行时。已有官方 `llama-b12683-bin-win-cpu-x64.zip` 时，可将构建环境变量 `ZLIB_LLAMA_ARCHIVE` 指向该文件。构建脚本校验归档大小和 SHA-256 后再解包。 [构建脚本](scripts/build-llama-runtime.mjs) · [llama.cpp b12683](https://github.com/ggml-org/llama.cpp/releases/tag/b12683)
-
-Mac Apple Silicon 上运行 `npm run desktop:make -- --arch=arm64`。验证安装包输出到 `out/make/`。若 Windows 的 Squirrel 在写入图标时报告 `Fatal error: Unable to load file`，请使用纯 ASCII 的项目路径，并将当前终端的 `TEMP`、`TMP` 指向已存在的纯 ASCII 路径后重试。 [Windows 新装、升级与卸载验收](https://github.com/lyx5710317/zlibrary-no-public/actions/workflows/windows-install.yml)
-
-Windows x64 打包版已使用隔离样本验收断网 OCR、单页重跑、重启恢复和双格式导出。繁体与日文竖排样张已核对列顺序，复杂古籍仍需用实际样书验收。 [转换与导出验收记录](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#pdf-逐页处理与双格式导出)
-
-## 项目文档
-
-- [桌面开发与 Android 路线](docs/DESKTOP_DEVELOPMENT.md)
-- [电子书转换、AI 与 MCP 开发计划](docs/CONVERSION_AI_MCP_DEVELOPMENT.md)
-- [技术交接与维护](docs/HANDOFF.md)
-- [技术设计复盘](docs/TECHNICAL_BLOG.md) · [实现细节](docs/TECHNICAL_BLOG_DEEP_DIVE.md)
-- [发布、签名与隐私审查](docs/RELEASING.md)
-- [第三方依赖说明](THIRD_PARTY_NOTICES.md)
-
-项目源码采用 [MIT 许可证](LICENSE)。上游项目为 [lcyy052/Zlib-downloader-public](https://github.com/lcyy052/Zlib-downloader-public)。
+项目采用 [MIT 许可证](LICENSE)。第三方组件见 [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.md)。上游项目为 [lcyy052/Zlib-downloader-public](https://github.com/lcyy052/Zlib-downloader-public)。

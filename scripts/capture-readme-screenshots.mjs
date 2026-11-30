@@ -5,17 +5,26 @@ import { readFile, mkdir } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 import { readmeScreenshotState } from './readme-screenshot-data.mjs';
+import { jupiterAsset } from '../src/jupiter-model.js';
+import { mcpToolCatalog } from '../src/mcp-stdio.js';
+import { defaultMcpPermissions } from '../src/mcp-tool-access.js';
 
 // No production state is read, including saved files or running local services.
-// These fixtures are local diagnostics. The README uses separate captures from the running app.
+// Review the generated images before copying them into the published documentation.
 const snapshot = readmeScreenshotState();
 const knownBookIds = new Set(snapshot.queue.jobs.filter(job => job.status === 'completed').map(job => job.book.id));
-const loginShot = { view: 'search', filename: 'readme-open-login-browser.png', button: '#login' };
-const settingsShot = { view: 'settings', filename: 'readme-settings.png' };
+const library = snapshot.queue.jobs.filter(job => knownBookIds.has(job.book.id)).map(({ book }) => ({
+  ...book, filename: `${book.title}.${book.format.toLowerCase()}`, available: true, editions: [],
+}));
+const loginShot = { view: 'search', filename: 'readme-open-login-browser.png' };
+const settingsShot = { view: 'settings', filename: 'readme-settings.png', category: '[data-settings="download-settings-title"]' };
 const featureShots = [
-  settingsShot,
   { view: 'booklist', filename: 'readme-booklist.png' },
   { view: 'queue', filename: 'readme-download-manager.png' },
+  { view: 'library', filename: 'readme-library.png', ready: '#local-library-results .library-cover-tile' },
+  settingsShot,
+  { view: 'ai', filename: 'readme-local-model.png', category: '[data-ai-settings="model"]', ready: '#jupiter-model-download:enabled' },
+  { view: 'ai', filename: 'readme-mcp.png', category: '[data-ai-settings="mcp"]', ready: '#mcp-tool-groups table' },
 ];
 let shots = [loginShot, ...featureShots];
 if (process.argv.includes('--session-only')) shots = [loginShot];
@@ -33,7 +42,7 @@ const previewOrigin = 'http://127.0.0.1:' + server.address().port;
 let browser, mutationAttempts = 0, externalRequests = 0;
 try {
   browser = await chromium.launch({ channel: 'chrome', headless: true });
-  const page = await browser.newPage({ viewport: { width: 1440, height: 1080 }, deviceScaleFactor: 1 });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 840 }, deviceScaleFactor: 1 });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.route('**/*', async route => {
@@ -42,20 +51,40 @@ try {
     if (request.method() === 'POST' && url.pathname === '/api/library/known') {
       return route.fulfill({ json: { books: request.postDataJSON().books.filter(book => knownBookIds.has(book.id)) } });
     }
+    if (request.method() === 'POST' && url.pathname === '/api/search') {
+      return route.fulfill({ json: { books: snapshot.queue.jobs.map(job => job.book), page: 1, hasNext: false } });
+    }
     if (request.method() !== 'GET') { mutationAttempts++; return route.abort(); }
     if (url.pathname === '/api/state') return route.fulfill({ json: snapshot });
     if (url.pathname === '/api/events') return route.fulfill({ contentType: 'text/event-stream', body: ': fictional screenshot\n\n' });
-    if (url.pathname.startsWith('/api/')) throw new Error('Unexpected screenshot API request');
+    if (url.pathname === '/api/search/layout') return route.fulfill({ json: { layout: 'grid' } });
+    if (url.pathname === '/api/library/layout') return route.fulfill({ json: { layout: 'cover' } });
+    if (url.pathname === '/api/library') return route.fulfill({ json: { items: library, page: 1, pages: 1, total: library.length } });
+    if (url.pathname === '/api/ai/preference') return route.fulfill({ json: { source: 'rules', available: true, sources: {} } });
+    if (url.pathname === '/api/jupiter/model') return route.fulfill({ json: {
+      available: true, state: 'available', bytes: jupiterAsset.bytes, version: jupiterAsset.version,
+    } });
+    if (url.pathname === '/api/mcp') return route.fulfill({ json: {
+      available: true, enabled: true, ready: true, permissions: defaultMcpPermissions,
+      toolCatalog: mcpToolCatalog(defaultMcpPermissions, true),
+    } });
+    if (url.pathname.startsWith('/api/')) throw new Error(`Unexpected screenshot API request: ${url.pathname}`);
     return route.continue();
   });
   await page.goto(previewOrigin);
-  await page.waitForFunction(() => document.querySelector('#queue-control-title').textContent !== '正在读取队列状态…');
+  await page.locator('#demo-banner').waitFor();
   const output = new URL('../out/readme-fixtures/', import.meta.url);
   await mkdir(output, { recursive: true });
-  for (const { view, filename, button } of shots) {
+  for (const { view, filename, category, ready } of shots) {
     if (view !== 'search') await page.locator('.nav[data-view="' + view + '"]').click();
-    if (view === 'queue') await page.locator('#queue-control-panel').scrollIntoViewIfNeeded();
-    else await page.evaluate(() => scrollTo(0, 0));
+    if (category) await page.locator(category).click();
+    if (view === 'search') {
+      await page.locator('#query').fill('示例书籍');
+      await page.locator('#search-submit').click();
+      await page.locator('.book-card').first().waitFor();
+    }
+    if (ready) await page.locator(ready).first().waitFor();
+    await page.evaluate(() => scrollTo(0, 0));
     await page.evaluate(() => document.fonts.ready);
     if (view === 'settings') {
       await page.locator('#view-settings').evaluate(section => {
@@ -74,21 +103,12 @@ try {
     assert.equal(await page.locator('#demo-banner').isVisible(), true);
     if (view === 'booklist' || view === 'queue') assert.match(visibleText, /示例书单/);
     assert.doesNotMatch(visibleInputs, /https?:\/\/(?!demo\.example(?:\/|$))/i);
-    const options = { path: fileURLToPath(new URL(filename, output)), fullPage: false };
-    if (button) {
-      assert.equal(await page.locator(button).isVisible(), true);
-      options.style = button + ' { outline: 3px solid #bf6408; outline-offset: 4px; }';
-      options.clip = { x: 0, y: 0, width: 1440, height: 550 };
-    }
     if (view === 'settings') {
       assert.equal(await page.locator('#site-url').inputValue(), '（已隐藏）');
       assert.equal(await page.locator('#download-directory-input').inputValue(), '（已隐藏）');
       assert.doesNotMatch(visibleText + '\n' + visibleInputs, /https?:\/\/|[a-z]:[\\/]|downloads\/demo/i);
-      const panel = await page.locator('#download-settings-form').boundingBox();
-      assert.ok(panel, 'The settings form must be visible');
-      options.clip = { x: 0, y: 0, width: 1440, height: Math.ceil(panel.y + panel.height + 14) };
     }
-    await page.screenshot(options);
+    await page.screenshot({ path: fileURLToPath(new URL(filename, output)), fullPage: false });
   }
   assert.equal(mutationAttempts, 0);
   assert.equal(externalRequests, 0);

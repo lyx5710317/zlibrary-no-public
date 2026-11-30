@@ -106,7 +106,7 @@ PDF 重排组件参考 Txt2SRT 的文字层提取与 RapidOCR 流程。应用通
 
 ### qwen35-08b-zlibrary-pdf-reflow PDF 注释试用
 
-Windows x64 版在「AI配置 → 应用内小模型」显示 `qwen35-08b-zlibrary-pdf-reflow` 的介绍和体积。安装程序与模型分开获取。点击「下载模型」后，程序按 Windows 系统网络设置从固定版本的 GitHub Release 下载权重，可暂停并继续。应用核对大小和 SHA-256 后安装独立的 GGUF 文件。模型安装后可手动启用，开关状态在重启后保留。 [模型 Release](https://github.com/lyx5710317/zlibrary-no-models/releases/tag/v0.1.0-preview.2)
+Windows x64 版在「AI 配置 → 本地语义模型」显示 `qwen35-08b-zlibrary-pdf-reflow` 的介绍和体积。安装程序与模型分开获取。点击「下载模型」后，程序按 Windows 系统网络设置从固定版本的 GitHub Release 下载权重，可暂停并继续。应用核对大小和 SHA-256 后安装独立的 GGUF 文件。模型安装后可手动启用，开关状态在重启后保留。 [模型 Release](https://github.com/lyx5710317/zlibrary-no-models/releases/tag/v0.1.0-preview.2)
 
 启用模型后，为横排扫描 PDF 选择「本地小模型」并开始转换。OCR 同时保存文字和行位置，模型逐页识别脚注和尾注。通过校验的注释范围写入 EPUB，能唯一配对的同页脚注生成正文引用及返回链接。未能识别的页保留正文，失败页可在逐页结果中定位并重跑。逐页重跑更新工作区和后续语料导出内容。任务记录实际模型版本。历史试转页的注释结果仍可查看。
 

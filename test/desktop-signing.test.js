@@ -38,16 +38,20 @@ async function fixture(t, suffix) {
   return file;
 }
 
-test('desktop validation builds omit distribution signing by default', () => {
+test('desktop validation builds omit distribution signing and include platform runtime icons', () => {
   for (const platform of ['win32', 'darwin']) {
     const result = loadConfiguration(platform, {}, `
       assert.equal(config.packagerConfig.windowsSign, undefined);
       assert.equal(config.packagerConfig.osxSign, undefined);
       assert.equal(config.packagerConfig.osxNotarize, undefined);
       assert.equal(config.makers[0].config.windowsSign, undefined);
-      assert.equal(config.hooks.prePackage, undefined);
       assert.equal(config.hooks.postMake, undefined);
+      await config.hooks.prePackage(config, process.platform);
       assert.equal(config.packagerConfig.ignore('/desktop/forge.config.cjs'), false);
+      assert.equal(config.packagerConfig.ignore('/desktop/app-icon.png'), false);
+      assert.equal(config.packagerConfig.ignore('/desktop/tray.png'), process.platform === 'win32');
+      assert.equal(config.packagerConfig.ignore('/desktop/app-icon.ico'), true);
+      assert.equal(config.packagerConfig.ignore('/desktop/app-icon.icns'), true);
       for (const file of ['/desktop/a.pfx', '/desktop/a.P12', '/src/keys/a.p8', '/.local/a.pfx']) {
         assert.equal(config.packagerConfig.ignore(file), true);
       }

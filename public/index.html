@@ -183,7 +183,7 @@
       <div class="settings-shell">
         <div class="settings-navigation section-switch" role="group" aria-label="AI 配置分类">
           <button type="button" data-ai-settings="preference" aria-controls="ai-preference-pane" aria-pressed="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#sliders"></use></svg>PDF 默认处理方式</button>
-          <button type="button" data-ai-settings="model" aria-controls="ai-model-pane" aria-pressed="false"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#bot"></use></svg>应用内小模型</button>
+          <button type="button" data-ai-settings="model" aria-controls="ai-model-pane" aria-pressed="false"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#bot"></use></svg>本地语义模型</button>
           <button type="button" data-ai-settings="api" aria-controls="ai-api-pane" aria-pressed="false"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#globe"></use></svg>自定义 API</button>
           <button type="button" data-ai-settings="mcp" aria-controls="ai-mcp-pane" aria-pressed="false"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#layers"></use></svg>MCP 连接</button>
         </div>
@@ -211,35 +211,33 @@
             </form>
           </section>
           <section id="ai-model-pane" class="settings-group" aria-labelledby="ai-local-model-title" hidden>
-            <h2 id="ai-local-model-title" class="settings-section-title">应用内小模型</h2>
-            <section id="jupiter-model-card" class="panel settings-panel" aria-labelledby="jupiter-model-title">
-              <div class="setting-row">
-                <div class="setting-copy">
-                  <h3 id="jupiter-model-title" class="setting-title">PDF 注释识别</h3>
-                  <p class="setting-description">离线识别横排扫描 PDF 的脚注、尾注和正文引用。</p>
-                </div>
-                <div class="setting-control settings-actions">
-                  <input id="jupiter-model-enabled" class="jupiter-model-switch" type="checkbox" role="switch" aria-label="启用 qwen35-08b-zlibrary-pdf-reflow" aria-describedby="jupiter-model-state" disabled>
-                </div>
+            <div id="jupiter-model-card" class="jupiter-model-card">
+              <div class="jupiter-model-heading">
+                <h2 id="ai-local-model-title" class="setting-title"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#bot"></use></svg>本地语义模型</h2>
+                <input id="jupiter-model-enabled" class="jupiter-model-switch" type="checkbox" role="switch" aria-label="启用 qwen35-08b-zlibrary-pdf-reflow" aria-describedby="jupiter-model-state" disabled>
+                <p class="setting-description">用于横排扫描 PDF 转 EPUB，在本机识别脚注和尾注，并为可配对的脚注生成正文引用和返回链接。点击下载时需要联网，安装并启用后可断网使用。</p>
               </div>
-              <div class="setting-row">
-                <div class="setting-copy">
-                  <h3 id="jupiter-model-name" class="setting-title setting-monospace">qwen35-08b-zlibrary-pdf-reflow</h3>
-                  <p class="jupiter-model-meta setting-description"><span id="jupiter-model-state">读取状态…</span><span id="jupiter-model-details" hidden></span></p>
+              <div class="jupiter-model-content">
+                <div class="jupiter-model-asset">
+                  <span class="jupiter-model-icon"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#file"></use></svg></span>
+                  <div class="setting-copy">
+                    <h3 id="jupiter-model-name" class="setting-title setting-monospace">qwen35-08b-zlibrary-pdf-reflow</h3>
+                    <p class="jupiter-model-meta setting-description"><span id="jupiter-model-state">读取状态…</span><span id="jupiter-model-details" hidden></span></p>
+                  </div>
+                  <div class="jupiter-model-download-actions settings-actions">
+                    <button id="jupiter-model-download" class="button primary" type="button" disabled><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#download"></use></svg><span>下载模型</span></button>
+                    <button id="jupiter-model-pause" class="button" type="button" hidden><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#pause"></use></svg>暂停下载</button>
+                  </div>
                 </div>
-                <div class="setting-control settings-actions">
-                  <button id="jupiter-model-download" class="button primary" type="button" disabled><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#download"></use></svg><span>下载模型</span></button>
-                  <button id="jupiter-model-pause" class="button" type="button" hidden><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#pause"></use></svg>暂停下载</button>
+                <div class="jupiter-model-footer">
+                  <progress id="jupiter-model-progress" aria-label="模型下载进度" hidden></progress>
+                  <p id="jupiter-model-status" role="status" hidden></p>
                   <div id="jupiter-model-actions" class="settings-actions" hidden>
                     <button id="jupiter-model-remove" class="button danger-text" type="button" hidden>移除已下载模型</button>
                   </div>
                 </div>
               </div>
-              <div class="jupiter-model-footer">
-                <progress id="jupiter-model-progress" aria-label="模型下载进度" hidden></progress>
-                <p id="jupiter-model-status" role="status" hidden></p>
-              </div>
-            </section>
+            </div>
           </section>
           <section id="ai-api-pane" class="settings-group" aria-labelledby="ai-api-title" hidden>
             <h2 id="ai-api-title" class="settings-section-title">自定义 API <small class="setting-description" data-summary="ai-api-title"></small></h2>

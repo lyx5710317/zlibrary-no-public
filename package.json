@@ -28,7 +28,7 @@
     "test:release": "node --test test/release.test.js",
     "release:check": "node scripts/check-release.mjs",
     "release:prepare": "node scripts/prepare-release.mjs",
-    "screenshots:public": "node scripts/capture-public-screenshots.mjs",
+    "screenshots:public": "node scripts/capture-readme-screenshots.mjs",
     "test:adapter": "node scripts/check-adapter.mjs",
     "test:booklist": "node scripts/check-booklist.mjs && node scripts/check-booklist-pagination.mjs",
     "test:download": "node scripts/check-browser-stream.mjs && node scripts/check-parallel-browser-stream.mjs",

@@ -15,6 +15,7 @@ const llamaRuntime = path.resolve(__dirname, '..', '.local', 'llama-runtime', 'd
 const kindleRuntime = path.resolve(__dirname, '..', '.local', 'kindle-runtime', 'dist', 'kindle-runtime');
 const kindleWriterRuntime = path.resolve(__dirname, '..', '.local', 'epub3-kindle-runtime', 'dist', 'epub3-kindle');
 const signingExtensions = new Set(['.pfx', '.p12', '.p8']);
+const buildOnlyIcons = new Set(['desktop/app-icon.ico', 'desktop/app-icon.icns']);
 const windowsCredentials = ['ZLIB_WINDOWS_CERTIFICATE_FILE', 'ZLIB_WINDOWS_CERTIFICATE_PASSWORD'];
 const macCredentials = [
   'ZLIB_MAC_SIGN_IDENTITY', 'ZLIB_MAC_NOTARY_API_KEY_FILE', 'ZLIB_MAC_NOTARY_API_KEY_ID', 'ZLIB_MAC_NOTARY_API_ISSUER',
@@ -34,6 +35,14 @@ function signingFile(name, extensions) {
     throw new Error(`${name} must be stored outside the project directory.`);
   }
   return file;
+}
+
+function ignorePackagedFile(file, target) {
+  if (!file) return false;
+  const relative = file.replaceAll('\\', '/').replace(/^\//, '');
+  const [rootEntry] = relative.split('/');
+  return !packagedFiles.has(rootEntry) || signingExtensions.has(path.extname(file).toLowerCase())
+    || buildOnlyIcons.has(relative) || (target === 'win32' && relative === 'desktop/tray.png');
 }
 
 function getSigningOptions() {
@@ -111,11 +120,7 @@ module.exports = {
     download: { checksums: electronChecksums },
     ...(windowsSign ? { windowsSign: { ...windowsSign, continueOnError: false } } : {}),
     ...(osxSign ? { osxSign, osxNotarize } : {}),
-    ignore(file) {
-      if (!file) return false;
-      const [rootEntry] = file.replaceAll('\\', '/').replace(/^\//, '').split('/');
-      return !packagedFiles.has(rootEntry) || signingExtensions.has(path.extname(file).toLowerCase());
-    },
+    ignore: ignorePackagedFile,
   },
   makers: [
     {
@@ -131,6 +136,10 @@ module.exports = {
     new MakerDMG(),
   ],
   hooks: {
+    async prePackage(configuration, target) {
+      if (platform && target !== platform) throw new Error('The signed target must match the build host.');
+      configuration.packagerConfig.ignore = file => ignorePackagedFile(file, target);
+    },
     async generateAssets(configuration, target, arch) {
       if (target !== 'win32') return;
       if (process.platform !== 'win32' || arch !== 'x64') throw new Error('Bundled PDF OCR requires a Windows build host and an x64 Windows target.');
@@ -162,9 +171,6 @@ module.exports = {
       }
       configuration.packagerConfig.extraResource = [bundledSkills, pdfRuntime, llamaRuntime, kindleRuntime, kindleWriterRuntime];
     },
-    ...(platform ? { async prePackage(_configuration, target) {
-      if (target !== platform) throw new Error('The signed target must match the build host.');
-    } } : {}),
     ...(osxSign ? { postMake: signDiskImages } : {}),
   },
 };

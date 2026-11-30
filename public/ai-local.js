@@ -366,7 +366,8 @@ function renderJupiterModel(message, error = false) {
   const installed = state === 'installed';
   const size = bytes > 0 && `${megabytes.format(bytes / 1_000_000)} MB`;
   const received = `${megabytes.format(receivedBytes / 1_000_000)} MB`;
-  const description = [size, version && `版本 ${version}`].filter(Boolean).join(' · ');
+  const downloadSize = bytes > 0 && `下载约 ${megabytes.format(Math.round(bytes / 1_000_000))} MB`;
+  const description = [downloadSize, version && `版本 ${version}`].filter(Boolean).join(' · ');
   if (jupiterModelDetails.textContent !== description) jupiterModelDetails.textContent = description;
   jupiterModelDetails.hidden = !description;
   const stateLabel = {
