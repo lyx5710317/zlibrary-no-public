@@ -299,6 +299,7 @@ try {
 
   await conversionRow(batchParent.id).getByRole('button', { name: '查看逐页结果' }).click();
   const batchPages = previewPane.locator('#conversion-pdf-workspace-batch-pages');
+  await previewPane.locator('#conversion-pdf-workspace-controls > summary').click();
   await previewPane.locator('#conversion-pdf-workspace-batch-review').click();
   assert.match(await batchPages.inputValue(), /\b3\b/u);
   await batchPages.fill('1–3');

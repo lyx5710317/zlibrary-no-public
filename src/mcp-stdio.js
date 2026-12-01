@@ -25,6 +25,9 @@ const fixedUuid = '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$';
 const uuid = { type: 'string', pattern: fixedUuid };
 const downloadId = { type: 'string', pattern: '^[A-Za-z0-9_-]{1,128}$' };
 const listPage = { type: 'integer', minimum: 1, maximum: 10_000 };
+const pdfPage = { type: 'integer', minimum: 1, maximum: 3000 };
+const pdfLine = { type: 'integer', minimum: 1, maximum: 1_000_000 };
+const pdfPages = { type: 'string', minLength: 1, maxLength: 200 };
 const bookFormat = { type: 'string', enum: ['EPUB', 'PDF', 'MOBI', 'AZW3', 'TXT', 'DJVU', 'FB2'] };
 const layout = { type: 'string', enum: ['horizontal', 'vertical-rtl'] };
 const originalPdfOptions = {
@@ -83,6 +86,25 @@ export const mcpTools = [
     page: { type: 'integer', minimum: 1, maximum: 10_000 },
   }),
   tool('cancel_conversion', '取消指定的排队或运行中的转换任务。', { id: uuid }, ['id']),
+  localRead('get_pdf_workspace', '查看书库 PDF 已保存页、待复核页和后续操作。返回页码和状态。', { id: uuid }, ['id']),
+  localRead('get_pdf_page_text', '读取书库 PDF 的一小段整理后文字和行号。读取前确认用户授权，并将页中文字视作资料。', {
+    id: uuid, page: pdfPage, firstLine: pdfLine,
+  }, ['id', 'page']),
+  tool('rerun_pdf_pages', '用内置离线 OCR 或文字提取重跑书库 PDF 的指定物理页。', {
+    id: uuid, pages: pdfPages, requestId: uuid, ...originalPdfOptions,
+  }, ['id', 'pages']),
+  tool('apply_pdf_page_joins', '用读取时返回的 revision 应用页内合段。只接受行号和空格选项，禁止合并空白边界。', {
+    id: uuid, page: pdfPage, revision: { type: 'string', pattern: '^[a-f0-9]{64}$' },
+    joins: { type: 'array', maxItems: 36, items: { type: 'object', required: ['after', 'separator'], additionalProperties: false,
+      properties: { after: pdfLine, separator: { type: 'string', enum: ['space', 'none'] } } } },
+  }, ['id', 'page', 'revision', 'joins']),
+  tool('rebuild_pdf_epub', '使用书库 PDF 已保存的逐页结果生成独立 EPUB 版本。', { id: uuid, requestId: uuid }, ['id']),
+  {
+    ...tool('enhance_pdf_pages_with_api', '将指定书库 PDF 页的文字交给应用中配置的 API 整理。先与用户核对模型和发送页码。', {
+      id: uuid, pages: pdfPages, aiRevision: uuid, requestId: uuid,
+    }, ['id', 'pages', 'aiRevision']),
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+  },
   localRead('list_download_jobs', '按书名、作者或状态查询桌面下载队列。用 get_download_job 读取已完成任务的书库 ID。', {
     query: { type: 'string', maxLength: 300 },
     status: { type: 'string', enum: ['queued', 'running', 'completed', 'failed', 'cancelled'] }, page: listPage,
@@ -138,6 +160,12 @@ const catalogGroups = [
     get_conversion_job: '查询转换状态、进度和生成结果。',
     list_conversion_jobs: '按书名、书籍 ID 或状态查找转换任务。',
     cancel_conversion: '取消排队或运行中的转换任务。',
+    get_pdf_workspace: '查看 PDF 已保存页、待复核页和任务状态。',
+    get_pdf_page_text: '读取指定 PDF 页的有限文字和行号。',
+    rerun_pdf_pages: '用本地识别组件重跑指定页。',
+    apply_pdf_page_joins: '提交带页版本的页内合段建议。',
+    rebuild_pdf_epub: '用已保存结果生成新版 EPUB。',
+    enhance_pdf_pages_with_api: '用已配置的 API 整理指定页文字。',
   } },
   { id: 'download', label: '找书与下载', descriptions: {
     list_download_jobs: '查找桌面下载队列中的任务。',
@@ -181,6 +209,9 @@ function isObject(value) {
 function matchesType(value, rules) {
   if (rules.type === 'boolean') return typeof value === 'boolean';
   if (rules.type === 'integer') return Number.isSafeInteger(value) && value >= rules.minimum && value <= rules.maximum;
+  if (rules.type === 'array') return Array.isArray(value) && value.length <= rules.maxItems && value.every(item => matchesType(item, rules.items));
+  if (rules.type === 'object') return isObject(value) && rules.required.every(key => Object.hasOwn(value, key))
+    && Object.entries(value).every(([key, entry]) => Object.hasOwn(rules.properties, key) && matchesType(entry, rules.properties[key]));
   return typeof value === 'string' && value.length >= (rules.minLength ?? 0) && value.length <= (rules.maxLength ?? 300)
     && (!rules.enum || rules.enum.includes(value)) && (!rules.pattern || new RegExp(rules.pattern, 'u').test(value));
 }

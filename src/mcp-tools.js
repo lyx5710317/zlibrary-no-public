@@ -19,6 +19,16 @@ const expectedFailures = new Map([
   [kindleWriterUnavailable, ['CONVERTER_UNAVAILABLE', 409]],
   ['找不到转换任务。', ['JOB_NOT_FOUND', 404]],
   ['该转换任务已结束。', ['JOB_FINISHED', 409]],
+  ['PDF 有正在处理的任务，请结束后重试。', ['PDF_WORKSPACE_UNAVAILABLE', 409]],
+  ['找不到可用的 PDF 逐页结果。', ['PDF_WORKSPACE_UNAVAILABLE', 409]],
+  ['找不到可增强的 PDF 逐页结果。', ['PDF_WORKSPACE_UNAVAILABLE', 409]],
+  ['找不到所选的 PDF 原页，请核对物理页码。', ['PDF_WORKSPACE_UNAVAILABLE', 409]],
+  ['请先重跑尚未保存的 PDF 页面。', ['PDF_WORKSPACE_UNAVAILABLE', 409]],
+  ['PDF 页面已变更或不适用，请重新读取该页。', ['PDF_ENHANCEMENT_CONFLICT', 409]],
+  ['PDF 增强建议无效。', ['INVALID_ARGUMENTS', 400]],
+  ['AI 配置已变更，请确认目前显示的来源和模型后重试。', ['PDF_API_UNAVAILABLE', 409]],
+  ['此增强请求已用于其他页面或设置，请重新提交。', ['REQUEST_CONFLICT', 409]],
+  ['此重跑请求已用于其他页面或设置，请重新提交。', ['REQUEST_CONFLICT', 409]],
 ]);
 
 export function mcpToolFailure(error) {
@@ -35,6 +45,11 @@ function mcpJob(job) {
     id, sourceLibraryId, sourceTitle, sourceFormat, format, status, createdAt, updatedAt,
     ...(progress && { progress: { phase: progress.phase, page: progress.page, total: progress.total } }),
     ...(preview && { preview: true, pages, canConvertAll: Boolean(canConvertAll && !aiModel) }),
+    ...(job.pdfWorkspace && { pdfWorkspace: true, pageCount: job.pageCount }),
+    ...(job.pdfJobId && { pdfJobId: job.pdfJobId }),
+    ...(job.format === 'PDF_PAGES' && { pages, succeededPages: job.succeededPages, failedPages: job.failedPages }),
+    ...(job.pdfTimings && { pdfTimings: job.pdfTimings }),
+    ...(aiModel && { aiModel }),
     ...(outputLayout && { outputLayout }),
     ...(warning && { warning }),
     ...(failure && { errorCode: failure, error: mcpErrorMessages[failure] }),
@@ -43,11 +58,12 @@ function mcpJob(job) {
 }
 
 function isLibraryConversion(job) {
-  return Boolean(job?.sourceLibraryId && !job.local && ['EPUB', 'TXT', 'PDF', 'AZW3'].includes(job.format));
+  return Boolean(job?.sourceLibraryId && !job.local && ['EPUB', 'TXT', 'PDF', 'AZW3', 'PDF_PAGES'].includes(job.format));
 }
 
 async function capabilities(conversions, permissions) {
   const { pdfAvailable, kindleAvailable, epubPdfAvailable, epubAzw3Available } = await conversions.availability();
+  const pdfApi = permissions.pdfApiWrite && (await conversions.pdfAiPreference(pdfAvailable)).sources.api;
   return {
     application: 'ZlibraryNo',
     tools: mcpToolsForPermissions(permissions).map(({ name }) => name),
@@ -61,6 +77,7 @@ async function capabilities(conversions, permissions) {
       },
       epubLayouts: ['horizontal', 'vertical-rtl'],
       pdfPreview: Boolean(pdfAvailable),
+      ...(pdfApi && { pdfApi }),
     },
     workflow: '按书名查询并取得书库 ID，查看详情可核对原件和转换版本。PDF 可先离线试转再转换全书。'
       + '联网找书、加入下载队列和发送分别授权。用候选 ID 选择版本，用任务 ID 查状态。已发送的书要等 CalibreNo 回执确认入库。',
@@ -74,12 +91,41 @@ const downloadTools = new Map([
 const handoffTools = new Map([
   ['list_calibreno_handoffs', 'list'], ['get_calibreno_handoff', 'get'], ['send_to_calibreno', 'send'],
 ]);
+const pdfWorkspaceTools = new Set(['get_pdf_workspace', 'get_pdf_page_text', 'rerun_pdf_pages', 'apply_pdf_page_joins',
+  'rebuild_pdf_epub', 'enhance_pdf_pages_with_api']);
+
+async function pdfWorkspaceTool(name, args, conversions) {
+  const parent = await conversions.job(args.id);
+  if (!isLibraryConversion(parent) || !parent.pdfWorkspace) throw new McpToolError('PDF_WORKSPACE_UNAVAILABLE', 409);
+  if (name === 'get_pdf_workspace') {
+    const workspace = await conversions.pdfWorkspace(args.id);
+    if (!workspace) throw new McpToolError('PDF_WORKSPACE_UNAVAILABLE', 409);
+    return { workspace };
+  }
+  if (name === 'get_pdf_page_text') {
+    const page = await conversions.pdfAgentPage(args);
+    if (!page) throw new McpToolError('PDF_WORKSPACE_UNAVAILABLE', 409);
+    return page;
+  }
+  if (name === 'apply_pdf_page_joins') return conversions.applyPdfAgentJoins(args);
+  const requestId = args.requestId ?? randomUUID();
+  if (name === 'rebuild_pdf_epub') {
+    const { job } = await conversions.start({ pdfJobId: args.id, format: 'EPUB', requestId });
+    return { job: mcpJob(job) };
+  }
+  try { parsePdfPages(args.pages, { rerun: true }); }
+  catch { throw new McpToolError('PAGE_SELECTION_INVALID', 400); }
+  const { job } = name === 'rerun_pdf_pages' ? await conversions.rerunPdfBatch({ ...args, requestId })
+    : await conversions.enhancePdfWithApi({ ...args, requestId });
+  return { job: mcpJob(job) };
+}
 
 export async function callMcpTool(input, { library, conversions, downloads, handoffs, permissions = legacyMcpPermissions }) {
   const { name, arguments: args = {} } = input ?? {};
   if (!validMcpArguments(name, args)) throw new McpToolError('INVALID_ARGUMENTS', 400);
   if (!mcpCanUseTool(name, args, permissions)) throw new McpToolError('PERMISSION_DENIED', 403);
   if (name === 'get_app_capabilities') return capabilities(conversions, permissions);
+  if (pdfWorkspaceTools.has(name)) return pdfWorkspaceTool(name, args, conversions);
   if (downloadTools.has(name)) {
     if (!downloads) throw new McpToolError('DOWNLOAD_QUEUE_UNAVAILABLE', 409);
     return downloads[downloadTools.get(name)](args);

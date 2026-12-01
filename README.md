@@ -88,6 +88,7 @@ MCP 通过本机 `stdio` 把 Agent 接到桌面应用。ZlibraryNo 和客户端�
 从源码的 `skills/` 或应用包的 `resources/skills/` 复制所需的**整个目录**。Codex 可将目录放到项目的 `.agents/skills/`。Kimi Code CLI 可用 `--skills-dir` 指向包含 Skill 目录的父目录。已连接 MCP 后，在新会话按名称调用或直接描述任务。 [Skill 安装与实测](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#离线转换-skill)
 
 - **离线转换**。例如「在本地书库找这本 PDF，试转第 1 页给我看，经确认后转全书并告诉我 EPUB 在哪里」。 [zlibraryno-offline-conversion](skills/zlibraryno-offline-conversion/SKILL.md)
+- **PDF 疑难页增强（开发版）**。通过 MCP 查看疑难页、离线重跑、辅助合段并生成新版 EPUB。Agent 可使用自身模型，也可在另行授权后使用应用中保存的 API。 [zlibraryno-pdf-enhancement](skills/zlibraryno-pdf-enhancement/SKILL.md)
 - **下载与交接**。例如「找这本书的中文 EPUB，先列候选。我选择后，再下载并送到 CalibreNo，最后查入库回执」。首次发送前，在桌面选好 CalibreNo 的待整理目录。 [zlibraryno-calibreno-handoff](skills/zlibraryno-calibreno-handoff/SKILL.md)
 
 ## 当前功能与界面

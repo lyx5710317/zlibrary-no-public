@@ -219,6 +219,20 @@ try {
   const baseline = await startFromUi('conversion-start');
   assert.equal(baseline.aiModel, undefined);
   assert.equal(called.length, 0);
+  await page.locator(`[data-conversion-job="${baseline.id}"]`).getByRole('button', { name: '查看逐页结果' }).click();
+  await page.locator('#conversion-pdf-workspace-controls > summary').click();
+  await page.locator('#conversion-pdf-workspace-batch-pages').fill('1');
+  const [enhanceResponse] = await Promise.all([
+    page.waitForResponse(res => res.url() === apiPath('/api/conversions/pdf/enhance')),
+    page.locator('#conversion-pdf-workspace-enhance').click(),
+  ]);
+  const enhanced = await enhanceResponse.json();
+  assert.ok(enhanceResponse.ok(), JSON.stringify(enhanced));
+  assert.deepEqual((await waitJob(enhanced.job.id)).succeededPages, [1]);
+  const updated = await startFromUi('conversion-pdf-workspace-rebuild');
+  assert.notEqual(updated.resultLibraryId, baseline.resultLibraryId);
+  assert.ok(Number.isSafeInteger(updated.pdfTimings.packageMs));
+  assert.match((await request(`/api/conversions/pdf/${baseline.id}/1`)).text, /First line continues on the next line/u);
   await page.locator('#conversion-dialog').getByRole('button', { name: '关闭', exact: true }).click();
 
   await openPdf();
@@ -234,7 +248,7 @@ try {
   await request('/api/ai/preference', { source: 'rules' });
   await page.locator(`[data-conversion-job="${preview.id}"]`).getByRole('button', { name: '查看试转' }).click();
   assert.equal((await startFromUi('conversion-preview-full')).aiModel, modelName);
-  assert.equal(called.length, 3);
+  assert.equal(called.length, 4);
   await page.locator('#conversion-dialog').getByRole('button', { name: '关闭', exact: true }).click();
   await request('/api/ai/preference', { source: 'api' });
   validProviderResponse = false;
@@ -261,8 +275,8 @@ try {
   const readTools = await client.names();
   const exposed = status => status.toolCatalog.groups.flatMap(group => group.tools)
     .filter(tool => tool.status === 'available').map(tool => tool.name).sort();
-  assert.equal(ready.toolCatalog.totalCount, 16);
-  assert.equal(ready.toolCatalog.availableCount, 9);
+  assert.equal(ready.toolCatalog.totalCount, 22);
+  assert.equal(ready.toolCatalog.availableCount, 10);
   assert.deepEqual(exposed(ready), [...readTools].sort());
   assert.ok(readTools.includes('list_conversion_jobs'));
   assert.ok(readTools.includes('get_library_book'));
@@ -289,7 +303,7 @@ try {
   const writeTools = await client.names();
   const afterWrite = await request('/api/mcp');
   assert.ok(writeTools.includes('submit_conversion'));
-  assert.equal(afterWrite.toolCatalog.availableCount, 12);
+  assert.equal(afterWrite.toolCatalog.availableCount, 15);
   assert.deepEqual(exposed(afterWrite), [...writeTools].sort());
   const trial = success(await client.tool('preview_conversion', { libraryId: pdfId, pages: '1' })).job;
   assert.equal((await waitJob(trial.id)).aiModel, undefined);
@@ -343,9 +357,21 @@ try {
   assert.equal(current.agentActivity?.length ?? 0, 0);
   const reconnected = await startBridge(current.configuration.mcpServers.zlibrary);
   assert.ok(success(await reconnected.tool('list_conversion_jobs', { libraryId: pdfId })).jobs.some(item => item.id === full.id));
+  await request('/api/ai/settings', { baseUrl: '', model: '', clearApiKey: true });
+  assert.equal((await request('/api/ai/preference')).sources.api.available, false);
+  await request('/api/mcp/settings', { enabled: true, permissions: { ...current.permissions, pdfText: true, pdfEnhanceWrite: true } });
+  const workspace = success(await reconnected.tool('get_pdf_workspace', { id: full.id })).workspace;
+  assert.equal(workspace.canRebuild, true);
+  const agentPage = success(await reconnected.tool('get_pdf_page_text', { id: full.id, page: 1 }));
+  const changed = success(await reconnected.tool('apply_pdf_page_joins', { id: full.id, page: 1, revision: agentPage.revision,
+    joins: [{ after: 1, separator: 'space' }] }));
+  assert.equal(changed.applied, true);
+  const rebuilt = success(await reconnected.tool('rebuild_pdf_epub', { id: full.id })).job;
+  assert.notEqual((await waitJob(rebuilt.id)).resultLibraryId, finished.resultLibraryId);
+  assert.equal(called.length, apiCallsBeforeMcp);
   await stopBridge();
 
-  console.log('PASS packaged AI preference migration, override, preview pinning, MCP catalog and scopes, client status and persistent task recovery.');
+  console.log('PASS packaged API-only enhancement and EPUB rebuild, Agent-only enhancement without an app API key, MCP scopes and restart recovery.');
 } finally {
   await stopBridge();
   await app?.close();

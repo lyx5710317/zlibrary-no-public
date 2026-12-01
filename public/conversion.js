@@ -74,9 +74,12 @@ const workspaceBatchPages = workspaceBatch.querySelector('#conversion-pdf-worksp
 const workspaceBatchReview = workspaceBatch.querySelector('#conversion-pdf-workspace-batch-review');
 const workspaceBatchFailed = workspaceBatch.querySelector('#conversion-pdf-workspace-batch-failed');
 const workspaceBatchSubmit = workspaceBatch.querySelector('#conversion-pdf-workspace-batch-submit');
-const workspaceBatchCancel = workspaceBatch.querySelector('#conversion-pdf-workspace-batch-cancel');
-const workspaceBatchStatus = workspaceBatch.querySelector('#conversion-pdf-workspace-batch-status');
+const workspaceEnhance = workspaceBatch.querySelector('#conversion-pdf-workspace-enhance');
+const workspaceEnhanceHelp = workspaceBatch.querySelector('#conversion-pdf-workspace-enhance-help');
+const workspaceBatchCancel = previewPane.querySelector('#conversion-pdf-workspace-batch-cancel');
+const workspaceBatchStatus = previewPane.querySelector('#conversion-pdf-workspace-batch-status');
 const workspaceResume = previewPane.querySelector('#conversion-pdf-workspace-resume');
+const workspaceRebuild = previewPane.querySelector('#conversion-pdf-workspace-rebuild');
 const workspaceCancel = previewPane.querySelector('#conversion-pdf-workspace-cancel');
 const workspaceProgress = previewPane.querySelector('#conversion-pdf-workspace-progress');
 const workspaceRaw = previewPane.querySelector('#conversion-pdf-workspace-raw');
@@ -394,9 +397,11 @@ function renderPreviewPage(view) {
   const ai = page.ai === 'checked' ? ' · AI 已检查分段' : page.ai === 'fallback'
     ? ` · 已回退到本地规则（${aiFallbackReasons.get(page.aiFallback) || '保留原断行'}）` : '';
   const method = page.saved === false ? '尚无记录' : page.ocr ? 'OCR' : '文字层';
+  const enhanced = page.enhancedBy === 'agent' ? ' · Agent 整理' : '';
   const savedCount = workspace && preview.metadata.savedCount < page.total ? ` · 已保存 ${preview.metadata.savedCount} 页` : '';
-  previewMethod.textContent = `第 ${page.page} 页，共 ${page.total} 页 · ${method}${ai}${savedCount}`;
-  const warning = page.saved === false ? '此页尚无处理记录，可以重跑本页。' : previewWarnings.get(page.warning);
+  previewMethod.textContent = `第 ${page.page} 页，共 ${page.total} 页 · ${method}${ai}${enhanced}${savedCount}`;
+  const warning = page.saved === false ? '此页尚无处理记录，可以重跑本页。' : previewWarnings.get(page.warning)
+    || (page.possibleMargins?.length ? `疑似重复页眉或页脚 · ${page.possibleMargins.join(' · ')}` : '');
   notice(previewWarning, warning, page.warning === 'PAGE_READ');
   const imagePath = workspace ? `/api/conversions${workspacePath(preview)}/${page.page}.jpg`
     : `/api/conversions/previews/${encodeURIComponent(preview.job.id)}/${page.page}.jpg`;
@@ -494,6 +499,7 @@ async function readWorkspace(view, preview, reloadPage) {
 async function openPreview(view, job) {
   if (current !== view || view.busy) return;
   clearPreview(view);
+  workspaceControls.open = false;
   const read = new AbortController();
   const workspace = job.pdfWorkspace && !job.preview;
   const preview = { job, read, workspace, pageNumber: 1 };
@@ -533,6 +539,10 @@ async function openPreview(view, job) {
 }
 
 function batchLabel(job) {
+  if (job.aiModel) {
+    if (job.status === 'completed') return job.failedPages?.length ? '整理完成，部分页面未处理' : '整理完成';
+    return statusLabels.get(job.status);
+  }
   return job.status === 'completed' && job.failedPages?.length ? '重跑完成，部分页面失败'
     : rerunLabels.get(job.status) || statusLabels.get(job.status);
 }
@@ -561,6 +571,7 @@ function jobAiLabel(job) {
 }
 
 function pdfProgressLabel(progress, isPreview = false) {
+  if (progress.phase === 'package') return '生成 EPUB';
   if (progress.phase === 'notes') return '识别注释';
   if (progress.phase === 'ai') return 'AI 重排';
   if (progress.phase === 'ocr' && !isPreview) return '提取文字';
@@ -580,12 +591,18 @@ function renderJob(view, job) {
   const arrangement = job.outputLayout === 'vertical-rtl' ? ' · 竖排' : job.outputLayout === 'horizontal' ? ' · 横排' : '';
   const target = exported ? job.exportFormats?.map(format => format === 'markdown' && job.markdownLayout === 'chapters'
     ? 'Markdown（按章）' : exportNames.get(format)).join(' + ') || '文档' : job.format;
-  const formats = corpus ? `${job.sourceCount} 本书 · JSONL` : batch ? `PDF · 多页重跑 · ${job.pages.join('、')} 页` : rerun ? `PDF · 第 ${job.page} 页`
-    : `${job.sourceFormat} → ${target}${arrangement}${job.preview ? ' · 选页试转' : ''}`;
+  const formats = corpus ? `${job.sourceCount} 本书 · JSONL` : batch ? `PDF · ${job.aiModel ? 'API 整理' : '多页重跑'} · ${job.pages.join('、')} 页` : rerun ? `PDF · 第 ${job.page} 页`
+    : `${job.sourceFormat} → ${target}${arrangement}${job.preview ? ' · 选页试转' : job.pdfJobId && !exported ? ' · 从逐页结果生成' : ''}`;
   info.append(createNode('strong', '', job.sourceTitle || '书库文件'),
     createNode('p', '', Number.isFinite(timestamp) ? `${formats} · ${dates.format(timestamp)}` : formats));
   if (job.error) info.append(createNode('p', '', job.error));
   if (job.warning) info.append(createNode('p', '', job.warning));
+  if (job.pdfTimings) {
+    const stages = [['extractMs', '提取与 OCR'], ['enhanceMs', '模型处理'], ['packageMs', '生成 EPUB']];
+    const timing = stages.filter(([key]) => Number.isFinite(job.pdfTimings[key]))
+      .map(([key, name]) => `${name} ${(job.pdfTimings[key] / 1000).toFixed(1)} 秒`).join(' · ');
+    if (timing) info.append(createNode('p', '', timing));
+  }
   if (job.progress) {
     const phase = pdfProgressLabel(job.progress, job.preview);
     const progress = corpus ? `已处理 ${job.progress.completed} / ${job.progress.total} 本 · ${job.progress.records} 条语料`
@@ -686,6 +703,8 @@ function renderWorkspace(view) {
   workspaceLayout.disabled = workspaceLanguage.disabled = workspaceOcr.disabled = disallowRerun;
   workspaceRerun.disabled = disallowRerun || !canRerun;
   workspaceResume.hidden = metadata?.canResume !== true;
+  workspaceRebuild.hidden = metadata?.canRebuild !== true;
+  workspaceRebuild.disabled = workspaceRebuild.hidden || view.busy || resuming || pagePending || batchPending;
   workspaceResume.disabled = workspaceResume.hidden || !canWork || !canRerun || batchPending
     || view.jobs.some(item => item.format === 'PDF_PAGE' && item.pdfJobId === preview.job.id && active.has(item.status));
   workspaceReselect.hidden = metadata?.canReselect !== true || canRerun || !chooseLocalFile;
@@ -709,6 +728,10 @@ function renderWorkspace(view) {
   workspaceBatchFailed.hidden = !batch?.failedPages?.length || batchPending;
   workspaceBatchFailed.disabled = workspaceBatchPages.disabled;
   workspaceBatchSubmit.disabled = disallowRerun || !canRerun || batchPending || !workspaceBatchPages.value.trim();
+  const api = view.pdfAi?.sources?.api;
+  workspaceEnhance.hidden = workspaceEnhanceHelp.hidden = !workspace || !api?.revision;
+  workspaceEnhance.disabled = workspaceEnhance.hidden || view.busy || resuming || batchPending || !workspaceBatchPages.value.trim();
+  workspaceEnhanceHelp.textContent = workspaceEnhance.hidden ? '' : `将这些页的文字交给已配置的模型 ${api.model} 整理。`;
   workspaceBatchCancel.hidden = !batchPending;
   workspaceBatchCancel.disabled = !batchPending || view.busy;
   const batchMessage = batch ? [batchLabel(batch), batchProgress(batch), batchResult(batch), batch.error].filter(Boolean).join(' · ') : '';
@@ -918,6 +941,7 @@ async function write(view, action, input, button) {
     if (action === '/corpus') corpusPicker.close(view);
     if (action === '/pdf/rerun') view.requests.delete('pdf-rerun');
     if (action === '/pdf/rerun-batch') view.requests.delete('pdf-rerun-batch');
+    if (action === '/pdf/enhance') view.requests.delete('pdf-enhance');
     if (action === '/pdf/resume') {
       view.requests.delete('pdf-resume');
       if (view.preview?.job.id === job.id) view.preview.resumeRequested = true;
@@ -930,6 +954,7 @@ async function write(view, action, input, button) {
       ? (exported ? '已提交导出任务。' : '已提交转换任务。')
       : action === '/corpus' ? '已提交批量语料导出任务。' : action === '/pdf/rerun' ? '已提交单页重跑任务。'
       : action === '/pdf/rerun-batch' ? '已提交多页重跑任务。'
+      : action === '/pdf/enhance' ? '已提交 API 整理任务。'
       : action === '/pdf/resume' ? '已提交全书续转任务。'
       : exported ? '已请求取消导出。' : batch ? '已请求取消本批重跑。' : rerun ? '已请求取消重跑。' : '已请求取消转换。';
     notice(actionNotice, message);
@@ -941,7 +966,7 @@ async function write(view, action, input, button) {
     void refresh(view);
   } catch (error) {
     if (current === view) {
-      if (action === '/pdf/rerun-batch' && view.preview?.job.id === input.id) view.preview.batchError = error.message;
+      if (['/pdf/rerun-batch', '/pdf/enhance'].includes(action) && view.preview?.job.id === input.id) view.preview.batchError = error.message;
       else notice(actionNotice, error.message, true);
     }
   } finally {
@@ -1190,6 +1215,14 @@ workspaceBatch.addEventListener('submit', event => {
     id: preview.job.id, pages: workspaceBatchPages.value.trim(), ...workspaceRecognitionOptions(),
   }, workspaceBatchSubmit, '/pdf/rerun-batch');
 });
+workspaceEnhance.addEventListener('click', () => {
+  const view = current;
+  const preview = view?.preview;
+  if (!preview?.workspace || workspaceEnhance.disabled) return;
+  preview.batchError = '';
+  submit(view, 'pdf-enhance', { id: preview.job.id, pages: workspaceBatchPages.value.trim(),
+    aiRevision: view.pdfAi.sources.api.revision }, workspaceEnhance, '/pdf/enhance');
+});
 workspaceBatchCancel.addEventListener('click', () => {
   const view = current;
   if (!view?.preview?.workspace || workspaceBatchCancel.disabled) return;
@@ -1201,6 +1234,13 @@ workspaceResume.addEventListener('click', () => {
   const preview = view?.preview;
   if (!preview?.workspace || workspaceResume.disabled) return;
   submit(view, 'pdf-resume', { id: preview.job.id }, workspaceResume, '/pdf/resume');
+});
+
+workspaceRebuild.addEventListener('click', () => {
+  const view = current;
+  const preview = view?.preview;
+  if (!preview?.workspace || workspaceRebuild.disabled) return;
+  submit(view, 'pdf-rebuild', { pdfJobId: preview.job.id, format: 'EPUB' }, workspaceRebuild, '/start');
 });
 workspaceCancel.addEventListener('click', () => {
   const view = current;
@@ -1237,7 +1277,10 @@ workspaceReselect.addEventListener('click', async () => {
       render(view);
       if (view.preview === preview && relinked) {
         if (!workspaceResume.disabled) workspaceResume.focus();
-        else if (!workspaceRerun.disabled) workspaceRerun.focus();
+        else if (!workspaceRerun.disabled) {
+          workspaceControls.open = true;
+          workspaceRerun.focus();
+        }
       }
     }
   }

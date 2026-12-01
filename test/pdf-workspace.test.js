@@ -8,6 +8,9 @@ import test from 'node:test';
 import { createConversions } from '../src/conversions.js';
 import { createLocalLibrary, inspectLocalConversionSource } from '../src/local-library.js';
 import { createPdfWorkspaces } from '../src/pdf-workspace.js';
+import { readEpubForExport } from '../src/read-epub-export.js';
+import { callMcpTool } from '../src/mcp-tools.js';
+import { defaultMcpPermissions } from '../src/mcp-tool-access.js';
 
 async function waitFor(service, id, status, { canResume = false } = {}) {
   for (let attempt = 0; attempt < 200; attempt++) {
@@ -51,7 +54,7 @@ async function fixture(t, extractPdf) {
     await Promise.all(opened.map(service => service.close()));
     await rm(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 80 });
   });
-  return { root, originalBytes, source, exportRoot, open };
+  return { root, originalBytes, source, exportRoot, library, open };
 }
 
 const initialPages = [
@@ -59,6 +62,81 @@ const initialPages = [
   { page: 2, total: 3, text: '識別前的字。', ocr: false, lowConfidence: [] },
   { page: 3, total: 3, text: '', ocr: true, lowConfidence: [], warning: 'EMPTY' },
 ];
+
+test('desktop API enhances selected saved pages and builds a fresh EPUB without OCR or an Agent', async t => {
+  let extracts = 0;
+  const pages = initialPages.map(frame => ({ ...frame,
+    ...(frame.page < 3 && { chapter: ['第一章', '第二章'][frame.page - 1] }) }));
+  const { open, source, library } = await fixture(t, async ({ onPage }) => {
+    extracts++;
+    for (const frame of pages) await onPage(frame);
+    return pages;
+  });
+  const service = open();
+  const { selectionId } = await service.selectLocalFile(source);
+  const { job: original } = await service.start({ selectionId, format: 'EPUB', requestId: randomUUID() });
+  const first = await waitFor(service, original.id, 'completed');
+  assert.ok(Number.isSafeInteger(first.pdfTimings.extractMs));
+  const profile = { id: randomUUID(), model: 'Desktop API fixture', location: 'remote' };
+  const called = [];
+  await service.close();
+  const reopened = open({ aiSettings: {
+    profile: async () => profile,
+    async formatter(id) {
+      assert.equal(id, profile.id);
+      return { async complete({ messages }) {
+        called.push(JSON.parse(messages[1].content).lines);
+        return '{"joins":[{"after":1,"separator":"space"}]}';
+      } };
+    },
+  } });
+  const input = { id: original.id, pages: '1,3', aiRevision: profile.id, requestId: randomUUID() };
+  const { job: enhanced } = await reopened.enhancePdfWithApi(input);
+  assert.equal((await reopened.enhancePdfWithApi(input)).job.id, enhanced.id);
+  const result = await waitFor(reopened, enhanced.id, 'completed');
+  assert.deepEqual(result.succeededPages, [1]);
+  assert.deepEqual(result.failedPages, [3]);
+  assert.deepEqual(called, [['First line', 'continues here.']]);
+  assert.equal((await reopened.pdfPage(original.id, 1)).rawText, pages[0].text);
+  assert.equal((await reopened.pdfPage(original.id, 2)).text, pages[1].text);
+  assert.equal((await reopened.pdfWorkspace(original.id)).canRebuild, true);
+  const { job: rebuilt } = await reopened.start({ pdfJobId: original.id, format: 'EPUB', requestId: randomUUID() });
+  const completed = await waitFor(reopened, rebuilt.id, 'completed');
+  assert.notEqual(completed.resultLibraryId, first.resultLibraryId);
+  const { file } = await library.conversionSource(completed.resultLibraryId);
+  const book = await readEpubForExport(file);
+  assert.deepEqual(book.sections.map(section => section.title), ['第一章', '第二章']);
+  assert.match(book.sections[0].blocks.map(block => block.text).join(' '), /First line continues here\./u);
+  assert.equal(extracts, 1);
+});
+
+test('Agent can enhance a library PDF through scoped MCP tools without app API settings', async t => {
+  const { open, source, library } = await fixture(t, async ({ onPage }) => {
+    for (const frame of initialPages) await onPage(frame);
+    return initialPages;
+  });
+  const libraryId = await library.addDerived({ sourceTitle: '扫描样本', jobId: randomUUID(), file: source, format: 'PDF' });
+  const service = open({ aiSettings: undefined });
+  const permissions = { ...defaultMcpPermissions, conversionWrite: true, pdfText: true, pdfEnhanceWrite: true };
+  const invoke = (name, args, granted = permissions) => callMcpTool({ name, arguments: args }, { conversions: service, permissions: granted });
+  const { job: started } = await invoke('submit_conversion', { libraryId, format: 'EPUB' });
+  await waitFor(service, started.id, 'completed');
+  assert.equal((await invoke('get_pdf_workspace', { id: started.id })).workspace.savedCount, 3);
+  const page = { id: started.id, page: 1 };
+  await assert.rejects(invoke('get_pdf_page_text', page, defaultMcpPermissions), { code: 'PERMISSION_DENIED' });
+  const excerpt = await invoke('get_pdf_page_text', page);
+  assert.deepEqual(excerpt.lines.map(line => line.line), [1, 2]);
+  const patch = { ...page, revision: excerpt.revision, joins: [{ after: 1, separator: 'space' }] };
+  await assert.rejects(invoke('apply_pdf_page_joins', patch, defaultMcpPermissions), { code: 'PERMISSION_DENIED' });
+  assert.equal((await invoke('apply_pdf_page_joins', patch)).applied, true);
+  await assert.rejects(invoke('apply_pdf_page_joins', patch), /页面已变更/u);
+  const { job: rebuilt } = await invoke('rebuild_pdf_epub', { id: started.id });
+  const completed = await waitFor(service, rebuilt.id, 'completed');
+  const result = await invoke('get_conversion_job', { id: rebuilt.id });
+  assert.equal(result.job.resultLibraryId, completed.resultLibraryId);
+  assert.equal((await service.pdfPage(started.id, 1)).text, 'First line continues here.');
+  assert.equal((await service.pdfPage(started.id, 1)).rawText, initialPages[0].text);
+});
 
 test('PDF submissions use the displayed model revision and omitted AI still uses local rules', async t => {
   const { open, source } = await fixture(t, async ({ onPage }) => {

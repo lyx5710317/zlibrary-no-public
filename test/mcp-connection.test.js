@@ -49,9 +49,9 @@ test('MCP has explicit opt-in and routes a typed library job through an authenti
     available: true, enabled: false, ready: false, permissions: defaultMcpPermissions,
   });
   assert.equal(disabledCatalog.availableCount, 0);
-  assert.equal(disabledCatalog.totalCount, 16);
+  assert.equal(disabledCatalog.totalCount, 22);
   assert.deepEqual(disabledCatalog.groups.map(group => [group.id, group.tools.length]), [
-    ['library', 3], ['conversion', 5], ['download', 5], ['handoff', 3],
+    ['library', 3], ['conversion', 11], ['download', 5], ['handoff', 3],
   ]);
   assert.ok(catalogEntries(disabledCatalog).every(tool => tool.status === 'disabled' && /\p{Script=Han}/u.test(tool.description)));
   assert.equal(previewTool(disabledCatalog).options[0].status, 'disabled');
@@ -62,7 +62,7 @@ test('MCP has explicit opt-in and routes a typed library job through an authenti
   const descriptor = JSON.parse(await readFile(registration, 'utf8'));
   assert.equal(configuration.mcpServers.zlibrary.args.at(-1), registration);
   assert.ok(!JSON.stringify(configuration).includes(descriptor.token));
-  assert.deepEqual(await (await post('/api/mcp/test', {}, local)).json(), { ok: true, toolCount: 9 });
+  assert.deepEqual(await (await post('/api/mcp/test', {}, local)).json(), { ok: true, toolCount: 10 });
   let snapshot = await (await get('/api/mcp')).json();
   assert.equal(snapshot.lastBridgeTest.ok, true);
   assert.equal(snapshot.lastAgentCall, undefined);
@@ -97,13 +97,13 @@ test('MCP has explicit opt-in and routes a typed library job through an authenti
     output: new Writable({ write(chunk, _encoding, done) { responses.push(JSON.parse(chunk.toString())); done(); } }) });
   const discovered = responses.find(reply => reply.id === 2).result.tools;
   assert.deepEqual(discovered.map(tool => tool.name), ['get_app_capabilities', 'search_library', 'get_library_book', 'get_conversion_job', 'list_conversion_jobs',
-    'list_download_jobs', 'get_download_job', 'list_calibreno_handoffs', 'get_calibreno_handoff']);
+    'get_pdf_workspace', 'list_download_jobs', 'get_download_job', 'list_calibreno_handoffs', 'get_calibreno_handoff']);
   assert.equal(discovered.find(tool => tool.name === 'get_library_book').annotations.readOnlyHint, true);
   assert.ok(!Object.hasOwn(discovered.find(tool => tool.name === 'get_conversion_job').inputSchema.properties, 'previewText'));
   snapshot = await (await get('/api/mcp')).json();
   const catalog = snapshot.toolCatalog;
-  assert.equal(catalog.availableCount, 9);
-  assert.equal(catalog.totalCount, 16);
+  assert.equal(catalog.availableCount, 10);
+  assert.equal(catalog.totalCount, 22);
   assert.deepEqual(catalogEntries(catalog).filter(tool => tool.status === 'available').map(tool => tool.name).sort(),
     discovered.map(tool => tool.name).sort());
   assert.equal(catalogEntries(catalog).find(tool => tool.name === 'enqueue_download').status, 'permission');
@@ -180,7 +180,7 @@ test('previously enabled MCP settings keep their original access and new permiss
   assert.equal(restarted.snapshot().ready, true);
   assert.deepEqual(restarted.snapshot().permissions, defaultMcpPermissions);
   const withPreview = await restarted.save({ enabled: true, permissions: { ...defaultMcpPermissions, previewText: true } });
-  assert.equal(withPreview.toolCatalog.availableCount, 9);
+  assert.equal(withPreview.toolCatalog.availableCount, 10);
   assert.equal(previewTool(withPreview.toolCatalog).options[0].status, 'available');
   const withoutTasks = await restarted.save({ enabled: true, permissions: { ...withPreview.permissions, taskRead: false } });
   assert.equal(withoutTasks.toolCatalog.availableCount, 7);
@@ -188,8 +188,8 @@ test('previously enabled MCP settings keep their original access and new permiss
   assert.equal(previewTool(withoutTasks.toolCatalog).options[0].status, 'permission');
   const full = Object.fromEntries(Object.keys(defaultMcpPermissions).map(key => [key, true]));
   const { toolCatalog: allTools } = await restarted.save({ enabled: true, permissions: full });
-  assert.equal(allTools.availableCount, 16);
-  assert.equal(allTools.totalCount, 16);
+  assert.equal(allTools.availableCount, 22);
+  assert.equal(allTools.totalCount, 22);
   assert.ok(catalogEntries(allTools).every(tool => tool.status === 'available'));
   assert.deepEqual(catalogEntries(allTools).map(tool => tool.name).sort(), mcpTools.map(tool => tool.name).sort());
   assert.equal(previewTool(allTools).options[0].status, 'available');

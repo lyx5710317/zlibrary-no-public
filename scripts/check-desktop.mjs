@@ -8,6 +8,7 @@ import { setTimeout } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { _electron as electron } from 'playwright-core';
 import { mcpToolCatalog } from '../src/mcp-stdio.js';
+import { defaultMcpPermissions } from '../src/mcp-tool-access.js';
 
 const projectRoot = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
 const packagedExecutable = process.argv[2] && path.resolve(process.argv[2]);
@@ -54,8 +55,7 @@ try {
   };
   const mcpSnapshot = {
     available: true, enabled: true, ready: true, configuration: { mcpServers: { zlibrary: launcher } },
-    permissions: { libraryRead: true, taskRead: true, previewText: false, conversionWrite: false,
-      downloadRead: true, handoffRead: true, sourceSearch: false, downloadWrite: false, handoffWrite: false },
+    permissions: { ...defaultMcpPermissions },
   };
   mcpSnapshot.toolCatalog = mcpToolCatalog(mcpSnapshot.permissions, true);
   let blockedMcpRead;
@@ -74,10 +74,11 @@ try {
     return route.fulfill({ json: mcpSnapshot });
   });
   await page.route('**/api/mcp/test', route => {
-    mcpSnapshot.lastBridgeTest = { ok: true, toolCount: 9, at: '2026-11-26T00:00:00.000Z' };
-    return route.fulfill({ json: { ok: true, toolCount: 9 } });
+    const toolCount = mcpSnapshot.toolCatalog.availableCount;
+    mcpSnapshot.lastBridgeTest = { ok: true, toolCount, at: '2026-11-26T00:00:00.000Z' };
+    return route.fulfill({ json: { ok: true, toolCount } });
   });
-  await page.getByRole('button', { name: 'AI配置', exact: true }).click();
+  await page.getByRole('button', { name: 'AI 配置', exact: true }).click();
   await page.getByRole('heading', { name: 'AI 配置', exact: true }).waitFor();
   await page.locator('#ai-preference-pane').waitFor();
   assert.equal(await page.locator('[data-ai-settings="preference"]').getAttribute('aria-pressed'), 'true');
@@ -90,8 +91,11 @@ try {
   const toolCatalog = page.locator('#mcp-tool-catalog');
   const toolCount = page.locator('#mcp-tool-count');
   const toolRow = name => toolCatalog.locator(`[data-mcp-tool="${name}"]`);
-  await toolCount.filter({ hasText: /9\s*\/\s*16/ }).waitFor();
-  assert.equal(await toolCatalog.locator('[data-mcp-tool]').count(), 16);
+  await toolCount.filter({ hasText: /10\s*\/\s*22/ }).waitFor();
+  assert.equal(await toolCatalog.locator('[data-mcp-tool]').count(), 22);
+  for (const name of ['查询与读取', '转换与整理', '联网与交接']) {
+    assert.equal(await page.getByRole('group', { name, exact: true }).count(), 1);
+  }
   await toolRow('submit_conversion').getByText('未授权', { exact: true }).waitFor();
   await clients.waitFor();
   await chooseClient('mcpServers');
@@ -188,12 +192,12 @@ try {
   await page.locator('#conversion-dialog').getByRole('button', { name: '关闭', exact: true }).click();
   await page.unroute('**/api/conversions?job=*');
   await page.locator('#mcp-permissions input[name="conversionWrite"]').check();
-  assert.match(await toolCount.textContent(), /9\s*\/\s*16/);
+  assert.match(await toolCount.textContent(), /10\s*\/\s*22/);
   await page.locator('#mcp-save-permissions').click();
   await page.locator('#mcp-status').filter({ hasText: '已保存 Agent 权限' }).waitFor();
   assert.equal(mcpSnapshot.permissions.conversionWrite, true);
   assert.equal(mcpSnapshot.permissions.previewText, false);
-  await toolCount.filter({ hasText: /12\s*\/\s*16/ }).waitFor();
+  await toolCount.filter({ hasText: /15\s*\/\s*22/ }).waitFor();
   await toolRow('submit_conversion').getByText('已授权', { exact: true }).waitFor();
   await sampleType.selectOption('workflow');
   assert.match(await sample.inputValue(), /等我确认后再转全书/);
@@ -202,7 +206,7 @@ try {
   }
   await page.locator('#mcp-save-permissions').click();
   await page.waitForFunction(() => !document.querySelector('#mcp-sample-type [value="delivery-workflow"]').disabled);
-  await toolCount.filter({ hasText: /16\s*\/\s*16/ }).waitFor();
+  await toolCount.filter({ hasText: /19\s*\/\s*22/ }).waitFor();
   await sampleType.selectOption('delivery-workflow');
   assert.match(await sample.inputValue(), /等我选定后再下载并发送到 CalibreNo/);
   await page.unroute('**/api/mcp');

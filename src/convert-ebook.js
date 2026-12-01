@@ -206,7 +206,7 @@ function verifiedAnnotations(text, annotations) {
   return { lines, notesByStart, references, backlinks };
 }
 
-function* annotatedBody({ lines, notesByStart, references, backlinks }) {
+function* annotatedBody({ lines, notesByStart, references, backlinks }, prefix = '') {
   let body = [];
   const paragraph = fragments => `<p>${fragments.join('<br/>')}</p>`;
   for (let line = 1; line <= lines.length;) {
@@ -220,7 +220,7 @@ function* annotatedBody({ lines, notesByStart, references, backlinks }) {
         yield '<section epub:type="endnotes" role="doc-endnotes"><ul role="list" style="list-style:none">';
         let endnote = note;
         while (endnote?.kind === 'endnote') {
-          yield `<li id="note-${line}">${paragraph(lines.slice(line - 1, endnote.end).map(escapeXml))}</li>`;
+          yield `<li id="${prefix}note-${line}">${paragraph(lines.slice(line - 1, endnote.end).map(escapeXml))}</li>`;
           line = endnote.end + 1;
           endnote = notesByStart.get(line);
         }
@@ -232,9 +232,9 @@ function* annotatedBody({ lines, notesByStart, references, backlinks }) {
       if (backlink) {
         const { offset, symbol } = backlink;
         const value = lines[line - 1];
-        fragments[0] = `${escapeXml(value.slice(0, offset))}<a href="#note-ref-${line}" epub:type="backlink" role="doc-backlink">${escapeXml(symbol)}</a>${escapeXml(value.slice(offset + symbol.length))}`;
+        fragments[0] = `${escapeXml(value.slice(0, offset))}<a href="#${prefix}note-ref-${line}" epub:type="backlink" role="doc-backlink">${escapeXml(symbol)}</a>${escapeXml(value.slice(offset + symbol.length))}`;
       }
-      yield `<aside id="note-${line}" epub:type="footnote" role="doc-footnote">${paragraph(fragments)}</aside>`;
+      yield `<aside id="${prefix}note-${line}" epub:type="footnote" role="doc-footnote">${paragraph(fragments)}</aside>`;
       line = note.end + 1;
       continue;
     }
@@ -245,7 +245,7 @@ function* annotatedBody({ lines, notesByStart, references, backlinks }) {
       let start = 0;
       let fragment = '';
       for (const { offset, symbol, start: target } of refs.sort((first, second) => first.offset - second.offset)) {
-        fragment += `${escapeXml(value.slice(start, offset))}<a id="note-ref-${target}" href="#note-${target}" epub:type="noteref" role="doc-noteref">${escapeXml(symbol)}</a>`;
+        fragment += `${escapeXml(value.slice(start, offset))}<a id="${prefix}note-ref-${target}" href="#${prefix}note-${target}" epub:type="noteref" role="doc-noteref">${escapeXml(symbol)}</a>`;
         start = offset + symbol.length;
       }
       body.push(fragment + escapeXml(value.slice(start)));
@@ -255,16 +255,24 @@ function* annotatedBody({ lines, notesByStart, references, backlinks }) {
   if (body.length) yield paragraph(body);
 }
 
-function* sectionXhtml(text, heading, lang, annotations) {
+function* sectionXhtml({ text, annotations, sourcePages }, heading, lang) {
+  yield `${xmlHeader}<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="${epubNamespace}" xml:lang="${lang}" lang="${lang}"><head><title>${heading}</title><link href="layout.css" rel="stylesheet" type="text/css"/></head><body>`;
+  if (sourcePages) {
+    for (const { page, text, annotations } of sourcePages) {
+      yield `<span id="page-${page}" epub:type="pagebreak" role="doc-pagebreak" aria-label="${page}"></span>`;
+      if (text.trim()) yield* sectionBody(text, annotations, sourcePages.length > 1 ? `p${page}-` : '');
+    }
+  } else yield* sectionBody(text, annotations);
+  yield '</body></html>';
+}
+
+function* sectionBody(text, annotations, prefix) {
   const verified = verifiedAnnotations(text, annotations);
-  const namespace = verified ? ` xmlns:epub="${epubNamespace}"` : '';
-  let chunk = `${xmlHeader}<html xmlns="http://www.w3.org/1999/xhtml"${namespace} xml:lang="${lang}" lang="${lang}"><head><title>${heading}</title><link href="layout.css" rel="stylesheet" type="text/css"/></head><body>`;
   if (verified) {
-    yield chunk;
-    yield* annotatedBody(verified);
-    yield '</body></html>';
+    yield* annotatedBody(verified, prefix);
     return;
   }
+  let chunk = '';
   const body = text.trim();
   const paragraph = part => `<p>${escapeXml(part).replaceAll('\n', '<br/>')}</p>`;
   let start = 0;
@@ -276,7 +284,7 @@ function* sectionXhtml(text, heading, lang, annotations) {
       chunk = '';
     }
   }
-  yield chunk + paragraph(body.slice(start)) + '</body></html>';
+  yield chunk + paragraph(body.slice(start));
 }
 
 export async function writeEpub(output, sections, { title, author, language, signal } = {}) {
@@ -294,23 +302,25 @@ export async function writeEpub(output, sections, { title, author, language, sig
   try {
     add('mimetype', zipType, { compress: false });
     add('META-INF/container.xml', `${xmlHeader}<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`);
-    const items = [], refs = [], links = [];
-    for (const [index, { text, label, annotations }] of sections.entries()) {
+    const items = [], refs = [], links = [], pageLinks = [];
+    for (const [index, section] of sections.entries()) {
       signal?.throwIfAborted();
       const id = `section-${index + 1}`;
-      const heading = escapeXml(label || (index ? `第 ${index + 1} 节` : title || '正文'));
+      const heading = escapeXml(section.label || (index ? `第 ${index + 1} 节` : title || '正文'));
       archive.addReadStreamLazy(`OEBPS/${id}.xhtml`, { forceDosTimestamp: true }, callback => {
         if (archive.outputStream.destroyed) return;
-        active = Readable.from(sectionXhtml(text, heading, lang, annotations), { objectMode: false });
+        active = Readable.from(sectionXhtml(section, heading, lang), { objectMode: false });
         active.once('error', error => archive.outputStream.destroy(error));
         callback(null, active);
       });
       items.push(`<item id="${id}" href="${id}.xhtml" media-type="application/xhtml+xml"/>`);
       refs.push(`<itemref idref="${id}"/>`);
       links.push(`<li><a href="${id}.xhtml">${heading}</a></li>`);
+      for (const { page } of section.sourcePages ?? []) pageLinks.push(`<li><a href="${id}.xhtml#page-${page}">${page}</a></li>`);
     }
     add('OEBPS/layout.css', 'p { white-space: pre-wrap; overflow-wrap: break-word; }');
-    add('OEBPS/nav.xhtml', `${xmlHeader}<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="${lang}" lang="${lang}"><head><title>目录</title></head><body><nav epub:type="toc"><h1>目录</h1><ol>${links.join('')}</ol></nav></body></html>`);
+    const pageList = pageLinks.length ? `<nav epub:type="page-list"><h2>原 PDF 页码</h2><ol>${pageLinks.join('')}</ol></nav>` : '';
+    add('OEBPS/nav.xhtml', `${xmlHeader}<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="${lang}" lang="${lang}"><head><title>目录</title></head><body><nav epub:type="toc"><h1>目录</h1><ol>${links.join('')}</ol></nav>${pageList}</body></html>`);
     add('OEBPS/book.opf', `${xmlHeader}<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">${identifier}</dc:identifier><dc:title>${name}</dc:title>${creator ? `<dc:creator>${escapeXml(creator)}</dc:creator>` : ''}<dc:language>${lang}</dc:language><meta property="dcterms:modified">${modified}</meta></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="layout" href="layout.css" media-type="text/css"/>${items.join('')}</manifest><spine>${refs.join('')}</spine></package>`);
     const written = pipeline(archive.outputStream, file.createWriteStream(), { signal });
     archive.end();

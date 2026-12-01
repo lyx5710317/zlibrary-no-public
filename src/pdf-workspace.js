@@ -9,7 +9,32 @@ const revision = 1;
 
 function needsReview(record) {
   return !record || record.warning === 'PAGE_READ' || Boolean(record.lowConfidence?.length)
-    || record.ai === 'fallback' || record.modelNotes?.state === 'failed';
+    || Boolean(record.possibleMargins?.length) || record.ai === 'fallback' || record.modelNotes?.state === 'failed';
+}
+
+export function findPdfRunningMargins(pages) {
+  const candidates = new Map();
+  const margins = new Map();
+  for (const { page, text } of pages) {
+    const lines = text.trim().split('\n').map(line => line.trim()).filter(Boolean);
+    if (lines.length < 3) continue;
+    for (const [edge, line] of [['first', lines[0]], ['last', lines.at(-1)]]) {
+      if (line.length < 2 || line.length > 100 || /[。！？!?；;]$/u.test(line)) continue;
+      const key = edge + ':' + line.normalize('NFKC').replace(/\s+/gu, ' ');
+      const occurrences = candidates.get(key) ?? [];
+      occurrences.push({ page, line });
+      candidates.set(key, occurrences);
+    }
+  }
+  for (const occurrences of candidates.values()) {
+    if (occurrences.length < 3) continue;
+    for (const { page, line } of occurrences) {
+      const labels = margins.get(page) ?? [];
+      if (!labels.includes(line)) labels.push(line);
+      margins.set(page, labels);
+    }
+  }
+  return margins;
 }
 
 async function readRecord(file, limit) {
@@ -60,10 +85,12 @@ export function createPdfWorkspaces(dataDir) {
   }
 
   async function savePage(id, frame, { layout, language, ocr }, rawText = frame.text, updatedBy) {
-    const { page, total, text, ocr: usedOcr, lowConfidence = [], warning, ai, aiFallback, noteGeometry, modelNotes } = frame;
+    const { page, total, text, ocr: usedOcr, lowConfidence = [], warning, ai, aiFallback, noteGeometry, modelNotes,
+      enhancedBy, chapter, possibleMargins } = frame;
     const value = { page, total, rawText, text, ocr: usedOcr, layout, language, forceOcr: ocr, lowConfidence,
       ...(warning && { warning }), ...(ai && { ai }), ...(aiFallback && { aiFallback }), ...(updatedBy && { updatedBy }),
-      ...(noteGeometry && { noteGeometry }), ...(modelNotes && { modelNotes }) };
+      ...(noteGeometry && { noteGeometry }), ...(modelNotes && { modelNotes }), ...(enhancedBy && { enhancedBy }),
+      ...(chapter && { chapter }), ...(possibleMargins?.length && { possibleMargins }) };
     await atomicJson(pagePath(id, page), value);
     markReview(id, page, needsReview(value));
   }

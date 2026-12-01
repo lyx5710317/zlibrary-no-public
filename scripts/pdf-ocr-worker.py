@@ -187,6 +187,39 @@ def native_text(page, layout, bands):
     return text
 
 
+def needs_ocr(page, text, image_type):
+    characters = sum(char.isalnum() for char in text)
+    if not characters:
+        return True
+    # A scanned page can contain only a short selectable footer or a stray OCR fragment.
+    if characters >= 24:
+        return False
+    width, height = page.get_size()
+    for image in page.get_objects(filter=[image_type], max_depth=3):
+        left, bottom, right, top = image.get_bounds()
+        if (right - left) * (top - bottom) >= width * height * 0.65:
+            return True
+    return False
+
+
+def chapter_titles(document):
+    titles = {}
+    try:
+        for bookmark in document.get_toc(max_depth=1):
+            destination = bookmark.get_dest()
+            if destination is None:
+                continue
+            index = destination.get_index()
+            if index is None or not 0 <= index < len(document):
+                continue
+            title = " ".join(bookmark.get_title().split())[:160]
+            if title:
+                titles.setdefault(index + 1, title)
+    except Exception:
+        return {}
+    return titles
+
+
 def render_page(page, max_side, dpi):
     width, height = page.get_size()
     scale = min(dpi / 72, max_side / max(width, height))
@@ -347,9 +380,12 @@ def main(filename, mode, pages=None, preview_dir=None, layout="horizontal", lang
             emit(error="PAGE_RANGE")
             return 1
         engine = None
+        chapters = {} if image_only or note_lines else chapter_titles(document)
         tolerate_page_error = continue_on_page_error or preview_dir is not None
         for number in page_numbers:
             frame = {"page": number, "total": total, "text": "", "ocr": mode == "ocr", "lowConfidence": []}
+            if number in chapters:
+                frame["chapter"] = chapters[number]
             try:
                 with closing(document[number - 1]) as page:
                     preview_image = None
@@ -366,7 +402,8 @@ def main(filename, mode, pages=None, preview_dir=None, layout="horizontal", lang
                             image = preview_image or render_page(page, max_side=1100, dpi=120)
                             bands = vertical_bands(image)
                         text = "" if mode == "ocr" else native_text(page, layout, bands)
-                        frame["ocr"] = not any(char.isalnum() for char in text)
+                        native = text
+                        frame["ocr"] = mode == "ocr" or needs_ocr(page, native, pdfium.raw.FPDF_PAGEOBJ_IMAGE)
                         if frame["ocr"]:
                             if engine is None:
                                 try:
@@ -384,6 +421,12 @@ def main(filename, mode, pages=None, preview_dir=None, layout="horizontal", lang
                                     frame["lowConfidence"] = low_confidence
                             else:
                                 text, frame["lowConfidence"] = recognize(page, engine, layout, bands)
+                            if native and not any(char.isalnum() for char in text):
+                                text = native
+                                frame["ocr"] = False
+                                frame["lowConfidence"] = []
+                                frame.pop("lines", None)
+                                frame.pop("boxes", None)
                         frame["text"] = fold_lines(text)
                         if tolerate_page_error and "warning" not in frame and not frame["text"].strip():
                             frame["warning"] = "EMPTY"

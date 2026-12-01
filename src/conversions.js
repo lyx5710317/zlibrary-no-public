@@ -12,8 +12,8 @@ import { exportChapterPath, maxExportChapters } from './export-chapter-paths.js'
 import { extractPdfPages, maxPdfPages, maxPdfTextBytes, parsePdfPages, pdfLanguages, pdfLayouts, pdfWorkerAvailable, pdfUnavailable,
   PdfWorkerError, previewPdf, renderPdfPage, validPageDetails, validPreviewPages } from './convert-pdf.js';
 import { analyzeJupiterNotes, maxJupiterLines } from './jupiter-notes.js';
-import { createPdfWorkspaces } from './pdf-workspace.js';
-import { reflowPdfPages } from './pdf-ai.js';
+import { createPdfWorkspaces, findPdfRunningMargins } from './pdf-workspace.js';
+import { applyPdfJoins, reflowPdfPages } from './pdf-ai.js';
 import { limitDownloadFilename } from './download-name.js';
 import { completedExportDirectory, discardStagedExport, exportLocations, hasExportFiles, plannedExportFiles,
   publishExport, selectExportRoot, verifyExportRoot } from './export-destination.js';
@@ -75,6 +75,14 @@ async function sourceDigest(file, signal) {
 
 function validPageNumber(page, total = maxPdfPages) {
   return Number.isInteger(page) && page >= 1 && page <= total;
+}
+
+function canReflowSavedPage(page) {
+  return Boolean(page?.text.trim() && page.warning !== 'PAGE_READ' && !page.modelNotes?.notes?.length);
+}
+
+function pdfPageRevision(page) {
+  return createHash('sha256').update(JSON.stringify(page)).digest('hex');
 }
 
 function sourceFingerprint(source) {
@@ -232,9 +240,13 @@ function validJob(job) {
     && (job.resumeRequestIds === undefined || (job.pdfWorkspace && Array.isArray(job.resumeRequestIds)
       && job.resumeRequestIds.length > 0 && job.resumeRequestIds.every(isId)))
     && (job.pdfJobId === undefined || (job.sourceFormat === 'PDF' && isId(job.pdfJobId)
-      && (job.format === 'PDF_PAGE' || job.format === 'PDF_PAGES' || job.format === 'EXPORT')))
+      && (job.format === 'PDF_PAGE' || job.format === 'PDF_PAGES' || job.format === 'EXPORT'
+        || (job.format === 'EPUB' && !job.pdfWorkspace && !job.pages && !job.previewJobId))))
     && (job.format === 'PDF_PAGE' ? (job.pdfJobId && validPageNumber(job.page)) : job.page === undefined)
-    && (job.format !== 'PDF_PAGES' || (isId(job.pdfJobId) && job.ai === undefined))
+    && (job.format !== 'PDF_PAGES' || isId(job.pdfJobId))
+    && (job.pdfTimings === undefined || (job.pdfTimings && job.sourceFormat === 'PDF' && job.format === 'EPUB'
+      && ['extractMs', 'enhanceMs', 'packageMs'].every(key => job.pdfTimings[key] === undefined
+        || (Number.isSafeInteger(job.pdfTimings[key]) && job.pdfTimings[key] >= 0))))
     && (job.format !== 'EXPORT' || job.sourceFormat !== 'PDF' || isId(job.pdfJobId))
     && (job.layout === undefined || (job.sourceFormat === 'PDF' && pdfLayouts.has(job.layout)))
     && (job.language === undefined || (job.sourceFormat === 'PDF' && pdfLanguages.has(job.language)))
@@ -265,6 +277,7 @@ function present(job) {
     ...(exportFiles && { exportFiles, exportFolder: exportLocations(job).name }),
     ...(exportRecords !== undefined && { exportRecords }),
     ...(status === 'completed' && azw3Warnings && { warning: '部分原书排版、链接或媒体在 AZW3 中可能有变化。' }),
+    ...(job.pdfTimings && { pdfTimings: job.pdfTimings }),
     ...(resultLibraryId && { resultLibraryId }), ...(error && { error }) };
 }
 
@@ -555,7 +568,7 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
     const needle = query.normalize('NFKC').trim().toLowerCase();
     return change(current => {
       const matching = current.filter(item => item.sourceLibraryId && !item.local
-        && ['EPUB', 'TXT', 'PDF', 'AZW3'].includes(item.format)
+        && ['EPUB', 'TXT', 'PDF', 'AZW3', 'PDF_PAGES'].includes(item.format)
         && (!status || item.status === status) && (!libraryId || item.sourceLibraryId === libraryId)
         && (!needle || item.id.startsWith(needle) || item.sourceTitle.normalize('NFKC').toLowerCase().includes(needle)));
       const page = matching.reverse().slice(offset, offset + limit).map(viewJob);
@@ -653,11 +666,13 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
     if (ai === 'local') throw new Error(legacyLocalAiMessage);
     const ids = [libraryId, selectionId, previewJobId, pdfJobId].filter(id => id !== undefined);
     const exporting = format === 'EXPORT';
+    const rebuilding = format === 'EPUB' && pdfJobId !== undefined;
     const outputFormats = exporting ? normalizeExportFormats(requestedFormats) : null;
     if (ids.length !== 1 || !isId(ids[0]) || !isId(requestId) || !['EPUB', 'TXT', 'PDF', 'AZW3', 'EXPORT'].includes(format)
         || (exporting ? (!allowExports || !outputFormats || !isId(destinationId) || previewJobId !== undefined
           || [ocr, pages, layout, language, ai, aiSource, outputLayout].some(option => option !== undefined))
-          : (destinationId !== undefined || requestedFormats !== undefined || pdfJobId !== undefined))
+          : (destinationId !== undefined || requestedFormats !== undefined || (pdfJobId !== undefined && !rebuilding)))
+        || (rebuilding && [ocr, pages, layout, language, ai, aiSource, outputLayout].some(option => option !== undefined))
         || (pdfMergeAcrossPages !== undefined && (!exporting || !pdfJobId || typeof pdfMergeAcrossPages !== 'boolean'))
         || (markdownLayout !== undefined && (markdownLayout !== 'chapters' || !outputFormats?.includes('markdown') || pdfJobId !== undefined))
         || (ocr !== undefined && typeof ocr !== 'boolean') || (layout !== undefined && !pdfLayouts.has(layout))
@@ -675,7 +690,7 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
       if (previewJobId && !parent) throw new Error('找不到已完成的 PDF 试转。');
       if (parent?.aiProvider === 'local') throw new Error(legacyLocalAiMessage);
       const processedPdf = pdfJobId && current.find(item => item.id === pdfJobId && item.pdfWorkspace && item.pageCount);
-      if (pdfJobId && !processedPdf) throw new Error('找不到可导出的 PDF 逐页结果。');
+      if (pdfJobId && !processedPdf) throw new Error('找不到可用的 PDF 逐页结果。');
       const local = Boolean(selectionId || parent?.local || processedPdf?.local);
       const sourceId = parent?.sourceLibraryId ?? processedPdf?.sourceLibraryId ?? ids[0];
       const forceOcr = Boolean(parent ? parent.ocr : ocr);
@@ -699,7 +714,7 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
         }
         return { value: previous };
       }
-      if (processedPdf && pending(processedPdf)) throw new Error('请等待 PDF 转换任务结束，再导出逐页结果。');
+      if (processedPdf && pending(processedPdf)) throw new Error('请等待 PDF 转换任务结束，再使用逐页结果。');
       if (closing) throw new Error('程序正在退出。');
       if (current.filter(pending).length >= 20) throw new Error('转换队列已满，请稍后再试。');
       const selectedDestination = exporting && destinationSelection?.id === destinationId ? destinationSelection : null;
@@ -736,7 +751,7 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
         ...(selectedDestination && { exportDestination: selectedDestination, exportFormats: outputFormats }),
         ...(markdownLayout && { markdownLayout }),
         ...(pdfMergeAcrossPages && { pdfMergeAcrossPages }),
-        ...(processedPdf && { pdfJobId }), ...(source.format === 'PDF' && !exporting && !pageNumbers && { pdfWorkspace: true }),
+        ...(processedPdf && { pdfJobId }), ...(source.format === 'PDF' && !processedPdf && !pageNumbers && { pdfWorkspace: true }),
         ...(forceOcr && { ocr: true }), ...(local && { local }), ...(pageNumbers && { pages: pageNumbers }),
         ...(sourceLayout !== 'horizontal' && { layout: sourceLayout }), ...(sourceLanguage !== 'auto' && { language: sourceLanguage }),
         ...(previewJobId && { previewJobId }), ...(aiProfile && { ai: aiProfile }),
@@ -803,6 +818,7 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
     return { pageCount: info.total, savedCount: info.saved.length, savedPages: info.saved, reviewPages: info.reviewPages,
       local: Boolean(job.local), defaults: pageDefaults(job),
       canExport: allowExports && info.saved.length === info.total,
+      canRebuild: info.saved.length === info.total,
       canRerun: available && Boolean(job.local ? knownWorkspaceSource(job, source) : source),
       canResume: available && resumablePdf(job) && active?.id !== job.id,
       canReselect: available && Boolean(job.local) };
@@ -819,6 +835,46 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
     const { updatedBy, noteGeometry, ...visible } = record ?? { page, total: job.pageCount, text: '', rawText: '', ocr: false, warning: 'PAGE_READ' };
     return { ...visible, saved: Boolean(record), imageAvailable,
       ...(imageAvailable && { image: `/api/conversions/pdf/${id}/${page}.jpg` }) };
+  }
+
+  async function pdfAgentPage({ id, page, firstLine = 1 }) {
+    const job = await workspaceJob(id);
+    if (!job || job.local || !validPageNumber(page, job.pageCount)) return null;
+    const record = await pdfWorkspaces.loadPage(id, page, job.pageCount);
+    if (!record) return null;
+    const lines = record.text.split('\n');
+    if (!Number.isSafeInteger(firstLine) || firstLine < 1 || firstLine > lines.length) return null;
+    const excerpts = [];
+    let size = 0;
+    for (let index = firstLine - 1; index < lines.length && excerpts.length < 36 && size < 6000; index++) {
+      const max = Math.min(1200, 6000 - size);
+      const text = lines[index].slice(0, max);
+      size += text.length;
+      excerpts.push({ line: index + 1, text, ...(text.length < lines[index].length && { truncated: true }) });
+    }
+    return { page, revision: pdfPageRevision(record), lines: excerpts, canEnhance: canReflowSavedPage(record),
+      ...(record.possibleMargins && { possibleMargins: record.possibleMargins }),
+      ...(excerpts.at(-1).line < lines.length && { nextLine: excerpts.at(-1).line + 1 }) };
+  }
+
+  async function applyPdfAgentJoins({ id, page, revision, joins }) {
+    return change(async current => {
+      const parent = current.find(job => job.id === id && !job.local && job.pdfWorkspace && job.pageCount);
+      if (!parent || !validPageNumber(page, parent.pageCount)) throw new Error('找不到可增强的 PDF 逐页结果。');
+      if (closing || pending(parent) || current.some(job => job.pdfJobId === id && pending(job))) {
+        throw new Error('PDF 有正在处理的任务，请结束后重试。');
+      }
+      const record = await pdfWorkspaces.loadPage(id, page, parent.pageCount);
+      if (!canReflowSavedPage(record) || pdfPageRevision(record) !== revision) {
+        throw new Error('PDF 页面已变更或不适用，请重新读取该页。');
+      }
+      const text = applyPdfJoins(record.text, joins, record.possibleMargins);
+      if (text !== record.text) {
+        await pdfWorkspaces.savePage(id, { ...record, text, enhancedBy: 'agent' },
+          { ...pageDefaults(record), ocr: record.forceOcr }, record.rawText);
+      }
+      return { value: { page, applied: text !== record.text } };
+    });
   }
 
   async function pdfPageImage(id, page) {
@@ -871,6 +927,37 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
 
   function rerunPdfBatch(input = {}) {
     return queuePdfRerun(input, 'PDF_PAGES');
+  }
+
+  async function enhancePdfWithApi({ id, pages, aiRevision, requestId } = {}) {
+    if (demo || closing || !isId(id) || !isId(requestId) || !isId(aiRevision)) {
+      throw new Error('PDF 增强参数无效。');
+    }
+    const selectedPages = parsePdfPages(pages, { rerun: true });
+    const job = await change(async current => {
+      const previous = requestJob(current, requestId);
+      if (previous) {
+        if (previous.requestId !== requestId || previous.pdfJobId !== id || previous.format !== 'PDF_PAGES'
+            || previous.ai?.id !== aiRevision || previous.pages.join(',') !== selectedPages.join(',')) {
+          throw new Error('此增强请求已用于其他页面或设置，请重新提交。');
+        }
+        return { value: previous };
+      }
+      const parent = current.find(item => item.id === id && item.pdfWorkspace && item.pageCount);
+      if (!parent || pending(parent) || selectedPages.at(-1) > parent.pageCount) {
+        throw new Error('找不到可增强的 PDF 逐页结果。');
+      }
+      if (closing || current.filter(pending).length >= 20) throw new Error('转换队列已满，请稍后再试。');
+      const profile = await aiSettings?.profile();
+      if (profile?.id !== aiRevision) throw new Error('AI 配置已变更，请确认目前显示的来源和模型后重试。');
+      const now = new Date().toISOString();
+      const next = { id: randomUUID(), requestId, pdfJobId: id, pages: selectedPages, succeededPages: [], failedPages: [],
+        format: 'PDF_PAGES', ai: profile, sourceFormat: 'PDF', sourceTitle: parent.sourceTitle, sourceLibraryId: parent.sourceLibraryId,
+        fingerprint: parent.fingerprint, ...(parent.local && { local: true }), status: 'queued', createdAt: now, updatedAt: now };
+      return { next: [...current, next], value: next };
+    });
+    kick();
+    return { job: viewJob(job) };
   }
 
   async function queuePdfRerun({ id, page, pages, requestId, ocr, layout, language, selectionId }, format) {
@@ -982,6 +1069,10 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
     try {
       const parent = await workspaceJob(job.pdfJobId, { includePending: true });
       const info = parent && await pdfWorkspaces.metadata(parent.id);
+      if (info && job.ai) {
+        message = await runPdfApiEnhancement(job, info, signal);
+        return;
+      }
       const source = parent && await resolveSource(job);
       if (!info || source?.format !== 'PDF') throw new Error();
       if (!knownWorkspaceSource(parent, source) && await sourceDigest(source.file, signal) !== info.sourceDigest) {
@@ -1060,6 +1151,30 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
     }
   }
 
+  async function runPdfApiEnhancement(job, info, signal) {
+    const formatter = await aiSettings.formatter(job.ai.id);
+    active.progress = { phase: 'ai', page: 0, total: job.pages.length };
+    for (const [index, number] of job.pages.entries()) {
+      signal.throwIfAborted();
+      const page = await pdfWorkspaces.loadPage(job.pdfJobId, number, info.total).catch(() => null);
+      let updated = null;
+      if (canReflowSavedPage(page)) {
+        const result = await reflowPdfPages([page], { formatter, language: page.language, signal });
+        if (result.aiSummary.fallback === 0) updated = result.pages[0];
+      }
+      await change(async current => {
+        const found = current.find(item => item.id === job.id);
+        if (!pending(found) || signal.aborted || closing) return {};
+        if (updated) await pdfWorkspaces.savePage(job.pdfJobId, { ...updated, enhancedBy: 'api' },
+          { ...pageDefaults(page), ocr: page.forceOcr }, page.rawText, job.id);
+        const target = updated ? 'succeededPages' : 'failedPages';
+        return replace(current, found, withStatus(found, 'running', { [target]: [...found[target], number] }));
+      }, { keepOnError: true });
+      active.progress = { phase: 'ai', page: index + 1, total: job.pages.length, currentPage: number };
+    }
+    return '所选页面均未增强成功，已保留此前的结果。请检查 API 配置或选择有文字且无已识别注释的页面。';
+  }
+
   async function previewResult(id) {
     if (!isId(id) || demo) return null;
     const job = await change(current => ({ value: current.find(item => item.id === id && item.status === 'completed' && isPdfPreview(item)) }));
@@ -1100,6 +1215,7 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
 
   async function convertPdfWorkspace(job, source, { onProgress, ...options }) {
     const { signal } = options;
+    const extractionStart = performance.now();
     const digest = await sourceDigest(source.file, signal);
     const defaults = pageDefaults(job);
     const checkpoint = job.resumeRequestIds ? await pdfWorkspaces.metadata(job.id) : null;
@@ -1146,6 +1262,17 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
     const failedPage = pages.find(frame => frame.warning === 'PAGE_READ');
     if (failedPage) throw new Error(`PDF 第 ${failedPage.page} 页无法识别，请在「查看逐页结果」中重跑该页。`);
     if (!pages.some(frame => frame.text)) throw new Error('没有识别到可转换的文字，请在「查看逐页结果」中检查扫描件。');
+    const margins = findPdfRunningMargins(pages);
+    for (const frame of pages) {
+      signal.throwIfAborted();
+      const next = margins.get(frame.page);
+      if (!next?.length && !frame.possibleMargins?.length) continue;
+      frame.possibleMargins = next;
+      await pdfWorkspaces.savePage(job.id, frame, { layout: frame.layout ?? defaults.layout, language: frame.language ?? defaults.language,
+        ocr: frame.forceOcr ?? defaults.ocr }, frame.rawText ?? frame.text, frame.updatedBy);
+    }
+    const extractMs = Math.round(performance.now() - extractionStart);
+    const enhancementStart = performance.now();
     let aiSummary;
     if (annotationModel) {
       aiSummary = { checked: 0, fallback: 0 };
@@ -1183,11 +1310,28 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
       aiSummary = { checked: 0, fallback: 0 };
       for (const frame of pages) if (frame.ai) aiSummary[frame.ai]++;
     }
-    const sections = pages.filter(frame => frame.text).map(frame => ({ text: frame.text, label: `第 ${frame.page} 页`,
-      ...(annotationModel && frame.modelNotes?.state === 'completed' && { annotations: frame.modelNotes }) }));
-    await writeEpub(options.output, sections, { title: source.title, author: source.author,
-      language: options.pdfLanguage || source.language, signal });
-    return { aiSummary, pageCount };
+    const enhanceMs = annotationModel || job.ai ? Math.round(performance.now() - enhancementStart) : undefined;
+    const packageStart = performance.now();
+    onProgress({ phase: 'package', page: pageCount, total: pageCount });
+    await writePdfEpub(pages, { ...options, language: options.pdfLanguage || source.language });
+    const pdfTimings = { extractMs, ...(enhanceMs !== undefined && { enhanceMs }), packageMs: Math.round(performance.now() - packageStart) };
+    return { aiSummary, pageCount, pdfTimings };
+  }
+
+  async function writePdfEpub(pages, { output, title, author, language, signal }) {
+    const unreadable = pages.find(frame => frame.warning === 'PAGE_READ');
+    if (unreadable) throw new Error(`PDF 第 ${unreadable.page} 页无法识别，请先重跑该页。`);
+    if (!pages.some(frame => frame.text.trim())) throw new Error('没有识别到可用于生成 EPUB 的文字。');
+    const hasChapters = pages.filter(frame => frame.chapter).length >= 2;
+    const sections = [];
+    for (const frame of pages) {
+      if (!hasChapters || frame.chapter || !sections.length) {
+        sections.push({ label: frame.chapter || (hasChapters ? '卷首' : `第 ${frame.page} 页`), sourcePages: [] });
+      }
+      sections.at(-1).sourcePages.push({ page: frame.page, text: frame.text,
+        ...(frame.modelNotes?.state === 'completed' && { annotations: frame.modelNotes }) });
+    }
+    await writeEpub(output, sections, { title, author, language, signal });
   }
 
   async function* loadCorpusSources(job, signal) {
@@ -1276,6 +1420,7 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
     let published = false;
     let preview;
     let aiSummary;
+    let pdfTimings;
     let pageCount = job.pageCount;
     let workspaceSourceFile;
     let exportResult;
@@ -1283,7 +1428,8 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
     let azw3Warnings;
     let message = '源文件已变更或无法读取，请重新选择源文件并提交。';
     try {
-      const savedPdf = exporting && job.pdfJobId && await pdfWorkspaces.metadata(job.pdfJobId);
+      const savedPdf = job.pdfJobId && await pdfWorkspaces.metadata(job.pdfJobId);
+      if (job.pdfJobId && !savedPdf) throw new Error();
       const source = savedPdf ? { title: job.sourceTitle, author: savedPdf.author, language: savedPdf.language, format: 'PDF' }
         : await resolveSource(job);
       if (!source || (!savedPdf && sourceFingerprint(source) !== job.fingerprint)) throw new Error();
@@ -1317,6 +1463,12 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
             }
             exportChapterCount = markdownChapters.length;
           }
+        } else if (savedPdf) {
+          const packageStart = performance.now();
+          const pdfPages = await pdfWorkspaces.loadPages(job.pdfJobId, savedPdf, signal);
+          const parent = await workspaceJob(job.pdfJobId);
+          await writePdfEpub(pdfPages, { ...options, language: parent?.language || options.language });
+          pdfTimings = { packageMs: Math.round(performance.now() - packageStart) };
         } else if (job.sourceFormat === 'PDF') {
           const pdfOptions = { ...options, executable: pdfWorkerPath, ocr: job.ocr, layout: job.layout, pdfLanguage: job.language,
             onProgress: progress => { active.progress = progress; } };
@@ -1325,7 +1477,7 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
             const result = await previewPdf({ ...pdfOptions, formatter, pages: job.pages, previewDirectory: files.directory });
             preview = result.pages;
             aiSummary = result.aiSummary;
-          } else ({ aiSummary, pageCount } = await convertPdfWorkspace(job, source, pdfOptions));
+          } else ({ aiSummary, pageCount, pdfTimings } = await convertPdfWorkspace(job, source, pdfOptions));
         } else if (job.outputLayout) await convertEpubLayout({ ...options, layout: job.outputLayout });
         else if (job.format === 'PDF') await epubPdfRenderer(options);
         else if (job.format === 'AZW3') {
@@ -1375,7 +1527,7 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
           return replace(current, found, withStatus(found, 'completed', { exportFiles: exportResult.files,
             ...(job.exportFormats.includes('jsonl') && { exportRecords: exportResult.records }) }));
         }
-        const summary = aiSummary ? { aiSummary } : {};
+        const summary = { ...(aiSummary && { aiSummary }), ...(pdfTimings && { pdfTimings }) };
         if (preview) {
           await atomicJson(files.manifest, { pages: preview, ...summary });
           if (job.local) previewSources.set(job.id, source.file);
@@ -1466,5 +1618,6 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
 
   return { availability, snapshot, pdfAiPreference, savePdfAiPreference, job, listMcpJobs, selectLocalFile, selectExportDirectory, openableExportDirectory, start, startCorpus, corpusPdfs, cancel,
     previewResult, sourceForJupiterPreview, previewImage, pdfWorkspace, pdfPage, pdfPageImage, rerunPdfPage, rerunPdfBatch, resumePdf, relinkPdfSource,
+    enhancePdfWithApi, pdfAgentPage, applyPdfAgentJoins,
     close, isWorking: () => Boolean(worker) };
 }

@@ -54,6 +54,10 @@ export function validPageDetails(frame) {
     && typeof frame.text === 'string' && typeof frame.ocr === 'boolean'
     && (frame.warning === undefined || pageWarnings.has(frame.warning))
     && (frame.image === undefined || typeof frame.image === 'boolean')
+    && (frame.chapter === undefined || (typeof frame.chapter === 'string' && frame.chapter.length > 0 && frame.chapter.length <= 320))
+    && (frame.possibleMargins === undefined || (Array.isArray(frame.possibleMargins) && frame.possibleMargins.length <= 2
+      && frame.possibleMargins.every(line => typeof line === 'string' && line.length >= 2 && line.length <= 100)))
+    && (frame.enhancedBy === undefined || ['api', 'agent'].includes(frame.enhancedBy))
     && (frame.ai === undefined || frame.ai === 'checked' || frame.ai === 'fallback')
     && (frame.aiFallback === undefined || (frame.ai === 'fallback' && ['PROVIDER', 'RESPONSE'].includes(frame.aiFallback)))
     && (frame.lowConfidence === undefined || (Array.isArray(frame.lowConfidence) && frame.lowConfidence.length <= 25
@@ -120,8 +124,9 @@ async function readPdf({ executable, input, signal = new AbortController().signa
       throw new PdfWorkerError(previewDirectory ? '试转文字过多，请缩小页码范围。' : 'PDF 提取的文字超过 64 MB，请拆分后转换。');
     }
     const text = cleanPdfText(frame.text);
-    const { page, ocr, lowConfidence = [], image, warning } = frame;
+    const { page, ocr, lowConfidence = [], image, warning, chapter } = frame;
     const record = { page, total, text, ocr, lowConfidence, ...(image && { image }), ...(warning && { warning }),
+      ...(chapter && { chapter: cleanPdfText(chapter).replace(/\s+/gu, ' ').trim() || undefined }),
       ...(noteLines && { lines: frame.lines, boxes: frame.boxes }) };
     if (includeNoteGeometry && ocr && text && frame.lines?.length <= maxJupiterLines && validNoteGeometry(frame)) {
       const lines = frame.lines.map(cleanPdfText);
@@ -129,6 +134,7 @@ async function readPdf({ executable, input, signal = new AbortController().signa
         Object.assign(record, { lines, boxes: frame.boxes });
       }
     }
+    timer.refresh();
     allPages.push(record);
     // Pause pipe consumption while the caller writes an ordered page checkpoint.
     await onPage?.(record);
@@ -144,9 +150,9 @@ async function readPdf({ executable, input, signal = new AbortController().signa
   signal.addEventListener('abort', abort, { once: true });
   const timer = setTimeout(() => {
     workerError ??= new PdfWorkerError(noteLines ? 'PDF 本页脚注文字识别超时，请重试。'
-      : imageOnly ? '读取 PDF 原页超时，请重试。' : 'PDF 转换超过 30 分钟，请拆分后重试。');
+      : imageOnly ? '读取 PDF 原页超时，请重试。' : 'PDF 识别长时间没有返回新页面，可从已保存的页面继续转换。');
     abort();
-  }, (imageOnly || noteLines ? 1 : 30) * 60 * 1000);
+  }, (imageOnly || noteLines ? 1 : 5) * 60 * 1000);
   try {
     for await (const chunk of child.stdout) {
       signal.throwIfAborted();

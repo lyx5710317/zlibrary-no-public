@@ -9,11 +9,11 @@ const instructions = [
   'Return {"joins":[]} if a join is unclear. Do not output revised text.',
 ].join(' ');
 
-function groupsOfLines(lines) {
+function groupsOfLines(lines, margins = []) {
   const groups = [];
   let start = 0, size = 0;
   for (const [index, line] of lines.entries()) {
-    if (!line.trim() || line.length > maxChars) {
+    if (!line.trim() || line.length > maxChars || margins.includes(line.trim())) {
       if (index - start > 1) groups.push([start, index]);
       start = index + 1;
       size = 0;
@@ -45,6 +45,31 @@ function getJoins(response, count) {
   return result;
 }
 
+function joinLines(lines, separators) {
+  return lines.map((line, index) => {
+    if (index === lines.length - 1) return line;
+    const separator = separators.get(index);
+    if (separator === undefined) return line + '\n';
+    return line + (/\s$/.test(line) || /^\s/.test(lines[index + 1]) ? '' : separator);
+  }).join('');
+}
+
+export function applyPdfJoins(text, joins, margins = []) {
+  if (!Array.isArray(joins) || joins.length > 36) throw new Error('PDF 增强建议无效。');
+  const lines = text.split('\n');
+  const separators = new Map();
+  for (const join of joins) {
+    const { after, separator } = join ?? {};
+    if (!Number.isInteger(after) || after < 1 || after >= lines.length
+        || !['space', 'none'].includes(separator) || separators.has(after - 1)
+        || [lines[after - 1], lines[after]].some(line => !line.trim() || margins.includes(line.trim()))) {
+      throw new Error('PDF 增强建议无效。');
+    }
+    separators.set(after - 1, separator === 'space' ? ' ' : '');
+  }
+  return joinLines(lines, separators);
+}
+
 export async function reflowPdfPages(pages, { formatter, language, signal, onProgress = () => {}, onPage }) {
   if (!formatter) return { pages };
   const result = [];
@@ -54,7 +79,7 @@ export async function reflowPdfPages(pages, { formatter, language, signal, onPro
   for (const page of pages) {
     signal.throwIfAborted();
     const lines = page.text.split('\n');
-    const groups = groupsOfLines(lines);
+    const groups = groupsOfLines(lines, page.possibleMargins);
     let updated = page;
     if (groups.length) {
       try {
@@ -71,12 +96,7 @@ export async function reflowPdfPages(pages, { formatter, language, signal, onPro
           });
           for (const [after, separator] of getJoins(response, end - start)) separators.set(start + after - 1, separator);
         }
-        const text = lines.map((line, index) => {
-          if (index === lines.length - 1) return line;
-          const separator = separators.get(index);
-          if (separator === undefined) return line + '\n';
-          return line + (/\s$/.test(line) || /^\s/.test(lines[index + 1]) ? '' : separator);
-        }).join('');
+        const text = joinLines(lines, separators);
         updated = { ...page, text, ai: 'checked' };
         aiSummary.checked++;
       } catch {

@@ -1,11 +1,13 @@
 export const defaultMcpPermissions = Object.freeze({
   libraryRead: true, taskRead: true, previewText: false, conversionWrite: false,
   downloadRead: true, handoffRead: true, sourceSearch: false, downloadWrite: false, handoffWrite: false,
+  pdfText: false, pdfEnhanceWrite: false, pdfApiWrite: false,
 });
 export const legacyMcpPermissions = Object.freeze({
   ...defaultMcpPermissions, previewText: true, conversionWrite: true,
 });
 const previousPermissionKeys = ['libraryRead', 'taskRead', 'previewText', 'conversionWrite'];
+const previousDeliveryKeys = [...previousPermissionKeys, 'downloadRead', 'handoffRead', 'sourceSearch', 'downloadWrite', 'handoffWrite'];
 
 export function parseMcpPermissions(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
@@ -15,6 +17,7 @@ export function parseMcpPermissions(value) {
   if (hasBooleans(previousPermissionKeys)) {
     return { ...defaultMcpPermissions, ...value, downloadRead: value.taskRead, handoffRead: value.taskRead };
   }
+  if (hasBooleans(previousDeliveryKeys)) return { ...defaultMcpPermissions, ...value };
   if (!hasBooleans(keys)) return null;
   return Object.fromEntries(keys.map(key => [key, value[key]]));
 }
@@ -23,6 +26,9 @@ const requiredPermission = new Map([
   ['get_app_capabilities', null], ['search_library', 'libraryRead'], ['get_library_book', 'libraryRead'], ['list_conversion_jobs', 'taskRead'],
   ['get_conversion_job', 'taskRead'], ['preview_conversion', 'conversionWrite'],
   ['submit_conversion', 'conversionWrite'], ['cancel_conversion', 'conversionWrite'],
+  ['get_pdf_workspace', 'taskRead'], ['get_pdf_page_text', 'pdfText'],
+  ['rerun_pdf_pages', 'conversionWrite'], ['rebuild_pdf_epub', 'conversionWrite'],
+  ['apply_pdf_page_joins', 'pdfEnhanceWrite'], ['enhance_pdf_pages_with_api', 'pdfApiWrite'],
   ['list_download_jobs', 'downloadRead'], ['get_download_job', 'downloadRead'],
   ['list_calibreno_handoffs', 'handoffRead'], ['get_calibreno_handoff', 'handoffRead'],
   ['search_source_books', 'sourceSearch'], ['get_source_search', 'sourceSearch'],
@@ -32,7 +38,9 @@ const requiredPermission = new Map([
 export function mcpCanUseTool(name, args, permissions) {
   if (!requiredPermission.has(name)) return false;
   const permission = requiredPermission.get(name);
-  return (!permission || permissions[permission]) && (name !== 'get_conversion_job' || !args?.previewText || permissions.previewText);
+  return (!permission || permissions[permission])
+    && (name !== 'get_conversion_job' || !args?.previewText || permissions.previewText)
+    && (name !== 'get_pdf_page_text' || permissions.taskRead);
 }
 
 export function mcpClientName(name) {
@@ -54,6 +62,9 @@ export const mcpErrorMessages = Object.freeze({
   PAGE_SELECTION_INVALID: '试转页码无效。请检查物理页码范围，试转最多选择 20 页。',
   JOB_FINISHED: '该转换任务已结束。可查询任务状态和结果。',
   JOB_FAILED: '转换未完成，请在桌面版「转换与导出」查看任务详情。',
+  PDF_WORKSPACE_UNAVAILABLE: 'PDF 工作区尚不可用。请在桌面版检查逐页结果、页码或任务状态。',
+  PDF_ENHANCEMENT_CONFLICT: 'PDF 页面已变更或不适合合段。请重新读取该页后再试。',
+  PDF_API_UNAVAILABLE: 'PDF 整理 API 配置不可用或已变更，请在桌面检查并重新查询应用能力。',
   DOWNLOAD_JOB_NOT_FOUND: '找不到下载任务。请用 list_download_jobs 按书名查找。',
   DOWNLOAD_QUEUE_UNAVAILABLE: '下载队列暂不可用，请在桌面「下载管理」查看。',
   DOWNLOAD_FAILED: '下载未完成，请在桌面「下载管理」查看任务详情。',

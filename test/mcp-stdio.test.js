@@ -14,8 +14,9 @@ import { runMcpStdio, validMcpArguments } from '../src/mcp-stdio.js';
 
 const entry = fileURLToPath(new URL('../src/mcp-stdio.js', import.meta.url));
 const deliveryReaders = ['list_download_jobs', 'get_download_job', 'list_calibreno_handoffs', 'get_calibreno_handoff'];
-const tools = ['get_app_capabilities', 'search_library', 'get_library_book', 'preview_conversion', 'submit_conversion', 'get_conversion_job', 'list_conversion_jobs', 'cancel_conversion', ...deliveryReaders];
-const readTools = ['get_app_capabilities', 'search_library', 'get_library_book', 'get_conversion_job', 'list_conversion_jobs', ...deliveryReaders];
+const tools = ['get_app_capabilities', 'search_library', 'get_library_book', 'preview_conversion', 'submit_conversion', 'get_conversion_job', 'list_conversion_jobs', 'cancel_conversion',
+  'get_pdf_workspace', 'rerun_pdf_pages', 'rebuild_pdf_epub', ...deliveryReaders];
+const readTools = ['get_app_capabilities', 'search_library', 'get_library_book', 'get_conversion_job', 'list_conversion_jobs', 'get_pdf_workspace', ...deliveryReaders];
 
 test('acquisition tools accept only typed source, task and delivery references', () => {
   const id = randomUUID();

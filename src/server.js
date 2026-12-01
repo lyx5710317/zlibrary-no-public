@@ -478,6 +478,7 @@ export async function startLibrary({
           case '/api/conversions/cancel': return json(res, 200, await conversions.cancel(input));
           case '/api/conversions/pdf/rerun': return json(res, 200, await conversions.rerunPdfPage(input));
           case '/api/conversions/pdf/rerun-batch': return json(res, 200, await conversions.rerunPdfBatch(input));
+          case '/api/conversions/pdf/enhance': return json(res, 200, await conversions.enhancePdfWithApi(input));
           case '/api/conversions/pdf/resume': return json(res, 200, await conversions.resumePdf(input));
           case '/api/conversions/pdf/relink': return json(res, 200, await conversions.relinkPdfSource(input));
           case '/api/search': {

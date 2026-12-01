@@ -12,7 +12,7 @@
       <button class="nav" data-view="booklist"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#upload"></use></svg>书单导入</button>
       <button class="nav" data-view="queue"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#download"></use></svg>下载管理<b id="queue-count" hidden>0</b></button>
       <button class="nav" data-view="library"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#library"></use></svg>我的书库</button>
-      <button class="nav" data-view="ai"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#bot"></use></svg>AI配置</button>
+      <button class="nav" data-view="ai"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#bot"></use></svg>AI 配置</button>
       <button class="nav" data-view="settings"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#settings"></use></svg>设置</button>
     </nav>
     <div class="sidebar-note">
@@ -290,18 +290,34 @@
               <form id="mcp-permissions" hidden>
                 <fieldset aria-describedby="mcp-permissions-help">
                   <legend>Agent 操作权限</legend>
-                  <div class="mcp-permission-options">
-                    <label class="ai-clear-key"><input type="checkbox" name="libraryRead"> 查询书库</label>
-                    <label class="ai-clear-key"><input type="checkbox" name="taskRead"> 查询转换任务</label>
-                    <label class="ai-clear-key"><input type="checkbox" name="previewText"> 读取试转文字</label>
-                    <label class="ai-clear-key"><input type="checkbox" name="conversionWrite"> 试转、提交及取消任务</label>
-                    <label class="ai-clear-key"><input type="checkbox" name="downloadRead"> 查询下载状态</label>
-                    <label class="ai-clear-key"><input type="checkbox" name="handoffRead"> 查询 CalibreNo 回执</label>
-                    <label class="ai-clear-key"><input type="checkbox" name="sourceSearch"> 联网查找版本</label>
-                    <label class="ai-clear-key"><input type="checkbox" name="downloadWrite"> 加入下载队列</label>
-                    <label class="ai-clear-key"><input type="checkbox" name="handoffWrite"> 发送到 CalibreNo</label>
+                  <div class="mcp-permission-group" role="group" aria-labelledby="mcp-read-permissions">
+                    <h4 id="mcp-read-permissions">查询与读取</h4>
+                    <div class="mcp-permission-options">
+                      <label class="ai-clear-key"><input type="checkbox" name="libraryRead"> 查询书库</label>
+                      <label class="ai-clear-key"><input type="checkbox" name="taskRead"> 查询转换任务</label>
+                      <label class="ai-clear-key"><input type="checkbox" name="previewText"> 读取试转文字</label>
+                      <label class="ai-clear-key"><input type="checkbox" name="pdfText"> 读取 PDF 页文字</label>
+                      <label class="ai-clear-key"><input type="checkbox" name="downloadRead"> 查询下载状态</label>
+                      <label class="ai-clear-key"><input type="checkbox" name="handoffRead"> 查询 CalibreNo 回执</label>
+                    </div>
                   </div>
-                  <p id="mcp-permissions-help" class="setting-description">读取试转文字同时需要查询转换任务权限。</p>
+                  <div class="mcp-permission-group" role="group" aria-labelledby="mcp-conversion-permissions">
+                    <h4 id="mcp-conversion-permissions">转换与整理</h4>
+                    <div class="mcp-permission-options">
+                      <label class="ai-clear-key"><input type="checkbox" name="conversionWrite"> 提交、重跑及取消转换</label>
+                      <label class="ai-clear-key"><input type="checkbox" name="pdfEnhanceWrite"> 应用 PDF 合段建议</label>
+                      <label class="ai-clear-key"><input type="checkbox" name="pdfApiWrite"> 使用已配置 API 整理 PDF</label>
+                    </div>
+                  </div>
+                  <div class="mcp-permission-group" role="group" aria-labelledby="mcp-delivery-permissions">
+                    <h4 id="mcp-delivery-permissions">联网与交接</h4>
+                    <div class="mcp-permission-options">
+                      <label class="ai-clear-key"><input type="checkbox" name="sourceSearch"> 联网查找版本</label>
+                      <label class="ai-clear-key"><input type="checkbox" name="downloadWrite"> 加入下载队列</label>
+                      <label class="ai-clear-key"><input type="checkbox" name="handoffWrite"> 发送到 CalibreNo</label>
+                    </div>
+                  </div>
+                  <p id="mcp-permissions-help" class="setting-description">读取试转或 PDF 页文字需要查询转换任务权限。Agent 读取的文字可能进入客户端的模型服务。</p>
                   <div class="settings-actions setting-form-actions"><button id="mcp-save-permissions" class="button" type="submit" disabled>保存权限</button></div>
                 </fieldset>
               </form>
@@ -705,13 +721,13 @@
           <label class="conversion-corpus-query"><span id="conversion-corpus-query-label">书名或作者</span>
             <input type="search" id="conversion-corpus-query" maxlength="300" autocomplete="off">
           </label>
-          <button type="button" class="button small" id="conversion-corpus-search">查找</button>
+          <button type="button" class="button" id="conversion-corpus-search">查找</button>
         </div>
         <div class="conversion-corpus-lists">
           <div>
             <p id="conversion-corpus-source-status" role="status" hidden></p>
             <ul class="conversion-corpus-source-list" id="conversion-corpus-sources" aria-label="可导出的来源"></ul>
-            <div class="conversion-corpus-navigation">
+            <div class="conversion-corpus-navigation" id="conversion-corpus-navigation" hidden>
               <button type="button" class="button small" id="conversion-corpus-previous" disabled>上一页</button>
               <span id="conversion-corpus-page" aria-live="polite"></span>
               <button type="button" class="button small" id="conversion-corpus-next" disabled>下一页</button>
@@ -719,7 +735,7 @@
           </div>
           <div class="conversion-corpus-selection">
             <p id="conversion-corpus-count" role="status">已选 0 / 20 本</p>
-            <ul id="conversion-corpus-selected" aria-label="已选来源"></ul>
+            <ul id="conversion-corpus-selected" aria-label="已选来源" hidden></ul>
           </div>
         </div>
       </fieldset>
@@ -735,14 +751,16 @@
           </select>
         </label>
       </fieldset>
-      <div class="conversion-corpus-footer">
+      <footer class="conversion-corpus-footer">
         <div class="conversion-export-destination">
           <button type="button" class="button small" id="conversion-corpus-directory" aria-describedby="conversion-corpus-destination">选择保存目录…</button>
           <span id="conversion-corpus-destination" role="status">请选择保存目录</span>
         </div>
-        <button type="submit" class="button primary" id="conversion-corpus-submit" aria-describedby="conversion-corpus-submit-help" disabled>开始导出</button>
-      </div>
-      <p id="conversion-corpus-submit-help">每批选择 2 至 20 本。</p>
+        <div class="conversion-corpus-submit-actions">
+          <p id="conversion-corpus-submit-help">每批选择 2 至 20 本。</p>
+          <button type="submit" class="button primary" id="conversion-corpus-submit" aria-describedby="conversion-corpus-submit-help" disabled>开始导出</button>
+        </div>
+      </footer>
     </form>
     <section id="conversion-preview" aria-labelledby="conversion-preview-title" hidden>
       <header class="conversion-preview-header">
@@ -753,7 +771,10 @@
         <div>
           <button type="button" class="button primary" id="conversion-preview-full" disabled>转全书</button>
           <button type="button" class="button primary" id="conversion-pdf-workspace-resume" hidden disabled>继续转换全书</button>
+          <button type="button" class="button" id="conversion-pdf-workspace-rebuild" hidden disabled>生成新版 EPUB</button>
           <button type="button" class="button" id="conversion-pdf-workspace-export-toggle" aria-expanded="false" aria-controls="conversion-pdf-workspace-export-form" hidden>导出 Markdown / JSONL</button>
+          <button type="button" class="button small" id="conversion-pdf-workspace-cancel" hidden>取消重跑</button>
+          <button type="button" class="button small" id="conversion-pdf-workspace-batch-cancel" hidden>取消本批</button>
         </div>
       </header>
       <p id="conversion-preview-status" class="notice" role="status" hidden></p>
@@ -781,37 +802,10 @@
           <button type="button" class="button small" id="conversion-pdf-workspace-next" hidden>下一页</button>
           <p id="conversion-preview-method"></p>
         </div>
-        <div id="conversion-pdf-workspace-controls" hidden>
-          <div class="conversion-pdf-fields">
-            <label>阅读方向
-              <select id="conversion-pdf-workspace-layout"><option value="horizontal">横排</option><option value="vertical-rtl">右起竖排</option></select>
-            </label>
-            <label>原文语言
-              <select id="conversion-pdf-workspace-language"><option value="auto">自动</option><option value="zh-Hant">繁体中文</option><option value="ja">日文</option></select>
-            </label>
-            <label>识别方式
-              <select id="conversion-pdf-workspace-ocr"><option value="auto">自动</option><option value="force">强制 OCR</option></select>
-            </label>
-          </div>
-          <div class="conversion-submit-actions">
-            <button type="button" class="button small" id="conversion-pdf-workspace-reselect" hidden>重新选择原 PDF…</button>
-            <button type="button" class="button" id="conversion-pdf-workspace-rerun" disabled>重跑本页</button>
-            <button type="button" class="button small" id="conversion-pdf-workspace-cancel" hidden>取消重跑</button>
-            <span id="conversion-pdf-workspace-progress" role="status"></span>
-          </div>
-          <form id="conversion-pdf-workspace-batch" class="conversion-pdf-batch">
-            <label for="conversion-pdf-workspace-batch-pages">重跑页码</label>
-            <input type="text" id="conversion-pdf-workspace-batch-pages" maxlength="200" placeholder="2, 5-8"
-              aria-describedby="conversion-pdf-workspace-batch-help" autocomplete="off" spellcheck="false">
-            <p id="conversion-pdf-workspace-batch-help">按 PDF 文件页码填写，每次最多 20 页，使用上方的识别设置。</p>
-            <div class="conversion-submit-actions">
-              <button type="button" class="button small" id="conversion-pdf-workspace-batch-review" disabled>填入待复核页</button>
-              <button type="button" class="button small" id="conversion-pdf-workspace-batch-failed" hidden>填入失败页</button>
-              <button type="submit" class="button" id="conversion-pdf-workspace-batch-submit" disabled>重跑指定页</button>
-              <button type="button" class="button small" id="conversion-pdf-workspace-batch-cancel" hidden>取消本批</button>
-            </div>
-            <p id="conversion-pdf-workspace-batch-status" role="status" hidden></p>
-          </form>
+        <div class="conversion-workspace-status">
+          <button type="button" class="button small" id="conversion-pdf-workspace-reselect" hidden>重新选择原 PDF…</button>
+          <p id="conversion-pdf-workspace-progress" role="status"></p>
+          <p id="conversion-pdf-workspace-batch-status" role="status" hidden></p>
         </div>
         <p id="conversion-preview-warning" class="notice" role="status" hidden></p>
         <div class="conversion-preview-columns" id="conversion-preview-columns">
@@ -846,6 +840,34 @@
             </section>
           </section>
         </div>
+        <details id="conversion-pdf-workspace-controls" class="conversion-disclosure" hidden>
+          <summary>重跑与整理</summary>
+          <div class="conversion-pdf-fields">
+            <label>阅读方向
+              <select id="conversion-pdf-workspace-layout"><option value="horizontal">横排</option><option value="vertical-rtl">右起竖排</option></select>
+            </label>
+            <label>原文语言
+              <select id="conversion-pdf-workspace-language"><option value="auto">自动</option><option value="zh-Hant">繁体中文</option><option value="ja">日文</option></select>
+            </label>
+            <label>识别方式
+              <select id="conversion-pdf-workspace-ocr"><option value="auto">自动</option><option value="force">强制 OCR</option></select>
+            </label>
+            <button type="button" class="button" id="conversion-pdf-workspace-rerun" disabled>重跑本页</button>
+          </div>
+          <form id="conversion-pdf-workspace-batch" class="conversion-pdf-batch">
+            <label for="conversion-pdf-workspace-batch-pages">指定页码</label>
+            <input type="text" id="conversion-pdf-workspace-batch-pages" maxlength="200" placeholder="2, 5-8"
+              aria-describedby="conversion-pdf-workspace-batch-help" autocomplete="off" spellcheck="false">
+            <p id="conversion-pdf-workspace-batch-help">按 PDF 文件页码填写，每次最多 20 页。</p>
+            <div class="conversion-submit-actions">
+              <button type="button" class="button small" id="conversion-pdf-workspace-batch-review" disabled>填入待复核页</button>
+              <button type="button" class="button small" id="conversion-pdf-workspace-batch-failed" hidden>填入失败页</button>
+              <button type="submit" class="button" id="conversion-pdf-workspace-batch-submit" disabled>重跑指定页</button>
+              <button type="button" class="button" id="conversion-pdf-workspace-enhance" hidden disabled>用 API 整理指定页</button>
+            </div>
+            <p id="conversion-pdf-workspace-enhance-help" class="conversion-export-help" hidden></p>
+          </form>
+        </details>
       </div>
     </section>
     <ul id="conversion-jobs" class="conversion-jobs" aria-label="转换任务列表" aria-live="polite"></ul>

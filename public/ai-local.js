@@ -266,6 +266,7 @@ function renderSamples() {
 function permissionsValue() {
   const values = Object.fromEntries(permissionInputs.map(input => [input.name, input.checked]));
   if (!values.taskRead) values.previewText = false;
+  if (!values.taskRead) values.pdfText = false;
   return values;
 }
 
@@ -275,7 +276,7 @@ function renderPermissions() {
   if (!permissionsEdited) for (const input of permissionInputs) input.checked = mcp.permissions[input.name] === true;
   const taskRead = permissionsValue().taskRead;
   for (const input of permissionInputs) {
-    const needsTaskRead = input.name === 'previewText' && !taskRead;
+    const needsTaskRead = ['previewText', 'pdfText'].includes(input.name) && !taskRead;
     if (needsTaskRead) input.checked = false;
     input.disabled = testingMcp || needsTaskRead;
   }

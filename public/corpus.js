@@ -18,6 +18,7 @@ export function createCorpusPicker({ dialog, getView, renderView, request, submi
   const sourceStatus = field('source-status');
   const count = field('count');
   const chosenList = field('selected');
+  const navigation = field('navigation');
   const previous = field('previous');
   const pageNumber = field('page');
   const next = field('next');
@@ -37,6 +38,7 @@ export function createCorpusPicker({ dialog, getView, renderView, request, submi
     const blocked = view.busy || !view.exportAvailable;
     const countText = `已选 ${state.selected.size} / ${maxSources} 本`;
     if (count.textContent !== countText) count.textContent = countText;
+    chosenList.hidden = state.selected.size === 0;
     const isPdf = kind.value === 'pdf';
     formatLabel.hidden = isPdf;
     const queryTitle = isPdf ? 'PDF 标题' : '书名或作者';
@@ -50,11 +52,20 @@ export function createCorpusPicker({ dialog, getView, renderView, request, submi
     sourceList.setAttribute('aria-busy', String(state.loading));
     previous.disabled = blocked || state.loading || state.page <= 1;
     next.disabled = blocked || state.loading || state.page >= state.pages;
+    navigation.hidden = state.pages <= 1;
     const pageText = `第 ${state.page} / ${state.pages} 页`;
     if (pageNumber.textContent !== pageText) pageNumber.textContent = pageText;
     directory.textContent = state.destination ? '更改保存目录…' : '选择保存目录…';
     destination.textContent = state.destination?.label || '请选择保存目录';
     submitButton.disabled = blocked || state.selected.size < minSources || !state.destination;
+  }
+
+  function bookLabel(title, detail) {
+    const label = createNode('span', 'corpus-book');
+    const name = createNode('span', 'corpus-book-title', title);
+    name.title = title;
+    label.append(name, createNode('small', 'corpus-book-meta', detail));
+    return label;
   }
 
   function syncChosen(view, state) {
@@ -63,8 +74,6 @@ export function createCorpusPicker({ dialog, getView, renderView, request, submi
     }
     chosenList.replaceChildren(...[...state.selected.values()].map(item => {
       const row = createNode('li', '');
-      const title = createNode('span', '', item.title);
-      title.append(createNode('small', '', item.detail));
       const remove = createNode('button', 'button small', '移除');
       remove.type = 'button';
       remove.setAttribute('aria-label', `移除 ${item.title}`);
@@ -75,7 +84,7 @@ export function createCorpusPicker({ dialog, getView, renderView, request, submi
         const buttons = chosenList.querySelectorAll('button');
         (buttons[index] || buttons[buttons.length - 1] || search).focus();
       });
-      row.append(title, remove);
+      row.append(bookLabel(item.title, item.detail), remove);
       return row;
     }));
     renderView(view);
@@ -100,9 +109,7 @@ export function createCorpusPicker({ dialog, getView, renderView, request, submi
         }
         syncChosen(view, state);
       });
-      const text = createNode('span', '', title);
-      text.append(createNode('small', '', detail));
-      label.append(input, text);
+      label.append(input, bookLabel(title, detail));
       row.append(label);
       return row;
     }));
