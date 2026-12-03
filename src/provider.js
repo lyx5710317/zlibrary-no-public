@@ -1,8 +1,10 @@
 import { extractBooksDom } from './book-extract.js';
+import { extractBookDetailsDom } from './book-details.js';
+import { adjacentSearchPages, readStableSearch, sameSearchPath, searchPageUrl } from './search-page.js';
 import { chromium } from 'playwright-core';
 import { mkdir, writeFile, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
-import { buildSearchUrl } from './utils.js';
+import { buildSearchUrl, validateBookUrl } from './utils.js';
 import { demoBooks } from './demo.js';
 import { resolveBrowser, pageAccessProblem } from './browser-config.js';
 import { findDownloadButton } from './download-link.js';
@@ -39,10 +41,6 @@ async function pageTargetId(context, page) {
 
 function browserClosingError() {
   return new Error('浏览器正在关闭，请稍后重试');
-}
-
-function emptySearch(result) {
-  return result.noResults || /nothing found|no (?:books|results|matches)|未找到|没有找到|暂无结果|搜索结果.*0/i.test(result.body);
 }
 
 async function navigateToBookDetail(page, navigate) {
@@ -155,8 +153,10 @@ export class LibraryProvider {
         });
         [page] = await Promise.all([match, target]);
         if (this.closed || this.closing) throw browserClosingError();
-        await this.hideWindowWithSession(session, targetId);
-        this.sessionMessage = `${this.browserName} 正在后台运行；搜索、书单读取和下载不会主动弹出窗口。`;
+        if (!this.visible) {
+          await this.hideWindowWithSession(session, targetId);
+          this.sessionMessage = `${this.browserName} 正在后台运行；搜索、书单读取和下载不会主动弹出窗口。`;
+        }
         return page;
       } catch (error) {
         abandonTarget = true;
@@ -325,10 +325,10 @@ export class LibraryProvider {
 
   async holdForUser(page, error) {
     if (!error.needsUser || !page || page.isClosed()) return false;
+    if (this.recoveryPage && this.recoveryPage !== page && !this.recoveryPage.isClosed()) return false;
     this.recoveryPage = page;
     if (this.backgroundMode()) {
-      this.sessionMessage = `${error.message} 浏览器仍保持在后台，请点击“打开登录浏览器”处理。`;
-      await this.hideWindow(page);
+      this.sessionMessage = this.visible ? error.message : `${error.message} 浏览器仍保持在后台，请点击“打开登录浏览器”处理。`;
     } else {
       this.sessionMessage = error.message;
       await page.bringToFront().catch(() => {});
@@ -336,39 +336,101 @@ export class LibraryProvider {
     return true;
   }
 
-  async search(query, filters, pageNumber = 1) {
+  async search(query, filters, pageNumber = 1, { pageUrl, signal } = {}) {
     const base = this.getSettings().site;
+    const initial = new URL(buildSearchUrl(base, query, filters, pageNumber));
+    const requested = pageUrl === undefined ? initial : searchPageUrl(pageUrl, initial);
+    if (!requested) throw new Error('搜索分页链接无效，请重新搜索。');
+    const target = requested.href;
+    signal?.throwIfAborted();
     if (this.demo) {
       const books = demoBooks(base).filter(b => (!query || `${b.title} ${b.author}`.toLowerCase().includes(query.toLowerCase())) && (!filters.format || b.format === filters.format) && (!filters.language || b.language === filters.language) && (!filters.yearFrom || +b.year >= +filters.yearFrom) && (!filters.yearTo || +b.year <= +filters.yearTo));
       return { books: pageNumber === 1 ? books : [], page: pageNumber, hasNext: false, source: 'demo' };
     }
-    const context = await this.browser(); this.active++;
+    this.active++;
     let page, retained = false;
+    const abort = () => { void closePage(page); };
+    signal?.addEventListener('abort', abort, { once: true });
     try {
-      const target = buildSearchUrl(base, query, filters, pageNumber);
+      const context = await this.browser();
+      signal?.throwIfAborted();
       let response;
       if (this.recoveryPage && !this.recoveryPage.isClosed() && this.recoveryPage.url() === target) {
         page = this.recoveryPage; this.recoveryPage = null;
-        if (this.backgroundMode()) await this.hideWindow(page);
       } else {
         page = await this.operationPage(context);
+        signal?.throwIfAborted();
         response = await page.goto(target, { waitUntil: 'domcontentloaded', timeout: 45000 });
       }
+      if (new URL(page.url()).origin !== initial.origin) throw new Error('搜索页面跳转到了其他站点，请检查站点地址。');
       await this.checkPage(page);
+      if (!sameSearchPath(new URL(page.url()), initial)) throw new Error('搜索页面发生跳转，请重新搜索。');
       if (response && !response.ok()) throw new Error(`网站返回 HTTP ${response.status()}，请检查站点地址或登录状态`);
-      let result = await page.evaluate(extractBooksDom);
-      if (!result.books.length && !emptySearch(result)) {
-        await page.locator('#searchResultBox > .notFound:visible, z-bookcard:visible, .book-item:visible, .resItemBox:visible, a[href*="/book/"]:visible').first().waitFor({ timeout: 7000 }).catch(() => {});
-        result = await page.evaluate(extractBooksDom);
-      }
-      const seen = new Set();
-      const books = result.books.filter(b => { const url = new URL(b.url); if (url.origin !== new URL(base).origin || seen.has(url.pathname)) return false; seen.add(url.pathname); b.id = url.pathname; return true; });
-      if (!books.length && !emptySearch(result)) throw new Error('未能识别搜索结果：网站可能要求登录，或页面结构已变化。请打开登录浏览器检查；当前适配器需要真实站点联调。');
+      const result = await readStableSearch(page, signal);
+      const landing = new URL(page.url());
+      if (!sameSearchPath(landing, initial)) throw new Error('搜索页面发生跳转，请重新搜索。');
+      signal?.throwIfAborted();
+      const { books } = result;
+      if (!books.length && !result.noResults) throw new Error('未能识别搜索结果。请检查网页是否加载完成、登录或验证后重试。');
       this.sessionMessage = '搜索成功，正在使用当前浏览器会话。';
-      const warning = books.length ? '筛选参数已传递给网站；缺失的书籍元数据请在详情页核对。' : '';
-      return { books, page: pageNumber, hasNext: result.hasNext, source: 'website', warning };
-    } catch (error) { retained = await this.holdForUser(page, error); throw error; }
-    finally { this.active--; if (!retained) await closePage(page); }
+      const pagination = adjacentSearchPages(result.pageLinks, landing, initial, pageNumber);
+      const warning = books.length && result.incomplete ? '网页结果尚未完整载入，已显示可读取的书籍。' : '';
+      return { books, page: pageNumber, ...pagination, source: 'website', warning };
+    } catch (error) {
+      signal?.throwIfAborted();
+      retained = await this.holdForUser(page, error);
+      throw error;
+    } finally {
+      signal?.removeEventListener('abort', abort);
+      if (signal?.aborted && this.recoveryPage === page) this.recoveryPage = null;
+      if (!retained || signal?.aborted) await closePage(page);
+      this.active--;
+    }
+  }
+
+  async bookDetails(value, { signal } = {}) {
+    const base = this.getSettings().site;
+    const target = validateBookUrl(value, base);
+    signal?.throwIfAborted();
+    if (this.demo) {
+      const book = demoBooks(base).find(item => item.id === target.pathname);
+      return book ? { authors: [book.author] } : {};
+    }
+    this.active++;
+    let page;
+    const abort = () => { void closePage(page); };
+    const sameBook = () => {
+      const current = new URL(page.url());
+      return current.origin === target.origin && /^\/book\//.test(current.pathname)
+        && current.pathname.split('/')[2] === target.pathname.split('/')[2];
+    };
+    signal?.addEventListener('abort', abort, { once: true });
+    try {
+      const context = await this.browser(false, true);
+      signal?.throwIfAborted();
+      page = await this.operationPage(context, true);
+      signal?.throwIfAborted();
+      page.on('download', download => { void download.cancel().catch(() => {}); });
+      const response = await navigateToBookDetail(page, () => page.goto(target.href, { waitUntil: 'domcontentloaded', timeout: 15000 }));
+      if (new URL(page.url()).origin !== target.origin) throw new Error('书籍详情跳转到了其他站点。');
+      await this.checkPage(page);
+      if (!sameBook()) throw new Error('书籍详情发生跳转。请回到搜索结果重试。');
+      const details = await page.evaluate(extractBookDetailsDom);
+      if (!sameBook()) throw new Error('书籍详情发生跳转。请回到搜索结果重试。');
+      if (response && !response.ok() && (response.status() !== 503 || !Object.keys(details).length)) {
+        throw new Error(`书籍详情返回 HTTP ${response.status()}。请稍后重试。`);
+      }
+      return details;
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (error.httpStatus === 204) return {};
+      if (error.needsUser) throw new Error('请打开登录浏览器，检查网站登录或验证状态后重试。');
+      throw error;
+    } finally {
+      signal?.removeEventListener('abort', abort);
+      await closePage(page);
+      this.active--;
+    }
   }
 
   async importBooklist(value, { signal, onProgress }) {

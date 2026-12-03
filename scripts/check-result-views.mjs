@@ -126,7 +126,7 @@ try {
   await page.screenshot({ path: `test-results/results-${live ? 'live' : 'fixture'}-list.png` });
   await page.locator('[data-layout="grid"]').click();
   assert.equal(await page.locator('.book-card h3').first().isVisible(), true);
-  assert.equal(await page.locator('.book-cover-link').first().isVisible(), false);
+  assert.equal(await page.locator('.book-cover-link').first().isVisible(), true);
   assert.equal(await page.locator('.cover-check').first().isChecked(), true);
   await page.screenshot({ path: `test-results/results-${live ? 'live' : 'fixture'}-grid.png` });
   await page.locator('[data-layout="list"]').click();

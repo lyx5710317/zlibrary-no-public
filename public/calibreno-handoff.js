@@ -62,6 +62,7 @@ function showRecordStatus(item, title = item.title) {
 function recordRow(item, directory, busy) {
   const row = document.createElement('li');
   row.dataset.calibrenoHandoff = item.id;
+  row.tabIndex = -1;
   const previousFolder = (item.state === 'waiting' || item.retryable) && item.directory && item.directory !== directory;
   const summary = document.createElement('p');
   const bookLabel = item.filename ? [item.filename] : [item.title, item.format];
@@ -107,6 +108,7 @@ function recordRow(item, directory, busy) {
 }
 
 function render(view) {
+  const focusedId = document.activeElement?.dataset.calibrenoHandoff;
   const { available, items, busy, directory } = view;
   const currentItems = items.filter(item => !item.directory || item.directory === directory);
   const waiting = currentItems.some(item => item.state === 'waiting');
@@ -133,6 +135,7 @@ function render(view) {
   }
   list.replaceChildren(...rows);
   list.hidden = !rows.length;
+  if (focusedId) list.querySelector(`[data-calibreno-handoff="${CSS.escape(focusedId)}"]`)?.focus({ preventScroll: true });
 }
 
 async function loadRecords(view, chooseDirectory = false) {
@@ -144,13 +147,18 @@ async function loadRecords(view, chooseDirectory = false) {
   view.busy = true;
   showNotice(chooseDirectory ? '' : '正在读取…');
   render(view);
+  const location = view.location;
+  let focusId;
   try {
     if (chooseDirectory) {
       const result = await bridge.chooseCalibreNoInbox();
       if (!result || current !== view) return;
       view.directory = result.directory;
     }
-    const snapshot = await api();
+    const params = new URLSearchParams();
+    if (location?.id) params.set('focusId', location.id);
+    if (location?.attemptId) params.set('focusAttemptId', location.attemptId);
+    const snapshot = await api(params.size ? '?' + params : '');
     if (current !== view) return;
     Object.assign(view, {
       available: snapshot.available,
@@ -159,13 +167,28 @@ async function loadRecords(view, chooseDirectory = false) {
     });
     const latest = statusRecordId && view.items.find(item => item.id === statusRecordId);
     if (latest) showRecordStatus(latest);
-    showNotice(view.available ? '' : 'CalibreNo 发送记录暂不可用。', !view.available);
+    if (!view.available) showNotice('CalibreNo 发送记录暂不可用。', true);
+    else if (!location || view.location !== location) showNotice('');
+    else if (snapshot.focus?.id) {
+      if (!location.located) focusId = snapshot.focus.id;
+      showNotice('');
+    } else if (snapshot.focus?.state === 'sending') showNotice('正在发送，稍后可刷新查看结果。');
+    else if (snapshot.focus?.state === 'failed') showNotice(snapshot.focus.error || '发送失败。', true);
+    else showNotice('找不到这条 CalibreNo 发送记录。');
   } catch (error) {
     if (current === view) showNotice(error.message, true);
   } finally {
     view.busy = false;
     if (current === view) {
       render(view);
+      if (focusId) {
+        const row = list.querySelector(`[data-calibreno-handoff="${CSS.escape(focusId)}"]`);
+        if (row) {
+          location.located = true;
+          row.focus({ preventScroll: true });
+          row.scrollIntoView({ block: 'nearest' });
+        }
+      }
       if (view.refreshAgain) {
         view.refreshAgain = false;
         void loadRecords(view);
@@ -229,14 +252,22 @@ async function openInDesktop(action, fallback) {
   }
 }
 
-function openHistory() {
-  if (!formats.size || dialog.open) return;
-  current = { available: true, directory: null, items: [], busy: false };
-  dialog.showModal();
+function openHistory(location) {
+  if (!location && (!formats.size || dialog.open)) return;
+  if (!dialog.open) {
+    current = { available: true, directory: null, items: [], busy: false };
+    dialog.showModal();
+  }
+  current.location = location;
   void loadRecords(current);
 }
 
-for (const button of historyButtons) button.addEventListener('click', openHistory);
+for (const button of historyButtons) button.addEventListener('click', () => openHistory());
+document.addEventListener('zlib:locate-calibreno-handoff', event => {
+  const id = typeof event.detail?.id === 'string' ? event.detail.id : '';
+  const attemptId = typeof event.detail?.attemptId === 'string' ? event.detail.attemptId : '';
+  if (id || attemptId) openHistory({ id, attemptId, located: false });
+});
 choose.addEventListener('click', () => void loadRecords(current, true));
 refresh.addEventListener('click', () => void loadRecords(current));
 receive.addEventListener('click', () => void openInDesktop(() => bridge.receiveWithCalibreNo(),

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
-import { lstat, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
+import { lstat, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -147,7 +147,12 @@ try {
   });
   assert.ok(original.contents.length > 0, 'Baseline demo download must include an actual file.');
 
+  const installedIcon = path.join(installRoot, 'app.ico');
+  const staleIcon = Buffer.concat([await readFile(new URL('../desktop/app-icon.ico', import.meta.url)), Buffer.from('stale')]);
+  await writeFile(installedIcon, staleIcon);
   await install(candidate);
+  const bundledIcon = await readFile(path.join(path.dirname(candidate.executable), 'resources', 'app-icon.ico'));
+  assert.deepEqual(await readFile(installedIcon), bundledIcon, 'Setup must replace a cached icon before the first launch.');
   await openDemo(candidate, profile, async origin => {
     const { settings, queue } = await api(origin, 'state');
     assert.equal(await realpath(settings.downloadDirectory), await realpath(downloads));

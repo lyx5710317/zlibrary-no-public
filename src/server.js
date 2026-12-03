@@ -34,7 +34,7 @@ import { createJupiterPreview } from './jupiter-preview.js';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const bookLayouts = new Set(['cover', 'grid', 'list']);
 const settingsDependentActions = new Set([
-  '/api/search', '/api/login', '/api/browser/check', '/api/diagnostics',
+  '/api/search', '/api/search/book-details', '/api/login', '/api/browser/check', '/api/diagnostics',
   '/api/quota/check', '/api/quota-recovery', '/api/quota-recovery/wait',
   '/api/queue/add', '/api/queue/action', '/api/booklist/import', '/api/booklist/download',
   '/api/booklist/match', '/api/booklist/match-download',
@@ -227,12 +227,14 @@ export async function startLibrary({
   const requests = new Set();
   const aiRequest = new AbortController();
   const aiSettings = createAiSettings({ dataDir, demo, credentials: aiCredentials });
-  const mcp = createMcpConnection({ dataDir, demo, launcher: mcpLauncher });
+  const mcp = createMcpConnection({ dataDir, demo, launcher: mcpLauncher, onActivityChange: () => {
+    if (!closing) broadcast('mcp-activity', {});
+  } });
   const mcpDownloads = createMcpDownloads({
     queue, library, getSite: () => settings.site,
-    searchBooks: (query, filters, page) => withMcpSettings('SOURCE_SEARCH_BUSY', () => {
+    searchBooks: (query, filters, page, options) => withMcpSettings('SOURCE_SEARCH_BUSY', () => {
       if (matching?.running) throw new McpToolError('SOURCE_SEARCH_BUSY', 409);
-      return searchSite(query, filters, page);
+      return searchSite(query, filters, page, options);
     }),
     enqueueBook: (book, expectedSite) => withMcpSettings('DOWNLOAD_QUEUE_UNAVAILABLE', () => {
       if (expectedSite !== settings.site) throw new McpToolError('SOURCE_CANDIDATE_EXPIRED', 409);
@@ -288,13 +290,13 @@ export async function startLibrary({
     finally { settingsDependentRequests--; }
   }
 
-  async function searchSite(query, filters, page) {
+  async function searchSite(query, filters, page, options) {
     try {
-      const result = await provider.search(query, filters, page);
-      searchFailed = false;
+      const result = await provider.search(query, filters, page, options);
+      if (!options?.signal?.aborted) searchFailed = false;
       return result;
     } catch (error) {
-      searchFailed = true;
+      if (!options?.signal?.aborted) searchFailed = true;
       throw error;
     }
   }
@@ -361,11 +363,27 @@ export async function startLibrary({
       if (req.method === 'GET' && url.pathname === '/api/search/layout') return json(res, 200, { layout: appearance.searchLayout ?? null });
       if (req.method === 'GET' && url.pathname === '/api/transfers') return json(res, 200, await transfers.snapshot());
       if (req.method === 'GET' && url.pathname === '/api/calibreno-handoff') {
-        return json(res, 200, await calibreNoHandoff.snapshot(Object.fromEntries(url.searchParams)));
+        const input = Object.fromEntries(url.searchParams);
+        const snapshot = await calibreNoHandoff.snapshot(input);
+        if (!snapshot.available || (!input.focusId && !input.focusAttemptId)) return json(res, 200, snapshot);
+        let handoffId = input.focusId;
+        let attempt;
+        if (!handoffId && input.focusAttemptId) {
+          try { ({ attempt } = await mcpHandoffs.get({ attemptId: input.focusAttemptId })); }
+          catch (error) { if (error.code !== 'HANDOFF_ATTEMPT_NOT_FOUND') throw error; }
+          handoffId = attempt?.handoffId;
+        }
+        let item = snapshot.items.find(entry => entry.id === handoffId);
+        if (!item && handoffId) {
+          item = await calibreNoHandoff.get(handoffId);
+          if (item) snapshot.items.push(item);
+        }
+        return json(res, 200, { ...snapshot, focus: { id: item?.id, state: attempt?.state, error: attempt?.error } });
       }
       if (req.method === 'GET' && url.pathname === '/api/ai') return json(res, 200, await aiSettings.snapshot());
       if (req.method === 'GET' && url.pathname === '/api/ai/preference') return json(res, 200, await conversions.pdfAiPreference());
       if (req.method === 'GET' && url.pathname === '/api/mcp') return json(res, 200, mcp.snapshot());
+      if (req.method === 'GET' && url.pathname === '/api/mcp/activity') return json(res, 200, mcp.activitySnapshot());
       if (req.method === 'GET' && url.pathname === '/api/jupiter/model') return json(res, 200, await jupiterModel.snapshot());
       if (req.method === 'GET' && url.pathname === '/api/jupiter/preview') {
         return json(res, 200, await jupiterPreview.status(Object.fromEntries(url.searchParams)));
@@ -374,18 +392,18 @@ export async function startLibrary({
         if (!mcp.authorized(req.headers.authorization)) return json(res, 403, { error: '本地 MCP 连接未启用或凭证无效。' });
         const input = await body(req);
         if (!mcp.authorized(req.headers.authorization) || closing) return json(res, 403, { error: '本地 MCP 连接已停止。' });
-        const record = mcp.beginCall(input);
+        const observation = mcp.observeCall(input);
         let result;
         let failure;
         try {
           result = await callMcpTool(input, {
-            library, conversions, downloads: mcpDownloads, handoffs: mcpHandoffs, permissions: mcp.permissions,
+            library, conversions, downloads: mcpDownloads, handoffs: mcpHandoffs, permissions: mcp.permissions, onStart: observation?.start,
           });
         } catch (error) {
           failure = mcpToolFailure(error);
         }
         const outcome = !failure ? 'succeeded' : failure.code === 'PERMISSION_DENIED' ? 'denied' : 'failed';
-        if (record?.(outcome, result) && clients.size && !closing) broadcast('mcp-activity', {});
+        observation?.finish(outcome, result);
         return failure ? json(res, failure.status, { code: failure.code }) : json(res, 200, result);
       }
       if (req.method === 'GET' && url.pathname === '/api/conversions') {
@@ -466,6 +484,7 @@ export async function startLibrary({
           case '/api/ai/preference': return json(res, 200, await conversions.savePdfAiPreference(input));
           case '/api/ai/test': return json(res, 200, await aiSettings.test({ signal: aiRequest.signal }));
           case '/api/mcp/settings': return json(res, 200, await mcp.save(input));
+          case '/api/mcp/activity/clear': return json(res, 200, mcp.clearActivity());
           case '/api/mcp/test': return json(res, 200, await mcp.test(aiRequest.signal));
           case '/api/jupiter/model/download': return json(res, 202, await jupiterModel.download());
           case '/api/jupiter/model/pause': return json(res, 200, await jupiterModel.pause());
@@ -485,10 +504,41 @@ export async function startLibrary({
             const query = String(input.query || '').trim();
             if (!query || query.length > 300) throw new Error('请输入 1–300 字的书名、作者或 ISBN');
             if (matching?.running) throw new Error('书单正在匹配，请完成或停止匹配后搜索');
+            const { pageUrl } = input;
+            if (pageUrl !== undefined && (typeof pageUrl !== 'string' || !pageUrl || pageUrl.length > 8192)) {
+              throw new Error('搜索分页链接无效');
+            }
             const page = Number(input.page || 1);
-            if (!Number.isInteger(page) || page < 1 || page > 1000) throw new Error('页码无效');
+            if (!Number.isSafeInteger(page) || page < 1 || (!pageUrl && page > 1000)) throw new Error('页码无效');
             const filters = filtersFrom(input.filters);
-            return json(res, 200, await searchSite(query, filters, page));
+            if (res.destroyed) return;
+            const controller = new AbortController();
+            const abort = () => controller.abort();
+            res.once('close', abort);
+            try {
+              const result = await searchSite(query, filters, page, { pageUrl, signal: controller.signal });
+              if (!controller.signal.aborted) return json(res, 200, result);
+            } catch (error) {
+              if (!controller.signal.aborted) throw error;
+            } finally {
+              res.off('close', abort);
+            }
+            return;
+          }
+          case '/api/search/book-details': {
+            if (res.destroyed) return;
+            const controller = new AbortController();
+            const abort = () => controller.abort();
+            res.once('close', abort);
+            try {
+              const details = await provider.bookDetails(input.url, { signal: controller.signal });
+              if (!controller.signal.aborted) return json(res, 200, { details });
+            } catch (error) {
+              if (!controller.signal.aborted) throw error;
+            } finally {
+              res.off('close', abort);
+            }
+            return;
           }
           case '/api/login': return json(res, 200, await provider.login());
           case '/api/browser/check': return json(res, 200, await provider.inspectSession());

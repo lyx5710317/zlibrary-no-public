@@ -46,10 +46,30 @@ import { sendToCalibreNo, supportsCalibreNoHandoff } from './calibreno-handoff.j
 const $ = selector => document.querySelector(selector);
 const $$ = selector => [...document.querySelectorAll(selector)];
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const state = { books: [], selected: new Map(), queueSelected: new Set(), batchSelected: new Set(), batchExpanded: new Set(), page: 1, hasNext: false, search: null, app: null, matchingId: null, choices: new Map(), searching: false, preview: false };
+let nextSearchTabId = 0;
+function makeSearchTab() {
+  return {
+    id: String(++nextSearchTabId), draft: { query: '', filters: {} }, filtersOpen: false, scrollY: 0,
+    revision: 0, requestController: null, lastAttempt: null, searching: false,
+    search: null, books: [], selected: new Map(), page: 1, hasNext: false, pageUrls: new Map(),
+    editionGroups: new Map(), comparedEdition: null, warning: '', error: '', ready: null,
+    addingSelection: false,
+  };
+}
+const searchTabs = [makeSearchTab()];
+let currentSearchTab = searchTabs[0];
+function activeSearchTab() { return currentSearchTab; }
+const state = {
+  get books() { return activeSearchTab().books; },
+  get selected() { return activeSearchTab().selected; },
+  get editionGroups() { return activeSearchTab().editionGroups; },
+  get comparedEdition() { return activeSearchTab().comparedEdition; },
+  queueSelected: new Set(), batchSelected: new Set(), batchExpanded: new Set(),
+  app: null, matchingId: null, choices: new Map(), preview: false,
+};
 Object.assign(state, { websiteId: null, websiteSelected: new Set(), websiteKnown: new Set(), websitePage: 1 });
 let websiteSignature = '', eventsConnected = false;
-let queueRevision = 0, websiteRevision = 0, matchingRevision = 0, searchRevision = 0;
+let queueRevision = 0, websiteRevision = 0, matchingRevision = 0;
 const pendingButtons = new WeakSet();
 const pendingQueueActions = new Set();
 const searchLayouts = ['cover', 'grid', 'list'];
@@ -110,6 +130,8 @@ function notifyAiSettings() {
 
 function view(name) {
   const aiWasVisible = !aiSettingsView.hidden;
+  const searchWasVisible = !$('#view-search').hidden;
+  if (searchWasVisible && name !== 'search') saveSearchTabView();
   for (const el of $$('.view')) {
     const hidden = el.id !== `view-${name}`;
     if (el.hidden !== hidden) el.hidden = hidden;
@@ -120,6 +142,7 @@ function view(name) {
     else el.removeAttribute('aria-current');
   });
   if (name === 'queue' && state.app) renderQueue(state.app.queue);
+  if (name === 'search' && !searchWasVisible) window.scrollTo(0, activeSearchTab().scrollY);
   if (name === 'booklist' && state.app) {
     renderMatching(state.app.matching);
     renderWebsiteBooklist(state.app.websiteBooklist);
@@ -317,36 +340,44 @@ async function checkKnownEditions(books) {
   }
 }
 
-function showWorkflowResult(target, { added, reused = 0, skipped = 0 }) {
+function workflowResultText(target, { added, reused = 0, skipped = 0 }) {
   const duplicates = Math.max(0, skipped - reused);
   const addedMessage = target === 'search-ready'
     ? added && `已加入下载队列 · ${added} 本`
     : `已加入 ${added} 本`;
   const message = [addedMessage, reused && `本地已有 ${reused} 本，已复用`, duplicates && `${duplicates} 本已有任务或记录`].filter(Boolean).join(' · ');
-  $(`#${target}-text`).textContent = message;
+  return added && state.app?.queue?.paused ? message + ' · 总队列已暂停' : message;
+}
+
+function showWorkflowResult(target, result) {
+  $(`#${target}-text`).textContent = workflowResultText(target, result);
   $(`#${target}`).hidden = false;
-  if (added && state.app?.queue?.paused) $(`#${target}-text`).textContent += ' · 总队列已暂停';
 }
 
 function editionMetadata(book) {
   return [book.format, languages[book.language] || book.language, book.year, book.edition, book.size].filter(Boolean).join(' · ') || '版本信息未标注';
 }
 
+const unknownAuthor = /^(?:作者未知|未知作者|作者不详|未知|佚名|不详|匿名|unknown(?: author)?|anonymous|n\/a|[—–-])$/i;
+
+function authorSearchButton(value) {
+  const author = String(value || '').trim();
+  const label = escapeHtml(author || '作者未知');
+  if (!author || author.length > 300 || unknownAuthor.test(author.normalize('NFKC'))) return label;
+  return `<button class="search-author-link" type="button" data-author-query="${label}" title="搜索作者 ${label}">${label}</button>`;
+}
+
 function titleAuthorKey(book) {
   const normalize = value => String(value || '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
   const title = normalize(book.title);
   const author = normalize(book.author);
-  const unknownAuthor = /^(?:作者未知|佚名|不详|匿名|unknown(?: author)?|anonymous|n\/a|—|-)$/i;
   return title && author && !unknownAuthor.test(author) ? JSON.stringify([title, author]) : '';
 }
-
-let editionGroups = new Map();
-let comparedEdition = null;
 
 function selection() {
   $('#download-selected').hidden = !state.selected.size;
   $('#selected-count').textContent = state.selected.size;
-  setDisabled('#download-selected', !state.selected.size);
+  setDisabled('#download-selected', !state.selected.size || activeSearchTab().addingSelection);
   const checked = state.books.filter(b => state.selected.has(b.id)).length;
   $('#select-all').checked = !!state.books.length && checked === state.books.length;
   $('#select-all').indeterminate = checked > 0 && checked < state.books.length;
@@ -400,12 +431,12 @@ void restoreSearchLayout();
 function renderBooks() {
   $('#book-grid').innerHTML = state.books.map((book, index) => {
     const { id, author, language, year, edition, size, format } = book;
-    const title = escapeHtml(book.title), url = escapeHtml(book.url), cover = coverUrl(book.cover);
+    const title = escapeHtml(book.title), cover = coverUrl(book.cover);
     const authorLabel = escapeHtml(author || '作者未知');
     const selected = state.selected.has(id);
     const metadata = [year, languages[language] || language, edition, size].filter(Boolean).map(escapeHtml).join(' · ') || '元数据待核对';
-    const compare = editionGroups.get(titleAuthorKey(book))?.length > 1
-      ? `<button class="text-button" type="button" data-edition-group="${index}" aria-controls="edition-comparison" aria-expanded="${comparedEdition === index}">比较版本</button>`
+    const compare = state.editionGroups.get(titleAuthorKey(book))?.length > 1
+      ? `<button class="text-button" type="button" data-edition-group="${index}" aria-controls="edition-comparison" aria-expanded="${state.comparedEdition === index}">比较版本</button>`
       : '';
     return `<article role="listitem" data-result-index="${index}" class="book-card tone-${index % 4}${selected ? ' selected' : ''}">
       <div class="cover">
@@ -413,11 +444,11 @@ function renderBooks() {
         <input type="checkbox" class="cover-check" data-book-index="${index}" aria-label="选择 ${title}" ${selected ? 'checked' : ''}>
         <div class="cover-book" aria-hidden="true"><strong>${title}</strong><small>暂无封面</small></div>
         ${cover ? `<img class="book-cover-image" src="${escapeHtml(cover)}" alt="${title} 的封面" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : ''}
-        <a class="book-cover-link" href="${url}" target="_blank" rel="noopener noreferrer" aria-label="查看《${title}》" title="${title}"></a>
+        <button class="book-cover-link" type="button" data-search-book-index="${index}" aria-label="查看《${title}》详情" title="${title}"></button>
       </div>
       <div class="book-content">
-        <h3 title="${title}"><a href="${url}" target="_blank" rel="noopener noreferrer">${title}</a></h3>
-        <div class="book-author" title="${authorLabel}">${authorLabel}</div>
+        <h3 title="${title}"><button class="search-book-title-link" type="button" data-search-book-index="${index}">${title}</button></h3>
+        <div class="book-author" title="${authorLabel}">${authorSearchButton(author)}</div>
         <div class="book-meta" title="${metadata}">${metadata}</div>
         <div class="book-bottom">
           <div class="book-badges"><span class="format-tag" data-format="${escapeHtml(format)}">${escapeHtml(format || '未知格式')}</span>${localEditionBadge(book)}</div>
@@ -437,13 +468,14 @@ function renderBooks() {
   applyLayout(); renderComparison(); selection();
 }
 function renderComparison(moveFocus = false) {
+  const { comparedEdition, editionGroups } = activeSearchTab();
   const book = state.books[comparedEdition];
   const group = book && editionGroups.get(titleAuthorKey(book));
   $('#edition-comparison').hidden = !group;
   $$('[data-edition-group]').forEach(button => button.setAttribute('aria-expanded', String(Number(button.dataset.editionGroup) === comparedEdition)));
   if (!group) return;
   $('#edition-comparison-title').textContent = book.title + ' · 版本比较';
-  $('#edition-comparison-author').textContent = book.author;
+  $('#edition-comparison-author').innerHTML = authorSearchButton(book.author);
   $('#edition-comparison-rows').innerHTML = group.map(index => {
     const version = state.books[index];
     return `<label class="edition-option"><input type="checkbox" data-edition-index="${index}" ${state.selected.has(version.id) ? 'checked' : ''}><span>${escapeHtml(editionMetadata(version))}</span>${localEditionBadge(version)}</label>`;
@@ -466,15 +498,20 @@ $('#edition-comparison-rows').addEventListener('change', event => {
   if (event.target.dataset.editionIndex !== undefined) selectEdition(Number(event.target.dataset.editionIndex), event.target.checked);
 });
 $('#close-edition-comparison').onclick = () => {
-  const previous = comparedEdition;
-  comparedEdition = null;
+  const previous = state.comparedEdition;
+  activeSearchTab().comparedEdition = null;
   renderComparison();
   $(`[data-edition-group="${previous}"]`)?.focus();
 };
 $('#book-grid').addEventListener('click', event => {
+  const details = event.target.closest('[data-search-book-index]');
+  if (details) {
+    showSearchBookDetails(state.books[Number(details.dataset.searchBookIndex)]);
+    return;
+  }
   const compare = event.target.closest('[data-edition-group]');
   if (compare) {
-    comparedEdition = Number(compare.dataset.editionGroup);
+    activeSearchTab().comparedEdition = Number(compare.dataset.editionGroup);
     renderComparison(true);
     return;
   }
@@ -489,10 +526,120 @@ bindBookMenus($('#book-grid'), '[data-result-index]', card => {
   const compare = card.querySelector('[data-edition-group]');
   return [
     { label: '下载', icon: 'download', disabled: download.disabled, run: () => download.click() },
-    { label: '查看书籍页面', icon: 'external', run: () => card.querySelector('.book-cover-link').click() },
+    { label: '查看详情', icon: 'bookopen', run: () => card.querySelector('.book-cover-link').click() },
     ...(compare ? [{ label: '比较版本', icon: 'layers', run: () => compare.click() }] : []),
   ];
 });
+
+const searchBookDialog = $('#search-book-dialog');
+let searchBookDetail;
+
+function closeSearchBookDetails() {
+  searchBookDetail?.request?.abort();
+  searchBookDetail = undefined;
+  if (searchBookDialog.open) searchBookDialog.close();
+}
+
+function showSearchBookDetails(book) {
+  if (!book || searchBookDialog.open) return;
+  closeSearchBookDetails();
+  const tab = activeSearchTab();
+  searchBookDetail = { book, tab, revision: tab.revision };
+  const cover = coverUrl(book.cover);
+  const format = escapeHtml(book.format || '未知格式');
+  const metadata = [languages[book.language] || book.language, book.year, book.size].filter(Boolean).map(escapeHtml).join(' · ');
+  $('#search-book-details').innerHTML = `<div class="library-book-summary">
+    <div class="library-cover-art"><span class="library-cover-placeholder">暂无封面</span>
+      ${cover ? `<img class="library-cover-image" src="${escapeHtml(cover)}" alt="" referrerpolicy="no-referrer">` : ''}
+    </div>
+    <div class="library-book">
+      <h2 id="search-book-title">${escapeHtml(book.title)}</h2>
+      <p id="search-book-author">${authorSearchButton(book.author)}</p>
+      ${metadata ? `<p>${metadata}</p>` : ''}
+      <p id="search-book-publisher" hidden></p><p id="search-book-isbn" hidden></p>
+      <span class="format-tag" data-format="${format}">${format}</span>${localEditionBadge(book)}
+    </div>
+  </div>`;
+  const image = $('#search-book-details img');
+  if (image) {
+    const loaded = () => image.classList.add('loaded');
+    image.addEventListener('load', loaded, { once: true });
+    if (image.complete && image.naturalWidth) loaded();
+  }
+  const source = $('#search-book-source');
+  const url = coverUrl(book.url);
+  source.hidden = !url;
+  if (url) source.href = url; else source.removeAttribute('href');
+  $('#search-book-description').hidden = true;
+  notice('#search-book-download-status', '');
+  searchBookDialog.showModal();
+  void loadSearchBookDetails();
+}
+
+function isCurrentSearchBookDetail(detail) {
+  return searchBookDialog.open && searchBookDetail === detail && activeSearchTab() === detail.tab && detail.tab.revision === detail.revision;
+}
+
+async function loadSearchBookDetails() {
+  const detail = searchBookDetail;
+  if (!detail || detail.request) return;
+  const request = new AbortController();
+  detail.request = request;
+  $('#search-book-retry').hidden = true;
+  notice('#search-book-request-status', '正在读取书籍资料…');
+  try {
+    const { details } = await api('search/book-details', { url: detail.book.url }, AbortSignal.any([request.signal, AbortSignal.timeout(45_000)]));
+    if (!isCurrentSearchBookDetail(detail)) return;
+    if (details.authors?.length && (details.authors.length > 1 || details.authors[0] !== detail.book.author)) {
+      const author = $('#search-book-author');
+      const focused = author.contains(document.activeElement);
+      author.innerHTML = details.authors.map(authorSearchButton).join('、');
+      if (focused) author.querySelector('button')?.focus({ preventScroll: true });
+    }
+    const publisher = $('#search-book-publisher');
+    const isbn = $('#search-book-isbn');
+    publisher.textContent = details.publisher ? `出版社 ${details.publisher}` : '';
+    isbn.textContent = details.isbn ? `ISBN ${details.isbn}` : '';
+    publisher.hidden = !details.publisher;
+    isbn.hidden = !details.isbn;
+    $('#search-book-description p').textContent = details.description || '';
+    $('#search-book-description').hidden = !details.description;
+    notice('#search-book-request-status', '');
+  } catch {
+    if (!isCurrentSearchBookDetail(detail)) return;
+    notice('#search-book-request-status', '暂时无法读取补充资料。', true);
+    $('#search-book-retry').hidden = false;
+  } finally {
+    detail.request = undefined;
+  }
+}
+
+searchBookDialog.addEventListener('close', () => {
+  if (!searchBookDialog.open) closeSearchBookDetails();
+});
+$('#search-book-retry').onclick = loadSearchBookDetails;
+$('#search-book-download').onclick = event => {
+  const detail = searchBookDetail;
+  if (!detail) return;
+  void task(event.currentTarget, async () => {
+    try {
+      await addBooks([detail.book], result => {
+        if (isCurrentSearchBookDetail(detail)) notice('#search-book-download-status', workflowResultText('search-ready', result));
+      });
+      await refresh();
+    } catch (error) {
+      if (!isCurrentSearchBookDetail(detail)) throw error;
+      notice('#search-book-download-status', error.message, true);
+    }
+  });
+};
+$('#view-search').addEventListener('click', event => {
+  const author = event.target.closest('[data-author-query]');
+  if (!author) return;
+  closeSearchBookDetails();
+  openSearchTab(author.dataset.authorQuery);
+});
+
 $('#select-all').onchange = event => {
   const checked = event.target.checked;
   state.books.forEach(book => {
@@ -504,91 +651,263 @@ $('#select-all').onchange = event => {
   });
   selection();
 };
-let lastSearchAttempt;
-function resetSearchResults() {
-  searchRevision++;
-  state.search = null; state.books = []; state.selected.clear(); state.page = 1; state.hasNext = false;
-  comparedEdition = null; editionGroups.clear(); lastSearchAttempt = null;
-  renderBooks();
-  $('#results-toolbar').hidden = $('#pagination').hidden = $('#search-ready').hidden = $('#search-recovery').hidden = true;
-  $('#search-empty-title').textContent = '输入关键词开始搜索';
-  $('#search-empty-copy').textContent = '也可以导入书单，批量查找每本书的版本。';
-  $('#search-empty-import').hidden = false;
-  $('#search-empty').hidden = true;
-  notice('#search-message', '');
+const searchTabList = $('#search-tabs');
+const searchTabPanel = $('#search-tab-panel');
+const searchQuery = $('#query');
+
+function saveSearchTabView() {
+  const tab = activeSearchTab();
+  tab.draft = { query: searchQuery.value, filters: filters('#search-filters') };
+  tab.filtersOpen = !searchFilters.hidden;
+  tab.scrollY = window.scrollY;
 }
+
+function renderSearchTabs(focus = false) {
+  const active = activeSearchTab();
+  searchTabList.innerHTML = searchTabs.map(tab => {
+    const selected = tab === active;
+    const title = escapeHtml(tab.lastAttempt?.request.query || tab.draft.query.trim() || '新搜索');
+    return `<div class="search-tab-item" role="presentation">
+      <button type="button" class="search-tab" id="search-tab-${tab.id}" role="tab" aria-selected="${selected}" aria-controls="search-tab-panel" tabindex="${selected ? 0 : -1}" data-search-tab="${tab.id}" title="${title}">${title}</button>
+      <button type="button" class="search-tab-close" data-close-search-tab="${tab.id}" tabindex="-1" aria-label="关闭搜索页签：${title}" title="关闭页签">×</button>
+    </div>`;
+  }).join('');
+  const button = $(`#search-tab-${active.id}`);
+  searchTabPanel.setAttribute('aria-labelledby', button.id);
+  if (focus) button.focus({ preventScroll: true });
+  const bounds = searchTabList.getBoundingClientRect();
+  const item = button.parentElement.getBoundingClientRect();
+  if (item.left < bounds.left) searchTabList.scrollLeft += item.left - bounds.left;
+  else if (item.right > bounds.right) searchTabList.scrollLeft += item.right - bounds.right;
+}
+
+function renderSearchStatus(tab) {
+  const { search: request, searching, books, selected, page, hasNext, error, warning, ready } = tab;
+  $('#results-toolbar').hidden = !request;
+  $('#results-toolbar .result-actions').hidden = !books.length && !selected.size;
+  $('#results-title').textContent = request ? `“${request.query}” 的搜索结果` : '搜索结果';
+  $('#results-meta').textContent = request ? `本页 ${books.length} 个版本` : '';
+  $('#search-empty').hidden = !request || searching || !!error || !!books.length;
+  $('#pagination').hidden = !request || (!books.length && page === 1 && !hasNext);
+  $('#page-number').textContent = request ? `第 ${page} 页` : '';
+  $('#search-submit').disabled = searching;
+  $('#search-submit').textContent = searching ? '正在搜索…' : '搜索';
+  $('#prev-page').disabled = searching || page <= 1;
+  $('#next-page').disabled = searching || !hasNext;
+  $('#search-recovery').hidden = !error;
+  const progress = state.app?.demo ? '正在查找示例书籍…' : '正在查找书籍…';
+  notice('#search-message', searching ? progress : error || warning, !!error);
+  if (ready) showWorkflowResult('search-ready', ready);
+  else $('#search-ready').hidden = true;
+}
+
+function renderSearchTab(tab) {
+  searchQuery.value = tab.draft.query;
+  for (const field of searchFilters.querySelectorAll('[name]')) field.value = tab.draft.filters[field.name] ?? '';
+  searchFilters.hidden = !tab.filtersOpen;
+  filterToggle.setAttribute('aria-expanded', String(tab.filtersOpen));
+  summarizeFilters();
+  renderBooks();
+  renderSearchStatus(tab);
+  if (tab.books.length) void checkKnownEditions(tab.books);
+}
+
+function activateSearchTab(tab, focus = false) {
+  if (tab !== activeSearchTab()) {
+    if (!$('#view-search').hidden) saveSearchTabView();
+    currentSearchTab = tab;
+    renderSearchTab(tab);
+    if (!$('#view-search').hidden) window.scrollTo(0, tab.scrollY);
+  }
+  renderSearchTabs(focus);
+}
+
+function openSearchTab(query = '') {
+  view('search');
+  const keyword = String(query).trim();
+  const active = activeSearchTab();
+  const reuse = keyword && searchTabs.length === 1 && !active.lastAttempt
+    && !searchQuery.value.trim() && !Object.values(filters('#search-filters')).some(Boolean);
+  const tab = reuse ? active : makeSearchTab();
+  if (!reuse) searchTabs.push(tab);
+  activateSearchTab(tab);
+  searchQuery.value = keyword;
+  searchQuery.focus({ preventScroll: true });
+  if (keyword) void search(1, true);
+  return tab;
+}
+
+function cancelSearch(tab) {
+  tab.revision++;
+  tab.requestController?.abort();
+  tab.requestController = null;
+  tab.searching = false;
+}
+
+function closeSearchTab(tab) {
+  const index = searchTabs.indexOf(tab);
+  searchTabs.splice(index, 1);
+  cancelSearch(tab);
+  if (!searchTabs.length) searchTabs.push(makeSearchTab());
+  const next = tab === activeSearchTab() ? searchTabs[index] || searchTabs.at(-1) : activeSearchTab();
+  activateSearchTab(next, true);
+}
+
+searchTabList.onclick = event => {
+  const close = event.target.closest('[data-close-search-tab]');
+  if (close) {
+    closeSearchTab(searchTabs.find(tab => tab.id === close.dataset.closeSearchTab));
+    return;
+  }
+  const button = event.target.closest('[data-search-tab]');
+  if (button) activateSearchTab(searchTabs.find(tab => tab.id === button.dataset.searchTab), true);
+};
+searchTabList.onkeydown = event => {
+  const tab = searchTabs.find(item => item.id === event.target.dataset.searchTab);
+  if (!tab) return;
+  if (event.key === 'Delete') {
+    event.preventDefault();
+    closeSearchTab(tab);
+    return;
+  }
+  const index = searchTabs.indexOf(tab);
+  const destination = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: searchTabs.length - 1 }[event.key];
+  if (destination === undefined) return;
+  event.preventDefault();
+  activateSearchTab(searchTabs[(destination + searchTabs.length) % searchTabs.length], true);
+};
+$('#new-search-tab').onclick = () => openSearchTab();
+renderSearchTabs();
+
+function resetSearchResults(tab) {
+  cancelSearch(tab);
+  tab.search = null;
+  tab.books = [];
+  tab.selected.clear();
+  tab.page = 1;
+  tab.hasNext = false;
+  tab.pageUrls.clear();
+  tab.comparedEdition = null;
+  tab.editionGroups.clear();
+  tab.lastAttempt = null;
+  tab.warning = '';
+  tab.error = '';
+  tab.ready = null;
+  tab.addingSelection = false;
+}
+
+function resetAllSearchResults() {
+  for (const tab of searchTabs) {
+    resetSearchResults(tab);
+    tab.scrollY = 0;
+  }
+  closeSearchBookDetails();
+  const tab = activeSearchTab();
+  renderSearchTabs();
+  renderBooks();
+  renderSearchStatus(tab);
+}
+
 async function search(page = 1, fresh = false, previousRequest) {
-  if (state.searching) return;
-  const request = previousRequest || (fresh ? { query: $('#query').value.trim(), filters: filters('#search-filters') } : state.search);
+  const tab = activeSearchTab();
+  if (tab.searching) return;
+  const request = previousRequest || (fresh ? { query: searchQuery.value.trim(), filters: filters('#search-filters') } : tab.search);
   if (!request?.query) return;
-  state.searching = true;
-  if (fresh) resetSearchResults();
-  const revision = searchRevision;
-  lastSearchAttempt = { request, page, fresh };
-  comparedEdition = null;
-  $('#search-recovery').hidden = true;
-  if (!fresh) renderComparison();
-  $('#search-empty').hidden = true;
-  $('#search-submit').disabled = true; $('#search-submit').textContent = '正在搜索…';
-  $('#prev-page').disabled = $('#next-page').disabled = true;
-  notice('#search-message', state.app?.demo ? '正在查找示例书籍…' : '正在查找书籍…');
+  if (fresh) resetSearchResults(tab);
+  const pageUrl = tab.pageUrls.get(page);
+  const revision = tab.revision;
+  const controller = new AbortController();
+  tab.requestController = controller;
+  tab.searching = true;
+  tab.lastAttempt = { request, page, fresh };
+  tab.comparedEdition = null;
+  tab.error = '';
+  if (fresh) {
+    renderSearchTabs();
+    renderBooks();
+  } else renderComparison();
+  renderSearchStatus(tab);
+  let booksUpdated = false;
   try {
-    const result = await api('search', { ...request, page });
-    if (revision !== searchRevision) return;
-    state.search = request; state.books = result.books; state.page = result.page; state.hasNext = result.hasNext;
-    editionGroups = new Map();
-    state.books.forEach((book, index) => {
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(120_000)]);
+    const result = await api('search', { ...request, page, pageUrl }, signal);
+    if (tab.revision !== revision) return;
+    tab.search = request;
+    tab.books = result.books;
+    tab.page = result.page;
+    tab.hasNext = result.hasNext;
+    if (result.previousPageUrl && tab.page > 1) tab.pageUrls.set(tab.page - 1, result.previousPageUrl);
+    if (result.nextPageUrl) tab.pageUrls.set(tab.page + 1, result.nextPageUrl);
+    else tab.pageUrls.delete(tab.page + 1);
+    tab.warning = result.warning || '';
+    tab.editionGroups.clear();
+    tab.books.forEach((book, index) => {
       const key = titleAuthorKey(book);
       if (!key) return;
-      if (!editionGroups.has(key)) editionGroups.set(key, []);
-      editionGroups.get(key).push(index);
+      if (!tab.editionGroups.has(key)) tab.editionGroups.set(key, []);
+      tab.editionGroups.get(key).push(index);
     });
-    renderBooks();
-    void checkKnownEditions(result.books);
-    $('#results-toolbar').hidden = false;
-    $('#results-toolbar .result-actions').hidden = !state.books.length && !state.selected.size;
-    $('#results-title').textContent = `“${request.query}” 的搜索结果`;
-    $('#results-meta').textContent = `本页 ${result.books.length} 个版本`;
-    $('#search-empty').hidden = !!result.books.length;
-    if (!result.books.length) {
-      $('#search-empty-title').textContent = '未找到匹配书籍';
-      $('#search-empty-copy').textContent = '试试缩短关键词，或调整格式、语言和年份。';
-      $('#search-empty-import').hidden = true;
+    booksUpdated = true;
+  } catch (error) {
+    if (tab.revision === revision) tab.error = error.message;
+  } finally {
+    if (tab.revision === revision) {
+      tab.searching = false;
+      tab.requestController = null;
+      if (tab === activeSearchTab()) {
+        if (booksUpdated) {
+          renderBooks();
+          void checkKnownEditions(tab.books);
+        }
+        renderSearchStatus(tab);
+      }
     }
-    $('#pagination').hidden = !result.books.length && page === 1;
-    $('#page-number').textContent = `第 ${page} 页`;
-    notice('#search-message', result.warning || '');
-  } catch (e) {
-    if (revision !== searchRevision) return;
-    notice('#search-message', e.message, true);
-    $('#search-recovery').hidden = false;
-  }
-  finally {
-    state.searching = false; $('#search-submit').disabled = false; $('#search-submit').textContent = '搜索';
-    $('#prev-page').disabled = state.page <= 1; $('#next-page').disabled = !state.hasNext;
   }
 }
-$('#search-form').onsubmit = event => { event.preventDefault(); search(1, true); };
+$('#search-form').onsubmit = event => { event.preventDefault(); void search(1, true); };
 $('#retry-search').onclick = () => {
-  if (lastSearchAttempt) void search(lastSearchAttempt.page, lastSearchAttempt.fresh, lastSearchAttempt.request);
+  const attempt = activeSearchTab().lastAttempt;
+  if (attempt) void search(attempt.page, attempt.fresh, attempt.request);
 };
-$('#prev-page').onclick = () => search(state.page - 1);
-$('#next-page').onclick = () => search(state.page + 1);
-async function addBooks(books) {
-  const revision = searchRevision;
+$('#prev-page').onclick = () => search(activeSearchTab().page - 1);
+$('#next-page').onclick = () => search(activeSearchTab().page + 1);
+
+async function addBooks(books, onResult) {
+  const tab = activeSearchTab();
+  const revision = tab.revision;
   const result = await api('queue/add', { books });
-  if (revision === searchRevision) showWorkflowResult('search-ready', result);
-  return revision === searchRevision;
+  onResult?.(result);
+  if (tab.revision !== revision) return false;
+  tab.ready = result;
+  if (tab === activeSearchTab()) showWorkflowResult('search-ready', result);
+  return true;
 }
-$('#download-selected').onclick = () => task($('#download-selected'), async () => {
-  const submitted = [...state.selected.values()];
-  if (!submitted.length) return;
-  if (await addBooks(submitted)) {
-    for (const book of submitted) if (state.selected.get(book.id) === book) state.selected.delete(book.id);
-    renderBooks();
+
+$('#download-selected').onclick = async () => {
+  const tab = activeSearchTab();
+  const submitted = [...tab.selected.values()];
+  if (tab.addingSelection || !submitted.length) return;
+  const revision = tab.revision;
+  tab.addingSelection = true;
+  selection();
+  try {
+    if (await addBooks(submitted)) {
+      for (const book of submitted) if (tab.selected.get(book.id) === book) tab.selected.delete(book.id);
+      if (tab === activeSearchTab()) {
+        renderBooks();
+        renderSearchStatus(tab);
+      }
+    }
+    await refresh();
+  } catch (error) {
+    if (tab === activeSearchTab() && tab.revision === revision) toast(error.message, true);
+  } finally {
+    if (tab.revision === revision) {
+      tab.addingSelection = false;
+      if (tab === activeSearchTab()) selection();
+    }
   }
-  await refresh();
-});
+};
 const sidebarStatus = $('#sidebar-status');
 const sidebarStatusText = $('#sidebar-status-text');
 const loginButtons = [$('#login'), $('#settings-login')];
@@ -1170,6 +1489,46 @@ function showBatchResult(batch) {
   target?.scrollIntoView({ block: 'nearest' });
 }
 
+document.addEventListener('zlib:locate-download', async event => {
+  const id = event.detail?.id;
+  if (typeof id !== 'string' || !id) return;
+  const queueView = $('#view-queue');
+  if (!queueJobsById.has(id)) {
+    view('queue');
+    await refresh(false);
+    if (queueView.hidden) return;
+  }
+  const queue = state.app?.queue;
+  const job = queueJobsById.get(id);
+  if (!job) {
+    toast('找不到这条下载记录。');
+    return;
+  }
+  const batchId = job.sources?.find(source => queue.batches?.some(batch => batch.id === source.id))?.id;
+  const group = batchId
+    ? queue.jobs.filter(item => item.sources?.some(source => source.id === batchId))
+    : queue.jobs.filter(item => !item.sources?.length).reverse();
+  const index = group.findIndex(item => item.id === id);
+  toggleCompletionPanel(false);
+  completionReviewBatch = null;
+  queueFilter = 'all';
+  $('#queue-status-filter').value = 'all';
+  if (batchId) state.batchExpanded.add(batchId);
+  if (index >= 0) queuePages.set(batchId ? `batch:${batchId}` : 'standalone', Math.floor(index / queuePageSize) + 1);
+  queueSignature = '';
+  view('queue');
+  const scope = batchId ? $(`[data-batch-details="${CSS.escape(batchId)}"]`) : $('#queue-list');
+  const selector = `[data-queue-job="${CSS.escape(id)}"]`;
+  const row = scope?.querySelector(selector) || queueView.querySelector(selector);
+  if (!row) {
+    toast('找不到这条下载记录。');
+    return;
+  }
+  row.tabIndex = -1;
+  row.focus({ preventScroll: true });
+  row.scrollIntoView({ block: 'nearest' });
+});
+
 function renderBatchBooks(batch, queue, jobs) {
   const reviewing = completionReviewBatch === batch.id;
   const rows = queuePage(jobs, `batch:${batch.id}`, (job, index) => `<div class="batch-book-row" data-queue-job="${escapeHtml(job.id)}"><span class="row-number">${index + 1}</span><span class="format-tag" data-format="${escapeHtml(job.book.format)}">${escapeHtml(job.book.format || 'FILE')}</span><div class="row-body"><h3>${escapeHtml(job.book.title)}</h3><div class="queue-transfer">${transferDetails(job, batch, queue)}</div></div><div class="queue-controls"><span class="status-pill status-${job.status}">${job.status === 'queued' ? batchStatus({ ...batch, running: 0, queued: 1 }, queue) : statuses[job.status]}</span>${jobControls(job, batch)}</div></div>`, reviewing ? 'failed' : queueFilter);
@@ -1358,15 +1717,13 @@ async function runQueueJobAction(button) {
 $('#queue-attention').onclick = event => {
   const searchButton = event.target.closest('[data-search-title]');
   if (searchButton) {
-    $('#query').value = searchButton.dataset.searchTitle;
-    view('search');
-    search(1, true);
+    openSearchTab(searchButton.dataset.searchTitle);
     return;
   }
   const button = event.target.closest('[data-action]');
   if (button) void runQueueJobAction(button);
 };
-$('#queue-list').onclick = event => { const searchButton = event.target.closest('[data-search-title]'); if (searchButton) { $('#query').value = searchButton.dataset.searchTitle; view('search'); search(1, true); return; } const button = event.target.closest('[data-action]'); if (button) void runQueueJobAction(button); };
+$('#queue-list').onclick = event => { const searchButton = event.target.closest('[data-search-title]'); if (searchButton) { openSearchTab(searchButton.dataset.searchTitle); return; } const button = event.target.closest('[data-action]'); if (button) void runQueueJobAction(button); };
 $('#queue-list').onchange = event => { const checkbox = event.target.closest('[data-queue-select]'); if (!checkbox) return; if (checkbox.checked) state.queueSelected.add(checkbox.dataset.queueSelect); else state.queueSelected.delete(checkbox.dataset.queueSelect); $('#queue-selected-count').textContent = state.queueSelected.size; setDisabled('#clear-selected-queue', !state.queueSelected.size); };
 $('#booklist-queue-list').addEventListener('toggle', event => {
   const details = event.target;
@@ -1386,7 +1743,7 @@ $('#booklist-queue-list').addEventListener('toggle', event => {
 }, true);
 $('#booklist-queue-list').onclick = event => {
   const selection = event.target.closest('[data-batch-select]'); if (selection) { event.stopPropagation(); return; }
-  const searchButton = event.target.closest('[data-search-title]'); if (searchButton) { event.preventDefault(); $('#query').value = searchButton.dataset.searchTitle; view('search'); search(1, true); return; }
+  const searchButton = event.target.closest('[data-search-title]'); if (searchButton) { event.preventDefault(); openSearchTab(searchButton.dataset.searchTitle); return; }
   const batchButton = event.target.closest('[data-batch-action]'); if (batchButton) { event.preventDefault(); event.stopPropagation(); task(batchButton, async () => { await queueAction(batchButton.dataset.batchAction, batchButton.dataset.batchId); toast(batchActionMessage(batchButton.dataset.batchAction)); }); return; }
   const button = event.target.closest('[data-action]'); if (button) void runQueueJobAction(button);
 };
@@ -1444,7 +1801,7 @@ bindSettingsForm('#settings-form', () => ({
   $('#browser-choice').value = settings.browser;
   $('#browser-mode').value = settings.browserMode;
   $('#restore-session-on-start').value = settings.restoreSessionOnStart ? 'on' : 'off';
-  resetSearchResults();
+  resetAllSearchResults();
 }, '账号与站点设置已保存');
 
 bindSettingsForm('#download-settings-form', () => ({
@@ -1591,10 +1948,14 @@ const events = new EventSource('/api/events?progress=delta');
 events.onopen = () => {
   eventsConnected = true;
   if (!serviceConnected) void refresh();
+  window.dispatchEvent(new Event('mcp:activity'));
 };
 events.onerror = () => {
   eventsConnected = false;
-  if (!document.hidden) void refresh(false);
+  if (!document.hidden) {
+    void refresh(false);
+    window.dispatchEvent(new Event('mcp:activity'));
+  }
 };
 events.addEventListener('queue', event => { if (!state.app) return; queueRevision++; state.app.queue = JSON.parse(event.data); renderQueue(state.app.queue); renderWebsiteBooklist(state.app.websiteBooklist); });
 events.addEventListener('queue-progress', event => { if (state.app) { queueRevision++; renderProgress(JSON.parse(event.data)); } });

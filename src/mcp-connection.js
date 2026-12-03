@@ -15,6 +15,13 @@ function safeId(value) {
   return typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value) ? value : undefined;
 }
 
+function safeTitle(value) {
+  if (typeof value !== 'string') return '';
+  const title = value.replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/\s+/g, ' ').trim();
+  if (/^(?:\w+:\/\/|[a-z]:[\\/]|\\\\|\/)/i.test(title) || /[a-f0-9]{32,}/i.test(title)) return '';
+  return title.slice(0, 160);
+}
+
 function activitySubject(tool, result) {
   const book = result?.book;
   const job = result?.job;
@@ -26,11 +33,12 @@ function activitySubject(tool, result) {
   const handoffState = result?.item?.state ?? result?.attempt?.state;
   const libraryId = safeId(job?.sourceLibraryId ?? job?.libraryId ?? book?.id ?? result?.item?.libraryId ?? result?.attempt?.libraryId);
   const resultLibraryId = safeId(job?.resultLibraryId);
+  const bookTitle = safeTitle(book?.title ?? job?.sourceTitle ?? job?.title ?? result?.item?.title);
   return {
     ...(taskId && { taskId }), ...(taskStatuses.has(job?.status) && { taskStatus: job.status }),
     ...(libraryId && { libraryId }), ...(resultLibraryId && { resultLibraryId }),
     ...(downloadJobId && { downloadJobId }), ...(handoffId && { handoffId }), ...(handoffAttemptId && { handoffAttemptId }),
-    ...(handoffStates.has(handoffState) && { handoffState }),
+    ...(handoffStates.has(handoffState) && { handoffState }), ...(bookTitle && { bookTitle }),
   };
 }
 
@@ -94,7 +102,7 @@ function probe(command, args, env, signal) {
   });
 }
 
-export function createMcpConnection({ dataDir, demo, launcher }) {
+export function createMcpConnection({ dataDir, demo, launcher, onActivityChange = () => {} }) {
   const preferences = path.join(dataDir, 'mcp-preferences.json');
   const registration = path.join(dataDir, 'mcp-connection.json');
   const available = !demo && Boolean(launcher);
@@ -106,6 +114,8 @@ export function createMcpConnection({ dataDir, demo, launcher }) {
   let lastAgentCall;
   let lastBridgeTest;
   let agentActivity = [];
+  const activeCalls = new Map();
+  const agentCounts = new Map();
   let activityId = 0;
   let error;
   let writes = Promise.resolve();
@@ -114,23 +124,43 @@ export function createMcpConnection({ dataDir, demo, launcher }) {
     const { command, args, env } = launcher;
     return { command, args: [...args, '--registration', registration], ...(env && { env }) };
   }
+  function activitySnapshot() {
+    const ready = Boolean(token);
+    return {
+      available, enabled, ready,
+      activeCalls: ready ? [...activeCalls.values()].reverse().map(entry => ({ ...entry })) : [],
+      agentActivity: ready ? agentActivity.map(entry => ({ ...entry })) : [],
+      agents: ready ? [...agentCounts.values()].reverse().map(agent => ({ ...agent })) : [],
+    };
+  }
   function snapshot() {
     const ready = Boolean(token);
     return {
       available, enabled, ready, permissions: { ...permissions }, ...(error && { error }),
       toolCatalog: mcpToolCatalog(permissions, available && enabled && ready),
       ...(lastAgentCall && { lastAgentCall: { ...lastAgentCall } }), ...(lastBridgeTest && { lastBridgeTest: { ...lastBridgeTest } }),
-      ...(agentActivity.length && { agentActivity: agentActivity.map(entry => ({ ...entry })) }),
+      ...(ready && agentActivity.length && { agentActivity: agentActivity.map(entry => ({ ...entry })) }),
       ...(ready && { configuration: { mcpServers: { zlibrary: configuration() } } }),
     };
+  }
+  function resetActivity() {
+    lastAgentCall = lastBridgeTest = undefined;
+    agentActivity = [];
+    activeCalls.clear();
+    agentCounts.clear();
+  }
+  function clearActivity() {
+    lastAgentCall = undefined;
+    agentActivity.length = 0;
+    onActivityChange();
+    return activitySnapshot();
   }
   function change(work) {
     const task = writes.then(work);
     writes = task.catch(() => {});
     return task;
   }
-  async function register() {
-    const secret = token ?? randomBytes(32).toString('hex');
+  async function register(secret = randomBytes(32).toString('hex')) {
     await atomicJson(registration, { version: 1, origin, token: secret, permissions }, { mode: 0o600 });
     token = secret;
   }
@@ -154,7 +184,10 @@ export function createMcpConnection({ dataDir, demo, launcher }) {
         permissions = savedPermissions;
         if (enabled) await register();
         else await unregister();
-      } catch { error = '无法读取或启用 MCP 配置，可保存新的连接设置。'; }
+      } catch {
+        await unregister().catch(() => {});
+        error = '无法读取或启用 MCP 配置，可保存新的连接设置。';
+      }
     });
   }
   function save(input) {
@@ -166,24 +199,29 @@ export function createMcpConnection({ dataDir, demo, launcher }) {
       try {
         const next = input.enabled;
         const nextPermissions = requested ?? permissions;
+        const wasReady = Boolean(token);
         const changed = next !== enabled || Object.keys(permissions).some(key => permissions[key] !== nextPermissions[key]);
         if (!next) await unregister();
         await atomicJson(preferences, { enabled: next, permissions: nextPermissions });
         enabled = next;
         permissions = nextPermissions;
-        if (next && (!token || changed)) await register();
-        if (changed) {
-          lastAgentCall = lastBridgeTest = undefined;
-          agentActivity = [];
+        if (next && (!token || changed)) {
+          const previousToken = token;
+          token = undefined;
+          try { await register(previousToken); }
+          catch (failure) {
+            await unregister().catch(() => {});
+            throw failure;
+          }
         }
+        if (changed) resetActivity();
         error = undefined;
+        if (changed || wasReady !== Boolean(token)) onActivityChange();
         return snapshot();
       } catch {
-        if (!token) {
-          lastAgentCall = lastBridgeTest = undefined;
-          agentActivity = [];
-        }
+        if (!token) resetActivity();
         error = '无法保存 MCP 配置，请检查应用数据目录。';
+        onActivityChange();
         throw new Error(error);
       }
     });
@@ -195,36 +233,71 @@ export function createMcpConnection({ dataDir, demo, launcher }) {
   function close() {
     return available ? change(() => unregister().catch(() => {})) : Promise.resolve();
   }
-  function beginCall(input) {
+  function touchAgent(clientName, at) {
+    const agent = agentCounts.get(clientName) ?? { ...(clientName && { clientName }), active: 0, total: 0, succeeded: 0, failed: 0, denied: 0 };
+    agent.lastAt = at;
+    agentCounts.delete(clientName);
+    agentCounts.set(clientName, agent);
+    return agent;
+  }
+  function observeCall(input) {
     if (!token || !input?.client || typeof input.client !== 'object' || Array.isArray(input.client)
         || input.client.probe === probeKey || !recordedTools.has(input.name)) return;
     const { name: tool } = input;
     const name = mcpClientName(input.client.name);
     const clientName = /^[\p{L}\p{M}\p{N} ._()+-]+$/u.test(name || '') && !/[a-f0-9]{32,}/i.test(name) ? name : undefined;
     const started = performance.now();
+    const id = ++activityId;
     const entries = agentActivity;
-    return (outcome, result) => {
-      if (!token || agentActivity !== entries) return false;
-      const call = { at: new Date().toISOString(), tool, ...(clientName && { clientName }) };
-      if (outcome === 'succeeded') lastAgentCall = call;
-      entries.unshift({ id: ++activityId, ...call, outcome, durationMs: Math.round(performance.now() - started),
-        ...activitySubject(tool, result) });
-      if (entries.length > activityLimit) entries.pop();
-      return true;
+    let finished = false;
+    const current = () => !finished && token && agentActivity === entries;
+    const callAt = at => ({ at, tool, ...(clientName && { clientName }) });
+    return {
+      start() {
+        if (!current() || activeCalls.has(id)) return false;
+        const at = new Date().toISOString();
+        activeCalls.set(id, { id, ...callAt(at) });
+        touchAgent(clientName, at).active++;
+        onActivityChange();
+        return true;
+      },
+      finish(outcome, result) {
+        if (!current()) return false;
+        finished = true;
+        const at = new Date().toISOString();
+        const call = callAt(at);
+        const agent = touchAgent(clientName, at);
+        if (activeCalls.delete(id)) agent.active--;
+        agent.total++;
+        agent[outcome]++;
+        if (outcome === 'succeeded') lastAgentCall = call;
+        entries.unshift({ id, ...call, outcome, durationMs: Math.round(performance.now() - started), ...activitySubject(tool, result) });
+        if (entries.length > activityLimit) entries.pop();
+        if (agentCounts.size > activityLimit) {
+          for (const [key, candidate] of agentCounts) {
+            if (candidate !== agent && !candidate.active) agentCounts.delete(key);
+            if (agentCounts.size <= activityLimit) break;
+          }
+        }
+        onActivityChange();
+        return true;
+      },
     };
   }
   async function test(signal) {
     if (!token) throw new Error('请先启用本地 MCP。');
     const { command, args, env } = configuration();
     const current = token;
+    const entries = agentActivity;
     try {
       const result = await probe(command, args, { ...env, ZLIBRARY_MCP_TEST_KEY: probeKey }, signal);
-      if (current === token) lastBridgeTest = { at: new Date().toISOString(), ...result };
+      if (current === token && entries === agentActivity) lastBridgeTest = { at: new Date().toISOString(), ...result };
       return result;
     } catch (error) {
-      if (current === token) lastBridgeTest = { at: new Date().toISOString(), ok: false };
+      if (current === token && entries === agentActivity) lastBridgeTest = { at: new Date().toISOString(), ok: false };
       throw error;
     }
   }
-  return { start, snapshot, save, authorized, beginCall, close, test, get permissions() { return { ...permissions }; } };
+  return { start, snapshot, activitySnapshot, clearActivity, save, authorized, observeCall, close, test,
+    get permissions() { return { ...permissions }; } };
 }

@@ -30,6 +30,8 @@ try {
   ];
   let cancelCalls = 0;
   const cancellation = Promise.withResolvers();
+  const oldReceipt = { id: 'old-receipt', title: '可定位的送书记录', filename: '定位样书.epub', format: 'EPUB', state: 'added' };
+  let published = false;
   const fixture = {
     demo: true, directory: 'D:\\示例书库',
     settings: { site: 'https://example.test/', browser: 'chrome', browserMode: 'background', downloadDirectory: 'D:\\示例书库', downloadConcurrency: 3 },
@@ -56,6 +58,18 @@ try {
     if (pathname === '/api/search/layout') return route.fulfill({ json: { layout: 'grid' } });
     if (pathname === '/api/library/layout') return route.fulfill({ json: { layout: 'cover' } });
     if (pathname === '/api/transfers') return route.fulfill({ json: { demo: true, credentials: 'environment', targets: [], history: [] } });
+    if (pathname === '/api/mcp/activity') return route.fulfill({ json: { available: false, enabled: false, ready: false, activeCalls: [], agentActivity: [], agents: [] } });
+    if (pathname === '/api/calibreno-handoff') {
+      const { searchParams } = new URL(route.request().url());
+      const attempt = searchParams.get('focusAttemptId') === 'tracked-attempt';
+      const found = searchParams.get('focusId') === oldReceipt.id || (attempt && published);
+      const latest = { id: 'latest-receipt', filename: '最近发送.epub', state: 'waiting' };
+      return route.fulfill({ json: {
+        available: true, configured: true, directory: 'D:\示例待整理',
+        items: found ? [latest, oldReceipt] : [latest],
+        focus: found ? { id: oldReceipt.id } : attempt ? { state: 'sending' } : {},
+      } });
+    }
     if (pathname === '/api/queue/action') {
       const { action, id } = route.request().postDataJSON();
       if (action === 'pause') {
@@ -343,8 +357,47 @@ try {
   cancellation.resolve();
   await cancelHistory.waitFor({ state: 'detached' });
 
+  const focusBatch = { id: 'focus-batch', title: '定位用书单', state: 'active' };
+  for (let index = 0; index < 101; index++) {
+    jobs.push({ id: `single-${index}`, book: book(`single-${index}`), status: 'completed' });
+    jobs.push({ id: `focus-batch-${index}`, book: book(`focus-batch-${index}`), status: 'completed', sources: [focusBatch] });
+  }
+  update();
+  await page.reload();
+  await page.locator('#demo-banner:not([hidden])').waitFor();
+  const locate = (target, detail) => page.evaluate(({ target, detail }) => {
+    document.dispatchEvent(new CustomEvent(`zlib:locate-${target}`, { detail }));
+  }, { target, detail });
+  await locate('download', { id: 'single' });
+  assert.equal(await page.locator('#queue-list [data-queue-job="single"]').evaluate(row => row === document.activeElement), true);
+  assert.match(await page.locator('#queue-list .queue-pagination').innerText(), /第 2 \/ 2 页/);
+  await page.locator('#queue-status-filter').selectOption('failed');
+  await locate('download', { id: 'focus-batch-100' });
+  assert.equal(await page.locator('#queue-status-filter').inputValue(), 'all');
+  const focusedBatch = page.locator('[data-batch-details="focus-batch"]');
+  assert.equal(await focusedBatch.evaluate(element => element.open), true);
+  assert.equal(await focusedBatch.locator('[data-queue-job="focus-batch-100"]').evaluate(row => row === document.activeElement), true);
+  assert.match(await focusedBatch.locator('.queue-pagination').innerText(), /第 2 \/ 2 页/);
+  await locate('download', { id: 'removed-job' });
+  await page.getByText('找不到这条下载记录。', { exact: true }).waitFor();
+
+  const handoff = page.locator('#calibreno-handoff-dialog');
+  await locate('calibreno-handoff', { attemptId: 'tracked-attempt' });
+  await handoff.getByText('正在发送，稍后可刷新查看结果。', { exact: true }).waitFor();
+  published = true;
+  await page.locator('#calibreno-handoff-refresh').click();
+  const receipt = handoff.locator(`[data-calibreno-handoff="${oldReceipt.id}"]`);
+  await receipt.waitFor();
+  assert.equal(await receipt.evaluate(row => row === document.activeElement), true);
+  await locate('calibreno-handoff', { id: 'removed-receipt' });
+  await handoff.getByText('找不到这条 CalibreNo 发送记录。', { exact: true }).waitFor();
+  assert.equal(await handoff.locator('[data-calibreno-handoff="latest-receipt"]').isVisible(), true);
+  await locate('calibreno-handoff', { id: oldReceipt.id });
+  await receipt.waitFor();
+  assert.equal(await receipt.evaluate(row => row === document.activeElement), true);
+
   assert.deepEqual(errors, []);
-  console.log('PASS: queue controls, progress, quota, desktop/mobile layout, completion notices, drill-down, retry and duplicate cancellation guards. Isolated fixtures only; no production mutations or downloads.');
+  console.log('PASS: queue controls, progress, quota, layout, completion notices, retry, cancellation guards, and precise download and CalibreNo history navigation. Isolated fixtures only.');
 } finally {
   if (browser) await browser.close();
   await new Promise(resolve => server.close(resolve));

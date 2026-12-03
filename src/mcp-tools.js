@@ -120,10 +120,11 @@ async function pdfWorkspaceTool(name, args, conversions) {
   return { job: mcpJob(job) };
 }
 
-export async function callMcpTool(input, { library, conversions, downloads, handoffs, permissions = legacyMcpPermissions }) {
+export async function callMcpTool(input, { library, conversions, downloads, handoffs, permissions = legacyMcpPermissions, onStart }) {
   const { name, arguments: args = {} } = input ?? {};
   if (!validMcpArguments(name, args)) throw new McpToolError('INVALID_ARGUMENTS', 400);
   if (!mcpCanUseTool(name, args, permissions)) throw new McpToolError('PERMISSION_DENIED', 403);
+  onStart?.();
   if (name === 'get_app_capabilities') return capabilities(conversions, permissions);
   if (pdfWorkspaceTools.has(name)) return pdfWorkspaceTool(name, args, conversions);
   if (downloadTools.has(name)) {

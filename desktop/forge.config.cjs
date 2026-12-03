@@ -130,6 +130,7 @@ module.exports = {
         name: 'zlibrary_local_library',
         setupExe: 'Z-Library-Setup.exe',
         setupIcon: windowsIcon,
+        iconUrl: 'https://raw.githubusercontent.com/lyx5710317/zlibrary-no-public/main/desktop/app-icon.ico',
         ...(windowsSign ? { windowsSign } : {}),
       },
     },
@@ -169,7 +170,7 @@ module.exports = {
       } catch (error) {
         throw new Error(`Could not bundle the Windows EPUB to AZW3 runtime.\n${error.stderr || error.message}`, { cause: error });
       }
-      configuration.packagerConfig.extraResource = [bundledSkills, pdfRuntime, llamaRuntime, kindleRuntime, kindleWriterRuntime];
+      configuration.packagerConfig.extraResource = [bundledSkills, pdfRuntime, llamaRuntime, kindleRuntime, kindleWriterRuntime, windowsIcon];
     },
     ...(osxSign ? { postMake: signDiskImages } : {}),
   },

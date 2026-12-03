@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Readable, Writable } from 'node:stream';
@@ -209,6 +209,48 @@ test('previously enabled MCP settings keep their original access and new permiss
   await migrated.start(origin);
   assert.deepEqual(migrated.snapshot().permissions, { ...defaultMcpPermissions, ...older, downloadRead: false, handoffRead: false });
   await migrated.close();
+});
+
+test('MCP suspends authorization when updated permissions cannot be registered', async t => {
+  const dataDir = await mkdtemp(path.join(tmpdir(), 'zlib-mcp-registration-failure-'));
+  const registration = path.join(dataDir, 'mcp-connection.json');
+  const connection = createMcpConnection({ dataDir, launcher: { command: process.execPath, args: [] } });
+  t.after(async () => {
+    await connection.close();
+    await rm(dataDir, { recursive: true, force: true, maxRetries: 5 });
+  });
+  await connection.start('http://127.0.0.1:8090');
+  await connection.save({ enabled: true });
+  const { token } = JSON.parse(await readFile(registration, 'utf8'));
+  const bearer = 'Bearer ' + token;
+  assert.equal(connection.authorized(bearer), true);
+  await unlink(registration);
+  await mkdir(registration);
+  const permissions = { ...defaultMcpPermissions, libraryRead: false };
+  await assert.rejects(connection.save({ enabled: true, permissions }), /无法保存 MCP 配置/);
+  assert.equal(connection.snapshot().ready, false);
+  assert.equal(connection.authorized(bearer), false);
+  assert.equal(connection.snapshot().toolCatalog.availableCount, 0);
+  await rmdir(registration);
+  assert.equal((await connection.save({ enabled: true, permissions })).ready, true);
+  assert.equal(connection.authorized(bearer), false);
+  assert.deepEqual(JSON.parse(await readFile(registration, 'utf8')).permissions, permissions);
+});
+
+test('An unreadable MCP preference file does not leave a previous desktop registration discoverable', async t => {
+  const dataDir = await mkdtemp(path.join(tmpdir(), 'zlib-mcp-preferences-failure-'));
+  const registration = path.join(dataDir, 'mcp-connection.json');
+  const connection = createMcpConnection({ dataDir, launcher: { command: process.execPath, args: [] } });
+  t.after(async () => {
+    await connection.close();
+    await rm(dataDir, { recursive: true, force: true, maxRetries: 5 });
+  });
+  await writeFile(path.join(dataDir, 'mcp-preferences.json'), '{ broken JSON');
+  await writeFile(registration, '{}');
+  await connection.start('http://127.0.0.1:8090');
+  assert.equal(connection.snapshot().ready, false);
+  assert.match(connection.snapshot().error, /无法读取或启用 MCP 配置/);
+  await assert.rejects(readFile(registration), { code: 'ENOENT' });
 });
 
 test('MCP keeps PDF page maintenance jobs within the desktop workflow', async () => {

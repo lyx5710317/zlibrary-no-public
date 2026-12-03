@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, safeStorage, shell, Tray } from 'electron';
 import squirrelStartup from 'electron-squirrel-startup';
-import { constants, existsSync, mkdirSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { constants, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { open, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -36,14 +37,35 @@ let allowQuit = false;
 let confirmingClose = false;
 let importing = false;
 
-function windowsAppId() {
+function windowsInstallRoot() {
   const executableDirectory = path.dirname(process.execPath);
-  if (app.isPackaged && /^app-\d/.test(path.basename(executableDirectory))
-    && existsSync(path.resolve(executableDirectory, '..', 'Update.exe'))) {
-    return installedWindowsAppId;
-  }
+  const root = path.dirname(executableDirectory);
+  if (windows && app.isPackaged && /^app-\d/.test(path.basename(executableDirectory))
+    && existsSync(path.join(root, 'Update.exe'))) return root;
+}
+
+function windowsAppId() {
+  if (windowsInstallRoot()) return installedWindowsAppId;
   // The Windows taskbar otherwise groups these windows under an existing installation's shortcut.
   return app.isPackaged ? 'com.zlibrarylocallibrary.desktop.portable' : 'com.zlibrarylocallibrary.desktop.development';
+}
+
+function syncWindowsInstallIcon() {
+  const root = windowsInstallRoot();
+  if (!root) return;
+  const target = path.join(root, 'app.ico');
+  let temporary;
+  try {
+    // Squirrel keeps an existing app.ico when it upgrades the uninstall entry.
+    const brand = readFileSync(path.join(process.resourcesPath, 'app-icon.ico'));
+    try { if (readFileSync(target).equals(brand)) return; }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+    temporary = path.join(root, `.app-icon-${randomUUID()}.tmp`);
+    writeFileSync(temporary, brand, { flag: 'wx' });
+    renameSync(temporary, target);
+  } catch (error) {
+    console.warn('Could not refresh the Windows installation icon:', error.code);
+  } finally { if (temporary) try { rmSync(temporary, { force: true }); } catch {} }
 }
 
 function desktopDataDirectory() {
@@ -334,8 +356,9 @@ function installDirectoryActions() {
   });
   ipcMain.handle('desktop-library:open-boox-transfer', async event => {
     if (!trustedRenderer(event) || importing || quitting) return false;
-    const url = await service.booxTransferPage();
-    if (!url) return false;
+    const current = service;
+    const url = await current.booxTransferPage();
+    if (!url || service !== current || !trustedRenderer(event) || importing || quitting) return false;
     await shell.openExternal(url);
     return true;
   });
@@ -354,14 +377,16 @@ function installDirectoryActions() {
   });
   ipcMain.handle('desktop-library:open-calibreno-inbox', async (event, handoffId) => {
     if (!canUseCalibreNo(event)) return false;
-    const inbox = await service.getCalibreNoHandoffDirectory(handoffId);
-    if (!inbox) return false;
+    const current = service;
+    const inbox = await current.getCalibreNoHandoffDirectory(handoffId);
+    if (!inbox || service !== current || !canUseCalibreNo(event)) return false;
     if (await shell.openPath(inbox)) throw new Error('无法打开待整理文件夹。');
     return true;
   });
   ipcMain.handle('desktop-library:receive-with-calibreno', async event => {
     if (!canUseCalibreNo(event)) return false;
-    if (!await service.getCalibreNoHandoffDirectory()) return false;
+    const current = service;
+    if (!await current.getCalibreNoHandoffDirectory() || service !== current || !canUseCalibreNo(event)) return false;
     try { await shell.openExternal('dalibre://inbox'); }
     catch { throw new Error('请在 CalibreNo 的「待整理」中选择该文件夹。'); }
     return true;
@@ -375,18 +400,22 @@ function installDirectoryActions() {
   });
   ipcMain.handle(selectionChannel, async (event, requestedDirectory) => {
     if (!trustedRenderer(event) || importing || quitting) return null;
-    let defaultPath = service.directory;
+    const current = service;
+    let defaultPath = current.directory;
     if (typeof requestedDirectory === 'string' && requestedDirectory.length <= 4096 &&
         (process.platform !== 'win32' || /^[a-z]:[\\/]/i.test(requestedDirectory))) {
       try { defaultPath = downloadDirectoryPath(requestedDirectory); } catch { /* Use the saved folder. */ }
     }
     const result = await dialog.showOpenDialog(mainWindow, { defaultPath, properties: ['openDirectory', 'createDirectory'] });
-    return result.canceled ? null : result.filePaths[0] || null;
+    if (result.canceled || service !== current || !trustedRenderer(event) || importing || quitting) return null;
+    return result.filePaths[0] || null;
   });
   ipcMain.handle(revealChannel, async (event, jobId) => {
     if (!trustedRenderer(event) || importing || quitting || typeof jobId !== 'string' || !/^[\w-]{1,128}$/.test(jobId)) return false;
-    const file = await service.findCompletedFile(jobId);
+    const current = service;
+    const file = await current.findCompletedFile(jobId);
     if (!file || !(await stat(file).catch(() => null))?.isFile()) return false;
+    if (service !== current || !trustedRenderer(event) || importing || quitting) return false;
     shell.showItemInFolder(file);
     return true;
   });
@@ -394,7 +423,9 @@ function installDirectoryActions() {
     && typeof id === 'string' && /^[\w-]{1,128}$/.test(id);
   ipcMain.handle('desktop-library:open-library-file', async (event, id) => {
     if (!libraryRequest(event, id)) return false;
-    const entry = await service.resolveLibraryFile(id);
+    const current = service;
+    const entry = await current.resolveLibraryFile(id);
+    if (service !== current || !libraryRequest(event, id)) return false;
     const extension = libraryFormats.get(entry?.format);
     if (!extension || ((entry.format === 'DEMO') !== demo)) return false;
     const file = entry.file.toLowerCase();
@@ -405,8 +436,9 @@ function installDirectoryActions() {
   });
   ipcMain.handle('desktop-library:reveal-library-file', async (event, id) => {
     if (!libraryRequest(event, id)) return false;
-    const entry = await service.resolveLibraryFile(id);
-    if (!entry) return false;
+    const current = service;
+    const entry = await current.resolveLibraryFile(id);
+    if (!entry || service !== current || !libraryRequest(event, id)) return false;
     shell.showItemInFolder(entry.file);
     return true;
   });
@@ -445,8 +477,9 @@ function installDirectoryActions() {
   });
   ipcMain.handle('desktop-library:open-export-directory', async (event, id) => {
     if (!libraryRequest(event, id) || demo) return false;
-    const directory = await service.resolveExportDirectory(id);
-    if (!directory || !libraryRequest(event, id)) return false;
+    const current = service;
+    const directory = await current.resolveExportDirectory(id);
+    if (!directory || service !== current || !libraryRequest(event, id)) return false;
     return await shell.openPath(directory) === '';
   });
 }
@@ -673,8 +706,10 @@ async function openWindow(appId) {
   restoreWindow();
 }
 
-if (squirrelStartup || !prepareProfile()) app.quit();
-else {
+if (!squirrelStartup || process.argv[1] === '--squirrel-install' || process.argv[1] === '--squirrel-updated') syncWindowsInstallIcon();
+// On Squirrel events the startup helper quits after its shortcut command finishes.
+if (!squirrelStartup && !prepareProfile()) app.quit();
+else if (!squirrelStartup) {
   const appId = windows ? windowsAppId() : undefined;
   if (appId) app.setAppUserModelId(appId);
   app.on('activate', restoreWindow);

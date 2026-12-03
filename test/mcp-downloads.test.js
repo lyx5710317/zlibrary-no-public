@@ -131,6 +131,39 @@ test('Agent source search preserves site pagination and reports capped candidate
   assert.equal(search.candidates.length, 20);
 });
 
+test('Agent searches follow the site page link for the same query and filters without exposing it', async () => {
+  const nextPageUrl = `${site}/s/example?cursor=page-two`;
+  const calls = [];
+  const service = createMcpDownloads({ getSite: () => site, async searchBooks(query, filters, page, { pageUrl }) {
+    calls.push({ query, format: filters.format, page, pageUrl });
+    return { books: [book(page)], hasNext: page === 1, ...(page === 1 && { nextPageUrl }) };
+  } });
+  await candidates(service, { query: '样书', format: 'EPUB' });
+  const { search: { id: searchId } } = service.startSearch({ query: '样书', format: 'EPUB', page: 2 });
+  const result = await complete(() => {
+    const { search } = service.getSearch({ searchId });
+    return search.status === 'completed' && search;
+  });
+  assert.equal(calls[1].pageUrl, nextPageUrl);
+  assert.doesNotMatch(JSON.stringify(result), /https|cursor/);
+  await candidates(service, { query: '样书', format: 'PDF', page: 2 });
+  assert.equal(calls[2].pageUrl, undefined);
+});
+
+test('Closing the desktop MCP service aborts an active source search', async () => {
+  let activeSignal;
+  const service = createMcpDownloads({ getSite: () => site, async searchBooks(_query, _filters, _page, { signal }) {
+    activeSignal = signal;
+    await setTimeout(60_000, undefined, { signal, ref: false });
+    return { books: [] };
+  } });
+  const { search } = service.startSearch({ query: '样书' });
+  assert.equal(activeSignal?.aborted, false);
+  service.close();
+  assert.equal(activeSignal.aborted, true);
+  assert.throws(() => service.getSearch({ searchId: search.id }), { code: 'SOURCE_SEARCH_NOT_FOUND' });
+});
+
 test('Agent selection creates one real queue job, resolves library ID and keeps an existing manual pause', async t => {
   const parent = await realpath(os.tmpdir());
   const directory = await mkdtemp(path.join(parent, 'zlib-agent-downloads-'));

@@ -21,6 +21,9 @@
         <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#bell"></use></svg>
         <span id="completion-unread" class="completion-unread" hidden></span>
       </button>
+      <button id="mcp-activity-button" class="icon-button" type="button" aria-label="MCP 活动" title="MCP 活动" aria-expanded="false" aria-controls="mcp-activity-popover" hidden>
+        <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#layers"></use></svg><span id="mcp-sidebar-summary" role="status" hidden></span>
+      </button>
       <button type="button" id="app-menu" class="icon-button" aria-label="应用菜单" aria-haspopup="menu" title="应用菜单" aria-expanded="false" hidden><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#more"></use></svg></button>
     </div>
   </aside>
@@ -30,10 +33,34 @@
         <div id="completion-notice-list"><p>暂无书单提醒</p></div>
         <label id="completion-system-setting" class="check-label" hidden><input type="checkbox" id="completion-system-enabled">系统通知</label>
       </section>
+      <section id="mcp-activity-popover" class="mcp-activity-popover" popover="auto" aria-labelledby="mcp-popover-title">
+        <header class="mcp-popover-heading">
+          <div><h2 id="mcp-popover-title" tabindex="-1">MCP</h2><p id="mcp-popover-status" role="status"></p></div>
+          <button id="mcp-popover-settings" type="button" class="button small">MCP 设置</button>
+        </header>
+        <section id="mcp-popover-agent-section" class="mcp-popover-section" aria-labelledby="mcp-popover-agent-title" hidden>
+          <h3 id="mcp-popover-agent-title">Agent</h3>
+          <ul id="mcp-popover-agents"></ul>
+        </section>
+        <section class="mcp-popover-section" aria-labelledby="mcp-popover-calls-title">
+          <div class="mcp-popover-heading"><h3 id="mcp-popover-calls-title">最近活动</h3><button id="mcp-popover-clear" type="button" class="text-button" disabled>清除</button></div>
+          <p id="mcp-popover-empty">暂无活动</p>
+          <ol id="mcp-popover-calls" class="mcp-call-list"></ol>
+        </section>
+        <footer class="mcp-popover-section mcp-popover-heading">
+          <button id="mcp-popover-copy" type="button" class="button small" disabled>复制连接配置</button>
+          <p id="mcp-popover-feedback" role="status" hidden></p>
+        </footer>
+      </section>
     <div id="connection-error" class="notice danger" hidden></div>
     <div id="demo-banner" class="notice" hidden>演示模式 · 书籍信息为示例；下载生成 .demo.txt 占位文件，不是真实电子书。</div>
     <section id="view-search" class="view">
       <div class="section-heading workflow-heading"><h1>搜索书籍</h1><button type="button" class="button small" id="login" hidden>登录账号</button></div>
+      <div class="search-tab-bar">
+        <div id="search-tabs" role="tablist" aria-label="搜索页签"></div>
+        <button type="button" id="new-search-tab" class="icon-button" aria-label="新建搜索页签" title="新建搜索页签">+</button>
+      </div>
+      <div id="search-tab-panel" role="tabpanel">
       <form id="search-form" class="search-panel">
         <div class="search-line"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#search"></use></svg><input id="query" name="query" required maxlength="300" placeholder="搜索书名、作者或 ISBN…" aria-label="搜索书名、作者或 ISBN"><button class="button primary" type="submit" id="search-submit">搜索</button><button type="button" class="button" id="toggle-filters" aria-expanded="false" aria-controls="search-filters"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#sliders"></use></svg>筛选</button></div>
         <div id="filter-summary" aria-label="当前筛选" hidden></div>
@@ -63,9 +90,27 @@
         <div id="edition-comparison-rows" class="edition-options"></div>
       </section>
       <div id="book-grid" class="book-grid grid-view" role="list" aria-label="搜索结果"></div>
-      <div id="search-empty" hidden class="empty-state workflow-empty"><h3 id="search-empty-title">输入关键词开始搜索</h3><p id="search-empty-copy">也可以导入书单，批量查找每本书的版本。</p><button class="text-button" id="search-empty-import" type="button" data-view="booklist">导入书单</button></div>
+      <div id="search-empty" hidden class="empty-state workflow-empty"><h3 id="search-empty-title">未找到匹配书籍</h3><p id="search-empty-copy">试试缩短关键词，或调整格式、语言和年份。</p></div>
       <div id="search-recovery" class="workflow-result" hidden><button class="button" id="retry-search" type="button">重试搜索</button></div>
       <div class="pagination" id="pagination" hidden><button class="button" id="prev-page">← 上一页</button><span id="page-number"></span><button class="button" id="next-page">下一页 →</button></div>
+      </div>
+      <dialog id="search-book-dialog" class="panel library-book-dialog search-book-dialog" aria-labelledby="search-book-title">
+        <div id="search-book-details"></div>
+        <section id="search-book-description" class="search-book-description" aria-labelledby="search-book-description-title" hidden>
+          <h3 id="search-book-description-title">简介</h3>
+          <p></p>
+        </section>
+        <div class="search-book-feedback">
+          <p id="search-book-request-status" class="notice" role="status" hidden></p>
+          <button id="search-book-retry" type="button" class="text-button" hidden>重试</button>
+        </div>
+        <p id="search-book-download-status" class="notice" role="status" hidden></p>
+        <form method="dialog" class="search-book-actions">
+          <a id="search-book-source" class="button small" target="_blank" rel="noopener noreferrer"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#external"></use></svg>查看原网站</a>
+          <button id="search-book-close" type="submit" class="button" autofocus>关闭</button>
+          <button id="search-book-download" type="button" class="button primary"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#download"></use></svg>下载</button>
+        </form>
+      </dialog>
     </section>
     <section id="view-booklist" class="view" hidden>
       <div class="section-heading workflow-heading"><h1>书单导入</h1></div>
@@ -285,6 +330,7 @@
                   <button id="mcp-toggle" class="button primary" type="button" disabled>启用本地 MCP</button>
                   <button id="mcp-test" class="button" type="button" disabled>测试本机桥接</button>
                   <button id="mcp-refresh" class="button" type="button" disabled>刷新调用状态</button>
+                  <button id="mcp-show-activity" class="button" type="button" aria-expanded="false" aria-controls="mcp-activity-popover" disabled>查看活动</button>
                 </div>
               </div>
               <form id="mcp-permissions" hidden>
@@ -365,7 +411,7 @@
               </div>
               <section id="mcp-agent-activity" class="mcp-section" aria-labelledby="mcp-agent-activity-title" hidden>
                 <h3 id="mcp-agent-activity-title" class="setting-title">Agent 活动</h3>
-                <ol id="mcp-agent-calls" aria-labelledby="mcp-agent-activity-title" tabindex="0"></ol>
+                <ol id="mcp-agent-calls" class="mcp-call-list" aria-labelledby="mcp-agent-activity-title" tabindex="0"></ol>
               </section>
             </div>
           </section>

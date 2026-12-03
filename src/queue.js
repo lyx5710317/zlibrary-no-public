@@ -58,6 +58,7 @@ export class DownloadQueue {
     this.manualPause = false;
     this.recovery = null;
     this.shutdownSignal = new AbortController();
+    this.removingJobs = new Map();
   }
   async init() {
     const loaded = await loadQueueFile(this.file);
@@ -189,9 +190,16 @@ export class DownloadQueue {
     const jobIds = includeJobs ? [] : null;
     const folder = folderForSource(source);
     const batchSource = source ? normalizedSource({ ...source, createdAt: source.createdAt || new Date().toISOString(), state: 'active' }) : null;
-    const completedMatches = await this.knownCompletedJobs(existingFiles);
-    if (this.closing) throw new Error('下载队列正在退出');
     const jobsByUrl = new Map(books.map(book => [book.url, []]));
+    let completedMatches;
+    for (;;) {
+      completedMatches = await this.knownCompletedJobs(existingFiles);
+      if (this.closing) throw new Error('下载队列正在退出');
+      const removals = new Set([...this.removingJobs.values()].filter(item => jobsByUrl.has(item.url)).map(item => item.done));
+      if (!removals.size) break;
+      // Keep a new add separate from the record and any partial file being removed.
+      await Promise.all(removals);
+    }
     for (const job of this.jobs) jobsByUrl.get(job.book.url)?.push(job);
     let added = 0, reused = 0;
     for (const book of books) {
@@ -277,6 +285,7 @@ export class DownloadQueue {
     });
   }
   async action(action, id, ids = []) {
+    if (this.closing) throw new Error('下载队列正在退出');
     if (action === 'pause') {
       this.controlVersion++;
       this.paused = true;
@@ -329,27 +338,35 @@ export class DownloadQueue {
       } else {
         const removeJobs = new Set();
         const waitFor = [];
+        const removal = Promise.withResolvers();
         for (const job of matched) {
           job.sources = job.sources.filter(source => !selected.has(source.id));
           if (!job.sources.length) {
             removeJobs.add(job.id);
+            this.removingJobs.set(job.id, { url: job.book.url, done: removal.promise });
             if (['queued', 'running'].includes(job.status)) {
               job.status = 'cancelled'; job.message = '书单记录已删除';
               this.controllers.get(job.id)?.abort();
-              if (this.tasks.has(job.id)) waitFor.push(this.tasks.get(job.id));
             }
+            if (this.tasks.has(job.id)) waitFor.push(this.tasks.get(job.id));
           } else if (!runnable(job) && job.status === 'running') {
             job.status = 'queued'; job.message = '等待其他书单继续'; job.progress = null;
             this.controllers.get(job.id)?.abort();
           }
         }
-        if (waitFor.length) await Promise.allSettled(waitFor);
-        this.jobs = this.jobs.filter(job => !removeJobs.has(job.id));
+        try {
+          if (waitFor.length) await Promise.allSettled(waitFor);
+          this.jobs = this.jobs.filter(job => !removeJobs.has(job.id));
+        } finally {
+          for (const jobId of removeJobs) this.removingJobs.delete(jobId);
+          removal.resolve();
+        }
       }
     }
     else {
       const job = this.jobs.find(j => j.id === id);
       if (!job) throw new Error('任务不存在');
+      if (this.removingJobs.has(id)) throw new Error('任务正在删除，请稍后重试');
       if (action === 'cancel' && ['queued', 'running'].includes(job.status)) {
         job.status = 'cancelled'; job.message = '已取消';
         this.controllers.get(id)?.abort();
@@ -373,6 +390,7 @@ export class DownloadQueue {
         let result;
         for (let retry = 0; ; retry++) {
           try {
+            controller.signal.throwIfAborted();
             result = await this.provider.download(job.book, jobDirectory, controller.signal, update => {
               if (job.status !== 'running') return;
               if (typeof update === 'string') job.message = update;

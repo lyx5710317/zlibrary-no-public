@@ -57,15 +57,38 @@ try {
     available: true, enabled: true, ready: true, configuration: { mcpServers: { zlibrary: launcher } },
     permissions: { ...defaultMcpPermissions },
   };
+  const mcpActivitySnapshot = {
+    available: true, enabled: true, ready: true, activeCalls: [], agentActivity: [], agents: [],
+  };
   mcpSnapshot.toolCatalog = mcpToolCatalog(mcpSnapshot.permissions, true);
   let blockedMcpRead;
   let mcpReadsDuringBurst = 0;
+  let blockedActivityRead;
+  let activityReadsDuringBurst = 0;
+  let activityClears = 0;
+  const dispatchMcpActivity = () => page.evaluate(() => window.dispatchEvent(new Event('mcp:activity')));
   await page.route('**/api/mcp', async route => {
     if (blockedMcpRead) {
       mcpReadsDuringBurst++;
       await blockedMcpRead;
     }
     return route.fulfill({ json: mcpSnapshot });
+  });
+  await page.route('**/api/mcp/activity', async route => {
+    assert.equal(route.request().method(), 'GET');
+    if (blockedActivityRead) {
+      activityReadsDuringBurst++;
+      await blockedActivityRead;
+    }
+    return route.fulfill({ json: mcpActivitySnapshot });
+  });
+  await page.route('**/api/mcp/activity/clear', route => {
+    assert.equal(route.request().method(), 'POST');
+    activityClears++;
+    mcpActivitySnapshot.agentActivity = [];
+    mcpSnapshot.agentActivity = [];
+    delete mcpSnapshot.lastAgentCall;
+    return route.fulfill({ json: mcpActivitySnapshot });
   });
   await page.route('**/api/mcp/settings', route => {
     const { permissions } = route.request().postDataJSON();
@@ -173,7 +196,8 @@ try {
     { ...agentCall, id: 2, tool: 'get_conversion_job', outcome: 'failed' },
     { ...agentCall, id: 1, tool: 'submit_conversion', outcome: 'denied' },
   ];
-  await page.evaluate(() => window.dispatchEvent(new Event('mcp:activity')));
+  mcpActivitySnapshot.agentActivity = mcpSnapshot.agentActivity;
+  await dispatchMcpActivity();
   const calls = page.locator('#mcp-agent-calls');
   await calls.getByText('查询转换任务 · 调用成功', { exact: true }).waitFor();
   await calls.getByText('查询转换任务 · 调用失败', { exact: true }).waitFor();
@@ -209,10 +233,79 @@ try {
   await toolCount.filter({ hasText: /19\s*\/\s*22/ }).waitFor();
   await sampleType.selectOption('delivery-workflow');
   assert.match(await sample.inputValue(), /等我选定后再下载并发送到 CalibreNo/);
+
+  const activityButton = page.locator('#mcp-activity-button');
+  const activityPopover = page.locator('#mcp-activity-popover:popover-open');
+  const mcpSettingsActivity = page.locator('#mcp-show-activity');
+  const popoverAgents = activityPopover.locator('#mcp-popover-agents');
+  const popoverCalls = activityPopover.locator('#mcp-popover-calls');
+  const mcpPopoverClear = activityPopover.locator('#mcp-popover-clear');
+  await mcpSettingsActivity.click();
+  await activityPopover.waitFor();
+  assert.equal(await mcpSettingsActivity.getAttribute('aria-expanded'), 'true');
+  await popoverCalls.getByText('提交转换 · 权限不足', { exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await activityPopover.waitFor({ state: 'hidden' });
+  assert.equal(await mcpSettingsActivity.getAttribute('aria-expanded'), 'false');
+
+  await page.locator('.nav[data-view="search"]').click();
+  await activityButton.click();
+  await activityPopover.waitFor();
+  await activityPopover.locator('#mcp-popover-settings').click();
+  await activityPopover.waitFor({ state: 'hidden' });
+  await mcpSettingsActivity.waitFor();
+  assert.equal(await page.locator('[data-ai-settings="mcp"]').getAttribute('aria-pressed'), 'true');
+
+  await page.locator('.nav[data-view="search"]').click();
+  const activeAt = '2026-11-26T00:02:00.000Z';
+  mcpActivitySnapshot.activeCalls = [
+    { id: 4, tool: 'search_library', clientName: 'Codex', at: activeAt },
+    { id: 5, tool: 'get_conversion_job', clientName: 'Qoder', at: activeAt },
+  ];
+  mcpActivitySnapshot.agents = mcpActivitySnapshot.activeCalls.map(({ clientName }) => ({
+    clientName, active: 1, total: 1, succeeded: 0, failed: 0, denied: 0, lastAt: activeAt,
+  }));
+  await dispatchMcpActivity();
+  await page.getByRole('button', { name: '2 个 Agent 正在操作', exact: true }).waitFor();
+  assert.equal(await activityButton.getAttribute('data-active'), 'true');
+  await activityButton.click();
+  await activityPopover.waitFor();
+  for (const name of ['Codex', 'Qoder']) await popoverAgents.locator('li[data-active="true"]').getByText(name, { exact: true }).waitFor();
+  await popoverCalls.getByText('查询转换任务 · 调用成功', { exact: true }).waitFor();
+
+  const activityReadGate = Promise.withResolvers();
+  blockedActivityRead = activityReadGate.promise;
+  try {
+    await Promise.all([page.waitForRequest('**/api/mcp/activity'), dispatchMcpActivity()]);
+    await page.evaluate(() => {
+      for (let index = 0; index < 5; index++) window.dispatchEvent(new Event('mcp:activity'));
+    });
+    await setTimeout(300);
+    assert.equal(activityReadsDuringBurst, 1);
+  } finally {
+    blockedActivityRead = undefined;
+    activityReadGate.resolve();
+  }
+  await Promise.all([page.waitForResponse('**/api/mcp/activity/clear'), mcpPopoverClear.click()]);
+  await activityPopover.locator('#mcp-popover-empty').waitFor();
+  assert.equal(activityClears, 1);
+  assert.equal(await popoverCalls.locator('li').count(), 0);
+  assert.equal(await popoverAgents.locator('li[data-active="true"]').count(), 2);
+  assert.equal(await mcpPopoverClear.isDisabled(), true);
+
+  mcpActivitySnapshot.activeCalls.pop();
+  mcpActivitySnapshot.agents[1].active = 0;
+  await dispatchMcpActivity();
+  await page.getByRole('button', { name: 'Codex 正在操作', exact: true }).waitFor();
+  assert.equal(await popoverAgents.locator('li[data-active="true"]').count(), 1);
+  await page.keyboard.press('Escape');
+  await activityPopover.waitFor({ state: 'hidden' });
   await page.unroute('**/api/mcp');
   await page.unroute('**/api/mcp/settings');
   await page.unroute('**/api/mcp/test');
-  await page.locator('.nav[data-view="search"]').click();
+  await page.unroute('**/api/mcp/activity');
+  await page.unroute('**/api/mcp/activity/clear');
+  await dispatchMcpActivity();
   const preferences = await application.evaluate(({ BrowserWindow }) => {
     const { contextIsolation, nodeIntegration, sandbox } = BrowserWindow.getAllWindows()[0].webContents.getLastWebPreferences();
     return { contextIsolation, nodeIntegration, sandbox };
@@ -470,7 +563,7 @@ try {
   assert.deepEqual(recovered, { theme: 'dark', demo: true, queueVisible: true });
   await application.close();
   application = undefined;
-  console.log('PASS: desktop menus, persistent theme and search/library views, single instance, navigation guard, demo download, library relink, manual WeRead confirmation, completion notices, safe exit, queue persistence and renderer crash recovery.');
+  console.log('PASS: desktop menus, MCP settings and activity, persistent theme and search/library views, single instance, navigation guard, demo download, library relink, manual WeRead confirmation, completion notices, safe exit, queue persistence and renderer crash recovery.');
 } finally {
   await application?.close();
   assert.equal(path.dirname(await realpath(dataRoot)), temp);

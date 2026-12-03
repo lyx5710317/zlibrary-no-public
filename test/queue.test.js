@@ -100,6 +100,58 @@ test('an enqueue interrupted during file discovery cannot mutate a closed queue'
   assert.deepEqual(queue.jobs, []);
 });
 
+test('cancelling while the running status is being persisted skips the download', async t => {
+  const saving = Promise.withResolvers(), saved = Promise.withResolvers();
+  let downloads = 0;
+  const queue = await setup(t, async () => {
+    downloads++;
+    return { filename: 'unexpected.epub', bytes: 1 };
+  }, {
+    async onPersist(jobs) {
+      if (jobs.some(job => job.status === 'running')) { saving.resolve(); await saved.promise; }
+    },
+  });
+  try {
+    await queue.add([book()]);
+    await saving.promise;
+    const cancelled = queue.action('cancel', queue.jobs[0].id);
+    saved.resolve();
+    await cancelled;
+    await until(() => !queue.busy);
+    assert.equal(downloads, 0);
+    assert.equal(queue.jobs[0].status, 'cancelled');
+  } finally { saved.resolve(); }
+});
+
+test('adding a book during batch deletion waits for cleanup and creates a surviving record', async t => {
+  const started = Promise.withResolvers(), cleanup = Promise.withResolvers();
+  let attempts = 0;
+  const queue = await setup(t, async () => {
+    if (++attempts === 1) {
+      started.resolve();
+      await cleanup.promise;
+      throw new Error('旧任务已取消');
+    }
+    return { filename: 'book.epub', bytes: 1 };
+  }, { concurrency: 2 });
+  try {
+    await queue.add([book()], { source: { id: 'old-list', title: '相同的书单目录' } });
+    await started.promise;
+    const oldId = queue.jobs[0].id;
+    const removing = queue.action('batch-delete', 'old-list');
+    const adding = queue.add([book()], { source: { id: 'new-list', title: '相同的书单目录' }, includeJobs: true });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(attempts, 1);
+    cleanup.resolve();
+    await removing;
+    const result = await adding;
+    await until(() => !queue.busy);
+    assert.equal(result.added, 1);
+    assert.notEqual(result.jobIds[0], oldId);
+    assert.deepEqual(queue.jobs.map(job => [job.id, job.status]), [[result.jobIds[0], 'completed']]);
+  } finally { cleanup.resolve(); }
+});
+
 test('a completed history entry with a missing file does not block a new download', async t => {
   let downloads = 0;
   const queue = await setup(t, async () => {
@@ -305,7 +357,7 @@ test('booklist batches pause and resume independently', async t => {
     { ...book(12), title: 'Paused 2' },
   ];
   await queue.add(pausedBooks, { source: { id: 'paused-list', title: '暂停书单' } });
-  await until(() => queue.jobs.filter(job => job.status === 'running').length === 2);
+  await until(() => attempts.size === 2);
   await queue.action('batch-pause', 'paused-list');
   await until(() => !queue.busy);
   assert.equal(queue.paused, false, 'pausing one booklist must not pause the global queue');
@@ -443,7 +495,7 @@ test('pause aborts active concurrent downloads and resume continues them', async
     });
   }, { concurrency: 2 });
   await queue.add([book(), book(2), book(3)]);
-  await until(() => queue.jobs.filter(job => job.status === 'running').length === 2);
+  await until(() => attempts.size === 2);
   await queue.action('pause'); await until(() => !queue.busy);
   assert.equal(queue.paused, true);
   assert.deepEqual(queue.jobs.map(job => job.status), ['queued', 'queued', 'queued']);

@@ -1,6 +1,6 @@
 {
   "name": "zlibrary-local-library",
-  "version": "1.1.8",
+  "version": "1.1.10",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -32,6 +32,7 @@
     "test": "node scripts/test-unit.mjs",
     "test:ui": "node scripts/check-ui.mjs",
     "test:views": "node scripts/check-result-views.mjs",
+    "test:search": "node scripts/check-search-workspace.mjs",
     "test:queue-controls": "node scripts/check-queue-controls.mjs",
     "test:release": "node --test test/release.test.js",
     "release:check": "node scripts/check-release.mjs",
@@ -59,6 +60,11 @@
   },
   "engines": {
     "node": ">=22"
+  },
+  "overrides": {
+    "node-gyp": {
+      "tar": "8.0.2"
+    }
   },
   "devDependencies": {
     "@electron-forge/cli": "8.0.1",

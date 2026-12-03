@@ -60,7 +60,7 @@ function usableJob(job) {
 
 export function createMcpDownloads({ queue, library, getSite, searchBooks, enqueueBook, now = Date.now }) {
   const searches = new Map();
-  let active = false;
+  let activeSearch;
   let closed = false;
 
   function listJobs({ query = '', status, page = 1 } = {}) {
@@ -93,9 +93,9 @@ export function createMcpDownloads({ queue, library, getSite, searchBooks, enque
     }
   }
 
-  async function search(entry, query, filters) {
+  async function search(entry, query, filters, pageUrl, signal) {
     try {
-      const { books, hasNext } = await searchBooks(query, filters, entry.page);
+      const { books, hasNext, nextPageUrl, previousPageUrl } = await searchBooks(query, filters, entry.page, { pageUrl, signal });
       if (closed || searches.get(entry.id) !== entry || entry.site !== getSite()) return;
       const urls = new Set();
       for (const raw of books) {
@@ -107,6 +107,8 @@ export function createMcpDownloads({ queue, library, getSite, searchBooks, enque
         entry.candidates.push({ id: randomUUID(), book });
       }
       entry.hasNext = hasNext === true;
+      entry.nextPageUrl = nextPageUrl;
+      entry.previousPageUrl = previousPageUrl;
       entry.status = 'completed';
     } catch (error) {
       entry.status = 'failed';
@@ -114,23 +116,34 @@ export function createMcpDownloads({ queue, library, getSite, searchBooks, enque
         : searchFailures.get(error?.code) ?? 'SOURCE_SEARCH_FAILED';
       entry.candidates = [];
     } finally {
-      active = false;
+      activeSearch = undefined;
       entry.expiresAt = now() + searchLifetimeMs;
     }
   }
 
   function startSearch({ query, format, language, page = 1 }) {
-    if (closed || active) throw new McpToolError('SOURCE_SEARCH_BUSY', 409);
+    if (closed || activeSearch) throw new McpToolError('SOURCE_SEARCH_BUSY', 409);
     const trimmed = query.trim();
     if (!trimmed) throw new McpToolError('INVALID_ARGUMENTS', 400);
     const filters = filtersFrom({ format, language });
     prune();
+    const searchKey = JSON.stringify([trimmed, filters]);
+    const site = getSite();
+    let pageUrl;
+    if (page > 1) {
+      for (const previous of [...searches.values()].reverse()) {
+        if (previous.site !== site || previous.searchKey !== searchKey || previous.status !== 'completed') continue;
+        if (previous.page + 1 === page) pageUrl = previous.nextPageUrl;
+        if (previous.page - 1 === page) pageUrl = previous.previousPageUrl;
+        if (pageUrl) break;
+      }
+    }
     if (searches.size >= searchLimit) searches.delete(searches.keys().next().value);
     const id = randomUUID();
-    const entry = { id, status: 'running', site: getSite(), page, candidates: [], expiresAt: Infinity, truncated: false };
+    const entry = { id, status: 'running', site, searchKey, page, candidates: [], expiresAt: Infinity, truncated: false };
     searches.set(id, entry);
-    active = true;
-    void search(entry, trimmed, filters);
+    activeSearch = new AbortController();
+    void search(entry, trimmed, filters, pageUrl, activeSearch.signal);
     return { search: { id, status: 'running', page } };
   }
 
@@ -169,6 +182,7 @@ export function createMcpDownloads({ queue, library, getSite, searchBooks, enque
   function close() {
     closed = true;
     searches.clear();
+    activeSearch?.abort();
   }
 
   return { listJobs, getJob, startSearch, getSearch, enqueue, close };

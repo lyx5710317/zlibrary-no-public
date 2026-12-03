@@ -87,10 +87,14 @@ const squirrelMetadata = [
   '  try { [xml]$manifest = $reader.ReadToEnd() } finally { $reader.Dispose() }',
   "  $payload = $zip.GetEntry('lib/net45/resources/app.asar')",
   "  if (!$payload) { throw 'Squirrel package lacks the bundled application archive' }",
+  "  $icon = $zip.GetEntry('lib/net45/resources/app-icon.ico')",
+  "  if (!$icon) { throw 'Squirrel package lacks the bundled Windows icon' }",
   '  $sha = [Security.Cryptography.SHA256]::Create()',
   '  $stream = $payload.Open()',
-  "  try { $digest = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '').ToLowerInvariant() } finally { $stream.Dispose(); $sha.Dispose() }",
-  '  [pscustomobject]@{ Id = [string]$manifest.package.metadata.id; Version = [string]$manifest.package.metadata.version; Payload = $digest } | ConvertTo-Json -Compress',
+  "  try { $digest = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '').ToLowerInvariant() } finally { $stream.Dispose() }",
+  '  $stream = $icon.Open()',
+  "  try { $iconDigest = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '').ToLowerInvariant() } finally { $stream.Dispose(); $sha.Dispose() }",
+  '  [pscustomobject]@{ Id = [string]$manifest.package.metadata.id; Version = [string]$manifest.package.metadata.version; Payload = $digest; Icon = $iconDigest; IconUrl = [string]$manifest.package.metadata.iconUrl } | ConvertTo-Json -Compress',
   '} finally { $zip.Dispose() }',
 ].join('\n');
 
@@ -128,6 +132,10 @@ async function checkSquirrel(installer, appArchive, expectedVersion) {
   const manifest = JSON.parse(await powershell(squirrelMetadata, packageFile));
   if (manifest.Id !== 'zlibrary_local_library' || manifest.Version !== expectedVersion || manifest.Payload !== appSha) {
     throw new Error('Squirrel package payload does not match the checked application');
+  }
+  const brandIcon = fileURLToPath(new URL('../desktop/app-icon.ico', import.meta.url));
+  if (manifest.Icon !== await digest(brandIcon) || manifest.IconUrl !== 'https://raw.githubusercontent.com/lyx5710317/zlibrary-no-public/main/desktop/app-icon.ico') {
+    throw new Error('Squirrel package does not use the ZlibraryNo Windows icon');
   }
   return { package: name, appArchiveSha256: appSha };
 }

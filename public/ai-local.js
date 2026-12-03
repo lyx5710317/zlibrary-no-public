@@ -11,6 +11,18 @@ const mcpBridgeCheck = document.querySelector('#mcp-bridge-check');
 const mcpAgentCheck = document.querySelector('#mcp-agent-check');
 const mcpAgentActivity = document.querySelector('#mcp-agent-activity');
 const mcpAgentCalls = document.querySelector('#mcp-agent-calls');
+const mcpActivityButton = document.querySelector('#mcp-activity-button');
+const mcpShowActivity = document.querySelector('#mcp-show-activity');
+const mcpSidebarSummary = document.querySelector('#mcp-sidebar-summary');
+const mcpPopover = document.querySelector('#mcp-activity-popover');
+const mcpPopoverStatus = document.querySelector('#mcp-popover-status');
+const mcpPopoverAgentSection = document.querySelector('#mcp-popover-agent-section');
+const mcpPopoverAgents = document.querySelector('#mcp-popover-agents');
+const mcpPopoverCalls = document.querySelector('#mcp-popover-calls');
+const mcpPopoverEmpty = document.querySelector('#mcp-popover-empty');
+const mcpPopoverCopy = document.querySelector('#mcp-popover-copy');
+const mcpPopoverClear = document.querySelector('#mcp-popover-clear');
+const mcpPopoverFeedback = document.querySelector('#mcp-popover-feedback');
 const mcpPermissions = document.querySelector('#mcp-permissions');
 const permissionInputs = [...mcpPermissions.querySelectorAll('input[type="checkbox"]')];
 const mcpSavePermissions = document.querySelector('#mcp-save-permissions');
@@ -94,8 +106,8 @@ let testingMcp = false;
 let permissionsEdited = false;
 let mcpReadRequest;
 let mcpReadPending = false;
-let activitySignature = '';
-let activityRefresh;
+let activityRefresh, mcpSettingsRefresh;
+let activitySnapshot, activityRequest, activityAction, activityPending, activityUnavailable, mcpPopoverAnchor;
 let catalogSignature;
 
 async function request(url, payload, signal) {
@@ -288,24 +300,44 @@ function checkedTime(value) {
   return Number.isFinite(date.getTime()) ? ` · ${mcpTime.format(date)}` : '';
 }
 
-function renderMcpActivity() {
-  const entries = mcp?.ready ? mcp.agentActivity ?? [] : [];
-  mcpAgentCheck.hidden = entries.length > 0;
-  mcpAgentActivity.hidden = !entries.length;
-  const signature = entries.map(entry => entry.id).join(',');
-  if (signature === activitySignature) return;
-  activitySignature = signature;
-  const focused = mcpAgentCalls.contains(document.activeElement) && document.activeElement.closest('li')?.dataset.activityId;
-  mcpAgentCalls.replaceChildren(...entries.map(entry => {
+const agentName = entry => entry.clientName || '未报告名称的 Agent';
+
+function activityLabel(entry) {
+  const tool = mcpToolLabels.get(entry.tool) ?? entry.tool;
+  return entry.bookTitle ? `${tool}《${entry.bookTitle}》` : tool;
+}
+
+function activityOutcome(entry) {
+  if (entry.outcome === 'succeeded') {
+    if (entry.tool === 'enqueue_download' && entry.taskStatus === 'queued') return '已加入下载队列';
+    if (entry.tool === 'submit_conversion' && entry.taskStatus === 'queued') return '已加入转换队列';
+  }
+  return mcpOutcomes.get(entry.outcome);
+}
+
+function locateMcpActivity(entry) {
+  if (mcpPopover.matches(':popover-open')) mcpPopover.hidePopover();
+  if (entry.taskId) openConversionTask(entry.taskId);
+  else if (entry.handoffId || entry.handoffAttemptId) {
+    document.dispatchEvent(new CustomEvent('zlib:locate-calibreno-handoff', { detail: { id: entry.handoffId, attemptId: entry.handoffAttemptId } }));
+  } else document.dispatchEvent(new CustomEvent('zlib:locate-download', { detail: { id: entry.downloadJobId } }));
+}
+
+function renderMcpCallList(list, entries, compact = false) {
+  const signature = entries.map(entry => `${entry.id}:${entry.at}`).join(',');
+  if (signature === list.dataset.signature) return;
+  list.dataset.signature = signature;
+  const focused = list.contains(document.activeElement) && document.activeElement.closest('li')?.dataset.activityId;
+  list.replaceChildren(...entries.map(entry => {
     const row = document.createElement('li');
     row.dataset.activityId = entry.id;
     const details = document.createElement('div');
     const action = document.createElement('strong');
-    action.textContent = `${mcpToolLabels.get(entry.tool) ?? entry.tool} · ${mcpOutcomes.get(entry.outcome)}`;
+    action.textContent = `${activityLabel(entry)} · ${activityOutcome(entry)}`;
     const meta = document.createElement('p');
     meta.textContent = [
-      `${entry.clientName || '未报告客户端名称'}${checkedTime(entry.at)}`, `${entry.durationMs} ms`,
-      handoffStatuses.get(entry.handoffState) || conversionStatuses.get(entry.taskStatus),
+      `${agentName(entry)}${checkedTime(entry.at)}`, !compact && `${entry.durationMs} ms`,
+      handoffStatuses.get(entry.handoffState) || (!compact && conversionStatuses.get(entry.taskStatus)),
     ].filter(Boolean).join(' · ');
     details.append(action, meta);
     row.append(details);
@@ -313,23 +345,59 @@ function renderMcpActivity() {
       const locate = document.createElement('button');
       locate.type = 'button';
       locate.className = 'button small';
-      if (entry.taskId) {
-        locate.textContent = '定位任务';
-        locate.title = entry.taskId;
-        locate.addEventListener('click', () => openConversionTask(entry.taskId));
-      } else {
-        const handoff = entry.handoffId || entry.handoffAttemptId;
-        locate.textContent = handoff ? '发送记录' : '下载管理';
-        locate.addEventListener('click', () => {
-          document.querySelector('.nav[data-view="queue"]').click();
-          if (handoff) document.querySelector('#calibreno-download-history').click();
-        });
-      }
+      locate.textContent = entry.taskId ? '定位任务' : entry.handoffId || entry.handoffAttemptId ? '查看回执' : '定位下载';
+      locate.addEventListener('click', () => locateMcpActivity(entry));
       row.append(locate);
     }
     return row;
   }));
-  if (focused) mcpAgentCalls.querySelector(`[data-activity-id="${CSS.escape(focused)}"] button`)?.focus({ preventScroll: true });
+  if (focused) list.querySelector(`[data-activity-id="${CSS.escape(focused)}"] button`)?.focus({ preventScroll: true });
+}
+
+function renderMcpActivity() {
+  const history = activitySnapshot ?? mcp;
+  const entries = history?.ready ? history.agentActivity ?? [] : [];
+  mcpAgentCheck.hidden = entries.length > 0;
+  mcpAgentActivity.hidden = !entries.length;
+  if (isAiPaneVisible(mcpPanel)) renderMcpCallList(mcpAgentCalls, entries);
+
+  const activity = activitySnapshot;
+  const activeCalls = !activityUnavailable && activity?.ready ? activity.activeCalls ?? [] : [];
+  const agents = !activityUnavailable && activity?.ready ? activity.agents ?? [] : [];
+  const busy = activeCalls.length > 0;
+  const busyNames = [...new Set(activeCalls.map(agentName))];
+  const working = busyNames.length === 1 ? `${busyNames[0]} 正在操作` : `${busyNames.length} 个 Agent 正在操作`;
+  const status = activityUnavailable ? '暂时无法读取状态' : busy ? working : !activity?.ready
+    ? activity?.enabled ? '连接暂不可用' : '本地 MCP 未启用' : agents.length ? '空闲' : '等待 Agent 调用';
+  mcpActivityButton.hidden = !activity?.available;
+  mcpShowActivity.disabled = !(activity?.available || mcp?.available);
+  mcpActivityButton.dataset.active = String(busy);
+  const label = busy ? working : `MCP 活动 · ${status}`;
+  mcpActivityButton.title = label;
+  mcpActivityButton.setAttribute('aria-label', label);
+  mcpSidebarSummary.hidden = !busy;
+  if (mcpSidebarSummary.textContent !== (busy ? working : '')) mcpSidebarSummary.textContent = busy ? working : '';
+  mcpPopover.dataset.active = String(busy);
+  if (mcpPopoverStatus.textContent !== status) mcpPopoverStatus.textContent = status;
+  if (!mcpPopover.matches(':popover-open')) return;
+
+  mcpPopoverCopy.disabled = !activity?.ready || Boolean(activityAction);
+  mcpPopoverClear.disabled = !entries.length || Boolean(activityAction);
+  mcpPopoverEmpty.hidden = Boolean(entries.length);
+  mcpPopoverAgentSection.hidden = !agents.length;
+  mcpPopoverAgents.replaceChildren(...agents.map(agent => {
+    const row = document.createElement('li');
+    row.dataset.active = String(agent.active > 0);
+    const title = document.createElement('strong');
+    title.textContent = agentName(agent);
+    const description = document.createElement('p');
+    const calls = activeCalls.filter(call => call.clientName === agent.clientName).map(activityLabel);
+    description.textContent = calls.length ? calls.join(' · ') : `最近调用${checkedTime(agent.lastAt)}`;
+    row.append(title, description);
+    return row;
+  }));
+  renderMcpCallList(mcpPopoverCalls, entries.slice(0, 8), true);
+  positionMcpActivity();
 }
 
 function renderMcp(message) {
@@ -360,6 +428,122 @@ function renderMcp(message) {
 function isAiPaneVisible(panel) {
   return !aiView.hidden && !panel.hidden && !document.hidden;
 }
+
+function positionMcpActivity() {
+  if (!mcpPopoverAnchor || !mcpPopover.matches(':popover-open')) return;
+  const box = mcpPopoverAnchor.getBoundingClientRect();
+  const above = box.top > innerHeight / 2;
+  const left = Math.max(8, Math.min(box.left, innerWidth - mcpPopover.offsetWidth - 8));
+  mcpPopover.style.left = `${left}px`;
+  mcpPopover.style.top = above ? 'auto' : `${box.bottom + 6}px`;
+  mcpPopover.style.bottom = above ? `${innerHeight - box.top + 6}px` : 'auto';
+  mcpPopover.style.maxHeight = `${(above ? box.top : innerHeight - box.bottom) - 14}px`;
+}
+
+function popoverFeedback(message, error = false) {
+  mcpPopoverFeedback.hidden = !message;
+  mcpPopoverFeedback.textContent = message;
+  mcpPopoverFeedback.dataset.error = String(error);
+}
+
+for (const button of [mcpActivityButton, mcpShowActivity]) {
+  button.addEventListener('click', () => {
+    if (mcpPopover.matches(':popover-open')) {
+      mcpPopover.hidePopover();
+      return;
+    }
+    mcpPopoverAnchor = button;
+    popoverFeedback('');
+    mcpPopover.showPopover({ source: button });
+    renderMcpActivity();
+    document.querySelector('#mcp-popover-title').focus({ preventScroll: true });
+    scheduleMcpActivity();
+  });
+}
+mcpPopover.addEventListener('beforetoggle', event => {
+  const open = event.newState === 'open';
+  for (const button of [mcpActivityButton, mcpShowActivity]) {
+    button.setAttribute('aria-expanded', String(open && button === mcpPopoverAnchor));
+  }
+});
+window.addEventListener('resize', positionMcpActivity);
+window.addEventListener('scroll', positionMcpActivity, { capture: true, passive: true });
+document.querySelector('#mcp-popover-settings').addEventListener('click', () => {
+  mcpPopover.hidePopover();
+  document.dispatchEvent(new CustomEvent('zlib:open-ai-settings', { detail: { section: 'mcp' } }));
+});
+
+function scheduleMcpActivity() {
+  if (document.hidden || activityRefresh) return;
+  activityRefresh = setTimeout(() => {
+    activityRefresh = undefined;
+    void refreshMcpActivity();
+  }, 80);
+}
+
+async function refreshMcpActivity() {
+  if (document.hidden) return;
+  if (activityRequest || activityAction === 'clear') {
+    activityPending = true;
+    return;
+  }
+  const read = new AbortController();
+  activityRequest = read;
+  activityPending = false;
+  try {
+    const snapshot = await request('/api/mcp/activity', undefined, read.signal);
+    if (!read.signal.aborted) {
+      activitySnapshot = snapshot;
+      activityUnavailable = false;
+      renderMcpActivity();
+    }
+  } catch {
+    if (!read.signal.aborted) {
+      activityUnavailable = true;
+      renderMcpActivity();
+    }
+  } finally {
+    activityRequest = null;
+    if (activityPending) scheduleMcpActivity();
+  }
+}
+
+mcpPopoverClear.addEventListener('click', async () => {
+  if (activityAction) return;
+  activityAction = 'clear';
+  activityRequest?.abort();
+  popoverFeedback('');
+  renderMcpActivity();
+  try {
+    activitySnapshot = await request('/api/mcp/activity/clear', {});
+    activityUnavailable = false;
+    popoverFeedback('已清除活动。');
+  } catch (error) { popoverFeedback(error.message, true); }
+  finally {
+    activityAction = undefined;
+    renderMcpActivity();
+    if (activityPending) scheduleMcpActivity();
+  }
+});
+
+mcpPopoverCopy.addEventListener('click', async () => {
+  if (activityAction) return;
+  activityAction = 'copy';
+  popoverFeedback('');
+  renderMcpActivity();
+  try {
+    const snapshot = await request('/api/mcp');
+    const server = snapshot.configuration?.mcpServers?.zlibrary;
+    if (!snapshot.ready || !server) throw new Error('请先启用本地 MCP。');
+    await navigator.clipboard.writeText(configurationText(server, mcpClients[mcpClientType]));
+    popoverFeedback(`已复制 ${mcpClients[mcpClientType].name} 配置。`);
+  } catch (error) {
+    popoverFeedback(error.name === 'NotAllowedError' ? '请前往 MCP 设置复制配置。' : error.message, true);
+  } finally {
+    activityAction = undefined;
+    renderMcpActivity();
+  }
+});
 
 function renderJupiterModel(message, error = false) {
   const { state, version, bytes, enabled = false, receivedBytes = 0 } = jupiterModel || {};
@@ -500,6 +684,7 @@ async function actMcp(message, action) {
 }
 
 function refreshVisibleAiPane() {
+  scheduleMcpActivity();
   if (isAiPaneVisible(modelPanel)) void refreshJupiterModel();
   else {
     clearTimeout(jupiterModelTimer);
@@ -508,8 +693,8 @@ function refreshVisibleAiPane() {
   }
   if (isAiPaneVisible(mcpPanel)) void refreshMcp();
   else {
-    clearTimeout(activityRefresh);
-    activityRefresh = undefined;
+    clearTimeout(mcpSettingsRefresh);
+    mcpSettingsRefresh = undefined;
     mcpReadPending = false;
     mcpReadRequest?.abort();
     mcpReadRequest = null;
@@ -531,12 +716,16 @@ jupiterModelRemove.addEventListener('click', () => {
   void actJupiterModel('remove', '正在移除模型…');
 });
 window.addEventListener('mcp:activity', () => {
-  if (activityRefresh || !mcp?.ready || !isAiPaneVisible(mcpPanel)) return;
-  activityRefresh = setTimeout(() => {
-    activityRefresh = undefined;
-    void refreshMcp();
-  }, 250);
+  scheduleMcpActivity();
+  if (!mcpSettingsRefresh && isAiPaneVisible(mcpPanel)) {
+    mcpSettingsRefresh = setTimeout(() => {
+      mcpSettingsRefresh = undefined;
+      void refreshMcp();
+    }, 250);
+  }
 });
+mcpActivityButton.addEventListener('focus', scheduleMcpActivity);
+scheduleMcpActivity();
 mcpSampleType.addEventListener('change', renderSamples);
 mcpRefresh.addEventListener('click', () => void refreshMcp());
 mcpToggle.addEventListener('click', () => void actMcp('正在保存 MCP 设置…', async () => {

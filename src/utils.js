@@ -63,10 +63,18 @@ export function bookCoverUrl(value, base) {
   }
 }
 
+export function validateBookUrl(value, base) {
+  let url;
+  if (typeof value === 'string') {
+    try { url = new URL(value); } catch {}
+  }
+  if (!url || url.origin !== new URL(base).origin || !/^\/book\/[\w-]+(?:\/|$)/.test(url.pathname) || url.username || url.password) throw new Error('只能处理当前站点的书籍详情链接');
+  return url;
+}
+
 export function validateBook(book, base) {
   if (!book || typeof book.title !== 'string' || !book.title.trim()) throw new Error('书籍缺少标题');
-  const url = new URL(book.url);
-  if (url.origin !== new URL(base).origin || !/^\/book\/[\w-]+(?:\/|$)/.test(url.pathname) || url.username || url.password) throw new Error('只能处理当前站点的书籍详情链接');
+  const url = validateBookUrl(book.url, base);
   const cover = bookCoverUrl(book.cover, url);
   return { id: url.pathname, title: book.title.slice(0, 500), author: String(book.author || '').slice(0, 500), year: String(book.year || '').slice(0, 12), language: String(book.language || '').slice(0, 80), format: String(book.format || '').slice(0, 20), size: String(book.size || '').slice(0, 40), url: url.href, ...(cover ? { cover } : {}) };
 }

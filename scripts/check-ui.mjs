@@ -95,7 +95,11 @@ try {
   assert.deepEqual(await page.getByRole('menuitem').allTextContents(), ['查看详情']);
   await page.keyboard.press('Escape');
   const secondBook = page.locator('.library-row').nth(1);
-  await secondBook.locator('.book-menu-trigger').click();
+  const menuTrigger = secondBook.locator('.book-menu-trigger');
+  await menuTrigger.scrollIntoViewIfNeeded();
+  // Let the pending scroll event settle before opening a menu that dismisses on scroll.
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await menuTrigger.click();
   await page.getByRole('menuitem', { name: '查看详情' }).click();
   const details = page.locator('#library-book-dialog');
   assert.equal(await details.locator('h2').innerText(), libraryItems[1].title);

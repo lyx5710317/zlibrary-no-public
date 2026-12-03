@@ -35,6 +35,20 @@ async function sessionStatus(service) {
   return response.json();
 }
 
+test('search details read the current site without changing the download queue', async t => {
+  const service = await startLibrary(await fixture(t));
+  try {
+    const { books } = await post(service, 'search', { query: 'Pride' });
+    const book = books.find(item => item.title === 'Pride and Prejudice');
+    assert.deepEqual(await post(service, 'search/book-details', { url: book.url }), { details: { authors: ['Jane Austen'] } });
+    const invalid = await postResponse(service, 'search/book-details', { url: 'https://foreign.example/book/1/demo' });
+    assert.equal(invalid.status, 400);
+    assert.match((await invalid.json()).error, /只能处理当前站点/);
+    const { queue } = await (await fetch(service.origin + '/api/state', { signal: AbortSignal.timeout(5000) })).json();
+    assert.deepEqual(queue.jobs, []);
+  } finally { await service.close(); }
+});
+
 test('account status checks only an open dedicated session and returns no page details', async t => {
   const site = 'https://library.example';
   let provider;
@@ -107,6 +121,7 @@ test('site changes exclude overlapping searches and quota-setting writes', async
     })]);
     for (const [route, input] of [
       ['search', { query: 'Pride' }],
+      ['search/book-details', { url: 'https://example.test/book/1/demo' }],
       ['quota-recovery', { quotaAutoResume: true }],
     ]) {
       const response = await postResponse(service, route, input);
