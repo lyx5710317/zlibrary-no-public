@@ -57,7 +57,7 @@ jobs:
               '.version == $version and .commit == $commit and .platform == $platform and .arch == $arch and .demoSmoke == "passed" and .installer.sha256 == $hash' "${records[0]}" >/dev/null
             cp -- "${installers[0]}" "release/ZlibraryNo-$version-$suffix"
           done
-          (cd release && sha256sum ./*.dmg ./*.exe | sed 's#  [.]\/#  #' > SHA256SUMS.txt)
+          (cd release && sha256sum ./*.exe ./*.dmg | sed 's#  [.]\/#  #' | awk '{printf "%s\r\n", $0}' > SHA256SUMS.txt)
           cat > release/RELEASE-NOTES.md <<EOF
           Windows x64 和 macOS Apple Silicon 桌面验证版。安装包未签名，下载后可对照 SHA-256 文件校验。
 
@@ -97,7 +97,7 @@ jobs:
           windows="ZlibraryNo-$version-windows-x64-setup.exe"
           macos="ZlibraryNo-$version-macos-arm64.dmg"
           test -f "$windows" && test -f "$macos"
-          sha256sum --check SHA256SUMS.txt
+          tr -d '\r' < SHA256SUMS.txt | sha256sum --check -
           commit=$(cat SOURCE-COMMIT.txt)
           draft=$(gh release view "$DRAFT_TAG" --json isDraft,isPrerelease,targetCommitish,assets)
           jq -e --arg commit "$commit" '.isDraft and .isPrerelease and .targetCommitish == $commit' <<< "$draft" >/dev/null
