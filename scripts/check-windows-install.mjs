@@ -72,19 +72,19 @@ async function install({ version, setupPath, executable }) {
   ));
 }
 
-async function openDemo(build, profile, operation) {
+async function openInstalled(build, profile, operation, { demo = true } = {}) {
   const application = await electron.launch({
     executablePath: build.executable,
-    args: ['--demo', '--user-data-dir=' + profile],
+    args: [...(demo ? ['--demo'] : []), '--user-data-dir=' + profile, '--disable-background-networking'],
     timeout: 45000,
   });
   try {
     const page = await application.firstWindow({ timeout: 20000 });
-    await page.locator('#demo-banner:not([hidden])').waitFor({ timeout: 15000 });
+    if (demo) await page.locator('#demo-banner:not([hidden])').waitFor({ timeout: 15000 });
     assert.match(page.url(), /^http:\/\/127\.0\.0\.1:\d+\/$/);
     assert.equal(await application.evaluate(({ app }) => app.getVersion()), build.version);
     const health = await api(page.url(), 'health');
-    assert.equal(health.demo, true);
+    assert.equal(health.demo, demo);
     return await operation(page.url());
   } finally {
     const child = application.process();
@@ -128,7 +128,7 @@ assert.equal(path.dirname(profile), tempRoot, 'The temporary profile must stay i
 const downloads = path.join(profile, 'preserved-downloads');
 try {
   await install(baseline);
-  const original = await openDemo(baseline, profile, async origin => {
+  const original = await openInstalled(baseline, profile, async origin => {
     const { settings } = await api(origin, 'state');
     const { settings: stored } = await api(origin, 'settings', {
       ...settings, downloadDirectory: downloads, downloadConcurrency: 3, browserMode: 'visible',
@@ -153,7 +153,7 @@ try {
   await install(candidate);
   const bundledIcon = await readFile(path.join(path.dirname(candidate.executable), 'resources', 'app-icon.ico'));
   assert.deepEqual(await readFile(installedIcon), bundledIcon, 'Setup must replace a cached icon before the first launch.');
-  await openDemo(candidate, profile, async origin => {
+  await openInstalled(candidate, profile, async origin => {
     const { settings, queue } = await api(origin, 'state');
     assert.equal(await realpath(settings.downloadDirectory), await realpath(downloads));
     assert.equal(settings.downloadConcurrency, 3);
@@ -166,6 +166,23 @@ try {
     assert.ok(Buffer.from(await response.arrayBuffer()).equals(original.contents), 'The original downloaded bytes survive the upgrade.');
   });
   console.log(`PASS: per-user Setup ${baseline.version} → ${candidate.version} preserves demo settings, queue and original downloaded bytes.`);
+  async function installedMcp(origin) {
+    const { configuration, ready } = await api(origin, 'mcp');
+    assert.equal(ready, true);
+    const launcher = configuration.mcpServers.zlibrary;
+    assert.equal(launcher.command, path.join(installRoot, 'mcp-runtime', 'Z-Library.exe'));
+    assert.equal(await realpath(launcher.command), await realpath(candidate.executable));
+    assert.equal((await api(origin, 'mcp/test', {})).ok, true);
+    return launcher;
+  }
+  const launcher = await openInstalled(candidate, profile, async origin => {
+    await api(origin, 'mcp/settings', { enabled: true });
+    return installedMcp(origin);
+  }, { demo: false });
+  await openInstalled(candidate, profile, async origin => {
+    assert.deepEqual(await installedMcp(origin), launcher);
+  }, { demo: false });
+  console.log('PASS: the installed MCP launcher uses the fixed path, starts the bridge and survives restart.');
   if (verifyConversion === '--offline-conversion') {
     const smoke = fileURLToPath(new URL('./check-offline-conversion.mjs', import.meta.url));
     const { stdout } = await exec(process.execPath, [smoke, candidate.executable], { timeout: 180_000, windowsHide: true });
@@ -180,6 +197,16 @@ try {
   assert.equal(await exists(path.join(profile, 'demo', 'settings.json')), true);
   assert.equal(await exists(productionProfile), false, 'The smoke must not create the production desktop profile.');
   console.log('PASS: uninstall removes the application and registration and retains demo data.');
+
+  await install(candidate);
+  await openInstalled(candidate, path.join(profile, 'fresh'), async origin => {
+    const state = await api(origin, 'state');
+    assert.equal(state.version, candidate.version);
+    assert.equal((await api(origin, 'mcp')).enabled, false);
+    assert.equal((await api(origin, 'jupiter/model')).state, 'available');
+  }, { demo: false });
+  console.log('PASS: a fresh candidate install boots with MCP and the optional model awaiting user action.');
 } finally {
+  assert.equal(path.dirname(await realpath(profile)), tempRoot);
   await rm(profile, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 });
 }

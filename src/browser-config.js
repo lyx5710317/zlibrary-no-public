@@ -34,6 +34,8 @@ export async function resolveBrowser(preference, { env = process.env, exists = a
 export function pageAccessProblem(title, body, url) {
   if (/access denied|forbidden|diamwall/i.test(title) || /^\s*(access denied|forbidden)\b/i.test(body)) return { code: 'SITE_ACCESS_DENIED', message: '网站拒绝访问，已保留当前浏览器页面。请查看页面提示；若普通 Chrome 也无法访问，需先确认站点或网络可用性。' };
   if (/just a moment|checking your browser|verify you are human|attention required|验证您是真人|安全验证/i.test(`${title}\n${body}`)) return { code: 'SITE_VERIFICATION_REQUIRED', message: '网站需要浏览器验证，已保留当前页面。请在 Chrome / Edge 中手动完成，保持窗口打开，然后重试。' };
-  if (/\/login(?:[/?]|$)/.test(new URL(url).pathname)) return { code: 'LOGIN_REQUIRED', message: '网站要求登录，已保留登录页面。请在工具打开的浏览器中完成登录，然后重试。' };
+  if (/^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?(?:login|signin|sign-in|auth)(?:\/|$)/i.test(new URL(url).pathname)) {
+    return { code: 'LOGIN_REQUIRED', message: '网站要求登录，请在应用打开的浏览器中登录后重试。' };
+  }
   return null;
 }

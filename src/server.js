@@ -41,6 +41,7 @@ const settingsDependentActions = new Set([
 ]);
 export async function startLibrary({
   demo = false,
+  version,
   dataDir = path.join(root, '.data', demo ? 'demo' : 'live'),
   defaultDirectory = path.join(root, 'downloads', demo ? 'demo' : 'books'),
   port = 0,
@@ -357,7 +358,7 @@ export async function startLibrary({
       const url = new URL(req.url, origin);
       if (req.method === 'GET' && url.pathname === '/api/browser/session') return json(res, 200, { status: await accountSessionStatus() });
       if (req.method === 'GET' && url.pathname === '/api/health') return json(res, 200, { app: APP_ID, demo, directory, workspace: root, profile, pid: process.pid });
-      if (req.method === 'GET' && url.pathname === '/api/state') return json(res, 200, { demo, appearance, settings, directory, downloadNetwork, browserSession: provider.sessionStatus(), queue: queueSnapshot(), matching, websiteBooklist });
+      if (req.method === 'GET' && url.pathname === '/api/state') return json(res, 200, { demo, version, appearance, settings, directory, downloadNetwork, browserSession: provider.sessionStatus(), queue: queueSnapshot(), matching, websiteBooklist });
       if (req.method === 'GET' && url.pathname === '/api/library') return json(res, 200, await library.list(Object.fromEntries(url.searchParams)));
       if (req.method === 'GET' && url.pathname === '/api/library/layout') return json(res, 200, { layout: appearance.libraryLayout });
       if (req.method === 'GET' && url.pathname === '/api/search/layout') return json(res, 200, { layout: appearance.searchLayout ?? null });
@@ -519,7 +520,9 @@ export async function startLibrary({
               const result = await searchSite(query, filters, page, { pageUrl, signal: controller.signal });
               if (!controller.signal.aborted) return json(res, 200, result);
             } catch (error) {
-              if (!controller.signal.aborted) throw error;
+              if (controller.signal.aborted) return;
+              if (error.needsUser) return json(res, 400, { error: error.message, code: error.code, needsUser: true });
+              throw error;
             } finally {
               res.off('close', abort);
             }

@@ -1,6 +1,6 @@
 # 电子书转换 AI 辅助与 MCP 开发计划
 
-当前实现以 ZlibraryNo 1.1.8 Windows x64 本地验证版为准。Windows 桌面版具备 TXT／EPUB 互转、可重排 EPUB 横竖排转换，以及普通 FB2、无 DRM 的 MOBI 和 AZW3 转 EPUB。PDF 可直接转换全书，支持逐页保存、续跑、原页对照、单页及多页重跑，以及右起竖排 PDF 转横排 EPUB。TXT、EPUB、普通 FB2 和有完整页记录的 PDF 支持同时导出 Markdown 与正文 JSONL，也支持多书批量语料导出。TXT、EPUB 和 FB2 的 Markdown 可按章拆分，PDF 导出可选跨页合段并保留涉及的原页定位。左侧「AI配置」集中管理自定义 API、本地 MCP 和应用内小模型。桌面 PDF 任务可选本地规则、本地小模型或自定义 API，MCP 桥接共用书库和转换队列。 [本地验证与发布范围](RELEASING.md#当前验证版本)
+当前实现以 ZlibraryNo 1.1.13 Windows x64 本地验证版为准。Windows 桌面版具备 TXT／EPUB 互转、可重排 EPUB 横竖排转换，以及普通 FB2、无 DRM 的 MOBI 和 AZW3 转 EPUB。PDF 可直接转换全书，支持逐页保存、续跑、原页对照、单页及多页重跑，以及右起竖排 PDF 转横排 EPUB。TXT、EPUB、普通 FB2 和有完整页记录的 PDF 支持同时导出 Markdown 与正文 JSONL，也支持多书批量语料导出。TXT、EPUB 和 FB2 的 Markdown 可按章拆分，PDF 导出可选跨页合段并保留涉及的原页定位。左侧「AI配置」集中管理自定义 API、本地 MCP 和应用内小模型。桌面 PDF 任务可选本地规则、本地小模型或自定义 API，MCP 桥接共用书库和转换队列。 [本地验证与发布范围](RELEASING.md#当前验证版本)
 
 ## 1. 开发顺序与交付条件
 

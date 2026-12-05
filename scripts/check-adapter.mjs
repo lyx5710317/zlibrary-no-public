@@ -15,6 +15,7 @@ try {
     if (url.pathname.startsWith('/s/')) {
       const query = decodeURIComponent(url.pathname.slice(3));
       if (query === 'denied') return route.fulfill({ contentType: 'text/html', body: '<title>Access Denied | DiamWall</title><body>Denied</body>' });
+      if (query === 'server-unavailable') return route.fulfill({ status: 503, contentType: 'text/html', body: '<body>Temporarily unavailable</body>' });
       if (query === 'empty') return route.fulfill({ contentType: 'text/html', body: '<body>No books found</body>' });
       if (query === '优绩主义的危机') return route.fulfill({ contentType: 'text/html', body: `<a>书籍 (0)</a><div id="searchResultBox"><div class="notFound">按照您的查询，没有找到任何信息。</div><div class="book-item resItemBoxBooks" hidden><z-bookcard href="/book/empty-detail/hash" title="优绩主义的危机" extension="epub"></z-bookcard></div></div>` });
       if (query === 'legacy') return route.fulfill({ contentType: 'text/html', body: `<z-bookcard href="/book/navigation/hash" title="Outside Results"></z-bookcard><div id="searchResultBox"><section style="display:none"><z-bookcard href="/book/hidden/hash" title="Hidden Card"></z-bookcard></section><div class="book-item"><a aria-hidden="true" href="/book/hidden-link/hash">Hidden Link</a><a href="/book/legacy/hash">Legacy Result</a></div></div>` });
@@ -104,7 +105,10 @@ try {
   assert.deepEqual((await provider.search('mixed', mixedFilters, 1, { pageUrl: second.previousPageUrl })).books, mixed.books);
   const incomplete = await provider.search('incomplete', {});
   assert.deepEqual(incomplete.books.map(book => book.title), ['Readable Book']);
+  assert.equal(incomplete.incomplete, true);
   assert.match(incomplete.warning, /尚未完整载入/);
+  await assert.rejects(() => provider.search('server-unavailable', {}), /HTTP 503。书源暂时无法服务/);
+  assert.equal((await provider.search('auth', {})).books[0].title, 'Fixture Book', 'Search keywords that resemble a login path must still be searchable');
   console.log('PASS: mixed and delayed results, real page links, retained filters, and incomplete results warning');
   assert.deepEqual(await provider.bookDetails('https://fixture.example/book/metadata/hash'), {
     description: 'First & second.\nAnother paragraph.', publisher: 'Fixture Press', isbn: '9781402894626', authors: ['Author, First', '作家乙'],

@@ -95,7 +95,7 @@ export function createMcpDownloads({ queue, library, getSite, searchBooks, enque
 
   async function search(entry, query, filters, pageUrl, signal) {
     try {
-      const { books, hasNext, nextPageUrl, previousPageUrl } = await searchBooks(query, filters, entry.page, { pageUrl, signal });
+      const { books, hasNext, nextPageUrl, previousPageUrl, incomplete } = await searchBooks(query, filters, entry.page, { pageUrl, signal });
       if (closed || searches.get(entry.id) !== entry || entry.site !== getSite()) return;
       const urls = new Set();
       for (const raw of books) {
@@ -107,6 +107,7 @@ export function createMcpDownloads({ queue, library, getSite, searchBooks, enque
         entry.candidates.push({ id: randomUUID(), book });
       }
       entry.hasNext = hasNext === true;
+      entry.truncated ||= incomplete === true;
       entry.nextPageUrl = nextPageUrl;
       entry.previousPageUrl = previousPageUrl;
       entry.status = 'completed';

@@ -12,6 +12,7 @@ import { jupiterAsset } from '../src/jupiter-model.js';
 import { calibreNoHandoffPreferences } from '../src/calibreno-handoff.js';
 import { migrateLegacyData, recoverInterruptedLegacyImport } from '../src/desktop-migration.js';
 import { downloadDirectoryPath } from '../src/utils.js';
+import { windowsMcpRuntime } from './windows-mcp-launcher.js';
 
 const desktopDirectory = path.dirname(fileURLToPath(import.meta.url));
 const appIconPath = path.join(desktopDirectory, 'app-icon.png');
@@ -48,6 +49,22 @@ function windowsAppId() {
   if (windowsInstallRoot()) return installedWindowsAppId;
   // The Windows taskbar otherwise groups these windows under an existing installation's shortcut.
   return app.isPackaged ? 'com.zlibrarylocallibrary.desktop.portable' : 'com.zlibrarylocallibrary.desktop.development';
+}
+
+function desktopMcpLauncher() {
+  const root = windowsInstallRoot();
+  let command = process.execPath;
+  let entry = path.join(app.getAppPath(), 'src', 'mcp-stdio.js');
+  if (root) {
+    try {
+      const runtime = windowsMcpRuntime(root, command);
+      entry = path.join(runtime, path.relative(path.dirname(command), entry));
+      command = path.join(runtime, path.basename(command));
+    } catch (error) {
+      console.warn('Could not refresh the Windows MCP runtime:', error.code || error.message);
+    }
+  }
+  return { command, args: [entry], env: { ELECTRON_RUN_AS_NODE: '1' } };
 }
 
 function syncWindowsInstallIcon() {
@@ -152,6 +169,7 @@ function startService() {
     if (!demo) await recoverInterruptedLegacyImport(dataDir);
     service = await startLibrary({
       dataDir,
+      version: app.getVersion(),
       defaultDirectory: defaultDownloadDirectory(),
       demo,
       port: 0,
@@ -168,11 +186,7 @@ function startService() {
       calibreNoHandoffLegacyDirectory: path.join(app.getPath('appData'), 'ZlibraryNo-CalibreNo', 'inbox'),
       transferCredentials: desktopCredentials,
       aiCredentials: desktopCredentials,
-      mcpLauncher: {
-        command: process.execPath,
-        args: [path.join(app.getAppPath(), 'src', 'mcp-stdio.js')],
-        env: { ELECTRON_RUN_AS_NODE: '1' },
-      },
+      mcpLauncher: desktopMcpLauncher(),
       onBooklistCompletion: showCompletionNotification,
       onThemeChange(theme) {
         nativeTheme.themeSource = theme;
@@ -721,6 +735,7 @@ else if (!squirrelStartup) {
   });
   app.whenReady().then(async () => {
     if (!app.isPackaged) app.dock?.setIcon(appIconPath);
+    app.setAboutPanelOptions({ applicationName: displayName, applicationVersion: app.getVersion(), iconPath: appIconPath });
     installDirectoryActions();
     installMenu();
     await startService();

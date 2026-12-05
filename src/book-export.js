@@ -91,14 +91,17 @@ function pdfDocumentForExport(pages, signal, mergeAcrossPages) {
     if (!validPageDetails(frame) || frame.page !== index + 1 || frame.total !== pages.length) {
       throw new Error('PDF 页级结果不完整，请先完成全文分析。');
     }
-    const { page, text: extractedText, ocr, warning, ai, lowConfidence = [] } = frame;
+    const { page, text: extractedText, ocr, warning, ai, lowConfidence = [], possibleMargins = [], modelNotes } = frame;
     const text = extractedText.trim();
-    const needsReview = Boolean(lowConfidence.length || warning === 'PAGE_READ' || ai === 'fallback');
+    const needsReview = Boolean(lowConfidence.length || warning === 'PAGE_READ' || ai === 'fallback'
+      || possibleMargins.length || modelNotes?.state === 'failed');
     const notes = [];
     if (warning === 'PAGE_READ') notes.push('读取或识别此页失败。');
     else if (!text || warning === 'EMPTY') notes.push('本页未提取到可用文字。');
     if (lowConfidence.length) notes.push('OCR 有 ' + lowConfidence.length + ' 处低置信片段。');
     if (ai === 'fallback') notes.push('AI 分段未完成，保留提取后的原断行。');
+    if (possibleMargins.length) notes.push('含疑似页眉或页脚。');
+    if (modelNotes?.state === 'failed') notes.push('本地模型注释识别未完成。');
     const blocks = [];
     if (notes.length) blocks.push({
       type: 'quality', text: '', markdown: '> ' + (needsReview ? '待复核 · ' : '') + notes.join(''),
@@ -123,6 +126,7 @@ function pdfDocumentForExport(pages, signal, mergeAcrossPages) {
         review_status: needsReview ? 'needs_review' : 'unreviewed',
         quality: {
           low_confidence_count: lowConfidence.length, ...(warning && { warning }), ...(ai && { ai }),
+          ...(possibleMargins.length > 0 && { possible_margin_count: possibleMargins.length }),
         },
       },
     });

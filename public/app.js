@@ -52,7 +52,7 @@ function makeSearchTab() {
     id: String(++nextSearchTabId), draft: { query: '', filters: {} }, filtersOpen: false, scrollY: 0,
     revision: 0, requestController: null, lastAttempt: null, searching: false,
     search: null, books: [], selected: new Map(), page: 1, hasNext: false, pageUrls: new Map(),
-    editionGroups: new Map(), comparedEdition: null, warning: '', error: '', ready: null,
+    editionGroups: new Map(), comparedEdition: null, warning: '', error: '', needsUser: false, ready: null,
     addingSelection: false,
   };
 }
@@ -97,7 +97,7 @@ async function api(route, input, signal) {
   const deadline = signal ?? AbortSignal.timeout(input === undefined || route === 'library/known' ? 12_000 : 120_000);
   const response = await fetch(`/api/${route}`, { ...options, signal: deadline });
   const data = await response.json();
-  if (!response.ok) throw new Error(data.error || '请求失败');
+  if (!response.ok) throw Object.assign(new Error(data.error || '请求失败'), { needsUser: data.needsUser === true });
   return data;
 }
 async function task(button, fn) {
@@ -694,7 +694,8 @@ function renderSearchStatus(tab) {
   $('#search-submit').textContent = searching ? '正在搜索…' : '搜索';
   $('#prev-page').disabled = searching || page <= 1;
   $('#next-page').disabled = searching || !hasNext;
-  $('#search-recovery').hidden = !error;
+  $('#search-recovery').hidden = searching || !(error || warning);
+  $('#search-open-login').hidden = !tab.needsUser;
   const progress = state.app?.demo ? '正在查找示例书籍…' : '正在查找书籍…';
   notice('#search-message', searching ? progress : error || warning, !!error);
   if (ready) showWorkflowResult('search-ready', ready);
@@ -792,6 +793,7 @@ function resetSearchResults(tab) {
   tab.lastAttempt = null;
   tab.warning = '';
   tab.error = '';
+  tab.needsUser = false;
   tab.ready = null;
   tab.addingSelection = false;
 }
@@ -822,6 +824,7 @@ async function search(page = 1, fresh = false, previousRequest) {
   tab.lastAttempt = { request, page, fresh };
   tab.comparedEdition = null;
   tab.error = '';
+  tab.needsUser = false;
   if (fresh) {
     renderSearchTabs();
     renderBooks();
@@ -849,7 +852,10 @@ async function search(page = 1, fresh = false, previousRequest) {
     });
     booksUpdated = true;
   } catch (error) {
-    if (tab.revision === revision) tab.error = error.message;
+    if (tab.revision === revision) {
+      tab.error = error.message;
+      tab.needsUser = error.needsUser === true;
+    }
   } finally {
     if (tab.revision === revision) {
       tab.searching = false;
@@ -866,9 +872,11 @@ async function search(page = 1, fresh = false, previousRequest) {
 }
 $('#search-form').onsubmit = event => { event.preventDefault(); void search(1, true); };
 $('#retry-search').onclick = () => {
-  const attempt = activeSearchTab().lastAttempt;
-  if (attempt) void search(attempt.page, attempt.fresh, attempt.request);
+  const tab = activeSearchTab();
+  const attempt = tab.lastAttempt;
+  if (attempt) void search(attempt.page, attempt.fresh && !tab.search, attempt.request);
 };
+$('#search-open-login').onclick = () => void openLoginBrowser();
 $('#prev-page').onclick = () => search(activeSearchTab().page - 1);
 $('#next-page').onclick = () => search(activeSearchTab().page + 1);
 
@@ -1900,6 +1908,8 @@ async function readState() {
     if (previous && websiteAtStart !== websiteRevision) data.websiteBooklist = previous.websiteBooklist;
     if (previous && matchingAtStart !== matchingRevision) data.matching = previous.matching;
     const first = !previous; state.app = data;
+    $('#app-version-panel').hidden = !data.version;
+    $('#app-version').textContent = data.version ? `当前版本 ${data.version}` : '';
     $('#import-legacy').hidden = !desktop?.importLegacy || data.demo;
     if (first && themeRevision === 0 && ['light', 'dark'].includes(data.appearance?.theme)) {
       savedTheme = data.appearance.theme;

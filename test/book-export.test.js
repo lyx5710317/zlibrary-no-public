@@ -210,7 +210,7 @@ test('saved PDF pages export without the original file and distinguish scan qual
     { page: 2, total: 5, ocr: true, rawText: '識別', text: '識別', lowConfidence: ['別'], ai: 'fallback' },
     { page: 3, total: 5, ocr: true, rawText: '', text: '', lowConfidence: [], warning: 'EMPTY' },
     { page: 4, total: 5, ocr: true, rawText: '', text: '', lowConfidence: [], warning: 'PAGE_READ' },
-    { page: 5, total: 5, ocr: true, rawText: '故書\n註文。', text: '故書註文。', lowConfidence: [], ai: 'checked' },
+    { page: 5, total: 5, ocr: true, rawText: '故書\n註文。', text: '故書註文。', lowConfidence: [], ai: 'checked', possibleMargins: ['卷二'] },
   ];
   const exported = await writeBookExport({ ...options, pdfPages, formats: ['markdown', 'jsonl'] });
   assert.deepEqual(exported, {
@@ -224,7 +224,7 @@ test('saved PDF pages export without the original file and distinguish scan qual
   assert.deepEqual(records.map(record => [record.chapter, record.extraction, record.review_status, record.text]), [
     ['第 1 页', 'text', 'unreviewed', '甲\n\n乙'],
     ['第 2 页', 'ocr', 'needs_review', '識別'],
-    ['第 5 页', 'ocr', 'unreviewed', '故書註文。'],
+    ['第 5 页', 'ocr', 'needs_review', '故書註文。'],
   ]);
   assert.deepEqual(records.map(record => record.source), [
     { format: 'PDF', locators: [{ page: 1, block: 1 }, { page: 1, block: 2 }] },
@@ -232,7 +232,8 @@ test('saved PDF pages export without the original file and distinguish scan qual
     { format: 'PDF', locators: [{ page: 5, block: 1 }] },
   ]);
   assert.deepEqual(records[1].quality, { low_confidence_count: 1, ai: 'fallback' });
-  assert.deepEqual(records[2].quality, { low_confidence_count: 0, ai: 'checked' });
+  assert.match(markdown, /^## 第 5 页\n\n> 待复核 · 含疑似页眉或页脚。/mu);
+  assert.deepEqual(records[2].quality, { low_confidence_count: 0, ai: 'checked', possible_margin_count: 1 });
   assert.doesNotMatch(corpus, /rawText|低置信片段|原件\.pdf/u);
 
   const revised = path.join(options.base, 'revised');

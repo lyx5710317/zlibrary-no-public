@@ -1,4 +1,4 @@
-import { constants } from 'node:fs';
+import { constants, realpathSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -455,7 +455,14 @@ export async function runMcpStdio({ registrationPath, input = process.stdin, out
   if (writeError) throw writeError;
 }
 
-if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
+function isStdioEntry(file) {
+  if (!file || path.basename(file) !== 'mcp-stdio.js') return false;
+  if (pathToFileURL(path.resolve(file)).href === import.meta.url) return true;
+  try { return pathToFileURL(realpathSync(file)).href === import.meta.url; }
+  catch { return false; }
+}
+
+if (isStdioEntry(process.argv[1])) {
   const [, , flag, registrationPath, ...extra] = process.argv;
   if (flag !== '--registration' || !registrationPath || !path.isAbsolute(registrationPath) || extra.length) {
     process.stderr.write('请从桌面版「AI配置 → MCP 连接」复制完整配置。\n');

@@ -38,6 +38,7 @@ try {
   const page = await context.newPage();
   page.setDefaultTimeout(10000);
   const errors = [];
+  let recoveryAttempts = 0;
   page.on('pageerror', error => errors.push(error.message));
 
   await page.route('**/api/search', async route => {
@@ -50,6 +51,12 @@ try {
       return reply([firstPageBook], { hasNext: true, nextPageUrl: siteNextPage });
     }
     if (query === 'Austen reading') return reply([selectedBook, sameEditionGroup, unknownAuthorBook], { previousPageUrl: sitePreviousPage });
+    if (query === '追忆似水年华') {
+      recoveryAttempts++;
+      if (recoveryAttempts === 1) return route.fulfill({ status: 400, json: { error: '网站要求登录，请登录后重试。', needsUser: true } });
+      if (recoveryAttempts === 2) return reply([firstPageBook], { warning: '网页结果尚未完整载入，已显示可读取的书籍。' });
+      return reply([firstPageBook, selectedBook]);
+    }
     if (query === 'Independent search') return reply([independentBook]);
     if (query === author) return reply([book(6, 'Author search result', author)]);
     if (query === independentBook.author) return reply([independentBook]);
@@ -218,6 +225,21 @@ try {
   assert.equal(await tabs.count(), 1);
   assert.equal(await query.inputValue(), '');
   assert.equal(await card.count(), 0);
+  await submit('追忆似水年华');
+  await page.locator('#search-open-login').waitFor();
+  assert.equal(await page.locator('#search-empty').isVisible(), false);
+  await page.locator('#retry-search').click();
+  await page.locator('#search-message').filter({ hasText: '结果尚未完整载入' }).waitFor();
+  assert.equal(await page.locator('#search-open-login').isVisible(), false);
+  await card.first().locator('.cover-check').check();
+  await page.locator('#retry-search').click();
+  await page.locator('#search-recovery').waitFor({ state: 'hidden' });
+  await card.nth(1).waitFor();
+  assert.equal(await card.first().locator('.cover-check').isChecked(), true);
+  assert.deepEqual(requests.filter(request => request.query === '追忆似水年华').map(request => request.page), [1, 1, 1]);
+  await submit('No result fixture');
+  await page.locator('#search-empty').waitFor();
+  assert.equal(await page.locator('#search-open-login').isVisible(), false);
   assert.equal(context.pages().length, 1);
   assert.deepEqual(errors, []);
   console.log('PASS: search tabs preserve independent filters, website pagination links, source order, selections and comparison. Author links open an independent search and details download the displayed edition.');

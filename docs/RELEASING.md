@@ -2,7 +2,7 @@
 
 ## 当前验证版本
 
-Windows x64 1.1.8 的未签名安装包通过完整性和桌面演示冒烟检查。使用同一构建的便携程序验证功能。源码自动化测试 359 项，358 项通过，Windows 上跳过 1 项符号链接测试。正式签名、全新机器安装及覆盖升级以各自的发布验收记录为准。
+1.1.13 Windows x64 本地验证包通过安装包完整性、离线转换、桌面恢复以及选定版本下载与 CalibreNo 模拟交接检查。隔离配置中的 Codex 和 Qoder 可在版本目录切换后用同一固定路径连接 MCP。正式签名、各平台的公开构建与安装器验收以发布记录为准。
 
 - 转换支持 TXT 与 EPUB 互转、可重排 EPUB 横竖排切换和普通 FB2 转 EPUB。Windows 随包提供 PDF 文字层提取与离线 OCR。
 - Windows 打包版已验证从书库和本地文件断网将 EPUB 转为 PDF。中日混排样本输出四页 A4，PDF 中可找到两套随包字体、可提取的正文和可见插图。已核对固定版式文件的失败提示，以及重启后重新打开成品。源码桌面版另以《こころ》四页 EPUB 样本核对 2,971 个非空白字符，逐页与输入一致，并以独立样本验证振假名和脚注往返链接。 [打包版回归](../scripts/check-epub-pdf.mjs)
@@ -10,7 +10,7 @@ Windows x64 1.1.8 的未签名安装包通过完整性和桌面演示冒烟检�
 - Windows 打包版已验证 EPUB 2 和 EPUB 3 离线转 AZW3。覆盖书库与本地选择、中文路径、封面、两级目录、加密输入、版式错误及带警告的结果在重启后的恢复。MCP 可对书库 EPUB 提交转换并查询生成的 AZW3。 [验收脚本](../scripts/check-epub-azw3.mjs)
 - 已在阻断外网的 Windows 打包版中验证从书库和本地文件处理混合 PDF，覆盖逐页保存、单页重跑、缺页续跑、重启后的原页查看，以及 Markdown 与带物理页码的 JSONL 同时导出。EPUB、TXT 和普通 FB2 已通过双格式导出回归，包含整本 Markdown 和索引式按章导出。
 - Windows x64 安装包内置推理运行时和许可文本。用户在「AI配置」点击「下载模型」时，从固定版本的 GitHub Release 获取 `qwen35-08b-zlibrary-pdf-reflow` 权重。启用后可选作 PDF 默认处理方式，在转换横排扫描 PDF 全书时离线识别注释并输出到 EPUB。 [模型使用与验收范围](CONVERSION_AI_MCP_DEVELOPMENT.md#qwen35-08b-zlibrary-pdf-reflow-pdf-注释试用)
-- MCP 配置页按组列出十六项工具、中文用途和授权状态，并列出 Qoder 等 Agent 客户端的接入配置。验收覆盖工具发现、分项授权、外部调用状态、任务历史和入库结果定位。 [打包版验收脚本](../scripts/check-ai-agent-workflows.mjs)
+- MCP 配置页按组列出工具、中文用途和授权状态，并提供 Qoder 等 Agent 客户端的接入配置。验收覆盖工具发现、分项授权、外部调用状态、任务历史和入库结果定位。 [打包版验收脚本](../scripts/check-ai-agent-workflows.mjs)
 - Agent 书籍详情、活动与首个离线转换 Skill 已在 Windows 便携包验证。Codex CLI 与 Kimi Code CLI 均通过真实隔离会话完成 PDF 试转、全书转 EPUB 和成品定位。另验证了默认五项、完整权限八项工具，以及从新会话找回任务。 [Agent 验收记录](CONVERSION_AI_MCP_DEVELOPMENT.md#离线转换-skill)
 - Agent 下载与 CalibreNo 交接在 Windows 便携包通过模拟书源和隔离书库验收，覆盖两版本择一、下载状态、重复提交、原文件名和内容，以及重启后查回入库回执。 [跨应用验收脚本](../scripts/check-agent-download-handoff.mjs)
 - 运行时审计验证了后台标签页归属、浏览器请求中退出、历史下载路径失效和损坏的网站书单记录。Windows 便携包强制终止界面进程后可自动恢复，同一后台服务继续提供下载状态。包内复验了离线 OCR、PDF 逐页重跑、语料导出与 MCP 权限。 [桌面回归](../scripts/check-desktop.mjs) · [离线转换回归](../scripts/check-offline-conversion.mjs)
@@ -71,6 +71,8 @@ prepare 会在忽略的 `release/` 中创建一个新的唯一目录和对应 ZI
 - Issue 不要求上传私人日志或会话；源码只保留 loopback 服务说明。
 
 ## 桌面构建验收与正式签名
+
+Windows 和 macOS 以根目录 `package.json` 中的版本号构建发布包，锁文件同步更新。安装后可在「设置 → 诊断与本地数据」核对当前版本。GitHub Release 与国内镜像应引用同一批验收后的安装文件和 SHA-256 校验文件。记录测试包和对外发行包时分别标记渠道。
 
 从 Windows x64 或 macOS Apple Silicon 主机发起对应构建，使用 Node.js 24 与 npm 10.9 或更新版本。Windows 构建使用 64 位 Python 3.11 打包随应用分发的 OCR 运行时，可用 `ZLIB_PDF_BUILD_PYTHON` 指向构建机上的 Python 解释器。构建时校验随包提供的 llama.cpp 和 Epub3-Kindle 官方归档，并用固定版本的 Zig 和 libmobi 源码构建 Kindle 格式读取组件。默认构建用于内部验证。 [桌面打包工作流](../.github/workflows/desktop.yml) · [OCR 构建脚本](../scripts/build-pdf-runtime.py) · [llama.cpp 构建脚本](../scripts/build-llama-runtime.mjs) · [libmobi 构建脚本](../scripts/build-kindle-runtime.mjs) · [Epub3-Kindle 打包脚本](../scripts/build-epub3-kindle-runtime.mjs)
 

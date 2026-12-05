@@ -312,7 +312,8 @@ try {
   assert.equal(batch.format, 'PDF_PAGES');
   assert.equal(batch.pdfJobId, batchParent.id);
   assert.deepEqual(batch.pages, [1, 2, 3]);
-  await previewPane.locator('#conversion-pdf-workspace-batch-status').filter({ hasText: '失败 1 页' }).waitFor({ timeout: 90_000 });
+  await previewPane.locator('#conversion-pdf-workspace-batch-status')
+    .filter({ hasText: '重跑完成，部分页面失败' }).filter({ hasText: '失败 1 页' }).waitFor({ timeout: 90_000 });
   const completedBatch = (await snapshot()).jobs.find(item => item.id === batch.id);
   assert.equal(completedBatch.status, 'completed', completedBatch.error);
   assert.deepEqual(completedBatch.succeededPages, [1, 2]);

@@ -365,17 +365,23 @@ export class LibraryProvider {
       if (new URL(page.url()).origin !== initial.origin) throw new Error('搜索页面跳转到了其他站点，请检查站点地址。');
       await this.checkPage(page);
       if (!sameSearchPath(new URL(page.url()), initial)) throw new Error('搜索页面发生跳转，请重新搜索。');
-      if (response && !response.ok()) throw new Error(`网站返回 HTTP ${response.status()}，请检查站点地址或登录状态`);
+      if (response && !response.ok()) {
+        const status = response.status();
+        const hint = status >= 500 ? '书源暂时无法服务，稍后重试。' : '请检查站点地址或登录状态。';
+        throw new Error(`网站返回 HTTP ${status}。${hint}`);
+      }
       const result = await readStableSearch(page, signal);
       const landing = new URL(page.url());
+      if (landing.origin === initial.origin && !sameSearchPath(landing, initial)) await this.checkPage(page);
       if (!sameSearchPath(landing, initial)) throw new Error('搜索页面发生跳转，请重新搜索。');
       signal?.throwIfAborted();
       const { books } = result;
+      if (!books.length && !result.noResults) await this.checkPage(page);
       if (!books.length && !result.noResults) throw new Error('未能识别搜索结果。请检查网页是否加载完成、登录或验证后重试。');
       this.sessionMessage = '搜索成功，正在使用当前浏览器会话。';
       const pagination = adjacentSearchPages(result.pageLinks, landing, initial, pageNumber);
       const warning = books.length && result.incomplete ? '网页结果尚未完整载入，已显示可读取的书籍。' : '';
-      return { books, page: pageNumber, ...pagination, source: 'website', warning };
+      return { books, page: pageNumber, ...pagination, source: 'website', incomplete: result.incomplete, warning };
     } catch (error) {
       signal?.throwIfAborted();
       retained = await this.holdForUser(page, error);

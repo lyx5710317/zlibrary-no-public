@@ -85,13 +85,13 @@
         </div>
       </div>
       <div id="search-message" class="notice" role="status" hidden></div>
+      <div id="search-recovery" class="workflow-result" hidden><button class="button" id="search-open-login" type="button" hidden>打开登录浏览器</button><button class="button" id="retry-search" type="button">重试搜索</button></div>
       <section id="edition-comparison" class="panel edition-comparison" aria-labelledby="edition-comparison-title" hidden>
         <div class="panel-title"><div><h2 id="edition-comparison-title"></h2><p id="edition-comparison-author"></p></div><button class="text-button" id="close-edition-comparison" type="button">关闭比较</button></div>
         <div id="edition-comparison-rows" class="edition-options"></div>
       </section>
       <div id="book-grid" class="book-grid grid-view" role="list" aria-label="搜索结果"></div>
       <div id="search-empty" hidden class="empty-state workflow-empty"><h3 id="search-empty-title">未找到匹配书籍</h3><p id="search-empty-copy">试试缩短关键词，或调整格式、语言和年份。</p></div>
-      <div id="search-recovery" class="workflow-result" hidden><button class="button" id="retry-search" type="button">重试搜索</button></div>
       <div class="pagination" id="pagination" hidden><button class="button" id="prev-page">← 上一页</button><span id="page-number"></span><button class="button" id="next-page">下一页 →</button></div>
       </div>
       <dialog id="search-book-dialog" class="panel library-book-dialog search-book-dialog" aria-labelledby="search-book-title">
@@ -622,6 +622,15 @@
           </section>
           <section class="settings-group" id="group-diagnostics-title" hidden aria-labelledby="diagnostics-title">
             <h2 id="diagnostics-title" class="settings-section-title">诊断与本地数据</h2>
+            <div id="app-version-panel" class="panel settings-panel" hidden>
+              <div class="setting-row">
+                <div class="setting-copy">
+                  <p class="setting-title">关于 ZlibraryNo</p>
+                  <p class="setting-description" id="app-version"></p>
+                </div>
+                <a class="button small" href="https://github.com/lyx5710317/zlibrary-no-public/releases" target="_blank" rel="noopener noreferrer">查看发布版本 ↗</a>
+              </div>
+            </div>
             <div class="panel settings-panel">
               <div class="setting-row">
                 <div class="setting-copy">
