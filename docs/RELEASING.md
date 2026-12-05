@@ -2,7 +2,7 @@
 
 ## 当前验证版本
 
-1.1.13 Windows x64 本地验证包通过安装包完整性、离线转换、桌面恢复以及选定版本下载与 CalibreNo 模拟交接检查。隔离配置中的 Codex 和 Qoder 可在版本目录切换后用同一固定路径连接 MCP。正式签名、各平台的公开构建与安装器验收以发布记录为准。
+1.1.13 已公开提供 Windows x64 与 macOS Apple Silicon 验证包。Windows 通过全新安装、覆盖升级、离线转换和安装后 MCP 重启恢复检查。隔离配置中的 Codex 和 Qoder 可在版本目录切换后用同一固定路径连接 MCP，选定版本下载与 CalibreNo 交接按模拟书源验收。 [1.1.13 发布与校验文件](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.13) · [Windows 安装验收](https://github.com/lyx5710317/zlibrary-no-public/actions/runs/47520242629)
 
 - 转换支持 TXT 与 EPUB 互转、可重排 EPUB 横竖排切换和普通 FB2 转 EPUB。Windows 随包提供 PDF 文字层提取与离线 OCR。
 - Windows 打包版已验证从书库和本地文件断网将 EPUB 转为 PDF。中日混排样本输出四页 A4，PDF 中可找到两套随包字体、可提取的正文和可见插图。已核对固定版式文件的失败提示，以及重启后重新打开成品。源码桌面版另以《こころ》四页 EPUB 样本核对 2,971 个非空白字符，逐页与输入一致，并以独立样本验证振假名和脚注往返链接。 [打包版回归](../scripts/check-epub-pdf.mjs)
@@ -85,7 +85,7 @@ Windows 和 macOS 以根目录 `package.json` 中的版本号构建发布包，�
 
 「Windows install acceptance」在独立的 GitHub 托管主机上分别验收全新安装与覆盖升级。升级默认使用 1.1.0 源码基线，并核对旧数据、离线转换和卸载。传入桌面构建运行编号时，两项验收使用构建产物中的同一个 Windows 安装器。 [Windows 安装验收工作流](../.github/workflows/windows-install.yml)
 
-完成双平台构建及对应的 Windows 安装验收后，维护者可在「Stage desktop validation release」填入两项运行的编号。工作流核对两平台的版本、提交和 SHA-256，输出原安装包、校验文件和发布说明。维护者使用有发布权限的 GitHub 账号发布产物，并将标签指向 `SOURCE-COMMIT.txt` 中的提交。 [验证版准备工作流](../.github/workflows/desktop-release.yml)
+完成双平台构建及对应的 Windows 安装验收后，维护者可在「Stage desktop validation release」填入两项运行的编号。工作流核对两平台的版本、提交和 SHA-256，输出原安装包、校验文件和发布说明。维护者可先建立指向 `SOURCE-COMMIT.txt` 所列提交的发布草稿，再通过可选草稿标签上传经核对的附件。公开前核对草稿中三个附件的摘要。 [验证版准备工作流](../.github/workflows/desktop-release.yml)
 
 正式签名时设置 `ZLIB_DESKTOP_SIGN=1`，并在构建进程环境中提供对应平台的完整配置。证书、私钥和密码单独保存在受控位置，签名文件放在仓库以外。
 

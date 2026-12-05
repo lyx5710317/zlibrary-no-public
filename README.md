@@ -21,14 +21,14 @@ ZlibraryNo 把电子书搜索、书单导入、下载和本地书库放在同一
 
 ## 安装与启动
 
-从 [ZlibraryNo v1.1.8 桌面验证版](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.8) 下载对应系统的安装包。下载后可对照 [SHA-256 校验文件](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.8/SHA256SUMS.txt) 核验。
+从 [ZlibraryNo v1.1.13 桌面验证版](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.13) 下载对应系统的安装包。下载后可对照 [SHA-256 校验文件](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.13/SHA256SUMS.txt) 核验。
 
-**中国大陆下载**　百度网盘提供同版 Windows x64、macOS Apple Silicon 安装包和 `SHA256SUMS.txt`。提取码为 `nwrz`。 [百度网盘镜像](https://pan.baidu.com/s/14N8vbFMnpjwAx5BwmX7zxw?pwd=nwrz)
+**中国大陆备用下载**　现有百度网盘镜像提供 v1.1.8 的 Windows x64、macOS Apple Silicon 安装包和 `SHA256SUMS.txt`。提取码为 `nwrz`。 [v1.1.8 百度网盘镜像](https://pan.baidu.com/s/14N8vbFMnpjwAx5BwmX7zxw?pwd=nwrz)
 
 | 环境 | 获取方式 | 适合使用的功能 |
 | --- | --- | --- |
-| Windows x64（Intel / AMD） | [下载 Windows 安装包（.exe）](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.8/ZlibraryNo-1.1.8-windows-x64-setup.exe) | 下载、书库、传书、CalibreNo、本机 MCP，以及随包提供的离线 OCR、Kindle 格式转换和小模型运行时 |
-| macOS Apple Silicon（arm64） | [下载 macOS 安装包（.dmg）](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.8/ZlibraryNo-1.1.8-macos-arm64.dmg) | 桌面下载、书库和本机 MCP。随包 OCR、部分 Kindle 格式转换及模型下载以 Windows x64 为准 |
+| Windows x64（Intel / AMD） | [下载 Windows 安装包（.exe）](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.13/ZlibraryNo-1.1.13-windows-x64-setup.exe) | 下载、书库、传书、CalibreNo、本机 MCP，以及随包提供的离线 OCR、Kindle 格式转换和小模型运行时 |
+| macOS Apple Silicon（arm64） | [下载 macOS 安装包（.dmg）](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.13/ZlibraryNo-1.1.13-macos-arm64.dmg) | 桌面下载、书库和本机 MCP。随包 OCR、部分 Kindle 格式转换及模型下载以 Windows x64 为准 |
 | 本地网页版 | 克隆源码后使用 Node.js 启动 | 在浏览器里搜索、管理下载和查看书库 |
 
 Windows 运行下载的 `.exe`。macOS 打开 `.dmg` 后，将应用拖到「应用程序」。
