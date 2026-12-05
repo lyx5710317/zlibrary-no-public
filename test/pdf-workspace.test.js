@@ -7,10 +7,27 @@ import { setTimeout as pause } from 'node:timers/promises';
 import test from 'node:test';
 import { createConversions } from '../src/conversions.js';
 import { createLocalLibrary, inspectLocalConversionSource } from '../src/local-library.js';
-import { createPdfWorkspaces } from '../src/pdf-workspace.js';
+import { createPdfWorkspaces, findPdfRunningMargins } from '../src/pdf-workspace.js';
 import { readEpubForExport } from '../src/read-epub-export.js';
 import { callMcpTool } from '../src/mcp-tools.js';
 import { defaultMcpPermissions } from '../src/mcp-tool-access.js';
+
+test('PDF review detects recurrent running heads beside short OCR fragments', () => {
+  const pages = [
+    ['君子以文會友', '以友輔仁。', '論語卷之五', '論'],
+    ['行己有恥，', '使於四方，不辱君命。', '論語卷之五', '不', '卷', '君', '必', '當'],
+    ['以約失之者鮮矣。', '里仁為美。', '論語卷之', '縫', '居', '朝', '食'],
+    ['見賢思齊焉，', '見不賢而內自省也。', '論語卷之五', '五十國', '也', '之', '食', '音'],
+  ].map((lines, index) => ({ page: index + 1, text: [
+    ...Array.from({ length: 10 }, (_, line) => `本页正文的第 ${index + 1} 页第 ${line + 1} 行。`),
+    ...lines,
+  ].join('\n') }));
+  const original = structuredClone(pages);
+  assert.deepEqual([...findPdfRunningMargins(pages)], [
+    [1, ['論語卷之五']], [2, ['論語卷之五']], [4, ['論語卷之五']],
+  ]);
+  assert.deepEqual(pages, original);
+});
 
 async function waitFor(service, id, status, { canResume = false } = {}) {
   for (let attempt = 0; attempt < 200; attempt++) {

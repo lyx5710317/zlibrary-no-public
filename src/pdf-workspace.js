@@ -13,25 +13,35 @@ function needsReview(record) {
 }
 
 export function findPdfRunningMargins(pages) {
+  const occurrences = new Map();
   const candidates = new Map();
-  const margins = new Map();
   for (const { page, text } of pages) {
     const lines = text.trim().split('\n').map(line => line.trim()).filter(Boolean);
     if (lines.length < 3) continue;
-    for (const [edge, line] of [['first', lines[0]], ['last', lines.at(-1)]]) {
-      if (line.length < 2 || line.length > 100 || /[。！？!?；;]$/u.test(line)) continue;
-      const key = edge + ':' + line.normalize('NFKC').replace(/\s+/gu, ' ');
-      const occurrences = candidates.get(key) ?? [];
-      occurrences.push({ page, line });
-      candidates.set(key, occurrences);
-    }
+    const edgeDepth = Math.min(6, Math.floor(lines.length / 2));
+    const edges = [['first', lines.slice(0, edgeDepth)], ['last', lines.slice(-edgeDepth).reverse()]];
+    const pageCandidates = edges.map(([edge, edgeLines]) => {
+      // OCR on vertical scans can leave tiny fragments outside a complete running head.
+      const nearestCompleteLine = edgeLines.find(line => line.length >= 4);
+      return [...new Set([edgeLines[0], nearestCompleteLine])].flatMap(line => {
+        if (!line || line.length < 2 || line.length > 100 || /[。！？!?；;]$/u.test(line)) return [];
+        const key = edge + ':' + line.normalize('NFKC').replace(/\s+/gu, ' ');
+        const seen = occurrences.get(key) ?? new Set();
+        seen.add(page);
+        occurrences.set(key, seen);
+        return [{ key, line }];
+      });
+    });
+    candidates.set(page, pageCandidates);
   }
-  for (const occurrences of candidates.values()) {
-    if (occurrences.length < 3) continue;
-    for (const { page, line } of occurrences) {
-      const labels = margins.get(page) ?? [];
-      if (!labels.includes(line)) labels.push(line);
-      margins.set(page, labels);
+  const margins = new Map();
+  for (const [page, edges] of candidates) {
+    const labels = edges.flatMap(edge => {
+      const recurring = edge.find(({ key }) => occurrences.get(key).size >= 3);
+      return recurring ? [recurring.line] : [];
+    });
+    if (labels.length) {
+      margins.set(page, [...new Set(labels)]);
     }
   }
   return margins;
