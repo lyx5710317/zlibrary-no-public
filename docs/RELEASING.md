@@ -85,7 +85,7 @@ Windows 和 macOS 以根目录 `package.json` 中的版本号构建发布包，�
 
 「Windows install acceptance」在独立的 GitHub 托管主机上分别验收全新安装与覆盖升级。升级默认使用 1.1.0 源码基线，并核对旧数据、离线转换和卸载。传入桌面构建运行编号时，两项验收使用构建产物中的同一个 Windows 安装器。 [Windows 安装验收工作流](../.github/workflows/windows-install.yml)
 
-完成双平台构建及对应的 Windows 安装验收后，维护者可在「Publish desktop validation release」填入两项运行的编号。工作流核对两平台的版本、提交和 SHA-256，使用原构建文件发布验证版。 [验证版发布工作流](../.github/workflows/desktop-release.yml)
+完成双平台构建及对应的 Windows 安装验收后，维护者可在「Stage desktop validation release」填入两项运行的编号。工作流核对两平台的版本、提交和 SHA-256，输出原安装包、校验文件和发布说明。维护者使用有发布权限的 GitHub 账号发布产物，并将标签指向 `SOURCE-COMMIT.txt` 中的提交。 [验证版准备工作流](../.github/workflows/desktop-release.yml)
 
 正式签名时设置 `ZLIB_DESKTOP_SIGN=1`，并在构建进程环境中提供对应平台的完整配置。证书、私钥和密码单独保存在受控位置，签名文件放在仓库以外。
 

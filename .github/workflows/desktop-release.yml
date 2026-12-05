@@ -1,4 +1,4 @@
-name: Publish desktop validation release
+name: Stage desktop validation release
 
 on:
   workflow_dispatch:
@@ -14,10 +14,10 @@ on:
 
 permissions:
   actions: read
-  contents: write
+  contents: read
 
 jobs:
-  publish:
+  stage:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -27,7 +27,7 @@ jobs:
       DESKTOP_RUN_ID: ${{ inputs.desktop_run_id }}
       INSTALL_RUN_ID: ${{ inputs.install_run_id }}
     steps:
-      - name: Validate builds and publish
+      - name: Verify and assemble the release files
         shell: bash
         run: |
           set -euo pipefail
@@ -54,7 +54,7 @@ jobs:
             cp -- "${installers[0]}" "release/ZlibraryNo-$version-$suffix"
           done
           (cd release && sha256sum ./*.dmg ./*.exe | sed 's#  [.]\/#  #' > SHA256SUMS.txt)
-          cat > release-notes.md <<EOF
+          cat > release/RELEASE-NOTES.md <<EOF
           Windows x64 和 macOS Apple Silicon 桌面验证版。安装包未签名，下载后可对照 SHA-256 文件校验。
 
           Windows 安装版使用固定的 MCP 启动路径。从 1.1.13 之前的版本升级后，请在「AI 配置 → MCP 连接」重新复制一次配置，后续在同一目录升级可继续沿用。内置离线 OCR 和小模型运行时以 Windows x64 为准，模型权重可在应用内按需下载。
@@ -62,4 +62,9 @@ jobs:
           - [双平台构建与冒烟验收](https://github.com/$GH_REPO/actions/runs/$DESKTOP_RUN_ID)
           - [Windows 全新安装、覆盖升级和离线回归](https://github.com/$GH_REPO/actions/runs/$INSTALL_RUN_ID)
           EOF
-          gh release create "v$version" release/* --target "$commit" --title "ZlibraryNo v$version" --prerelease --notes-file release-notes.md
+          printf '%s\n' "$commit" > release/SOURCE-COMMIT.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: staged-desktop-release
+          path: release/
+          if-no-files-found: error
