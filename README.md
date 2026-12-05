@@ -23,7 +23,7 @@ ZlibraryNo 把电子书搜索、书单导入、下载和本地书库放在同一
 
 从 [ZlibraryNo v1.1.13 桌面验证版](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.13) 下载对应系统的安装包。下载后可对照 [SHA-256 校验文件](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.13/SHA256SUMS.txt) 核验。
 
-**中国大陆备用下载**　现有百度网盘镜像提供 v1.1.8 的 Windows x64、macOS Apple Silicon 安装包和 `SHA256SUMS.txt`。提取码为 `nwrz`。 [v1.1.8 百度网盘镜像](https://pan.baidu.com/s/14N8vbFMnpjwAx5BwmX7zxw?pwd=nwrz)
+**中国大陆备用下载**　百度网盘提供 v1.1.13 的 Windows x64、macOS Apple Silicon 安装包和 `SHA256SUMS.txt`。提取码为 `fvhw`。 [v1.1.13 百度网盘镜像](https://pan.baidu.com/s/1rhzodzPg0ao72jWw6tETIQ?pwd=fvhw)
 
 | 环境 | 获取方式 | 适合使用的功能 |
 | --- | --- | --- |
