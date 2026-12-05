@@ -1,0 +1,65 @@
+name: Publish desktop validation release
+
+on:
+  workflow_dispatch:
+    inputs:
+      desktop_run_id:
+        description: Successful dual-platform Desktop validation builds run
+        type: string
+        required: true
+      install_run_id:
+        description: Successful Windows install acceptance run for that artifact
+        type: string
+        required: true
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      DESKTOP_RUN_ID: ${{ inputs.desktop_run_id }}
+      INSTALL_RUN_ID: ${{ inputs.install_run_id }}
+    steps:
+      - name: Validate builds and publish
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$DESKTOP_RUN_ID" =~ ^[0-9]+$ && "$INSTALL_RUN_ID" =~ ^[0-9]+$ ]]
+          desktop=$(gh api "repos/$GH_REPO/actions/runs/$DESKTOP_RUN_ID")
+          install=$(gh api "repos/$GH_REPO/actions/runs/$INSTALL_RUN_ID")
+          commit=$(jq -er '.head_sha | select(test("^[a-f0-9]{40}$"))' <<< "$desktop")
+          jq -e '.conclusion == "success" and .head_branch == "main" and .path == ".github/workflows/desktop.yml"' <<< "$desktop" >/dev/null
+          jq -e --arg name "Install acceptance for desktop $DESKTOP_RUN_ID" '.conclusion == "success" and .head_branch == "main" and .path == ".github/workflows/windows-install.yml" and .display_title == $name' <<< "$install" >/dev/null
+          version=$(gh api "repos/$GH_REPO/contents/package.json?ref=$commit" --jq .content | base64 -d | jq -er '.version | select(test("^[0-9]+[.][0-9]+[.][0-9]+$"))')
+          mkdir release
+          for target in windows-x64 macos-arm64; do
+            case "$target" in
+              windows-x64) platform=win32; arch=x64; pattern=Z-Library-Setup.exe; suffix=windows-x64-setup.exe ;;
+              macos-arm64) platform=darwin; arch=arm64; pattern='*.dmg'; suffix=macos-arm64.dmg ;;
+            esac
+            gh run download "$DESKTOP_RUN_ID" --name "desktop-validation-$target" --dir "$target"
+            mapfile -t installers < <(find "$target" -type f -name "$pattern")
+            mapfile -t records < <(find "$target" -type f -name build-evidence.json)
+            [[ ${#installers[@]} -eq 1 && ${#records[@]} -eq 1 ]]
+            hash=$(sha256sum "${installers[0]}" | cut -d ' ' -f 1)
+            jq -e --arg version "$version" --arg commit "$commit" --arg platform "$platform" --arg arch "$arch" --arg hash "$hash" \
+              '.version == $version and .commit == $commit and .platform == $platform and .arch == $arch and .demoSmoke == "passed" and .installer.sha256 == $hash' "${records[0]}" >/dev/null
+            cp -- "${installers[0]}" "release/ZlibraryNo-$version-$suffix"
+          done
+          (cd release && sha256sum ./*.dmg ./*.exe | sed 's#  [.]\/#  #' > SHA256SUMS.txt)
+          cat > release-notes.md <<EOF
+          Windows x64 和 macOS Apple Silicon 桌面验证版。安装包未签名，下载后可对照 SHA-256 文件校验。
+
+          Windows 安装版使用固定的 MCP 启动路径。从 1.1.13 之前的版本升级后，请在「AI 配置 → MCP 连接」重新复制一次配置，后续在同一目录升级可继续沿用。内置离线 OCR 和小模型运行时以 Windows x64 为准，模型权重可在应用内按需下载。
+
+          - [双平台构建与冒烟验收](https://github.com/$GH_REPO/actions/runs/$DESKTOP_RUN_ID)
+          - [Windows 全新安装、覆盖升级和离线回归](https://github.com/$GH_REPO/actions/runs/$INSTALL_RUN_ID)
+          EOF
+          gh release create "v$version" release/* --target "$commit" --title "ZlibraryNo v$version" --prerelease --notes-file release-notes.md

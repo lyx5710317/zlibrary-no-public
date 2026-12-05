@@ -83,7 +83,9 @@ Windows 和 macOS 以根目录 `package.json` 中的版本号构建发布包，�
 
 「Desktop validation builds」由维护者从 Actions 手动触发，验证打包应用、版本与目标架构，并在 Windows 构建中回归检查离线转换。安装包、`SHA256SUMS.txt` 和机器可读的验收记录作为 Actions 产物保存。要检查正式签名构建，使用 `scripts/check-desktop-artifacts.mjs` 的 `--require-signed`。该模式要求 Windows 信任签名，以及 macOS 签名和公证验证通过。
 
-「Windows install acceptance」在专用的 GitHub 托管临时主机上运行。默认固定 1.1.0 源码基线，构建两个版本，依次验证新装、覆盖升级、候选版离线转换与卸载。测试文件和设置来自隔离的验收目录。 [Windows 安装验收工作流](../.github/workflows/windows-install.yml)
+「Windows install acceptance」在独立的 GitHub 托管主机上分别验收全新安装与覆盖升级。升级默认使用 1.1.0 源码基线，并核对旧数据、离线转换和卸载。传入桌面构建运行编号时，两项验收使用构建产物中的同一个 Windows 安装器。 [Windows 安装验收工作流](../.github/workflows/windows-install.yml)
+
+完成双平台构建及对应的 Windows 安装验收后，维护者可在「Publish desktop validation release」填入两项运行的编号。工作流核对两平台的版本、提交和 SHA-256，使用原构建文件发布验证版。 [验证版发布工作流](../.github/workflows/desktop-release.yml)
 
 正式签名时设置 `ZLIB_DESKTOP_SIGN=1`，并在构建进程环境中提供对应平台的完整配置。证书、私钥和密码单独保存在受控位置，签名文件放在仓库以外。
 

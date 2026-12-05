@@ -116,17 +116,31 @@ async function api(origin, name, body) {
 }
 
 const [baselineManifest, baselineSetup, candidateManifest, candidateSetup, verifyConversion] = process.argv.slice(2);
-const baseline = await readBuild(baselineManifest, baselineSetup);
+const fresh = baselineManifest === '--fresh-only';
+const baseline = fresh ? null : await readBuild(baselineManifest, baselineSetup);
 const candidate = await readBuild(candidateManifest, candidateSetup);
-assert.ok(baseline.version.localeCompare(candidate.version, 'en', { numeric: true }) < 0, 'The candidate should be newer than the baseline.');
+if (baseline) assert.ok(baseline.version.localeCompare(candidate.version, 'en', { numeric: true }) < 0, 'The candidate should be newer than the baseline.');
 assert.equal(await exists(installRoot), false, 'The runner already contains a Squirrel install or uninstall marker.');
 assert.equal(await registryVersion(), null, 'The runner already has a Windows uninstall entry.');
 assert.equal(await exists(productionProfile), false, 'The runner already has a desktop app profile.');
 
 const profile = await mkdtemp(path.join(tempRoot, 'zlibrary-install-smoke-'));
 assert.equal(path.dirname(profile), tempRoot, 'The temporary profile must stay inside the runner temp directory.');
-const downloads = path.join(profile, 'preserved-downloads');
-try {
+
+async function checkFreshInstall() {
+  await install(candidate);
+  await openInstalled(candidate, profile, async origin => {
+    const state = await api(origin, 'state');
+    assert.equal(state.version, candidate.version);
+    assert.equal((await api(origin, 'mcp')).enabled, false);
+    assert.equal((await api(origin, 'jupiter/model')).state, 'available');
+  }, { demo: false });
+  assert.equal(await exists(productionProfile), false);
+  console.log('PASS: a fresh candidate install boots with MCP and the optional model awaiting user action.');
+}
+
+async function checkUpgrade() {
+  const downloads = path.join(profile, 'preserved-downloads');
   await install(baseline);
   const original = await openInstalled(baseline, profile, async origin => {
     const { settings } = await api(origin, 'state');
@@ -197,15 +211,11 @@ try {
   assert.equal(await exists(path.join(profile, 'demo', 'settings.json')), true);
   assert.equal(await exists(productionProfile), false, 'The smoke must not create the production desktop profile.');
   console.log('PASS: uninstall removes the application and registration and retains demo data.');
+}
 
-  await install(candidate);
-  await openInstalled(candidate, path.join(profile, 'fresh'), async origin => {
-    const state = await api(origin, 'state');
-    assert.equal(state.version, candidate.version);
-    assert.equal((await api(origin, 'mcp')).enabled, false);
-    assert.equal((await api(origin, 'jupiter/model')).state, 'available');
-  }, { demo: false });
-  console.log('PASS: a fresh candidate install boots with MCP and the optional model awaiting user action.');
+try {
+  if (fresh) await checkFreshInstall();
+  else await checkUpgrade();
 } finally {
   assert.equal(path.dirname(await realpath(profile)), tempRoot);
   await rm(profile, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 });

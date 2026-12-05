@@ -1,4 +1,5 @@
 name: Windows install acceptance
+run-name: Install acceptance for desktop ${{ inputs.desktop_run_id || 'local build' }}
 
 on:
   workflow_dispatch:
@@ -8,20 +9,31 @@ on:
         type: string
         default: a6efe5286f070ec26a8a706d06d7f7d16d7f8e14
         required: true
+      desktop_run_id:
+        description: Optional successful Desktop validation builds run to test the same Windows installer bytes
+        type: string
+        required: false
 
 permissions:
+  actions: read
   contents: read
 
 jobs:
   install:
+    name: Windows ${{ matrix.scenario }}
     runs-on: windows-latest
     timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [upgrade, fresh]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
           fetch-depth: 0
       - name: Validate the baseline revision
+        if: matrix.scenario == 'upgrade'
         id: baseline
         shell: pwsh
         env:
@@ -33,6 +45,7 @@ jobs:
           if ((git rev-parse HEAD) -eq $env:BASELINE_COMMIT) { throw 'Choose an earlier desktop release.' }
           "commit=$env:BASELINE_COMMIT" >> $env:GITHUB_OUTPUT
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        if: matrix.scenario == 'upgrade'
         with:
           ref: ${{ steps.baseline.outputs.commit }}
           path: installer-baseline
@@ -41,10 +54,9 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            installer-baseline/package-lock.json
+          cache-dependency-path: package-lock.json
       - name: Build baseline setup
+        if: matrix.scenario == 'upgrade'
         working-directory: installer-baseline
         run: |
           npm ci
@@ -52,15 +64,42 @@ jobs:
           npm run desktop:make -- --arch=x64
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065b # v5.6.0
         id: pdf-python
+        if: inputs.desktop_run_id == ''
         with:
           python-version: '3.11'
           architecture: x64
       - name: Build candidate setup
+        if: inputs.desktop_run_id == ''
         env:
           ZLIB_PDF_BUILD_PYTHON: ${{ steps.pdf-python.outputs.python-path }}
         run: |
           npm ci
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run desktop:make -- --arch=x64
+      - name: Download the validated candidate installer
+        if: inputs.desktop_run_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DESKTOP_RUN_ID: ${{ inputs.desktop_run_id }}
+        run: |
+          if ($env:DESKTOP_RUN_ID -notmatch '^[0-9]+$') { throw 'Desktop run ID must be numeric.' }
+          $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:DESKTOP_RUN_ID" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $run.conclusion -ne 'success' -or $run.path -ne '.github/workflows/desktop.yml' -or $run.head_branch -ne 'main') { throw 'Use a successful Desktop validation builds run from main.' }
+          gh run download $env:DESKTOP_RUN_ID --name desktop-validation-windows-x64 --dir candidate-artifact
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $evidence = @(Get-ChildItem candidate-artifact -Recurse -File -Filter build-evidence.json)
+          $setup = @(Get-ChildItem candidate-artifact -Recurse -File -Filter Z-Library-Setup.exe)
+          if ($evidence.Count -ne 1 -or $setup.Count -ne 1) { throw 'The desktop artifact must contain one installer and one build record.' }
+          $record = Get-Content -Raw -LiteralPath $evidence[0].FullName | ConvertFrom-Json
+          $manifest = Get-Content -Raw -LiteralPath package.json | ConvertFrom-Json
+          $hash = (Get-FileHash -LiteralPath $setup[0].FullName -Algorithm SHA256).Hash
+          if ($record.commit -ne $run.head_sha -or $record.version -ne $manifest.version -or $record.installer.sha256 -ne $hash) { throw 'Installer hash, source commit or version does not match.' }
+          $target = 'out/make/squirrel.windows/x64'
+          New-Item -ItemType Directory -Force -Path $target | Out-Null
+          Copy-Item -LiteralPath $setup[0].FullName -Destination $target
       - name: Install, upgrade and uninstall
+        if: matrix.scenario == 'upgrade'
         run: node scripts/check-windows-install.mjs installer-baseline/package.json installer-baseline/out/make/squirrel.windows/x64/Z-Library-Setup.exe package.json out/make/squirrel.windows/x64/Z-Library-Setup.exe --offline-conversion
+      - name: Verify a fresh candidate install
+        if: matrix.scenario == 'fresh'
+        run: node scripts/check-windows-install.mjs --fresh-only - package.json out/make/squirrel.windows/x64/Z-Library-Setup.exe
