@@ -11,6 +11,10 @@ on:
         description: Successful Windows install acceptance run for that artifact
         type: string
         required: true
+      draft_tag:
+        description: Optional existing draft release tag to receive the verified assets
+        type: string
+        required: false
 
 permissions:
   actions: read
@@ -68,3 +72,43 @@ jobs:
           name: staged-desktop-release
           path: release/
           if-no-files-found: error
+
+  upload:
+    if: github.ref == 'refs/heads/main' && inputs.draft_tag != ''
+    needs: stage
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      DRAFT_TAG: ${{ inputs.draft_tag }}
+    steps:
+      - name: Upload verified assets to the designated draft
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$DRAFT_TAG" =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ ]]
+          gh run download "$GITHUB_RUN_ID" --name staged-desktop-release --dir release
+          cd release
+          version=${DRAFT_TAG#v}
+          windows="ZlibraryNo-$version-windows-x64-setup.exe"
+          macos="ZlibraryNo-$version-macos-arm64.dmg"
+          test -f "$windows" && test -f "$macos"
+          sha256sum --check SHA256SUMS.txt
+          commit=$(cat SOURCE-COMMIT.txt)
+          draft=$(gh release view "$DRAFT_TAG" --json isDraft,isPrerelease,targetCommitish,assets)
+          jq -e --arg commit "$commit" '.isDraft and .isPrerelease and .targetCommitish == $commit' <<< "$draft" >/dev/null
+          pending=()
+          for name in "$windows" "$macos" SHA256SUMS.txt; do
+            asset=$(jq -c --arg name "$name" '.assets[] | select(.name == $name)' <<< "$draft")
+            if [[ -z "$asset" ]]; then
+              pending+=("$name")
+            else
+              hash=$(sha256sum "$name" | cut -d ' ' -f 1)
+              jq -e --arg digest "sha256:$hash" '.state == "uploaded" and .digest == $digest' <<< "$asset" >/dev/null
+            fi
+          done
+          if (( ${#pending[@]} )); then gh release upload "$DRAFT_TAG" "${pending[@]}"; fi
