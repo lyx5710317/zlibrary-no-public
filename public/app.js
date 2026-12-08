@@ -389,6 +389,42 @@ function selection() {
 function coverUrl(value) {
   try { const url = new URL(value, location.origin); return value && !url.username && !url.password && (url.protocol === 'https:' || url.origin === location.origin) ? url.href : ''; } catch { return ''; }
 }
+const searchCoverCache = new Map();
+const searchCoverCacheLimit = 64;
+
+function renderSearchCovers(grid) {
+  const eagerCount = state.layout === 'list' ? 3 : 6;
+  const highPriorityCount = state.layout === 'list' ? 2 : 3;
+  for (const [index, book] of state.books.entries()) {
+    const src = coverUrl(book.cover);
+    if (!src) continue;
+    const key = JSON.stringify([book.id, src]);
+    let image = searchCoverCache.get(key);
+    const reuse = image && !image.isConnected;
+    if (!reuse) {
+      image = document.createElement('img');
+      image.className = 'book-cover-image';
+      image.decoding = 'async';
+      image.referrerPolicy = 'no-referrer';
+      image.addEventListener('load', () => image.parentElement?.classList.add('has-image'), { once: true });
+      image.addEventListener('error', () => {
+        if (searchCoverCache.get(key) === image) searchCoverCache.delete(key);
+        image.remove();
+      }, { once: true });
+    }
+    image.alt = `${book.title} 的封面`;
+    image.loading = index < eagerCount ? 'eager' : 'lazy';
+    image.fetchPriority = index < highPriorityCount ? 'high' : 'auto';
+    const link = grid.children[index].querySelector('.book-cover-link');
+    link.before(image);
+    if (reuse) link.parentElement.classList.toggle('has-image', image.complete && image.naturalWidth > 0);
+    else image.src = src;
+    searchCoverCache.delete(key);
+    searchCoverCache.set(key, image);
+  }
+  while (searchCoverCache.size > searchCoverCacheLimit) searchCoverCache.delete(searchCoverCache.keys().next().value);
+}
+
 function applyLayout() {
   const grid = $('#book-grid');
   grid.classList.toggle('grid-view', state.layout === 'grid');
@@ -429,9 +465,12 @@ for (const button of searchLayoutButtons) button.onclick = () => saveSearchLayou
 void restoreSearchLayout();
 
 function renderBooks() {
-  $('#book-grid').innerHTML = state.books.map((book, index) => {
+  const grid = $('#book-grid');
+  // Cached images should not retain the detached book cards after a redraw.
+  for (const image of grid.querySelectorAll('.book-cover-image')) image.remove();
+  grid.innerHTML = state.books.map((book, index) => {
     const { id, author, language, year, edition, size, format } = book;
-    const title = escapeHtml(book.title), cover = coverUrl(book.cover);
+    const title = escapeHtml(book.title);
     const authorLabel = escapeHtml(author || '作者未知');
     const selected = state.selected.has(id);
     const metadata = [year, languages[language] || language, edition, size].filter(Boolean).map(escapeHtml).join(' · ') || '元数据待核对';
@@ -443,7 +482,6 @@ function renderBooks() {
         ${moreButton('《' + title + '》的更多操作')}
         <input type="checkbox" class="cover-check" data-book-index="${index}" aria-label="选择 ${title}" ${selected ? 'checked' : ''}>
         <div class="cover-book" aria-hidden="true"><strong>${title}</strong><small>暂无封面</small></div>
-        ${cover ? `<img class="book-cover-image" src="${escapeHtml(cover)}" alt="${title} 的封面" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : ''}
         <button class="book-cover-link" type="button" data-search-book-index="${index}" aria-label="查看《${title}》详情" title="${title}"></button>
       </div>
       <div class="book-content">
@@ -458,14 +496,9 @@ function renderBooks() {
       </div>
     </article>`;
   }).join('');
-  $$('#book-grid .book-cover-image').forEach(img => {
-    const loaded = () => img.closest('.cover').classList.add('has-image');
-    const failed = () => img.remove();
-    img.addEventListener('load', loaded, { once: true });
-    img.addEventListener('error', failed, { once: true });
-    if (img.complete) { if (img.naturalWidth) loaded(); else failed(); }
-  });
-  applyLayout(); renderComparison(); selection();
+  applyLayout();
+  renderSearchCovers(grid);
+  renderComparison(); selection();
 }
 function renderComparison(moveFocus = false) {
   const { comparedEdition, editionGroups } = activeSearchTab();
@@ -799,6 +832,7 @@ function resetSearchResults(tab) {
 }
 
 function resetAllSearchResults() {
+  searchCoverCache.clear();
   for (const tab of searchTabs) {
     resetSearchResults(tab);
     tab.scrollY = 0;

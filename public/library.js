@@ -25,6 +25,9 @@ const labels = {
   invalid: '文件格式待核对',
 };
 const languages = { chinese: '中文', english: '英语', japanese: '日语', french: '法语', german: '德语', spanish: '西班牙语' };
+const libraryDates = new Intl.DateTimeFormat('zh-CN', {
+  year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, mark => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 })[mark]);
@@ -118,12 +121,22 @@ function bookHeading(item) {
   return `<h3 title="${title}">${title}</h3>`;
 }
 
+function bookTime(value, estimated = false) {
+  const time = typeof value === 'string' ? Date.parse(value) : NaN;
+  if (!Number.isFinite(time)) return '未记录';
+  return `<time datetime="${new Date(time).toISOString()}">${libraryDates.format(time)}</time>${estimated ? '（约）' : ''}`;
+}
+
 function row(item) {
   const details = metadata(item);
   const filename = escapeHtml(item.filename);
   return `<article class="library-row" data-library-id="${escapeHtml(item.id)}">
     ${coverButton(item)}<div class="library-book">${bookHeading(item)}
-    ${details ? `<p title="${details}">${details}</p>` : ''}<p title="${filename}">${filename}</p>${availability(item)}</div>
+    ${details ? `<p title="${details}">${details}</p>` : ''}<p title="${filename}">${filename}</p>
+    <dl class="library-book-dates">
+      <div><dt>添加时间</dt><dd>${bookTime(item.addedAt, item.addedAtEstimated)}</dd></div>
+      <div><dt>下载时间</dt><dd>${bookTime(item.downloadedAt)}</dd></div>
+    </dl>${availability(item)}</div>
     <span class="format-tag" data-format="${escapeHtml(item.format)}">${escapeHtml(formatLabel(item))}</span>${fileActions(item, true)}${bookMenu(item)}</article>`;
 }
 

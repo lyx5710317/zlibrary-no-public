@@ -1035,6 +1035,9 @@ button.search-tab-close { flex: 0 0 auto; inline-size: 24px; block-size: 24px; m
 }
 .library-row { align-items: center; padding: 7px 10px; border-radius: 0; border-width: 0 0 1px; }
 .library-row > .library-cover-open { width: 36px; flex: none; }
+.library-book-dates { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 3px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.library-book-dates > div { display: flex; flex-wrap: wrap; column-gap: 6px; }
+.library-book-dates dd { margin: 0; font-variant-numeric: tabular-nums; }
 .library-results[data-display="list"] { gap: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .book-meta, .book-author { font-size: 11px; }
 .cover-book { transform: none; }

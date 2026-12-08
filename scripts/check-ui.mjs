@@ -79,17 +79,31 @@ try {
   assert.ok((await page.locator('.library-grid-card').first().boundingBox()).width < 180);
   await page.locator('[data-library-layout="list"]').click();
   await page.locator('#local-library-results .library-row').first().waitFor();
+  const demoDates = page.locator('.library-row .library-book-dates').first();
+  assert.deepEqual(await demoDates.locator('dt').allTextContents(), ['添加时间', '下载时间']);
+  assert.equal(await demoDates.locator('time').count(), 2);
 
   const longTitle = '拉普拉斯的魔女【' + '这是一段用来验证超长书名自动省略的内容。'.repeat(10) + '】';
   const libraryItems = Array.from({ length: 12 }, (_, index) => {
     const title = index ? `书籍 ${index + 1}` : longTitle;
     return { id: `layout-${index}`, title, filename: title + '.epub', format: 'EPUB', author: '作者', availability: index === 10 ? 'missing' : 'available' };
   });
-  libraryItems[1] = { ...libraryItems[1], format: 'TXT', filename: '书籍 2.txt', derivedFrom: libraryItems[0].id };
+  libraryItems[1] = {
+    ...libraryItems[1], format: 'TXT', filename: '书籍 2.txt', derivedFrom: libraryItems[0].id,
+    addedAt: '2026-11-12T00:00:00.000Z', addedAtEstimated: true, downloadedAt: null,
+  };
   const libraryRoute = '**/api/library?*';
   await page.route(libraryRoute, route => route.fulfill({ json: { items: libraryItems, page: 1, pages: 1, total: libraryItems.length } }));
   await page.locator('#local-library-refresh').click();
   await page.waitForFunction(() => document.querySelectorAll('#local-library-results .library-row').length === 12);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const savedDates = page.locator('.library-row .library-book-dates').nth(1);
+  assert.equal(await savedDates.locator('time').getAttribute('datetime'), libraryItems[1].addedAt);
+  assert.match(await savedDates.locator('dd').first().innerText(), /（约）$/);
+  assert.equal(await savedDates.locator('dd').nth(1).innerText(), '未记录');
+  assert.ok(await savedDates.evaluate(dates => dates.scrollWidth <= dates.clientWidth));
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.setViewportSize({ width: 1440, height: 1080 });
   const unavailable = page.locator('.library-row').nth(10);
   await unavailable.click({ button: 'right' });
   assert.deepEqual(await page.getByRole('menuitem').allTextContents(), ['查看详情']);

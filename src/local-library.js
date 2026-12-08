@@ -18,6 +18,25 @@ function normalized(value, size) {
   return typeof value === 'string' ? value.trim().slice(0, size) : '';
 }
 
+function timestamp(value) {
+  const time = typeof value === 'string' ? Date.parse(value) : NaN;
+  return Number.isFinite(time) ? new Date(time).toISOString() : null;
+}
+
+function downloadTime(job) {
+  return job.status === 'completed' && !job.reused && !job.linkedFile ? timestamp(job.finishedAt) : null;
+}
+
+function libraryDates(entry) {
+  const exactAddedAt = timestamp(entry.addedAt);
+  const addedAt = exactAddedAt || timestamp(entry.completedAt);
+  return {
+    addedAt,
+    downloadedAt: timestamp(entry.downloadedAt),
+    addedAtEstimated: !!addedAt && !exactAddedAt && entry.jobs.length > 0,
+  };
+}
+
 function fileFormat(filename, demo) {
   if (demo && filename.toLowerCase().endsWith('.demo.txt')) return 'DEMO';
   if (filename.toLowerCase().endsWith('.demo.txt')) return '';
@@ -253,6 +272,7 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
         // A present symlink is kept at its recorded path so it fails the open check.
         const metadata = nativePath(file) ? await lstat(file).catch(() => null) : null;
         const canonical = metadata?.isFile() ? await realpath(file).catch(() => file) : file;
+        const downloadedAt = downloadTime(job);
         let entry = canonical ? files.get(pathKey(canonical)) : undefined;
         if (!entry) {
           entry = {
@@ -267,11 +287,13 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
             jobs: [],
             editions: [],
             completedAt: normalized(job.finishedAt || job.createdAt, 50),
+            addedAt: new Date().toISOString(),
           };
           next.push(entry);
           if (canonical) files.set(pathKey(canonical), entry);
         }
         entry.jobs.push(job.id);
+        if (downloadedAt && (!entry.downloadedAt || downloadedAt < entry.downloadedAt)) entry.downloadedAt = downloadedAt;
         const coverSource = bookCoverUrl(book.cover, book.url);
         if (coverSource && !entry.coverSource) entry.coverSource = coverSource;
         const key = editionKey(book.url);
@@ -301,6 +323,7 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
       const source = demo ? '' : bookCoverUrl(entry.coverSource);
       const cover = embedded || source ? { cover: `/api/library/covers/${id}?v=${coverVersion(embedded, source)}` } : {};
       return { id, title, author, format, year, language, filename, availability: file.availability, canRelink: !!format,
+        ...libraryDates(entry),
         ...(derivedFrom && { derivedFrom }), ...(entry.localConversionJobId && { converted: true }), ...cover };
     }));
     return { items, query, format, page: current, total: matching.length, pages, warning };
@@ -454,10 +477,11 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
         throw new Error('转换文件已关联到书库中的其他记录');
       }
       const { title, author, year, language, coverSource } = source;
+      const addedAt = new Date().toISOString();
       const derived = {
         id: randomUUID(), title, author, year, language, coverSource,
         filename: output.filename, format: output.format, file: output.file,
-        jobs: [], editions: [], completedAt: new Date().toISOString(),
+        jobs: [], editions: [], completedAt: addedAt, addedAt,
         ...(fromLocalFile ? { localConversionJobId: jobId } : { derivedFrom: sourceId, conversionJobId: jobId }),
       };
       await save([...entries, derived]);
@@ -506,6 +530,18 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
     });
   }
 
-  await sync();
+  const initialJobs = getJobs();
+  const recoveredDownloads = new Map();
+  for (const job of initialJobs) {
+    const entry = lookup.byId.get(lookup.byDownloadJob.get(job.id));
+    if (!entry || entry.downloadedAt) continue;
+    const time = downloadTime(job);
+    if (time && (!recoveredDownloads.has(entry.id) || time < recoveredDownloads.get(entry.id))) recoveredDownloads.set(entry.id, time);
+  }
+  if (recoveredDownloads.size) {
+    await save(entries.map(entry => recoveredDownloads.has(entry.id)
+      ? { ...entry, downloadedAt: recoveredDownloads.get(entry.id) } : entry), { transient: true });
+  }
+  await sync(initialJobs);
   return { sync, list, bookDetails, known, findExisting, resolve, cover, idForJob, relink, conversionSource, conversionWorkKey, addDerived, derivedIdForJob };
 }

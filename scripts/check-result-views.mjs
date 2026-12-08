@@ -4,11 +4,12 @@ import { mkdir } from 'node:fs/promises';
 const origin = process.env.TEST_ORIGIN || 'http://127.0.0.1:3210';
 const live = process.argv.includes('--live');
 const longTitle = '这是一段用来检查紧凑网格标题截断的文字'.repeat(5);
+const releaseFirstCover = Promise.withResolvers();
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1080 } });
   const errors = []; let submitted = null, retried = false;
-  let savedSearchLayout = null, searchRequest;
+  let savedSearchLayout = null, searchRequest, firstCoverRequests = 0;
   page.on('pageerror', error => errors.push(error.message));
   // Never create real download jobs in a display test, including --live.
   await page.route('**/api/queue/add', route => { submitted = route.request().postDataJSON().books; return route.fulfill({ json: { added: submitted.length, skipped: 0 } }); });
@@ -31,6 +32,7 @@ try {
       id: `/book/${index + 6}/test`,
       url: `https://zh.z-library.sk/book/${index + 6}/test`,
       title: index === 0 ? longTitle : `网格样本 ${index + 6}`,
+      cover: index === 6 ? 'https://covers.example/later.png' : '',
     }))];
     await page.route('**/api/search', route => {
       searchRequest = route.request().postDataJSON();
@@ -52,7 +54,17 @@ try {
       } });
     });
     await page.route('**/api/library/known', route => route.fulfill({ json: { books: [{ url: books[3].url, format: books[3].format }] } }));
-    await page.route('https://covers.example/good.png', route => route.fulfill({ contentType: 'image/png', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64') }));
+    const coverImage = {
+      contentType: 'image/png',
+      headers: { 'Cache-Control': 'no-store' },
+      body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64'),
+    };
+    await page.route('https://covers.example/good.png', async route => {
+      firstCoverRequests++;
+      await releaseFirstCover.promise;
+      await route.fulfill(coverImage);
+    });
+    await page.route('https://covers.example/later.png', route => route.fulfill(coverImage));
     await page.route('https://covers.example/missing.png', route => route.fulfill({ status: 404, body: 'not found' }));
   }
   await page.goto(origin);
@@ -63,9 +75,17 @@ try {
   await page.locator('#query').fill(live ? 'Pride and Prejudice' : 'test');
   await page.locator('#search-submit').click();
   await page.waitForSelector('.book-card', { timeout: 60000 });
+  const firstCover = page.locator('.book-card').first().locator('.book-cover-image');
+  if (!live) {
+    assert.equal(await page.locator('.book-card h3').first().isVisible(), true, 'Titles must be readable while covers are downloading');
+    assert.equal(await firstCover.getAttribute('loading'), 'eager');
+    assert.equal(await firstCover.getAttribute('fetchpriority'), 'high');
+    releaseFirstCover.resolve();
+  }
   await page.waitForSelector('.cover.has-image', { timeout: 30000 });
   assert.ok(await page.locator('.has-image .book-cover-image').first().evaluate(img => img.naturalWidth > 0));
   if (!live) {
+    await firstCover.evaluate(img => { img.dataset.loadedFixtureCover = 'true'; });
     await page.waitForFunction(() => document.querySelectorAll('.book-card')[1].querySelector('.book-cover-image') === null);
     assert.equal(await page.locator('.book-card').nth(1).locator('.cover-book').isVisible(), true);
     assert.equal(await page.locator('.book-card').nth(2).locator('.cover-book').isVisible(), true);
@@ -109,6 +129,9 @@ try {
     assert.equal(await page.locator('#selected-count').innerText(), '1');
     await page.locator('#prev-page').click();
     await page.getByText('第 1 页', { exact: true }).waitFor();
+    assert.equal(await firstCover.getAttribute('data-loaded-fixture-cover'), 'true', 'Returning to the first page must reuse its loaded cover');
+    assert.equal(await firstCover.evaluate(img => img.parentElement.classList.contains('has-image')), true);
+    assert.equal(firstCoverRequests, 1, 'Returning to the first page must not request the loaded cover again');
     assert.equal(await page.locator('.cover-check').first().isChecked(), true);
     await page.locator('[data-layout="cover"]').click();
   }
@@ -150,6 +173,9 @@ try {
     await page.locator('#search-submit').click();
     const cards = page.locator('.book-card');
     await cards.nth(11).waitFor();
+    const laterCover = cards.nth(11).locator('.book-cover-image');
+    assert.equal(await laterCover.getAttribute('loading'), 'lazy');
+    assert.equal(await laterCover.getAttribute('fetchpriority'), 'auto');
     const coverStage = cards.first().locator('.cover');
     assert.equal(await coverStage.evaluate(cover => getComputedStyle(cover).backgroundColor), 'rgba(0, 0, 0, 0)',
       'Grid covers must not sit on a full-width colored backing');
@@ -332,4 +358,4 @@ try {
   assert.deepEqual(errors, []);
   if (!live) console.log('PASS (fixtures): compact card sizing, responsive grid density, sidebar status, keyboard login, focus recheck, disconnect/recovery, dark/mobile layout, and footer placement.');
   console.log(`PASS (${live ? 'real website + real covers' : 'fixtures'}): cover/grid/list, saved layout, selection, edition comparison, local badges, individual/bulk queue actions, retry/empty search, and mobile width. No books downloaded.`);
-} finally { await browser.close(); }
+} finally { releaseFirstCover.resolve(); await browser.close(); }

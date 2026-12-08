@@ -25,19 +25,24 @@ test('backfills, deduplicates one physical path and keeps the saved index after 
   const { dataDir, jobs, options } = await fixture();
   const file = path.join(dataDir, 'saved.pdf');
   await writeFile(file, pdf);
-  jobs.push(completed(file, '123'), completed(file, '456'), { ...completed(file, '789'), status: 'failed' });
+  jobs.push(completed(file, '123'), { ...completed(file, '456'), reused: true, finishedAt: '2026-11-13T00:00:00.000Z' },
+    { ...completed(file, '789'), status: 'failed' });
+  const beforeIndexing = Date.now();
   const library = await createLocalLibrary(options);
   const list = await library.list({ query: '演示作者', format: 'pdf' });
   assert.equal(list.total, 1);
   assert.equal(list.items[0].title, '阅读手册 123');
   assert.equal(list.items[0].availability, 'available');
   assert.equal(list.items[0].filename, 'saved.pdf');
+  assert.equal(list.items[0].downloadedAt, jobs[0].finishedAt);
+  assert.ok(Date.parse(list.items[0].addedAt) >= beforeIndexing);
+  assert.equal(list.items[0].addedAtEstimated, false);
   assert.equal(Object.hasOwn(list.items[0], 'file'), false);
   const id = list.items[0].id;
   assert.equal(await library.sync(), false);
   jobs.length = 0;
   const restarted = await createLocalLibrary(options);
-  assert.equal((await restarted.list()).items[0].id, id);
+  assert.deepEqual((await restarted.list()).items[0], list.items[0]);
   assert.equal((await restarted.resolve(id)).file, await realpath(file));
   assert.deepEqual(await restarted.known([{ url: rootUrl + '/book/456/changed-name?query=other', format: 'PDF' }]), [
     { url: rootUrl + '/book/456/changed-name?query=other', format: 'PDF' },
@@ -47,6 +52,30 @@ test('backfills, deduplicates one physical path and keeps the saved index after 
     { url: 'https://other.example/book/456/changed-name', format: 'PDF' },
     { url: rootUrl + '/book/789/changed-name', format: 'PDF' },
   ]), []);
+});
+
+test('recovers legacy download times from completed transfers and keeps estimated addition times distinct', async t => {
+  const { dataDir, jobs, options } = await fixture();
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  const completedAt = '2026-11-14T11:00:00.000Z';
+  const entries = ['downloaded', 'reused', 'no-history'].map(job => ({
+    id: randomUUID(), file: null, filename: job + '.pdf', title: job, format: 'PDF',
+    author: '', year: '', language: '', jobs: [job], editions: [], completedAt,
+  }));
+  jobs.push(completed('downloaded.pdf', 'downloaded'), { ...completed('reused.pdf', 'reused'), reused: true });
+  const downloadedAt = jobs[0].finishedAt;
+  await writeFile(path.join(dataDir, 'local-library.json'), JSON.stringify({ version: 1, entries }));
+
+  await createLocalLibrary(options);
+  jobs.length = 0;
+  const restarted = await createLocalLibrary(options);
+  const { items } = await restarted.list();
+  for (const item of items) {
+    assert.equal(item.addedAt, completedAt);
+    assert.equal(item.addedAtEstimated, true);
+    assert.equal(item.downloadedAt, item.title === 'downloaded' ? downloadedAt : null);
+  }
+  assert.equal(items.length, entries.length);
 });
 
 test('download lookups reuse the catalog and register only the requested newly completed book', async t => {
@@ -128,6 +157,9 @@ test('registers a validated conversion once without treating it as the original 
   assert.equal(items.length, 1);
   assert.equal(items[0].derivedFrom, sourceId);
   assert.equal(items[0].author, original.book.author);
+  assert.ok(Number.isFinite(Date.parse(items[0].addedAt)));
+  assert.equal(items[0].addedAtEstimated, false);
+  assert.equal(items[0].downloadedAt, null);
   assert.equal(Object.hasOwn(items[0], 'conversionJobId'), false);
   assert.deepEqual(await library.known([{ ...original.book, format: 'TXT' }]), []);
   assert.equal((await library.findExisting([original.book])).get(original.book.url).file, await realpath(input));
