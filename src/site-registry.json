@@ -1,0 +1,21 @@
+{
+  "manifest": {
+    "version": 1,
+    "expiresAt": "2027-03-12",
+    "sites": [
+      {
+        "origin": "https://zh.z-library.sk",
+        "status": "verified",
+        "reviewedAt": "2026-12-12",
+        "source": "https://meledee.com/2025/04/4631.html"
+      },
+      {
+        "origin": "https://z-lib.sk",
+        "status": "verified",
+        "reviewedAt": "2026-12-12",
+        "source": "https://mastodon.social/@Z_Lib_official/115982676684123606"
+      }
+    ]
+  },
+  "signature": "N0Dh6MtUyIQDLQ/V2t+rbA6VZSSwhIkZ8tSRflYoaHWgWTrZuSPZwN3NNdyS/1Suvni521sZJuMK4s4SpYjTCg=="
+}
