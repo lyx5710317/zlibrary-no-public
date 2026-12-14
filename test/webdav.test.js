@@ -4,6 +4,7 @@ import { readFile, readdir, writeFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { webdavFixture } from './fixtures/webdav.js';
+import { webdavClient } from '../src/webdav-client.js';
 
 async function setup(t) {
   const fixture = await webdavFixture();
@@ -91,6 +92,31 @@ test('folder confinement, invalid addresses, DAV XML and unsafe names', async t 
   await assert.rejects(api('webdav/list', {}), /目录信息/);
   faults.xml = '<html>Login</html>';
   await assert.rejects(api('webdav/test', config), /目录信息/);
+});
+
+test('a fast PUT response cannot overtake the source finishing its final read', async t => {
+  const fixture = await webdavFixture();
+  t.after(() => fixture.close());
+  const { config, files } = fixture;
+  const client = webdavClient(config, config.password, new AbortController().signal);
+  let finished = false;
+  async function* source() {
+    yield Buffer.from('a');
+    yield Buffer.from('bc');
+    // The HTTP peer can reply as soon as it has received Content-Length bytes.
+    await delay(80);
+    finished = true;
+  }
+  await client.upload('short.txt', source(), 3, async name => {
+    assert.equal(finished, true);
+    assert.equal(files.get(name).toString(), 'abc');
+  });
+  assert.equal(files.get('short.txt').toString(), 'abc');
+  for (const size of [2, 4]) {
+    await assert.rejects(client.upload('wrong.txt', source(), size, () => assert.fail('unexpected verification')), /上传内容/);
+    assert.equal(files.has('wrong.txt'), false);
+  }
+  assert.ok(![...files.keys()].some(name => name.endsWith('.part')));
 });
 
 test('numbered WebDAV conflicts preserve full Unicode characters at the byte limit', async t => {

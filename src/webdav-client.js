@@ -163,6 +163,22 @@ function parseListing(xml, requested, directory) {
 }
 
 // Construct every URL locally. Server-provided hrefs are only used to extract direct child names.
+// With Content-Length a fast server can close the connection before the file stream
+// has finished its asynchronous EOF read. Hold at most the final chunk until EOF
+// so pipeline can finish the request without reporting a spurious premature close.
+async function* uploadChunks(source, expected) {
+  let total = 0, last;
+  for await (const chunk of source) {
+    if (!chunk.length) continue;
+    total += chunk.length;
+    if (total > expected) throw new SyncError('上传内容超过预期大小，未提交。');
+    if (total === expected) last = chunk;
+    else yield chunk;
+  }
+  if (!last) throw new SyncError('上传内容不完整，未提交。');
+  yield last;
+}
+
 export function webdavClient(settings, password, signal, trackTemporary) {
   let pinned;
   const root = settings.server + remotePath(settings.folder.slice(1)).map(part => encodeURIComponent(part) + '/').join('');
@@ -286,7 +302,8 @@ export function webdavClient(settings, password, signal, trackTemporary) {
     try {
       await request('PUT', temporary, {
         headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': bytes, 'If-None-Match': '*' },
-        body, accept: [200, 201, 204], timeout: 3_600_000,
+        body: Buffer.isBuffer(body) ? body : uploadChunks(body, bytes),
+        accept: [200, 201, 204], timeout: 3_600_000,
       });
       created = true;
       const { self } = await inspect(tempName);
