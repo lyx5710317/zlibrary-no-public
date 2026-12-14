@@ -1,6 +1,8 @@
 import { bindBookMenus, icon, moreButton } from './ui-controls.js';
 import { conversionOutputFormat, openConversion, supportsBookExport } from './conversion.js';
 import { sendToCalibreNo, supportsCalibreNoHandoff } from './calibreno-handoff.js';
+import { uploadToWebdav } from './webdav.js';
+import { clearSelection, installLibraryTools, libraryFilters, renderChoices, updateLanguages } from './library-tools.js';
 
 const libraryView = document.querySelector('#view-library');
 const searchForm = document.querySelector('#local-library-search');
@@ -50,6 +52,7 @@ bookDialog.addEventListener('keydown', event => {
 });
 
 function notice(message, error = false, target = status) {
+  delete target.dataset.webdav;
   target.textContent = message || '';
   target.hidden = !message;
   target.classList.toggle('danger', error);
@@ -57,11 +60,20 @@ function notice(message, error = false, target = status) {
 
 function formatLabel(item) {
   const label = item.format === 'DEMO' ? '演示' : (item.format || '未知');
+  if (item.source === 'webdav') return label + ' · WebDAV';
   return item.derivedFrom || item.converted ? label + ' · 转换版' : label;
 }
 
 function metadata(item) {
-  return [item.author, item.year, languages[item.language] || item.language].filter(Boolean).map(escapeHtml).join(' · ');
+  return [item.author, item.year, item.languageLabel || languages[item.language] || item.language].filter(Boolean).map(escapeHtml).join(' · ');
+}
+
+function libraryInfo(item) {
+  const origin = { local: item.mode === 'link' ? '本地关联' : '本地导入', download: '网站下载', webdav: 'WebDAV', conversion: '转换生成' };
+  const size = item.bytes && (item.bytes < 1024 ? item.bytes + ' B' : item.bytes < 1048576
+    ? Math.ceil(item.bytes / 1024) + ' KB' : (item.bytes / 1048576).toFixed(1) + ' MB');
+  const state = { synced: '上次核对一致', changed: '本地有变化', pending: '同步队列中', failed: '同步失败' };
+  return [origin[item.source], size, state[item.syncStatus]].filter(Boolean).join(' · ');
 }
 
 function coverArt(item) {
@@ -87,6 +99,7 @@ function bookActions(item) {
       ? { action: 'open', label: '打开文件', icon: 'bookopen', compact: true }
       : { action: 'save', label: '保存副本', icon: 'download', compact: true });
     actions.push({ action: 'transfer', label: '发送到…', icon: 'send', compact: true });
+    if (item.format !== 'DEMO') actions.push({ action: 'webdav', label: '上传到 WebDAV', icon: 'upload' });
     if (supportsCalibreNoHandoff(item.format)) actions.push({ action: 'calibreno', label: '送到 CalibreNo', icon: 'send' });
     if (conversionOutputFormat(item.format)) actions.push({ action: 'convert', label: '转换…', icon: 'replace' });
     if (supportsBookExport(item.format)) actions.push({ action: 'export', label: '导出…', icon: 'upload' });
@@ -133,6 +146,7 @@ function row(item) {
   return `<article class="library-row" data-library-id="${escapeHtml(item.id)}">
     ${coverButton(item)}<div class="library-book">${bookHeading(item)}
     ${details ? `<p title="${details}">${details}</p>` : ''}<p title="${filename}">${filename}</p>
+    <p>${escapeHtml(libraryInfo(item))}</p>
     <dl class="library-book-dates">
       <div><dt>添加时间</dt><dd>${bookTime(item.addedAt, item.addedAtEstimated)}</dd></div>
       <div><dt>下载时间</dt><dd>${bookTime(item.downloadedAt)}</dd></div>
@@ -155,9 +169,11 @@ function coverTile(item) {
 const layouts = { cover: coverTile, grid: gridCard, list: row };
 
 function renderBooks() {
-  const emptyMessage = criteria.query || criteria.format ? '没有符合条件的书籍' : '下载完成的书籍会显示在这里';
+  const emptyMessage = ['query', 'format', 'source', 'version', 'language', 'availability', 'syncStatus'].some(key => criteria[key])
+    ? '没有符合条件的书籍' : '下载或导入的书籍会显示在这里';
   results.dataset.display = layout;
   results.innerHTML = items.length ? items.map(layouts[layout]).join('') : `<p class="empty-inline">${emptyMessage}</p>`;
+  renderChoices(items);
 }
 
 function renderLayout(nextLayout) {
@@ -201,7 +217,34 @@ function renderDetails(item) {
   bookDetails.innerHTML = `<div class="library-book-summary">${coverArt(item)}<div class="library-book">
     <h2 id="library-book-title">${escapeHtml(item.title)}</h2>
     ${details ? `<p>${details}</p>` : ''}<p>${escapeHtml(item.filename)}</p>
+    <p>${escapeHtml([item.publisher, item.isbn && 'ISBN ' + item.isbn].filter(Boolean).join(' · '))}</p>
+    <p>${escapeHtml(libraryInfo(item))}</p>
+    <p>添加时间 ${bookTime(item.addedAt, item.addedAtEstimated)}</p>
+    ${item.downloadedAt ? '<p>下载时间 ' + bookTime(item.downloadedAt) + '</p>' : ''}
+    ${item.openedAt ? '<p>最近打开 ' + bookTime(item.openedAt) + '</p>' : ''}
     <span class="format-tag" data-format="${escapeHtml(item.format)}">${escapeHtml(formatLabel(item))}</span>${availability(item)}</div></div>${fileActions(item)}`;
+  if (item.editions?.length) {
+    const editions = document.createElement('div');
+    editions.className = 'library-editions';
+    editions.textContent = item.moreEditions ? '关联或相近版本' : '关联或相近版本 · ' + item.editions.length + ' 本';
+    const links = item.moreEditions ? [...item.editions, { id: item.id, filename: '查看全部版本…' }] : item.editions;
+    for (const edition of links) {
+      const button = document.createElement('button');
+      button.className = 'text-button';
+      button.type = 'button';
+      button.textContent = [edition.filename, edition.publisher, edition.year].filter(Boolean).join(' · ');
+      button.onclick = async () => {
+        try {
+          const response = await fetch('/api/library?' + new URLSearchParams({ bookId: edition.id }));
+          const result = await response.json();
+          if (!response.ok || result.items?.[0]?.id !== edition.id) throw new Error('找不到对应版本。');
+          if (detailBook === item && bookDialog.open) renderDetails(result.items[0]);
+        } catch (error) { notice(error.message, true, bookNotice); }
+      };
+      editions.append(button);
+    }
+    bookDetails.append(editions);
+  }
 }
 
 async function loadLibrary(target = requestedPage, feedback = '') {
@@ -213,7 +256,8 @@ async function loadLibrary(target = requestedPage, feedback = '') {
   refresh.disabled = previous.disabled = next.disabled = true;
   try {
     const search = new URLSearchParams({ ...criteria, page: target });
-    const response = await fetch('/api/library?' + search, { signal: AbortSignal.any([current.signal, AbortSignal.timeout(12_000)]) });
+    const timeout = criteria.availability || criteria.syncStatus || criteria.sort === 'bytes' ? 120_000 : 12_000;
+    const response = await fetch('/api/library?' + search, { signal: AbortSignal.any([current.signal, AbortSignal.timeout(timeout)]) });
     const data = await response.json();
     if (request !== current || current.signal.aborted) return;
     if (!response.ok || !Array.isArray(data.items)) throw new Error(data.error || '暂时无法读取本地书库');
@@ -221,6 +265,7 @@ async function loadLibrary(target = requestedPage, feedback = '') {
     pageCount = data.pages;
     title.textContent = '· ' + data.total + ' 本';
     items = data.items;
+    updateLanguages(data.languages);
     renderBooks();
     const openBook = bookDialog.open && items.find(item => item.id === bookDetails.dataset.libraryId);
     if (openBook) renderDetails(openBook);
@@ -241,9 +286,17 @@ async function loadLibrary(target = requestedPage, feedback = '') {
 }
 
 function submitSearch() {
-  criteria = { query: queryField.value.trim(), format: formatField.value };
+  const next = { query: queryField.value.trim(), format: formatField.value, ...libraryFilters() };
+  if (Object.keys(next).some(key => !['sort', 'direction'].includes(key) && next[key] !== (criteria[key] || ''))) clearSelection();
+  criteria = next;
   void loadLibrary(1);
 }
+
+installLibraryTools({
+  books: () => items, criteria: () => criteria, search: submitSearch, reload: loadLibrary,
+  render: renderBooks, closeDetails: () => bookDialog.close(),
+  reset() { queryField.value = formatField.value = ''; submitSearch(); },
+});
 
 searchForm.addEventListener('submit', event => { event.preventDefault(); submitSearch(); });
 formatField.addEventListener('change', submitSearch);
@@ -271,6 +324,20 @@ async function handleBookAction(event) {
 
 async function runBookAction(action, book, button, insideDialog = false) {
   const id = book.id;
+  if (action === 'webdav') {
+    const target = insideDialog ? bookNotice : status;
+    button.disabled = true;
+    notice('正在提交 WebDAV 上传任务…', false, target);
+    target.dataset.webdav = id;
+    try {
+      await uploadToWebdav(id);
+      if (target.dataset.webdav === id) target.textContent = '已加入 WebDAV 上传队列，可在「设置 → 同步」查看进度。';
+    } catch (error) {
+      if (target.dataset.webdav === id) notice(error.message, true, target);
+    }
+    finally { button.disabled = false; }
+    return;
+  }
   if (action === 'calibreno') {
     if (insideDialog && bookDialog.matches(':modal')) bookDialog.close();
     await sendToCalibreNo({ libraryId: id }, book.title);
@@ -324,6 +391,7 @@ async function runBookAction(action, book, button, insideDialog = false) {
 }
 
 bindBookMenus(results, '[data-library-id]', card => {
+  if (results.hasAttribute('data-selecting')) return [];
   const book = items.find(item => item.id === card.dataset.libraryId);
   if (!book) return [];
   const trigger = card.querySelector('.book-menu-trigger');
@@ -370,4 +438,16 @@ window.addEventListener('library:update', () => {
 
 window.addEventListener('calibreno:availability', () => {
   if (bookDialog.open && detailBook) renderDetails(detailBook);
+});
+
+window.addEventListener('webdav:update', ({ detail: job }) => {
+  if (criteria.syncStatus || layout === 'list' || bookDialog.open) window.dispatchEvent(new Event('library:update'));
+  if (job.direction !== 'upload') return;
+  for (const target of [status, bookNotice]) {
+    if (target.dataset.webdav !== job.libraryId) continue;
+    if (job.status === 'failed') notice(job.message, true, target);
+    else if (job.status === 'paused' || job.status === 'cancelled') notice(job.status === 'paused' ? '已暂停上传。' : '已取消上传。', false, target);
+    else if (target === bookNotice) notice((job.status === 'skipped' ? 'WebDAV 已有相同文件。' : '已上传到 WebDAV。') + (job.message || ''), false, target);
+    else notice('');
+  }
 });

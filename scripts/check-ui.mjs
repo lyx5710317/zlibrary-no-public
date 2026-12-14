@@ -105,6 +105,8 @@ try {
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.setViewportSize({ width: 1440, height: 1080 });
   const unavailable = page.locator('.library-row').nth(10);
+  await unavailable.scrollIntoViewIfNeeded();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await unavailable.click({ button: 'right' });
   assert.deepEqual(await page.getByRole('menuitem').allTextContents(), ['查看详情']);
   await page.keyboard.press('Escape');
@@ -286,12 +288,16 @@ try {
   await page.screenshot({ path: 'test-results/queue-desktop.png', fullPage: true });
   await page.locator('.nav[data-view="settings"]').click();
   await page.waitForSelector('#view-settings:not([hidden])');
-  assert.deepEqual(await page.locator('#view-settings .settings-section-title').allTextContents(), ['账号与站点', '下载', '传书', '外观', '诊断与本地数据']);
+  assert.deepEqual(await page.locator('#view-settings .settings-section-title').allTextContents(), ['账号与站点', '下载', '传书', '外观', '同步', '诊断与本地数据']);
   assert.equal(await page.locator('#quota-recovery-options').evaluate(element => element.open), false);
   const priorSettings = await (await context.request.get(`${origin}/api/state`)).json();
   await page.locator('[data-settings="download-settings-title"]').click();
   await page.locator('#download-concurrency').selectOption('3');
   await page.locator('[data-settings="site-settings-title"]').click();
+  await page.locator('#site-check').click();
+  await page.waitForFunction(() => document.querySelector('#site-check-result').dataset.status === 'demo');
+  await page.locator('#site-registry-refresh').click();
+  await page.getByText('已检查站点名单', { exact: true }).waitFor();
   const advancedBrowser = page.getByText('高级浏览器设置', { exact: true });
   assert.equal(await advancedBrowser.evaluate(summary => summary.parentElement.open), false);
   await advancedBrowser.click();

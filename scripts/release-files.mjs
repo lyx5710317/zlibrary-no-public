@@ -1,12 +1,20 @@
 import path from 'node:path';
 import { constants } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { lstat, readdir, readFile, mkdir, copyFile } from 'node:fs/promises';
 import { rendererFontFiles } from '../src/renderer-assets.js';
 
+const wrapperJar = 'android/gradle/wrapper/gradle-wrapper.jar';
+const androidBuildFiles = new Set([
+  'android/.gitignore', 'android/settings.gradle', 'android/gradle.properties', 'android/app/build.gradle',
+  'android/gradlew', 'android/gradlew.bat', 'android/gradle/wrapper/gradle-wrapper.properties', wrapperJar,
+]);
+const androidSource = /^android\/app\/src\/(?:main|test)\/.+\.(?:kt|xml|js|png)$/;
 export const releaseEntries = [
   '.gitignore', 'LICENSE', 'README.md', 'SECURITY.md', 'CONTRIBUTING.md',
   'THIRD_PARTY_NOTICES.md', 'package.json', 'package-lock.json', 'start.bat',
   '.github', 'desktop', 'src', 'public', 'scripts', 'skills', 'test', 'examples', 'docs',
+  '.gitattributes', ...androidBuildFiles, 'android/app/src',
 ];
 const pythonCache = '__pycache__';
 const blockedNames = new Set(['.git', '.data', '.local', 'node_modules', 'downloads', 'test-results', 'release', '.npmrc', 'cookies', 'login data', pythonCache]);
@@ -19,7 +27,9 @@ export function assertReleasePath(relative) {
   const parts = normalized.split('/');
   if (!normalized || path.isAbsolute(relative) || /^[a-z]:/i.test(relative) || parts.some(part => !part || part === '.' || part === '..')) throw new Error('Unsafe release path');
   if (parts.some(part => blockedNames.has(part.toLowerCase()) || /^\.env(?:\.|$)/i.test(part) || /storage[-_]?state/i.test(part))) throw new Error('Sensitive path is not allowed');
-  if (normalized !== 'LICENSE' && normalized !== '.gitignore' && !bundledFontPaths.has(normalized)
+  if (androidBuildFiles.has(normalized) || androidSource.test(normalized) || normalized === 'scripts/check-android-compat.ps1') return normalized;
+  if (normalized.startsWith('android/')) throw new Error('Unexpected Android file');
+  if (normalized !== 'LICENSE' && normalized !== '.gitignore' && normalized !== '.gitattributes' && !bundledFontPaths.has(normalized)
       && !allowedExtensions.has(path.extname(normalized).toLowerCase())) throw new Error('Unexpected file type');
   return normalized;
 }
@@ -39,7 +49,21 @@ export async function collectReleaseFiles(root, entries = releaseEntries) {
     } else if (info.isFile()) files.push(assertReleasePath(relative));
     else throw new Error('Unsupported publication entry');
   }
-  for (const entry of entries) await visit(entry);
+  // Nested allowlist entries bypass the normal directory walk. Check their parents too.
+  const parents = new Set();
+  for (const entry of entries) {
+    const parts = entry.replaceAll('\\', '/').split('/');
+    if (parts.some(part => !part || part === '..' || part === '.') || path.isAbsolute(entry)) throw new Error('Unsafe release entry');
+    for (let n = 1; n < parts.length; n++) {
+      const parent = parts.slice(0, n).join('/');
+      if (parents.has(parent)) continue;
+      const info = await lstat(path.join(root, parent));
+      if (info.isSymbolicLink()) throw new Error('Symlinks are not allowed in publication files');
+      if (!info.isDirectory()) throw new Error('Unsafe release entry');
+      parents.add(parent);
+    }
+    await visit(entry);
+  }
   return [...new Set(files)].sort();
 }
 
@@ -65,6 +89,13 @@ export async function auditRelease(root, files) {
     const full = path.join(root, file), info = await lstat(full);
     if (!info.isFile() || info.isSymbolicLink()) { findings.push({ file, reason: 'Not a regular file' }); continue; }
     if (info.size > 8 * 1024 * 1024) { findings.push({ file, reason: 'File exceeds publication size limit' }); continue; }
+    if (file === wrapperJar) {
+      const hash = createHash('sha256').update(await readFile(full)).digest('hex');
+      if (hash !== '2db75c40782f5e8ba1fc278a5574bab070adccb2d21ca5a6e5ed840888448046') {
+        findings.push({ file, reason: 'Unexpected Gradle 8.11.1 wrapper checksum' });
+      }
+      continue;
+    }
     if (imageExtensions.has(path.extname(file).toLowerCase()) || bundledFontPaths.has(file)) continue;
     const text = await readFile(full, 'utf8');
     for (const reason of textFindings(text)) findings.push({ file, reason });

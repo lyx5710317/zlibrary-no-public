@@ -186,6 +186,8 @@
       <div class="section-heading library-heading">
         <h1>我的书库 <small id="local-library-count" aria-live="polite"></small></h1>
         <div class="library-heading-actions">
+          <button type="button" class="button small" id="library-import" hidden>＋ 导入</button>
+          <button type="button" class="button small" id="library-select" aria-pressed="false">多选</button>
           <button type="button" class="button small" id="open-conversions"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#replace"></use></svg>转换与导出</button>
           <button type="button" class="button small" id="calibreno-handoff-history" data-calibreno-history hidden>发送记录</button>
           <div class="library-display" role="group" aria-label="书库显示方式">
@@ -196,17 +198,76 @@
         </div>
       </div>
       <form id="local-library-search" class="panel library-search">
-        <label><span class="visually-hidden">搜索书名或作者</span>
-          <input id="local-library-query" type="search" maxlength="300" placeholder="搜索书名或作者">
+        <label><span class="visually-hidden">搜索书名、作者、出版社或 ISBN</span>
+          <input id="local-library-query" type="search" maxlength="300" placeholder="书名、作者、出版社或 ISBN">
         </label>
         <label>文件格式
           <select id="local-library-format">
             <option value="">全部格式</option><option>EPUB</option><option>PDF</option><option>MOBI</option><option>AZW3</option><option>TXT</option><option>DJVU</option><option>FB2</option><option value="DEMO">演示文件</option>
           </select>
         </label>
+        <label>排序
+          <select data-library-filter="sort">
+            <option value="addedAt">添加时间</option><option value="downloadedAt">下载时间</option>
+            <option value="openedAt">最近打开</option><option value="title">书名</option>
+            <option value="author">作者</option><option value="bytes">文件大小</option>
+          </select>
+        </label>
+        <button type="button" id="library-direction" class="button" value="desc" title="切换排序方向">↓ 降序</button>
         <button type="submit" class="button primary">查找</button>
+        <button type="button" class="button" id="library-filters-toggle" aria-expanded="false" aria-controls="library-filters"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#sliders"></use></svg><span>筛选</span></button>
         <button type="button" class="text-button" id="local-library-refresh"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#refresh"></use></svg>刷新</button>
+        <div id="library-filters" hidden>
+          <label>来源<select data-library-filter="source"><option value="">全部来源</option><option value="download">网站下载</option><option value="local">本地导入</option><option value="webdav">WebDAV</option><option value="conversion">转换生成</option></select></label>
+          <label>语言<select data-library-filter="language"><option value="">全部语言</option></select></label>
+          <label>版本<select data-library-filter="version"><option value="">全部版本</option><option value="original">原书</option><option value="converted">转换版</option></select></label>
+          <label>文件<select data-library-filter="availability"><option value="">全部状态</option><option value="available">可用</option><option value="missing">需要检查</option></select></label>
+          <label>WebDAV 记录<select data-library-filter="syncStatus"><option value="">全部记录</option><option value="synced">上次核对一致</option><option value="changed">本地有变化</option><option value="pending">同步中或暂停</option><option value="failed">同步失败</option><option value="unknown">无核对记录</option></select></label>
+          <button type="button" class="text-button" id="library-reset">重置筛选</button>
+        </div>
       </form>
+      <div id="library-batch" class="library-tool-row" hidden>
+        <strong id="library-selected-count" aria-live="polite"></strong>
+        <button type="button" class="text-button" data-batch-book="page">选本页</button>
+        <button type="button" class="text-button" data-batch-book="all">全选结果</button>
+        <button type="button" class="text-button" data-batch-book="clear">清空</button>
+        <button type="button" class="button small" data-batch-book="webdav">上传到 WebDAV</button>
+        <button type="button" class="button small" data-batch-book="calibreno">送到 CalibreNo</button>
+        <button type="button" class="button small" data-batch-book="convert">转换…</button>
+        <button type="button" class="button small" data-batch-book="export">导出…</button>
+        <button type="button" class="button small danger-text" data-batch-book="remove">移出书库…</button>
+      </div>
+      <div id="library-report" class="panel" hidden>
+        <div class="library-tool-row"><strong id="library-report-text" role="status"></strong><button type="button" class="text-button" id="library-report-close">关闭</button></div>
+        <ul id="library-report-errors"></ul>
+      </div>
+      <dialog id="library-import-dialog" class="conversion-dialog panel library-tool-dialog" aria-labelledby="library-import-heading">
+        <div class="conversion-heading"><h2 id="library-import-heading">导入书籍</h2><button type="button" class="button small" id="library-import-close">关闭</button></div>
+        <div id="library-import-options">
+          <label><input type="radio" name="library-mode" value="copy" checked>复制到书库目录</label>
+          <p>在下载目录下的「本地导入」文件夹保存副本，保留原文件。</p>
+          <label><input type="radio" name="library-mode" value="link">关联原文件</label>
+          <p>直接使用原位置的书籍。文件移动后需要重新关联。</p>
+          <div class="library-tool-row">
+            <button type="button" class="button primary" data-import-kind="files">选择文件…</button>
+            <button type="button" class="button" data-import-kind="folder">选择文件夹…</button>
+            <button type="button" class="text-button" data-import-kind="webdav">从 WebDAV 导入</button>
+          </div>
+          <p>文件夹包含子目录。相同内容自动跳过。</p>
+        </div>
+        <p id="library-import-progress" role="status" hidden></p>
+      </dialog>
+      <dialog id="library-action-dialog" class="conversion-dialog panel library-tool-dialog" aria-labelledby="library-action-heading">
+        <h2 id="library-action-heading"></h2>
+        <p id="library-action-description"></p>
+        <label id="library-target-wrap">目标格式 <select id="library-target"></select></label>
+        <div id="library-export-formats" class="library-tool-row">
+          <label><input type="checkbox" value="markdown" checked> Markdown</label>
+          <label><input type="checkbox" value="jsonl" checked> JSONL</label>
+        </div>
+        <label id="library-trash-wrap"><input type="checkbox" id="library-trash"> 同时将磁盘文件移入回收站（包括关联原件）</label>
+        <div class="library-tool-row"><button class="button" type="button" id="library-action-back">取消</button><button class="button primary" type="button" id="library-action-go">确定</button></div>
+      </dialog>
       <p id="local-library-notice" class="notice" role="status" hidden></p>
       <p class="notice" data-calibreno-send-status role="status" hidden></p>
       <div class="library-workspace"><div class="library-collection">
@@ -426,6 +487,7 @@
           <button type="button" data-settings="download-settings-title" aria-controls="group-download-settings-title" aria-pressed="false"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#download"></use></svg>下载</button>
           <button type="button" data-settings="transfer-settings-title" aria-controls="transfer-settings" aria-pressed="false"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#send"></use></svg>传书</button>
           <button type="button" data-settings="appearance-title" aria-controls="group-appearance-title" aria-pressed="false"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#image"></use></svg>外观</button>
+          <button type="button" data-settings="sync-title" aria-controls="group-sync-title" aria-pressed="false"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#refresh"></use></svg>同步</button>
           <button type="button" data-settings="diagnostics-title" aria-controls="group-diagnostics-title" aria-pressed="false"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#bug"></use></svg>诊断与本地数据</button>
         </div>
         <div class="settings-content">
@@ -453,7 +515,17 @@
               </div>
               <div class="setting-row">
                 <div class="setting-copy"><label class="setting-title" for="site-url">站点地址</label></div>
-                <div class="setting-control"><input id="site-url" class="setting-monospace" type="url" required placeholder="https://zh.z-library.sk/"></div>
+                <div class="setting-control site-address-controls">
+                  <input id="site-url" class="setting-monospace" type="url" required placeholder="https://域名/" aria-describedby="site-check-result" spellcheck="false">
+                  <div class="settings-actions">
+                    <button class="button small" id="site-check" type="button">检测站点</button>
+                    <button class="button small" id="site-registry-refresh" type="button">更新名单</button>
+                  </div>
+                  <div class="site-check-feedback">
+                    <p class="setting-description" id="site-check-result" role="status"></p>
+                    <a id="site-check-source" class="text-button" target="_blank" rel="noopener noreferrer" hidden>核验来源 ↗</a>
+                  </div>
+                </div>
               </div>
               <div class="setting-row">
                 <div class="setting-copy">
@@ -618,6 +690,193 @@
                   </div>
                 </div>
               </div>
+            </div>
+          </section>
+          <section class="settings-group" id="group-sync-title" hidden aria-labelledby="sync-title">
+            <h2 id="sync-title" class="settings-section-title">同步</h2>
+            <form id="webdav-form" class="panel settings-panel" autocomplete="off">
+              <div class="setting-row">
+                <div class="setting-copy">
+                  <label class="setting-title" for="webdav-server">WebDAV 服务器</label>
+                  <p class="setting-description">填写服务商提供的 HTTPS 地址，可包含端口和路径。</p>
+                </div>
+                <div class="setting-control"><input id="webdav-server" type="url" required maxlength="2048" spellcheck="false" placeholder="https://dav.example.com/dav/"></div>
+              </div>
+              <div class="setting-row" id="webdav-pin-row" hidden>
+                <div class="setting-copy">
+                  <label class="setting-title" for="webdav-fingerprint">NAS 证书指纹</label>
+                  <p class="setting-description" id="webdav-pin-note">可选。仅填写从 NAS 管理端独立核实的 SHA-256 指纹。留空使用常规证书验证。</p>
+                </div>
+                <div class="setting-control"><input id="webdav-fingerprint" type="text" spellcheck="false" maxlength="128" autocomplete="off" placeholder="SHA-256" aria-describedby="webdav-pin-note"></div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-copy">
+                  <label class="setting-title" for="webdav-folder">远程书籍目录</label>
+                  <p class="setting-description">填写已有目录，例如 /电子书。使用根目录请填 /。</p>
+                </div>
+                <div class="setting-control"><input id="webdav-folder" type="text" required maxlength="2048" spellcheck="false" value="/"></div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-copy">
+                  <label class="setting-title" for="webdav-managed">托管目录</label>
+                  <p class="setting-description">开启后只同步 Books 子目录里的书，首次上传时创建。原有文件不会移动。</p>
+                </div>
+                <div class="setting-control webdav-checks">
+                  <label><input id="webdav-managed" type="checkbox" role="switch">使用托管目录</label>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-copy"><label class="setting-title" for="webdav-username">用户名</label></div>
+                <div class="setting-control"><input id="webdav-username" type="text" required maxlength="256" spellcheck="false" autocomplete="off"></div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-copy">
+                  <label class="setting-title" for="webdav-password">应用密码</label>
+                  <p class="setting-description">使用 WebDAV 专用密码，由系统在本机加密保存。</p>
+                </div>
+                <div class="setting-control"><input id="webdav-password" type="password" maxlength="2048" autocomplete="new-password" required></div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-copy">
+                  <p class="setting-title">连接状态</p>
+                  <p class="setting-description" id="webdav-status" role="status">正在读取配置…</p>
+                </div>
+                <div class="setting-control settings-actions">
+                  <button type="button" class="text-button" id="webdav-clear" hidden>清除配置</button>
+                  <button type="button" class="text-button" id="webdav-reset" hidden>取消修改</button>
+                  <button type="button" class="button" id="webdav-test" disabled>测试连接</button>
+                  <button type="submit" class="button primary" id="webdav-save" disabled>保存设置</button>
+                </div>
+              </div>
+            </form>
+            <div id="webdav-sync" class="panel settings-panel webdav-section" hidden>
+              <div class="setting-row">
+                <div class="setting-copy">
+                  <h3 class="setting-title">书库同步</h3>
+                  <p class="setting-description" id="webdav-mode-summary"></p>
+                </div>
+                <div class="setting-control settings-actions">
+                  <button type="button" class="button" id="webdav-options-toggle" aria-expanded="false" aria-controls="webdav-options">同步偏好</button>
+                  <button type="button" class="button primary" id="webdav-compare">查看差异</button>
+                </div>
+              </div>
+              <form id="webdav-options" hidden>
+                <div class="setting-row">
+                  <div class="setting-copy">
+                    <label class="setting-title" for="webdav-mode">同步方向</label>
+                    <p class="setting-description">只比较当前远程目录。子目录可手动导入，两端删除互不影响。</p>
+                  </div>
+                  <div class="setting-control"><select id="webdav-mode" name="mode">
+                    <option value="both">双向同步</option><option value="upload">仅上传</option><option value="download">仅下载</option>
+                  </select></div>
+                </div>
+                <div class="setting-row" id="webdav-upload-kinds">
+                  <div class="setting-copy">
+                    <p class="setting-title">上传范围</p>
+                    <p class="setting-description">原书包含本地导入和关联的书籍。</p>
+                  </div>
+                  <div class="setting-control webdav-checks">
+                    <label><input name="originals" type="checkbox">原书</label>
+                    <label><input name="converted" type="checkbox">转换版</label>
+                  </div>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-copy">
+                    <p class="setting-title">随书同步</p>
+                    <p class="setting-description">导出仅限本版生成且未修改的单文件。已有书籍可在「已核对一致」中补传。</p>
+                  </div>
+                  <div class="setting-control webdav-checks">
+                    <label><input name="metadata" type="checkbox">元数据</label>
+                    <label><input name="covers" type="checkbox">封面</label>
+                    <label><input name="markdown" type="checkbox">Markdown</label>
+                    <label><input name="jsonl" type="checkbox">JSONL</label>
+                  </div>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-copy">
+                    <label class="setting-title" for="webdav-auto">自动同步</label>
+                    <p class="setting-description">仅补齐新增书籍。同名、变更和删除记录由你确认。</p>
+                  </div>
+                  <div class="setting-control webdav-checks">
+                    <label><input id="webdav-auto" type="checkbox" name="enabled" role="switch">启用自动同步</label>
+                  </div>
+                </div>
+                <div class="setting-row" id="webdav-auto-triggers">
+                  <div class="setting-copy">
+                    <p class="setting-title">触发时机</p>
+                    <p class="setting-description" id="webdav-auto-note"></p>
+                  </div>
+                  <div class="setting-control webdav-checks">
+                    <label><input type="checkbox" name="startup">启动时同步</label>
+                    <label><input type="checkbox" name="afterDownload">下载后上传</label>
+                    <label><input type="checkbox" name="afterConversion">转换后上传</label>
+                    <label><input type="checkbox" name="wifiOnly">仅 Wi-Fi</label>
+                  </div>
+                </div>
+                <div class="settings-actions setting-form-actions">
+                  <button type="button" class="text-button" id="webdav-options-reset">取消</button>
+                  <button type="submit" class="button primary" id="webdav-options-save">保存偏好</button>
+                </div>
+              </form>
+              <p class="setting-description" id="webdav-auto-status" role="status" hidden></p>
+              <p class="setting-description" id="webdav-plan-status" role="status" hidden></p>
+              <div id="webdav-diff" hidden>
+                <div class="webdav-bar">
+                  <p id="webdav-diff-summary" class="setting-description"></p>
+                  <select id="webdav-diff-filter" aria-label="筛选同步差异">
+                    <option value="differences">全部差异</option><option value="new">新增书籍</option>
+                    <option value="review">待确认</option><option value="same">已核对一致</option>
+                  </select>
+                  <button type="button" class="text-button" id="webdav-diff-close">收起</button>
+                </div>
+                <div class="webdav-list" id="webdav-diff-items" role="group" aria-label="同步差异"></div>
+                <div class="webdav-bar">
+                  <p class="setting-description" id="webdav-diff-count" role="status"></p>
+                  <button type="button" class="text-button" id="webdav-select-new">选新增</button>
+                  <button type="button" class="text-button" id="webdav-select-none">清空</button>
+                  <button type="button" class="button primary" id="webdav-apply">立即同步</button>
+                </div>
+                <p class="setting-description">每批最多 50 本。只提交选中的项目，内容相同自动跳过，内容不同加序号保留。</p>
+              </div>
+            </div>
+            <div class="panel settings-panel webdav-section">
+              <div class="setting-row">
+                <div class="setting-copy">
+                  <h3 class="setting-title">手动同步</h3>
+                  <p class="setting-description">在「我的书库」用书籍的更多菜单上传。导入的书保存在下载目录下的 WebDAV 文件夹。</p>
+                </div>
+                <div class="setting-control">
+                  <button type="button" class="button" id="webdav-browse" aria-expanded="false" aria-controls="webdav-picker" disabled>从 WebDAV 导入</button>
+                </div>
+              </div>
+              <div id="webdav-picker" hidden>
+                <div class="webdav-bar">
+                  <button type="button" class="button small" id="webdav-parent">上一级</button>
+                  <p class="setting-monospace" id="webdav-path"></p>
+                  <button type="button" class="text-button" id="webdav-refresh">刷新</button>
+                </div>
+                <div id="webdav-items" class="webdav-list" aria-label="远程目录" role="group"></div>
+                <div class="webdav-bar">
+                  <p class="setting-description" id="webdav-selection" role="status"></p>
+                  <button type="button" class="button primary" id="webdav-import" disabled>导入所选</button>
+                </div>
+              </div>
+              <p class="setting-description" role="status" id="webdav-feedback" hidden></p>
+            </div>
+            <div class="panel settings-panel webdav-section">
+              <div class="webdav-bar">
+                <h3 class="setting-title">同步记录</h3>
+                <p class="setting-description" id="webdav-last"></p>
+              </div>
+              <div class="webdav-bar" id="webdav-queue" hidden>
+                <p class="setting-description" id="webdav-summary" role="status"></p>
+                <button type="button" class="button small" id="webdav-pause" hidden>全部暂停</button>
+                <button type="button" class="button small" id="webdav-resume" hidden>全部继续</button>
+                <button type="button" class="button small" id="webdav-retryAll" hidden>重试失败项</button>
+                <button type="button" class="text-button" id="webdav-cancel" hidden>取消全部</button>
+              </div>
+              <p class="setting-description" id="webdav-queue-status" role="status" hidden></p>
+              <div id="webdav-jobs" class="webdav-list"></div>
             </div>
           </section>
           <section class="settings-group" id="group-diagnostics-title" hidden aria-labelledby="diagnostics-title">

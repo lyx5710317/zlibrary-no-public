@@ -19,6 +19,7 @@ import { waitForDownloadStart } from './download-start.js';
 import { TaskLimiter } from './task-limiter.js';
 import { downloadLimitOnPage, downloadLimitFromText, dailyQuotaFromText, extractDownloadLimitNotice } from './download-limit.js';
 import { findExistingDownload } from './existing-download.js';
+import { createSiteNavigation } from './site-navigation.js';
 
 async function settleBrowserCleanup(work, timeoutMs = 2000) {
   let timer;
@@ -65,8 +66,8 @@ async function navigateToBookDetail(page, navigate) {
 export class LibraryProvider {
   sessionProbePage = null;
 
-  constructor({ getSettings, dataDir, demo, headless = false }) {
-    Object.assign(this, { getSettings, dataDir, demo, headless });
+  constructor({ getSettings, dataDir, demo, headless = false, siteTrust }) {
+    Object.assign(this, { getSettings, dataDir, demo, headless, siteTrust });
     this.context = null;
     this.launching = null;
     this.active = 0;
@@ -125,11 +126,13 @@ export class LibraryProvider {
 
   async operationPage(context, forceBackground = false) {
     if (this.closed || this.closing) throw browserClosingError();
-    if (this.headless) return context.newPage();
-    if (!forceBackground && !this.backgroundMode()) {
+    if (this.headless || (!forceBackground && !this.backgroundMode())) {
       const page = await context.newPage();
-      if (!this.visible) await this.showWindow(page);
-      return page;
+      try {
+        await this.siteNavigation?.protect(page);
+        if (!this.headless && !this.visible) await this.showWindow(page);
+        return page;
+      } catch (error) { await closePage(page); throw error; }
     }
     const create = this.pageCreation.then(async () => {
       if (this.closed || this.closing) throw browserClosingError();
@@ -153,6 +156,7 @@ export class LibraryProvider {
         });
         [page] = await Promise.all([match, target]);
         if (this.closed || this.closing) throw browserClosingError();
+        await this.siteNavigation?.protect(page);
         if (!this.visible) {
           await this.hideWindowWithSession(session, targetId);
           this.sessionMessage = `${this.browserName} 正在后台运行；搜索、书单读取和下载不会主动弹出窗口。`;
@@ -170,6 +174,7 @@ export class LibraryProvider {
   }
 
   async browser(interactive = false, forceBackground = false) {
+    this.siteTrust?.requireVerified(this.getSettings().site);
     if (this.closed || this.closing) throw browserClosingError();
     if (this.launching) await this.launching;
     if (this.closed || this.closing) throw browserClosingError();
@@ -179,13 +184,21 @@ export class LibraryProvider {
       const selected = await resolveBrowser(this.getSettings().browser || 'chrome');
       if (this.closed || this.closing) throw browserClosingError();
       const background = !this.headless && !interactive && (forceBackground || this.backgroundMode());
-      this.context = await chromium.launchPersistentContext(path.join(this.dataDir, selected.profile), { executablePath: selected.executablePath, headless: this.headless, args: background ? ['--start-minimized', '--window-position=-32000,-32000', '--window-size=1280,900', '--no-first-run', '--no-default-browser-check'] : [], acceptDownloads: true, downloadsPath: path.join(this.dataDir, 'transfers'), viewport: { width: 1280, height: 900 }, locale: 'zh-CN', ...(forceBackground ? { timeout: 10000 } : {}) });
+      this.context = await chromium.launchPersistentContext(path.join(this.dataDir, selected.profile), { executablePath: selected.executablePath, headless: this.headless, args: background ? ['--start-minimized', '--window-position=-32000,-32000', '--window-size=1280,900', '--no-first-run', '--no-default-browser-check'] : [], acceptDownloads: true, downloadsPath: path.join(this.dataDir, 'transfers'), viewport: { width: 1280, height: 900 }, locale: 'zh-CN', ...(this.siteTrust && { serviceWorkers: 'block' }), ...(forceBackground ? { timeout: 10000 } : {}) });
       this.browserName = selected.name;
       this.visible = !background && !this.headless;
       this.sessionMessage = background ? `${selected.name} 正在后台运行；搜索、书单读取和下载不会主动弹出窗口。` : '浏览器已打开；请在独立窗口中登录，搜索和下载将共用此会话。';
       const context = this.context;
-      context.on('close', () => { if (this.context === context) { this.context = null; this.recoveryPage = null; this.sessionProbePage = null; this.sessionMessage = '浏览器已关闭，已保存的会话可在下次打开时使用。'; } });
+      context.on('close', () => { if (this.context === context) { this.context = null; this.siteNavigation = null; this.loginPage = null; this.recoveryPage = null; this.sessionProbePage = null; this.sessionMessage = '浏览器已关闭，已保存的会话可在下次打开时使用。'; } });
       if (this.closed || this.closing) return context;
+      if (this.siteTrust) {
+        try {
+          this.siteNavigation = await createSiteNavigation(context, url => {
+            try { return new URL(url).origin === this.siteTrust.requireVerified(this.getSettings().site); }
+            catch { return false; }
+          });
+        } catch (error) { await context.close().catch(() => {}); throw error; }
+      }
       if (background) await this.hideWindow(context.pages()[0]);
       return context;
     })();
@@ -200,10 +213,20 @@ export class LibraryProvider {
     if (this.demo) return { message: '演示模式不需要登录' };
     const context = await this.browser(true);
     const site = this.getSettings().site;
-    const existing = this.recoveryPage && !this.recoveryPage.isClosed() ? this.recoveryPage
-      : [this.sessionProbePage, ...context.pages()].find(page => page && !page.isClosed() && new URL(page.url()).origin === site);
-    const page = existing || context.pages()[0] || await context.newPage();
-    if (!existing) await page.goto(site, { waitUntil: 'domcontentloaded', timeout: 45000 });
+    const existing = [this.recoveryPage, this.sessionProbePage, this.loginPage]
+      .find(page => page && !page.isClosed() && new URL(page.url()).origin === site);
+    const page = existing || context.pages().find(tab => tab.url() === 'about:blank') || await context.newPage();
+    try {
+      await this.siteNavigation?.protect(page);
+      if (!existing) await page.goto(site, { waitUntil: 'domcontentloaded', timeout: 45000 });
+      if (new URL(page.url()).origin !== site) throw new Error('登录页面跳转到了其他站点。请核对站点地址。');
+    } catch (error) {
+      const blocked = this.siteNavigation?.wasBlocked(page);
+      await closePage(page);
+      if (blocked) throw new Error('已拦截登录页面跳转。请在「账号与站点」核对目标地址。');
+      throw error;
+    }
+    this.loginPage = page;
     await this.showWindow(page);
     await page.bringToFront();
     this.visible = true;
@@ -589,6 +612,7 @@ export class LibraryProvider {
 
   async download(book, directory, signal, onProgress) {
     try {
+      if (this.siteTrust && !this.demo) validateBookUrl(book.url, this.siteTrust.requireVerified(this.getSettings().site));
       await mkdir(directory, { recursive: true });
       if (signal.aborted) throw new Error('已取消');
       if (!this.demo) {
@@ -668,6 +692,7 @@ export class LibraryProvider {
         // In particular, a late download from a timed-out attempt can otherwise
         // make a new request incorrectly display "saving" and someone else's bytes.
         armDirectRoute = true;
+        await this.siteNavigation?.allowFileTransfer(page);
         onProgress('正在请求文件…');
         return waitForDownloadStart({
           page, context, signal, watch, directTransfer,
@@ -741,6 +766,9 @@ export class LibraryProvider {
       if (/Target page, context or browser has been closed/.test(failure.message)) {
         const phase = chromeFallback ? 'Chrome 兜底传输' : '下载页面处理';
         throw atDownloadStage(new Error(`${phase}期间页面意外关闭，文件未保存（原始错误：${failure.message}）。请重新打开登录浏览器后重试。`), failure.downloadStage);
+      }
+      if (page && !page.isClosed() && failure.needsUser && this.siteNavigation) {
+        await this.siteNavigation.protect(page).catch(() => closePage(page));
       }
       retained = await this.holdForUser(page, failure);
       if (/Timeout/.test(failure.name)) throw atDownloadStage(new Error('下载等待超时：请在登录浏览器中检查额度、验证页面或下载按钮是否跳转到其他页面'), failure.downloadStage);

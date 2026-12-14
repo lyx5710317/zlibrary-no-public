@@ -1,0 +1,265 @@
+package org.zlibraryno.mobile
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.*
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+
+@Composable
+private fun FilterMenu(selected: String, values: Map<String, String>, choose: (String) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        FilterChip(selected = selected.isNotEmpty(), onClick = { expanded = true },
+            label = { Text(values.getValue(selected)) }, trailingIcon = { Icon(Icons.Default.ArrowDropDown, null) },
+            shape = RoundedCornerShape(12.dp))
+        DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+            values.forEach { (id, text) ->
+                DropdownMenuItem(text = { Text(text) }, onClick = { choose(id); expanded = false })
+            }
+        }
+    }
+}
+
+@Composable
+fun SearchPage(model: LibraryModel, rows: List<Entry>, download: (Book) -> Unit) {
+    val focus = LocalFocusManager.current
+    val list = model.searchList
+    val request = model.query
+    val result = model.result
+    val lookup = remember(rows) { rows.associateBy { it.book.id } }
+    val submit = {
+        focus.clearFocus()
+        model.search()
+    }
+    LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(16.dp, 2.dp, 16.dp, 20.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        item {
+            OutlinedTextField(model.input, { model.input = it.take(200) },
+                modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = palette.surfaceContainer,
+                    focusedContainerColor = palette.surfaceContainer, unfocusedBorderColor = Color.Transparent),
+                placeholder = { Text("书名、作者或 ISBN", fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { submit() }),
+                trailingIcon = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (model.input.isNotBlank()) IconButton(onClick = { model.input = ""; model.resetSearch() }) {
+                            Icon(Icons.Default.Clear, "清空")
+                        }
+                        IconButton(onClick = submit, modifier = Modifier.padding(end = 3.dp)) {
+                            Icon(Icons.Default.Search, "开始搜索")
+                        }
+                    }
+                })
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.horizontalScroll(rememberScrollState()).padding(top = 6.dp)) {
+                FilterMenu(model.format, mapOf("" to "全部格式") + formats.associateWith { it }) {
+                    model.searchFilters(format = it)
+                    if (model.samples) model.search(Search("离线样书", it, model.language), true)
+                    else if (request != null) submit()
+                }
+                FilterMenu(model.language, languages) {
+                    model.searchFilters(language = it)
+                    if (model.samples) model.search(Search("离线样书", model.format, it), true)
+                    else if (request != null) submit()
+                }
+            }
+        }
+        if (request == null) {
+            if (model.recent.isNotEmpty()) item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("最近搜索", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    TextButton(onClick = model::clearHistory) { Text("清除") }
+                }
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    model.recent.forEach { term ->
+                        SuggestionChip(onClick = { model.input = term; submit() }, label = { Text(term.take(24)) })
+                    }
+                }
+            }
+            item {
+                SamplePanel(preview = { focus.clearFocus(); model.selected = it }) {
+                    focus.clearFocus()
+                    model.search(Search("离线样书", model.format, model.language), true)
+                }
+            }
+        } else {
+            item {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (model.samples) "离线样书 · 古文节选" else "搜索结果 · 第 ${request.page} 页",
+                        modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                    TextButton(onClick = model::resetSearch) { Text("收起") }
+                }
+                if (model.searching) LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+            val problem = model.problem
+            if (problem != null) item {
+                Notice("搜索遇到问题", problem.hint) {
+                    TextButton(onClick = model::retrySearch) { Text("重试") }
+                    if (problem.account != null) TextButton(onClick = { model.settings = true; model.openLogin() }) {
+                        Text(if (problem.account == SIGN_IN) "重新登录" else "去验证")
+                    } else TextButton(onClick = { model.settings = true }) { Text("检查账号") }
+                }
+            }
+            if (result?.incomplete == true) item {
+                Notice("结果尚未载入完整", "已保留当前版本和筛选条件。") {
+                    TextButton(onClick = model::retrySearch) { Text("重新加载") }
+                }
+            }
+            if (result?.books?.isEmpty() == true && !model.searching) item {
+                if (request.page > 1) {
+                    Notice("第 ${request.page} 页没有更多结果", "已保留原搜索条件，可返回上一页继续浏览。") {
+                        TextButton(onClick = model::retrySearch) { Text("重新加载本页") }
+                    }
+                } else Notice("没有匹配的书籍", "试试缩短关键词，或清除格式和语言筛选。") {
+                    if (model.format.isNotEmpty() || model.language.isNotEmpty()) {
+                        TextButton({
+                            model.searchFilters("", "")
+                            model.search(request.copy(format = "", language = "", pageLink = null), model.samples)
+                        }) { Text("清除筛选并重试") }
+                    }
+                }
+            }
+            if (result == null && request.page > 1) item {
+                TextButton(model::previousPage) { Text("返回上一页") }
+            }
+            if (result != null) {
+                items(result.books, key = { it.id }) { book ->
+                    val entry = lookup[book.id]
+                    BookRow(book, entry?.status, model.preparing?.id == book.id,
+                        onDetail = { model.selected = book }, onAction = {
+                            when (entry?.status) {
+                                Status.SAVED -> model.selected = book
+                                Status.RUNNING, Status.WAITING -> model.page = Page.TRANSFERS
+                                else -> download(book)
+                            }
+                        })
+                }
+                if (result.next != null || request.page > 1) item {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        TextButton(onClick = model::previousPage,
+                            enabled = request.page > 1) { Text("上一页") }
+                        TextButton(onClick = { model.search(request.copy(page = request.page + 1, pageLink = result.next), model.samples) },
+                            enabled = result.next != null && !model.searching) { Text("下一页") }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SamplePanel(preview: (Book) -> Unit, open: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = open).heightIn(min = 48.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text("离线样书", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+        Text("查看全部", fontSize = 13.sp, color = palette.primary, modifier = Modifier.padding(end = 8.dp))
+    }
+    sampleBooks.forEach { book ->
+        Row(Modifier.fillMaxWidth().clickable { preview(book) }.padding(vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Cover(book, Modifier.width(46.dp).aspectRatio(5f / 7f))
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Text(book.title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                Text("${book.author} · ${book.format}", fontSize = 13.sp, color = palette.onSurfaceVariant)
+            }
+            Text("预览", color = palette.primary, fontSize = 13.sp, modifier = Modifier.padding(end = 8.dp))
+        }
+        HorizontalDivider(thickness = .5.dp, color = palette.outlineVariant)
+    }
+}
+
+@Composable
+private fun PaintedCover(title: String, index: Int) {
+    val paper = listOf(0xFFE1E7D7, 0xFFF4E4C9, 0xFFFFE2D9, 0xFFD9ECF0, 0xFFE0E1F0, 0xFFEAE2D0)[index].let { Color(it) }
+    val ink = listOf(0xFF22555F, 0xFF79512E, 0xFF843E4D, 0xFF1E546B, 0xFF40476A, 0xFF4E5439)[index].let { Color(it) }
+    BoxWithConstraints(Modifier.fillMaxSize().background(paper)) {
+        Canvas(Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            drawCircle(Color(0xFFD37757), w * .108f, Offset(.69f * w, .49f * h))
+            for (i in 0..2) {
+                val y = (.55f + i * .13f) * h
+                val ridge = Path().apply {
+                    moveTo(0f, y)
+                    cubicTo(w * .22f, y - h * .27f, w * .64f, y + h * .29f, w, y - h * .04f)
+                    lineTo(w, h)
+                    lineTo(0f, h)
+                    close()
+                }
+                drawPath(ridge, ink.copy(alpha = .28f + i * .23f))
+            }
+            drawRect(Brush.horizontalGradient(listOf(Color.Black.copy(.16f), Color.Transparent), endX = w * .11f))
+        }
+        // The lettering is part of the jacket. The enclosing book supplies the full accessible title.
+        val type = with(androidx.compose.ui.platform.LocalDensity.current) {
+            (maxWidth * .15f).coerceIn(7.dp, 16.dp).toSp()
+        }
+        Text(title, Modifier.padding(start = maxWidth * .08f, top = maxHeight * .07f, end = maxWidth * .05f),
+            fontWeight = FontWeight.Bold, fontSize = type, lineHeight = type * 1.18f,
+            color = ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+fun Cover(book: Book, modifier: Modifier) {
+    Box(modifier.clip(RoundedCornerShape(3.dp)).clearAndSetSemantics {}) {
+        val index = if (book.sample) ((book.id.substringAfterLast('/').toIntOrNull() ?: 1) - 1).mod(6)
+            else book.title.hashCode().mod(6)
+        var loaded by remember(book.cover) { mutableStateOf(false) }
+        if (!loaded) PaintedCover(book.title, index)
+        if (book.cover.isNotBlank()) {
+            AsyncImage(book.cover, null, Modifier.fillMaxSize()
+                .then(if (loaded) Modifier.background(palette.surfaceContainer) else Modifier),
+                onSuccess = { loaded = true }, onError = { loaded = false },
+                contentScale = ContentScale.Fit)
+        }
+    }
+}
+
+@Composable
+fun BookRow(book: Book, status: Status?, busy: Boolean, onDetail: () -> Unit, onAction: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clip(panelShape).background(palette.surface).clickable(onClick = onDetail)
+        .padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Cover(book, Modifier.width(59.dp).aspectRatio(5f / 7f))
+        Column(Modifier.padding(start = 14.dp).weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(book.title, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(listOf(book.author, book.year).filter(String::isNotBlank).joinToString(" · ").ifBlank { "作者未知" },
+                fontSize = 13.sp, color = palette.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(listOf(book.format, book.size).filter(String::isNotBlank).joinToString(" · "),
+                    modifier = Modifier.weight(1f), fontSize = 12.sp, color = palette.onSurfaceVariant)
+                if (book.format in formats) {
+                    val label = when {
+                        busy -> "准备中"
+                        status == Status.SAVED -> "本地已有"
+                        status == Status.RUNNING || status == Status.WAITING -> "已入队"
+                        else -> "下载"
+                    }
+                    FilledTonalButton(onClick = onAction, enabled = !busy, contentPadding = PaddingValues(13.dp, 5.dp)) {
+                        Text(label, fontSize = 13.sp)
+                    }
+                }
+            }
+        }
+    }
+}

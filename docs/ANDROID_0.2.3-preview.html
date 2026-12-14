@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ZlibraryNo · Android 界面提案</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:light;--bg:#e7edf0;--paper:#fff;--ink:#182f3b;--sub:#607481;--soft:#eff3f5;--blue:#116a8d;--tint:#dceef6;--line:#e3eaee;--green:#248067;--shelf:#ccd6db}
+body{margin:0;background:var(--bg);font:14px/1.46 "Microsoft YaHei UI","PingFang SC",system-ui,sans-serif;color:var(--ink)}
+button,input,select{font:inherit;color:inherit;border:0;background:none;padding:0}
+button{cursor:pointer;display:flex;align-items:center;justify-content:center;gap:5px}
+button:focus-visible,select:focus-visible,.field:focus-within{outline:2px solid var(--blue);outline-offset:1px}
+button:hover{color:var(--blue)}
+svg{display:block;flex:none}
+.icon{height:20px;width:20px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+main{margin:0 auto;max-width:1192px;padding:22px 24px 26px}
+header{display:flex;align-items:baseline;justify-content:space-between;gap:16px;flex-wrap:wrap;margin:0 2px 18px}
+h1{font-size:17px;letter-spacing:.1px;margin:0}header span,small,.muted{font-size:12px;color:var(--sub)}
+.phones{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:26px}
+.phone{height:756px;position:relative;display:flex;flex-direction:column;background:var(--paper);border:1px solid var(--line);border-radius:24px;overflow:hidden;box-shadow:0 9px 25px #15364a0c;container-type:inline-size}
+.top{display:flex;align-items:center;gap:4px;margin:8px 12px 0 16px;min-height:48px;color:var(--ink)}
+.switch{display:flex;align-items:center;position:relative;isolation:isolate}
+.switch:before,.switch .chosen:before{content:'';position:absolute;inset:6px 0;border-radius:11px;background:var(--soft);z-index:-1}
+.switch button{font-weight:500;position:relative;color:var(--sub);width:50px;height:48px;font-size:13px}
+.switch .chosen{color:var(--blue);font-weight:700}
+.switch .chosen:before{inset:9px 3px;background:var(--paper);border-radius:8px;box-shadow:0 1px 4px #132f4019}
+.grow{flex:1}
+.action,.account,.tools button{min-width:48px;min-height:48px;font-size:13px}
+.action{color:var(--blue);font-weight:600;padding:0 6px}
+.action .icon{width:16px}
+.account{color:var(--sub);padding:0 3px 0 7px;gap:9px;white-space:nowrap;font-size:12px}
+.account .icon{height:21px;width:21px;color:var(--ink)}
+.account .status{display:inline-flex;align-items:center;gap:4px}
+.status.ok:before{content:"";width:6px;height:6px;border-radius:50%;background:var(--green)}
+.account:hover .icon,.account:hover .status{color:var(--blue)}
+.brand{letter-spacing:-.4px;font-size:19px;font-weight:700}
+.brand i{font-style:normal;color:var(--blue)}
+.tools{display:flex;gap:3px;margin:4px 12px 10px 16px;align-items:center}
+.field{display:flex;align-items:center;gap:9px;flex:1;min-width:0;padding:0 12px;background:var(--soft);border-radius:12px;height:44px;color:var(--sub)}
+.field input{width:0;flex:1;outline:none;color:var(--ink)}
+.field input::placeholder{color:var(--sub)}
+.tools button{position:relative}
+.tools .applied:after{position:absolute;right:9px;top:10px;width:7px;height:7px;background:var(--blue);border-radius:6px;content:""}
+.count{font-size:12px;white-space:nowrap}
+.scroll{min-height:0;flex:1;overflow:auto;scrollbar-width:none;overscroll-behavior:contain}
+.books{display:grid;gap:16px 12px;padding:3px 16px 18px}
+.book{min-width:0;display:flex;align-items:center;position:relative;text-align:left}
+.art{display:block;width:100%;border-radius:2px 5px 5px 2px;overflow:hidden;box-shadow:0 2px 5px #12303e26;position:relative;aspect-ratio:5/7;flex:none}
+.art:after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,#14242926,transparent 4%,#fff2 5%,transparent 7%)}
+.art svg{width:100%;height:100%}
+.cover{grid-template-columns:repeat(4,minmax(0,1fr));gap:10px 0;padding:5px 11px 16px}
+.cover .book{padding:0 5px 6px}
+.cover .book:after{content:"";position:absolute;inset:auto 0 0;height:4px;background:var(--shelf);box-shadow:0 2px 3px #1c3c511a;border-top:1px solid var(--line)}
+.grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 8px;padding-inline:13px}
+.grid .book{flex-direction:column;justify-content:flex-start;gap:0;border-radius:10px;padding:9px 7px 8px;border:1px solid var(--line)}
+.grid .art{width:83%;max-width:96px;margin:0 auto 7px}
+.grid .info b{font-size:13px;line-height:1.4}
+.grid .info small{font-size:11px;margin-top:3px;display:flex;gap:3px;align-items:center;white-space:nowrap}
+.grid .info .author{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.grid .info .format{flex:none}
+.info{display:block;width:100%;min-width:0}
+.info b,.info small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.info b{font-size:15px;font-weight:600}
+.info small{margin-top:4px;font-size:12px}
+.grid b{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.list{grid-template-columns:1fr;gap:0;padding-top:0}
+.list .book{padding:11px 0;gap:13px;border-bottom:1px solid var(--line)}
+.list .detail{flex:1;gap:13px;min-width:0;text-align:left}
+.list .art,.job .art{width:46px}
+.grid .info{text-align:left}
+.grid .book,.cover .book{width:100%}
+.book:focus-visible,.list .detail:focus-visible{outline-offset:-2px}
+@media(min-width:1031px) and (max-width:1080px){.phones{gap:16px}main{padding-inline:16px}}
+.list .info,.job .info{flex:1}
+.open{font-size:13px;color:var(--blue);min-width:48px;min-height:48px}
+nav{display:flex;border-top:1px solid var(--line);padding:7px 0 9px}
+nav button{flex:1;flex-direction:column;gap:2px;color:var(--sub);font-size:12px;min-height:48px}
+nav button[aria-current]{font-weight:600;color:var(--blue)}
+nav button span{padding:4px 17px;border-radius:18px}
+nav button[aria-current] span{background:var(--tint)}
+.options,.terms{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.options{padding:0 16px 12px}
+.options button,.terms button{padding:7px 11px;background:var(--soft);border-radius:9px;font-size:13px}
+.section{padding:6px 16px 14px}
+.section h3{font-size:15px;margin:8px 0 12px}
+.job{display:flex;align-items:center;gap:12px;padding:13px 0;border-bottom:1px solid var(--line)}
+.job button{color:var(--blue);font-size:13px;min-height:48px;min-width:48px}
+.empty{grid-column:1/-1;text-align:center;line-height:2;color:var(--sub);padding:50px 0}
+.shade{position:absolute;inset:0;background:#0d222e50;display:flex;align-items:flex-end;z-index:5}
+.panel{background:var(--paper);border-radius:20px 20px 0 0;padding:12px 20px 24px;width:100%;max-height:89%;overflow:auto}
+.panel h2{font-size:17px;display:flex;justify-content:space-between;align-items:center;margin:0 0 12px}
+.panel button,.panel label{display:flex;align-items:center;justify-content:space-between;min-height:48px;gap:6px;padding:0 5px}
+.panel h2 button{font-size:13px;color:var(--blue);font-weight:500}
+.panel select{background:var(--soft);padding:5px 10px;border-radius:8px}
+.panel .art{max-width:90px;margin:auto}
+.panel p{line-height:1.8}
+.panel .save{justify-content:center;background:var(--blue);color:var(--paper);width:100%;margin-top:10px;border-radius:12px}
+@container (max-width:340px){.switch button{width:48px}.top{margin-inline:12px 8px;gap:2px}.action{padding:0 3px}.account{padding:0 3px;gap:6px}.grid .book{padding-inline:5px}.grid .art{width:82%}.grid .info small{gap:2px}}
+@container (max-width:306px){.top .action em{display:none}.account{font-size:12px}.action .icon{width:19px}}
+em{font-style:normal}
+@media(max-width:1030px){main{max-width:452px;margin:auto;padding:15px}header{gap:6px}.phones{display:block}.phone{height:min(82dvh,800px)}.phone:not(:first-child){display:none}}
+@media(max-width:480px){main{padding:0}header{display:none}.phone{border-radius:0;height:100dvh;border:0}}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0d171f;--paper:#182630;--soft:#243642;--ink:#edf5f8;--sub:#b3c7d3;--shelf:#415b6a;--line:#324651;--tint:#234960;--blue:#98d5ee;--green:#83ceb5}}
+</style>
+</head>
+<body>
+<main>
+<header><h1>ZlibraryNo　·　Android 界面提案</h1><span>示例书库　/　可切换视图、底部导航和账号状态</span></header>
+<div class="phones"></div>
+</main>
+<script>
+const paths={
+search:'<circle cx="10.5" cy="10.5" r="7.4"/><path d="m16 16 5 5"/>',
+plus:'<path d="M12 4v16M4 12h16"/>',
+settings:'<path d="M10 2h4l.6 2.7 1.7.8 2.5-1.3 2.3 3.1-1.8 2.2.5 2 2.2 1.3-1.1 3.7-2.8-.1-1.4 1.5.2 2.7-3.5 1.3-1.5-2.2-2-.2-2 1.8-3.2-2.1.9-2.6-1-1.7-2.6-.5v-4l2.6-.6.9-1.8-1.1-2.4L7.6 3.5l1.8 1.2Z"/><circle cx="12" cy="12" r="3.3"/>',
+tune:'<path d="M3 7h5m4 0h9M3 17h10m4 0h4"/><circle cx="10" cy="7" r="2.3"/><circle cx="15" cy="17" r="2.3"/>',
+download:'<path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>',
+shelf:'<path d="M3 4h4v16H3zM7 4h5v16H7zM13 5l4-1 4 15-4 1z"/>'
+};
+const icon=k=>'<svg aria-hidden="true" class="icon" viewBox="0 0 24 24">'+paths[k]+'</svg>';
+const titles=[
+['岳阳楼记','范仲淹','EPUB','#e3e8d9','#234e53','#d97943'],
+['陋室铭','刘禹锡','TXT','#28465a','#ede2b7','#e6b96a'],
+['桃花源记','陶渊明','EPUB','#f1d7ce','#913f43','#ba6756'],
+['小石潭记','柳宗元','PDF','#d8e9ed','#205069','#6799a5'],
+['归去来兮辞','陶渊明','EPUB','#f6e9c6','#73482c','#c98142'],
+['赤壁赋','苏轼','EPUB','#783b34','#f4e5c0','#edbd80'],
+['醉翁亭记','欧阳修','TXT','#e8e1cf','#53603a','#9e6542'],
+['滕王阁序','王勃','PDF','#3a405d','#eee7d2','#c49974'],
+['兰亭集序','王羲之','EPUB','#e4e7e5','#314f4c','#b26748'],
+['出师表','诸葛亮','PDF','#ead9bc','#60412c','#ad754e'],
+['爱莲说','周敦颐','EPUB','#1c5252','#e0eedc','#e6a796'],
+['观沧海','曹操','TXT','#dde3ea','#42568a','#ca7864'],
+['春夜宴桃李园序','李白','EPUB','#f0dfda','#913f43','#d37b63'],
+['记承天寺夜游','苏轼','EPUB','#283b49','#f1e6cc','#f3cb83'],
+['枫桥夜泊','张继','TXT','#ece3d1','#4e615f','#c17b48'],
+['望岳','杜甫','PDF','#c6ddd9','#245654','#a9523d']
+].map(([name,author,format,bg,ink,sun],i)=>({name,author,format,bg,ink,sun,i,source:i%3===1?'本地导入':'下载'}));
+function art(b){
+ const {bg,ink,sun,i,name,author}=b;
+ const lines=[0,1,2,3,4,5,6].map(j=>'<path d="M-3 '+(109+j*5)+' q24 -15 49 0 t58 0" fill="none" stroke="'+ink+'" stroke-width=".62" opacity=".65"/>').join('');
+ const hills='<path d="M0 108 L28 81 55 95 81 75 100 91 V140 H0Z" opacity=".17"/><path d="M0 112 Q27 85 68 110 L100 91V140H0Z" opacity=".42"/><path d="M0 116 Q35 139 100 105 V140H0Z" opacity=".8"/>';
+ const arch='<path d="M12 132V83a38 38 0 0 1 76 0v49M16 132V83a34 34 0 0 1 68 0v49" fill="none" stroke="'+ink+'" stroke-width=".7" opacity=".7"/><path d="M5 132H95M50 108L63 95M50 119L35 101M50 129V92" stroke="'+ink+'"/><circle cx="50" cy="92" r="9" opacity=".65"/><circle cx="36" cy="99" r="7" opacity=".45"/><circle cx="63" cy="95" r="8" opacity=".5"/>';
+ const blossom=[0,1,2,3,4].map(j=>'<ellipse rx="9" ry="20" transform="rotate('+(j*72)+' 48 103)" cx="48" cy="86" fill="'+sun+'" opacity=".58"/>').join('')+'<circle cx="48" cy="103" r="6"/>';
+ const scene=[hills,arch,blossom,lines][i%4];
+ return '<span class="art" aria-hidden="true"><svg viewBox="0 0 100 140" fill="'+ink+'"><rect width="100" height="140" fill="'+bg+'"/><text x="50" y="28" font-size="'+Math.min(16,88/name.length)+'" font-family="STSong, SimSun, serif" text-anchor="middle" font-weight="bold">'+name+'</text><text x="50" y="42" font-size="7.5" text-anchor="middle" letter-spacing="1">'+author+'</text>'+(i%4===2?'':'<circle cx="'+(i%4===1?50:68)+'" cy="'+(i%4===1?71:78)+'" r="'+(i%4===1?10:13)+'" fill="'+sun+'"/>')+scene+'</svg></span>';
+}
+const modes=['封面','网格','列表'], nav=['搜索','下载','书库'];
+const states=['已登录','登录','去验证','待确认','核验'];
+const group=document.querySelector('.phones');
+for(let initial=0;initial<3;initial++){
+ const shell=document.createElement('section');
+ shell.className='phone'; shell.setAttribute('aria-label','交互示例 '+(initial+1)); group.append(shell);
+ let mode=initial, tab=2, state=0, query='', format='全部', source='全部', order='加入时间', recent=false, lookup='', onlineFormat='全部', language='全部';
+ const option=(name,key,choices,value)=> '<label>'+name+'<select name="'+key+'">'+choices.map(v=>'<option '+(v===value?'selected':'')+'>'+v+'</option>').join('')+'</select></label>';
+ const formats=['全部','EPUB','PDF','TXT'];
+ function draw(){
+  const local=tab===2, searching=tab===0;
+  const toolbar=local?'<div class="switch" role="group" aria-label="书库显示方式">'+modes.map((m,i)=>'<button data-mode="'+i+'" aria-pressed="'+(mode===i)+'" class="'+(mode===i?'chosen':'')+'">'+m+'</button>').join('')+'</div>':'<b class="brand"><i>Z</i>libraryNo</b>';
+  const action=local?'<button class="action" data-op="import" aria-label="导入文件">'+icon('plus')+'<em>导入</em></button>':tab===1?'<button class="action" data-op="history">传书记录</button>':'';
+  const account='<button class="account" aria-label="设置，账号与站点，'+states[state]+'" title="设置 · 账号与站点" data-op="account"><span class="status '+(state===0?'ok':'')+'">'+states[state]+'</span>'+icon('settings')+'</button>';
+  const filters=local?'<button data-op="filter" aria-label="筛选与排序" class="'+(format!=='全部'||source!=='全部'||recent||order!=='加入时间'?'applied':'')+'">'+icon('tune')+'</button>':'';
+  const searchbox='<div class="tools"><label class="field">'+icon('search')+'<input type="search" placeholder="'+(local?'搜索书名、作者或格式':'书名、作者或 ISBN')+'">'+(local?'<span class="count"></span>':'')+'</label>'+filters+'</div>';
+  const searchFilters='<div class="options"><button data-op="online">'+(onlineFormat==='全部'?'全部格式':onlineFormat)+' ⌄</button><button data-op="online">'+(language==='全部'?'全部语言':language)+' ⌄</button></div>';
+  shell.innerHTML='<div class="top">'+toolbar+'<span class="grow"></span>'+action+account+'</div>'+(tab===1?'':searchbox)+(searching?searchFilters:'')+'<div class="scroll"></div><nav>'+nav.map((v,i)=>'<button data-tab="'+i+'" '+(tab===i?'aria-current="page"':'')+'><span>'+icon(['search','download','shelf'][i])+'</span>'+v+'</button>').join('')+'</nav>';
+  const input=shell.querySelector('input');
+  if(input){input.value=local?query:lookup;input.oninput=()=>{if(local)query=input.value;else lookup=input.value; results()}}
+  results();
+ }
+ function results(){
+  const box=shell.querySelector('.scroll');
+  if(tab===1){
+   box.innerHTML='<div class="section">'+titles.filter(b=>b.source==='下载').slice(0,4).map(b=>'<div class="job">'+art(b)+'<span class="info"><b>'+b.name+'</b><small>已保存 · '+b.format+'</small></span><button data-book="'+b.i+'">详情</button><button data-op="send">传书</button></div>').join('')+'</div>';
+   return;
+  }
+  const local=tab===2, term=(local?query:lookup).trim().toLowerCase();
+  const found=titles.filter(b=>(b.name+b.author+b.format).toLowerCase().includes(term))
+    .filter(b=>local?(format==='全部'||b.format===format)&&(source==='全部'||b.source===source)&&(!recent||b.i<3):
+      (onlineFormat==='全部'||b.format===onlineFormat)&&language!=='英语');
+  if(local){
+   shell.querySelector('.count').textContent=found.length+' 本';
+   if(order!=='加入时间')found.sort((a,b)=>a[order].localeCompare(b[order],'zh-CN'));
+  }
+  const layout=local?mode:2;
+  const intro=!local&&!term?'<section class="section"><h3>最近搜索</h3><div class="terms"><button data-term="陶渊明">陶渊明</button><button data-term="岳阳楼记">岳阳楼记</button></div><h3 style="margin-top:26px">离线样书</h3></section>':'';
+  box.innerHTML=intro+'<div class="books '+['cover','grid','list'][layout]+'">'+(found.map(b=>{
+   const meta=layout===1?'<span class="author">'+b.author+'</span><span class="format">· '+b.format+'</span>':b.author+' · '+b.format;
+   const date=b.i<13?'12 月 '+(13-b.i)+' 日':'11 月 '+(43-b.i)+' 日';
+   const info='<span class="info"><b>'+b.name+'</b><small>'+meta+'</small>'+(layout===2&&local?'<small>'+b.source+' · '+date+'</small>':'')+'</span>';
+   const detail='<button class="'+(layout===2?'detail':'book')+'" data-book="'+b.i+'" aria-label="'+b.name+'，'+b.author+'，'+b.format+'">'+art(b)+(layout===0?'':info)+'</button>';
+   if(layout!==2)return detail;
+   return '<div class="book">'+detail+'<button class="open" data-op="open">'+(local?'打开':'预览')+'</button></div>';
+  }).join('')||'<div class="empty">没有匹配的示例书籍<button style="margin:auto" data-op="reset">清空筛选</button></div>')+'</div>';
+ }
+ function panel(title,content){
+  shell.querySelector('.shade')?.remove();
+  shell.insertAdjacentHTML('beforeend','<div class="shade"><section class="panel" role="dialog" aria-label="'+title+'"><h2>'+title+'<button data-op="close">关闭</button></h2>'+content+'</section></div>');
+  shell.querySelector('.panel button').focus();
+ }
+ shell.addEventListener('keydown',e=>{if(e.key==='Escape')shell.querySelector('.shade')?.remove()});
+ shell.addEventListener('click',e=>{
+  if(e.target.matches('.shade')){e.target.remove();return}
+  const button=e.target.closest('button');if(!button)return;
+  const d=button.dataset;
+  if(d.tab!==undefined){tab=+d.tab;draw();return}
+  if(d.mode!==undefined){mode=+d.mode;draw();return}
+  if(d.book!==undefined){
+   const b=titles[+d.book];panel(b.name,art(b)+'<p style="text-align:center">'+b.author+' · '+b.format+' · '+b.source+'</p><button class="save" data-op="open">打开阅读</button><button style="width:100%;justify-content:center" data-op="send">传书</button>');return
+  }
+  if(d.term){lookup=d.term;draw();return}
+  const select=name=>shell.querySelector('[name="'+name+'"]').value;
+  switch(d.op){
+   case 'close':shell.querySelector('.shade')?.remove();break;
+   case 'filter':panel('筛选与排序',option('格式','format',formats,format)+option('来源','source',['全部','下载','本地导入'],source)+
+     '<label>最近打开<input name="recent" type="checkbox" '+(recent?'checked':'')+'></label>'+
+     '<label>排序<select name="order">'+Object.entries({'加入时间':'加入时间','name':'书名','author':'作者','format':'格式'}).map(([key,v])=>'<option value="'+key+'" '+(key===order?'selected':'')+'>'+v+'</option>').join('')+'</select></label><button data-op="reset">清空筛选</button><button class="save" data-op="save">应用</button>');break;
+   case 'save':format=select('format');source=select('source');order=select('order');recent=shell.querySelector('[name=recent]').checked;draw();break;
+   case 'online':panel('搜索条件',option('格式','onlineFormat',formats,onlineFormat)+option('语言','language',['全部','中文','英语'],language)+'<button class="save" data-op="saveOnline">应用</button>');break;
+   case 'saveOnline':onlineFormat=select('onlineFormat');language=select('language');draw();break;
+   case 'reset':if(tab===2){format=source='全部';recent=false;order='加入时间';query=''}else{onlineFormat=language='全部';lookup=''}draw();break;
+   case 'account':panel('设置 · 账号与站点','<p><b>站点账号</b><br><small>登录、网页验证、检查登录、清除会话</small></p><p><b>站点与网络</b><br><small>站点地址、更新名单、导入签名名单、检查连接</small></p><p><b>应用信息</b><br><small>下载位置、版本号</small></p>'+option('预览账号状态','state',states,states[state])+'<button class="save" data-op="saveState">应用预览</button>');break;
+   case 'saveState':state=states.indexOf(select('state'));draw();break;
+   default:panel(({import:'导入文件',history:'传书记录',send:'传书',open:'打开阅读'})[d.op],'<p>此处为布局预览。示例不读取手机文件，也不会执行下载或传书。</p>');
+  }
+ });
+ draw();
+}
+</script>
+</body>
+</html>

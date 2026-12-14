@@ -1,0 +1,256 @@
+package org.zlibraryno.mobile
+
+import android.app.*
+import android.content.Intent
+import android.os.IBinder
+import android.webkit.CookieManager
+import androidx.core.app.NotificationCompat
+import kotlinx.coroutines.*
+import okhttp3.Request
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import java.io.File
+import java.io.IOException
+
+data class Ticket(val book: Book, val link: String, val userAgent: String, val viaPage: Boolean = false,
+                  val cloud: CloudItem? = null, val davScope: String = "")
+data class Progress(val id: String, val bytes: Long = 0, val total: Long = -1)
+
+const val ACTION_TRANSFERS = "org.zlibraryno.mobile.SHOW_DOWNLOADS"
+private const val CHANNEL = "downloads"
+private const val NOTICE = 21
+
+suspend fun LibraryApp.enqueue(ticket: Ticket, row: Entry): Boolean {
+    val key = ticket.book.id
+    if (dao.get(key)?.status != Status.WAITING) return false
+    pending[key] = ticket
+    try {
+        startForegroundService(Intent(this, TransferService::class.java))
+        return true
+    } catch (e: Exception) {
+        pending.remove(key)
+        dao.put(row.copy(status = Status.FAILED, error = "请在应用前台重试下载"))
+        return false
+    }
+}
+
+fun LibraryApp.cancel(id: String) {
+    pending.remove(id)
+    if (progress.value?.id == id) {
+        activeTransfer?.cancel()
+        activeCall?.cancel()
+    }
+    scope.launch { dao.cancelWaiting(id) }
+}
+
+suspend fun LibraryApp.hold(reason: String, includeCloud: Boolean = false) {
+    // Account and site errors have no bearing on the user's independent WebDAV account.
+    pending.entries.removeAll { includeCloud || it.value.cloud == null }
+    dao.pause(reason, includeCloud)
+}
+
+internal fun downloadFailure(e: Exception, webRetry: Boolean): String {
+    val reason = e.message.orEmpty()
+    return when {
+        e is Problem && "HTTP 513" in e.hint && webRetry ->
+            "网页重试仍未取得文件，请先检查账号和额度，稍后再试"
+        e is Problem -> e.hint
+        e is IOException && "ENOSPC" in reason -> "存储空间不足，请清理后重试"
+        e is java.net.SocketTimeoutException -> "网络超时，请检查连接后重试"
+        e is java.net.UnknownHostException || e is java.net.ConnectException ->
+            "无法连接下载站点，请检查网络后重试"
+        e is java.net.SocketException || e is java.io.EOFException || e is java.net.ProtocolException ->
+            "连接中断，文件未保存。请在网络稳定后重新下载"
+        e is IOException -> "网络中断或文件写入失败，请检查网络和存储空间"
+        else -> "保存失败，请检查存储空间和权限"
+    }
+}
+
+internal fun inspectDownload(response: okhttp3.Response): okhttp3.HttpUrl? {
+    when (response.code) {
+        301, 302, 303, 307, 308 -> {
+            val next = response.header("Location")?.let { response.request.url.resolve(it) }
+                ?: throw Problem("文件地址已失效")
+            if (originOf(next.toString()) == null) throw Problem("下载链接不安全")
+            return next
+        }
+        401 -> throw Problem("登录已失效，请重新登录后重试", true, SIGN_IN)
+        403, 517 -> throw Problem("请在登录页完成网站验证后重试", true, VERIFY)
+        429 -> throw Problem("站点限制请求，请稍后手动重试", true)
+        513 -> throw Problem("站点未返回文件（HTTP 513）。请先检查额度，再选择网页重试。", true)
+        200 -> Unit
+        else -> throw Problem("下载失败（HTTP ${response.code}）")
+    }
+    val body = response.body ?: throw Problem("未收到书籍文件")
+    if (body.contentType()?.subtype?.lowercase() in setOf("html", "json", "xhtml+xml")) {
+        val text = response.peekBody(65536).string()
+        if (Regex("今日.{0,12}下载.{0,10}(上限|用完)|daily download limit (has been )?reached",
+                RegexOption.IGNORE_CASE).containsMatchIn(text))
+            throw Problem("今日下载额度已用完，恢复后请手动重试", true)
+        throw Problem("站点返回了网页，请检查账号与下载额度", true)
+    }
+    return null
+}
+
+class TransferService : Service() {
+    private val app get() = application as LibraryApp
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val manager by lazy { getSystemService(NotificationManager::class.java) }
+    private var loop: Job? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        manager.createNotificationChannel(NotificationChannel(CHANNEL, "电子书下载", NotificationManager.IMPORTANCE_LOW))
+    }
+
+    private fun notification(title: String, percent: Int? = null): Notification {
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java)
+            .setAction(ACTION_TRANSFERS).setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE)
+        return NotificationCompat.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_transfer)
+            .setContentTitle(title).setContentIntent(open).setOnlyAlertOnce(true)
+            .setOngoing(true).setProgress(100, percent ?: 0, percent == null).build()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        startForeground(NOTICE, notification("正在准备下载"))
+        if (loop?.isActive != true) {
+            loop = serviceScope.launch {
+                try {
+                    while (app.pending.isNotEmpty()) {
+                        val (id, ticket) = app.pending.entries.first()
+                        app.pending.remove(id)
+                        app.progress.value = Progress(id)
+                        val transfer = launch(start = CoroutineStart.LAZY) { runTicket(ticket) }
+                        app.activeTransfer = transfer
+                        transfer.start()
+                        transfer.join()
+                        app.activeTransfer = null
+                        app.progress.value = null
+                    }
+                } finally {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
+            }
+        }
+        return START_NOT_STICKY
+    }
+
+    private suspend fun runTicket(ticket: Ticket) {
+        val book = ticket.book
+        val queued = app.dao.get(book.id) ?: return
+        if (queued.status != Status.WAITING) return
+        val row = queued.copy(status = Status.RUNNING)
+        try {
+            if (app.dao.startWaiting(book.id) != 1) return
+            ticket.cloud?.let { item ->
+                manager.notify(NOTICE, notification(book.title))
+                withContext(Dispatchers.IO) {
+                    val tmp = File.createTempFile("dav-", ".part", cacheDir)
+                    try {
+                        var last = 0L
+                        val hash = app.cloudClient(ticket.davScope).download(item, tmp) { bytes, total ->
+                            val now = android.os.SystemClock.elapsedRealtime()
+                            if (now - last >= 350 || bytes == total) {
+                                last = now
+                                app.progress.value = Progress(book.id, bytes, total)
+                                manager.notify(NOTICE, notification(book.title, if (total > 0) (bytes * 100 / total).toInt() else null))
+                            }
+                        }
+                        validateFile(tmp, book.format)
+                        if (app.dao.match(hash, "local-$hash", "") != null) throw Problem("本机已有相同内容，不再重复保存")
+                        ensureActive()
+                        app.publish(row, tmp, hash)
+                    } finally { tmp.delete() }
+                }
+                return
+            }
+            val origin = originOf(ticket.link) ?: throw Problem("下载地址无效")
+            if (!app.permitted(origin) || origin != originOf(book.url)) throw Problem("请重新核验站点", true)
+            manager.notify(NOTICE, notification(book.title))
+            val transfer = if (ticket.viaPage) webDownload(app, ticket, origin) else ticket
+            withContext(Dispatchers.IO) {
+                val tmp = File.createTempFile("book-", ".part", cacheDir)
+                try {
+                    if (book.sample) tmp.writeBytes(sampleFile(book)) else fetch(transfer, origin, tmp)
+                    ensureActive()
+                    if (!app.permitted(origin)) throw Problem("站点已失效，请重新核验地址", true)
+                    validateFile(tmp, book.format)
+                    app.publish(row, tmp)
+                } finally {
+                    tmp.delete()
+                }
+            }
+        } catch (e: Exception) {
+            withContext(NonCancellable) {
+                if (app.dao.get(book.id)?.status == Status.SAVED) return@withContext
+                val cancelled = e is CancellationException || app.activeTransfer?.isCancelled == true
+                val message = when {
+                    cancelled -> ""
+                    book.cloud && e is javax.net.ssl.SSLException -> "证书验证失败，请检查 NAS 证书指纹"
+                    else -> downloadFailure(e, ticket.viaPage)
+                }
+                if (e is Problem && e.hold) app.hold("队列已暂停，请检查账号和网络后手动重试")
+                app.dao.put(row.copy(status = if (cancelled) Status.CANCELLED else Status.FAILED, error = message))
+            }
+        } finally {
+            app.activeCall = null
+        }
+    }
+
+    private suspend fun fetch(ticket: Ticket, site: String, temp: File) {
+        var url = ticket.link.toHttpUrl()
+        repeat(6) {
+            currentCoroutineContext().ensureActive()
+            val origin = originOf(url.toString()) ?: throw Problem("下载链接不安全")
+            if (!app.permitted(site)) throw Problem("当前站点需要重新核验", true)
+            val request = Request.Builder().url(url).header("User-Agent", ticket.userAgent)
+            // Redirected file hosts never receive the site's session or the detail URL.
+            if (origin == site) {
+                webComponent { CookieManager.getInstance().getCookie(url.toString()) }?.let { request.header("Cookie", it) }
+                request.header("Referer", ticket.book.url)
+            }
+            val call = app.fileClient.newCall(request.build())
+            app.activeCall = call
+            call.execute().use { response ->
+                val next = inspectDownload(response)
+                if (next != null) {
+                    url = next
+                    return@repeat
+                }
+                val body = response.body ?: throw Problem("未收到书籍文件")
+                val total = body.contentLength()
+                if (total > 0 && total > temp.usableSpace / 2) throw Problem("存储空间不足，请清理后重试")
+                var lastUpdate = 0L
+                val count = temp.outputStream().use { out ->
+                    copyStream(body.byteStream(), out) { bytes ->
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        if (now - lastUpdate >= 400) {
+                            lastUpdate = now
+                            app.progress.value = Progress(ticket.book.id, bytes, total)
+                            val percent = if (total > 0) (bytes * 100 / total).toInt().coerceAtMost(100) else null
+                            manager.notify(NOTICE, notification(ticket.book.title, percent))
+                        }
+                    }
+                }
+                if (total >= 0 && count != total) throw Problem("文件传输不完整，请重新下载")
+                app.progress.value = Progress(ticket.book.id, count, count)
+                return
+            }
+        }
+        throw Problem("文件跳转次数过多，请重新获取")
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        app.activeCall?.cancel()
+        serviceScope.cancel()
+        app.scope.launch { app.hold("后台下载超时，请回到应用重试", includeCloud = true) }
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        serviceScope.cancel()
+        super.onDestroy()
+    }
+}

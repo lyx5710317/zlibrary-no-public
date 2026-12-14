@@ -13,6 +13,26 @@ test('publication paths reject runtime data, credentials, books, archives and tr
   assert.throws(() => assertReleasePath('public/fonts/unlisted.ttf'), /Unexpected file type/);
 });
 
+test('Android publication includes sources and the pinned wrapper but excludes builds and local settings', async () => {
+  for (const file of ['android/local.properties', 'android/debug.keystore', 'android/app/build/result.json',
+    'android/.gradle/cache.json', 'android/app/src/main/assets/other.jar', 'scripts/other.ps1']) {
+    assert.throws(() => assertReleasePath(file));
+  }
+  const root = await mkdtemp(path.join(os.tmpdir(), 'zlib-android-release-'));
+  try {
+    const jar = 'android/gradle/wrapper/gradle-wrapper.jar';
+    const source = 'android/app/src/main/java/Main.kt';
+    await mkdir(path.dirname(path.join(root, jar)), { recursive: true });
+    await mkdir(path.dirname(path.join(root, source)), { recursive: true });
+    await writeFile(path.join(root, jar), 'unexpected wrapper');
+    await writeFile(path.join(root, source), 'fun main() {}');
+    await writeFile(path.join(root, 'android/local.properties'), 'do not include');
+    const files = await collectReleaseFiles(root, releaseEntries.filter(e => [jar, 'android/app/src'].includes(e)));
+    assert.deepEqual(files, [source, jar]);
+    assert.deepEqual((await auditRelease(root, files)).map(f => f.file), [jar]);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test('limited credential checks classify findings without returning their values', () => {
   const token = 'ghp_' + 'x'.repeat(40);
   const secret = ['-----BEGIN', 'PRIVATE KEY-----'].join(' ');
@@ -69,12 +89,18 @@ test('unexpected sensitive files inside allowed source directories fail closed',
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-test('publication refuses symlinks to outside files', { skip: process.platform === 'win32' && 'Creating symlinks may require extra Windows privileges' }, async () => {
+test('publication refuses linked directories even when only a nested entry is selected', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'zlib-release-symlink-'));
   try {
     await mkdir(path.join(root, 'src'));
-    await writeFile(path.join(root, 'private.md'), 'private');
-    await symlink(path.join(root, 'private.md'), path.join(root, 'src', 'link.md'));
+    await mkdir(path.join(root, 'private'));
+    await writeFile(path.join(root, 'private', 'file.md'), 'private');
+    await symlink(path.join(root, 'private'), path.join(root, 'src', 'link'), process.platform === 'win32' ? 'junction' : 'dir');
     await assert.rejects(collectReleaseFiles(root, ['src']), /Symlinks/);
+    await assert.rejects(collectReleaseFiles(root, ['src/link/file.md']), /Symlinks/);
+    if (process.platform !== 'win32') {
+      await symlink(path.join(root, 'private', 'file.md'), path.join(root, 'src', 'link.md'));
+      await assert.rejects(collectReleaseFiles(root, ['src/link.md']), /Symlinks/);
+    }
   } finally { await rm(root, { recursive: true, force: true }); }
 });

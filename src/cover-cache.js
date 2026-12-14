@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
-import { open } from 'node:fs/promises';
+import { open, mkdtemp, readFile, rmdir, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { TaskLimiter } from './task-limiter.js';
 import { atomicJson } from './utils.js';
+import { renderPdfPage } from './convert-pdf.js';
 
 export function coverVersion(file, source) {
   const fingerprint = [1, file?.file, file?.bytes, file?.mtime, file?.ctime, source];
@@ -45,16 +46,30 @@ async function readCover(cacheFile, version) {
   }
 }
 
-export function createCoverCache(dataDir) {
+export function createCoverCache(dataDir, pdfWorkerPath) {
   const pending = new Map();
   const misses = new Map();
   const limiter = new TaskLimiter(2);
+  const pdfLimiter = new TaskLimiter(1);
+
+  async function pdfCover(input, signal) {
+    const previewDirectory = await mkdtemp(path.join(dataDir, 'pdf-cover-'));
+    const output = path.join(previewDirectory, 'page-1.jpg');
+    try {
+      const previewSignal = AbortSignal.any([signal, AbortSignal.timeout(30_000)]);
+      if (!await renderPdfPage({ input, signal: previewSignal, executable: pdfWorkerPath, page: 1, previewDirectory })) return null;
+      return await readFile(output);
+    } finally {
+      await unlink(output).catch(() => {});
+      await rmdir(previewDirectory).catch(() => {});
+    }
+  }
 
   async function load(id, version, file, signal) {
     const cacheFile = path.join(dataDir, 'cover-cache', id + '.json');
     const saved = await readCover(cacheFile, version);
     if (saved) return saved;
-    const image = await makeThumbnail(file, signal).catch(() => null);
+    const image = await (/\.pdf$/i.test(file) ? pdfCover(file, signal) : makeThumbnail(file, signal)).catch(() => null);
     if (signal.aborted) return null;
     if (image) await atomicJson(cacheFile, { version, image: image.toString('base64') }).catch(() => {});
     return image;
@@ -68,7 +83,8 @@ export function createCoverCache(dataDir) {
     if (!entry) {
       const controller = new AbortController();
       entry = { controller, readers: 0, done: false };
-      entry.result = limiter.run(() => load(id, version, file, controller.signal), controller.signal).then(image => {
+      const queue = /\.pdf$/i.test(file) ? pdfLimiter : limiter;
+      entry.result = queue.run(() => load(id, version, file, controller.signal), controller.signal).then(image => {
         if (!image && !controller.signal.aborted) {
           misses.delete(key);
           misses.set(key, Date.now() + 60_000);
@@ -102,5 +118,11 @@ export function createCoverCache(dataDir) {
     }
   }
 
-  return { get };
+  const synced = id => path.join(dataDir, 'cover-cache', id + '-synced.json');
+  async function storeSynced(id, version, bytes, signal) {
+    const image = await limiter.run(() => makeThumbnail(bytes, signal), signal);
+    if (!image || signal.aborted) throw new Error('无法读取同步封面。');
+    await atomicJson(synced(id), { version, image: image.toString('base64') });
+  }
+  return { get, storeSynced, getSynced: (id, version) => readCover(synced(id), version) };
 }

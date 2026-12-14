@@ -1000,6 +1000,32 @@ button.search-tab-close { flex: 0 0 auto; inline-size: 24px; block-size: 24px; m
 .library-book p { line-height: 1.5; }
 .library-heading-actions { gap: 8px; }
 .library-search label { gap: 4px; }
+.library-search > label, #library-filters label { min-width: 0; }
+#library-filters {
+  flex: 1 1 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr));
+  gap: 10px; align-items: end; border-top: 1px solid var(--line); padding-top: 10px;
+}
+#library-filters-toggle[aria-expanded="true"], #library-select[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+.library-tool-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: var(--ui-control-size); }
+#library-batch, #library-report { margin-bottom: 12px; padding: 8px 12px; border-radius: var(--ui-radius); }
+#library-batch { background: var(--accent-soft); }
+#library-report .library-tool-row { justify-content: space-between; }
+#library-report :is(ul,strong) { overflow-wrap: anywhere; }
+#library-report ul { max-height: 150px; overflow: auto; margin: 4px 0; padding-left: 18px; color: var(--muted); font-size: var(--ui-caption-size); }
+#library-report ul:empty { display: none; }
+.library-tool-dialog { width: min(490px, calc(100vw - 28px)); }
+.library-tool-dialog label { display: flex; align-items: center; gap: 6px; margin-block-start: 12px; }
+.library-tool-dialog p { color: var(--muted); font-size: var(--ui-caption-size); margin: 5px 0; overflow-wrap: anywhere; }
+.library-tool-dialog .library-tool-row { margin-top: 14px; }
+#library-action-dialog .library-tool-row:last-child { justify-content: end; }
+#library-action-heading { font-size: var(--ui-section-size); margin: 0; }
+.library-choice { position: absolute; inset: 5px auto auto 5px; z-index: 2; background: var(--paper); border: 1px solid var(--line); border-radius: 5px; display: flex; padding: 3px; cursor: pointer; }
+.library-choice input { margin: 0; }
+.library-row .library-choice { position: static; }
+.library-results [data-chosen] { outline: 2px solid var(--accent); outline-offset: -2px; background: var(--accent-soft); }
+.library-results[data-selecting] :is(.book-menu-trigger,.library-actions) { display: none; }
+.library-editions { margin: 12px 0; display: grid; gap: 4px; font-size: var(--ui-caption-size); }
+.library-editions .text-button { justify-content: start; text-align: start; white-space: normal; overflow-wrap: anywhere; }
 .settings-group { min-width: 0; }
 .format-tag {
   background: var(--sidebar); color: var(--muted); border-radius: 4px; padding: 2px 6px;
@@ -1267,6 +1293,13 @@ main > .settings-view {
 .settings-content .setting-control > :is(input:not([type="checkbox"],[type="radio"]),select) {
   inline-size: min(100%, 260px);
 }
+.settings-content .site-address-controls { display: grid; justify-items: end; }
+.settings-content .site-address-controls > input[type="url"] { inline-size: 100%; }
+.site-check-feedback { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: flex-end; gap: 0 8px; }
+.site-check-feedback .text-button { padding: 0; }
+#site-check-result[data-status="verified"] { color: var(--success); }
+#site-check-result:is([data-status="revoked"], [data-status="invalid"]) { color: var(--danger); }
+#site-check-result:is([data-status="unknown"], [data-status="suspicious"], [data-status="expired"]) { color: var(--warning); }
 .settings-content .settings-directory-picker { inline-size: 100%; gap: 8px; }
 .settings-content .settings-directory-picker input { min-inline-size: min(100%, 140px); }
 .settings-content :is(.settings-actions,.transfer-actions,.diagnostics-actions) { gap: 8px; }
@@ -1336,6 +1369,46 @@ main > .settings-view {
 .settings-content .settings-quota-wait { margin-block-start: 12px; padding-block-start: 12px; }
 .settings-content .settings-quota-wait p { margin-block: 4px 8px; }
 .settings-content .transfer-history { margin-block-start: 8px; }
+.settings-content .webdav-section { border-block-start: 1px solid var(--line); }
+.webdav-bar, .webdav-list > :is(div,label,button) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-inline-size: 0;
+  padding-block: 8px;
+  overflow-wrap: anywhere;
+}
+.webdav-bar { flex-wrap: wrap; }
+.webdav-bar p { flex: 1 1 100px; }
+#webdav-options, #webdav-diff { border-block-start: 1px solid var(--line); }
+#webdav-options { padding-bottom: 10px; }
+#group-sync-title .webdav-checks { display: flex; gap: 8px 14px; flex-wrap: wrap; }
+.webdav-checks label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+#group-sync-title .webdav-checks input { margin: 0; }
+#webdav-diff-items { max-block-size: min(350px, 42vh); overflow: auto; padding-inline: 10px; border-radius: 6px; border: 1px solid var(--line); }
+#webdav-diff-items > div { flex-wrap: wrap; }
+#webdav-diff-items > div > div { flex: 1 1 170px; }
+#webdav-diff select { inline-size: auto; max-inline-size: 100%; }
+#webdav-diff-items > p { padding-block: 10px; }
+#webdav-sync > p { margin-bottom: 8px; }
+#webdav-last { text-align: end; }
+#webdav-picker { margin-block: 8px; padding-inline: 12px; border: 1px solid var(--line); border-radius: 6px; }
+#webdav-items { overflow: auto; max-block-size: min(300px, 40vh); }
+.webdav-list > * + * { border-block-start: 1px solid var(--line); }
+.webdav-list > div > div, .webdav-list > label > span { min-inline-size: 0; flex: 1; }
+#webdav-items > label, #webdav-items > button { cursor: pointer; padding: 6px; }
+#webdav-items > button { inline-size: 100%; justify-content: start; text-align: start; white-space: normal; }
+#webdav-items > :is(button,label):hover { background: var(--surface-hover); }
+#webdav-items input { flex: none; margin: 0; }
+#webdav-items small { color: var(--muted); }
+#webdav-jobs progress { display: block; inline-size: min(100%, 320px); margin-block-start: 4px; }
+#webdav-queue { margin-block-end: 8px; }
+#webdav-jobs > div { flex-wrap: wrap; }
+#webdav-jobs > div > div:first-child { flex: 1 1 180px; overflow-wrap: anywhere; }
+#webdav-jobs .webdav-actions { display: flex; align-items: center; justify-content: end; flex: none; gap: 6px; }
+.settings-content #group-sync-title .danger { color: var(--danger); }
+.settings-content #webdav-status.success { color: var(--success); }
 .settings-content .settings-panel dl { margin: 8px 0; }
 .settings-content .settings-panel dt { margin-block-start: 8px; }
 .settings-content .settings-panel dd { margin-block: 2px 0; }

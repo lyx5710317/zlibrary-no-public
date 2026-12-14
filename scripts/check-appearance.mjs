@@ -215,7 +215,7 @@ try {
   await openView(page, 'settings');
   assert.match(await page.locator('nav [data-view="settings"]').textContent(), /设置\s*$/);
   assert.doesNotMatch(await page.locator('nav [data-view="settings"]').textContent(), /站点设置/);
-  for (const name of ['设置', '账号与站点', '下载', '传书', '外观', '诊断与本地数据']) {
+  for (const name of ['设置', '账号与站点', '下载', '传书', '外观', '同步', '诊断与本地数据']) {
     if (name !== '设置') await page.locator('[data-settings]').filter({ hasText: new RegExp('^' + name + '$') }).click();
     await page.getByRole('heading', { name, exact: true }).waitFor();
   }

@@ -5,6 +5,8 @@ import path from 'node:path';
 import { atomicJson, bookCoverUrl, safeFilename } from './utils.js';
 import { coverVersion, createCoverCache } from './cover-cache.js';
 import { matchesFb2Signature } from './convert-fb2.js';
+import { catalog, originOf, queryLibrary, syncLabel } from './library-query.js';
+import { decodedText, libraryMetadata } from './library-metadata.js';
 
 const formats = new Set(['EPUB', 'PDF', 'MOBI', 'AZW3', 'TXT', 'DJVU', 'FB2', 'DEMO']);
 const pageSize = 32;
@@ -16,6 +18,17 @@ function validId(value) {
 
 function normalized(value, size) {
   return typeof value === 'string' ? value.trim().slice(0, size) : '';
+}
+
+// This list also defines which fields are allowed to cross device boundaries.
+function sharedFields(entry) {
+  const result = {};
+  for (const key of ['title', 'author', 'publisher', 'year', 'language', 'isbn']) {
+    const value = normalized(entry?.[key], key === 'language' ? 80 : 500)
+      .replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, '').toWellFormed();
+    if (value) result[key] = value;
+  }
+  return result;
 }
 
 function timestamp(value) {
@@ -37,7 +50,7 @@ function libraryDates(entry) {
   };
 }
 
-function fileFormat(filename, demo) {
+export function fileFormat(filename, demo = false) {
   if (demo && filename.toLowerCase().endsWith('.demo.txt')) return 'DEMO';
   if (filename.toLowerCase().endsWith('.demo.txt')) return '';
   const extension = path.extname(filename).slice(1).toUpperCase();
@@ -91,19 +104,6 @@ function isEpub(data) {
     && data.subarray(contentStart, contentStart + mime.length).toString('ascii') === mime;
 }
 
-function decodedText(data) {
-  let encodings = ['utf-8', 'gb18030'];
-  if (data[0] === 0xff && data[1] === 0xfe) encodings = ['utf-16le'];
-  if (data[0] === 0xfe && data[1] === 0xff) encodings = ['utf-16be'];
-  for (const encoding of encodings) {
-    try {
-      const text = new TextDecoder(encoding, { fatal: true }).decode(data, { stream: true });
-      if (text.trim() && !/[\u0000-\u0008\u000e-\u001f]/u.test(text)) return text;
-    } catch { /* Try the next text encoding. */ }
-  }
-  return '';
-}
-
 function matchesFormat(data, format) {
   switch (format) {
     case 'PDF': return data.subarray(0, 5).toString('ascii') === '%PDF-';
@@ -139,6 +139,12 @@ async function inspectFile(file, format, demo) {
   } finally {
     await handle?.close();
   }
+}
+
+export async function inspectLibraryImport(file) {
+  const format = fileFormat(path.basename(file));
+  const result = await inspectFile(file, format, false);
+  return result.availability === 'available' ? result : null;
 }
 
 export async function inspectLocalConversionSource(file) {
@@ -188,10 +194,11 @@ function indexEntries(entries) {
   const byId = new Map(), byDownloadJob = new Map(), byConversionJob = new Map();
   const bySource = new Map(), byEdition = new Map();
   for (const entry of entries) {
-    byId.set(entry.id, entry);
     for (const job of entry.jobs) if (!byDownloadJob.has(job)) byDownloadJob.set(job, entry.id);
     const conversion = jobIdForConversion(entry);
     if (conversion) byConversionJob.set(conversion, entry);
+    if (entry.removedAt) continue;
+    byId.set(entry.id, entry);
     if (entry.derivedFrom) {
       const related = bySource.get(entry.derivedFrom) || [];
       related.push(entry);
@@ -203,14 +210,12 @@ function indexEntries(entries) {
       byEdition.set(key, editions);
     }
   }
-  const ordered = entries.slice().sort((a, b) => b.completedAt.localeCompare(a.completedAt))
-    .map(entry => ({ entry, text: (entry.title + ' ' + entry.author).normalize('NFKC').toLowerCase() }));
-  return { byId, byDownloadJob, byConversionJob, bySource, byEdition, ordered };
+  return { byId, byDownloadJob, byConversionJob, bySource, byEdition, ...catalog(entries) };
 }
 
-export async function createLocalLibrary({ dataDir, demo = false, getJobs, filePath }) {
+export async function createLocalLibrary({ dataDir, demo = false, getJobs, filePath, pdfWorkerPath, onDownloaded }) {
   const indexFile = path.join(dataDir, 'local-library.json');
-  const coverCache = createCoverCache(dataDir);
+  const coverCache = createCoverCache(dataDir, pdfWorkerPath);
   const main = await readIndex(indexFile);
   const backup = main.entries ? {} : await readIndex(indexFile + '.bak');
   let entries = main.entries || backup.entries || [];
@@ -265,7 +270,8 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
       const pending = jobs.filter(job => !lookup.byDownloadJob.has(job.id));
       if (!pending.length && !rebuild) return false;
       const next = structuredClone(entries);
-      const files = new Map(next.filter(item => item.file).map(item => [pathKey(item.file), item]));
+      const downloads = [];
+      const files = new Map(next.filter(item => item.file && !item.removedAt).map(item => [pathKey(item.file), item]));
       for (const job of pending) {
         const { book, filename, file } = job;
         const format = fileFormat(filename, demo) || bookFormat(book.format);
@@ -290,6 +296,7 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
             addedAt: new Date().toISOString(),
           };
           next.push(entry);
+          if (downloadedAt) downloads.push(entry.id);
           if (canonical) files.set(pathKey(canonical), entry);
         }
         entry.jobs.push(job.id);
@@ -303,30 +310,40 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
         }
       }
       await save(next, { transient: true });
+      if (downloads.length) onDownloaded?.(downloads);
       return true;
     });
   }
 
-  async function list({ query: rawQuery, format: rawFormat, page: rawPage } = {}) {
+  const inspect = entry => inspectFile(entry.file, entry.format, demo);
+  const canReadCover = entry => entry.syncedCover || entry.format === 'EPUB' || entry.hasImage || (entry.format === 'PDF' && !!pdfWorkerPath);
+  async function list(filters = {}, statuses = new Map(), selection = false) {
     await sync();
+    const { query: rawQuery, format: rawFormat, page: rawPage } = filters;
     const query = normalized(rawQuery, 300);
-    const normalizedQuery = query.normalize('NFKC').toLowerCase();
     const format = bookFormat(rawFormat);
     const page = Math.max(1, Number.isSafeInteger(Number(rawPage)) ? Number(rawPage) : 1);
-    const matching = lookup.ordered.filter(({ entry, text }) => (!format || entry.format === format) && text.includes(normalizedQuery));
+    const index = lookup;
+    const matching = await queryLibrary(index, { ...filters, format, query }, inspect, statuses);
+    if (selection) return { items: matching.map(({ entry: { id, format, title } }) => ({ id, format, title })) };
     const pages = Math.max(1, Math.ceil(matching.length / pageSize));
     const current = Math.min(page, pages);
-    const items = await Promise.all(matching.slice((current - 1) * pageSize, current * pageSize).map(async ({ entry }) => {
+    const items = await Promise.all(matching.slice((current - 1) * pageSize, current * pageSize).map(async ({ entry, file: verified, label }) => {
       const { id, title, author, format, year, language, filename, derivedFrom } = entry;
-      const file = await inspectFile(entry.file, format, demo);
-      const embedded = file.availability === 'available' && format === 'EPUB' ? file : null;
+      const file = verified || await inspect(entry);
+      const embedded = file.availability === 'available' && canReadCover(entry) ? file : null;
       const source = demo ? '' : bookCoverUrl(entry.coverSource);
       const cover = embedded || source ? { cover: `/api/library/covers/${id}?v=${coverVersion(embedded, source)}` } : {};
-      return { id, title, author, format, year, language, filename, availability: file.availability, canRelink: !!format,
-        ...libraryDates(entry),
+      const editions = index.related(entry, filters.bookId ? Infinity : 13);
+      const moreEditions = !filters.bookId && editions.length > 12;
+      if (moreEditions) editions.pop();
+      return { id, title, author, format, year, language, languageLabel: language && label, filename, availability: file.availability, canRelink: !!format,
+        ...libraryDates(entry), source: originOf(entry), mode: entry.mode, isbn: entry.isbn, publisher: entry.publisher,
+        openedAt: entry.openedAt, bytes: file.bytes, syncStatus: syncLabel(statuses.get(id), file),
+        moreEditions, editions: editions.map(({ id, title, format, year, publisher, filename }) => ({ id, title, format, year, publisher, filename })),
         ...(derivedFrom && { derivedFrom }), ...(entry.localConversionJobId && { converted: true }), ...cover };
     }));
-    return { items, query, format, page: current, total: matching.length, pages, warning };
+    return { items, query, format, page: current, total: matching.length, pages, warning, languages: index.languages };
   }
 
   async function bookDetails(id, requestedPage = 1) {
@@ -476,10 +493,10 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
       if (entries.some(entry => entry.file && pathKey(entry.file) === pathKey(output.file))) {
         throw new Error('转换文件已关联到书库中的其他记录');
       }
-      const { title, author, year, language, coverSource } = source;
+      const { title, author, year, language, coverSource, publisher, isbn } = source;
       const addedAt = new Date().toISOString();
       const derived = {
-        id: randomUUID(), title, author, year, language, coverSource,
+        id: randomUUID(), title, author, year, language, coverSource, publisher, isbn,
         filename: output.filename, format: output.format, file: output.file,
         jobs: [], editions: [], completedAt: addedAt, addedAt,
         ...(fromLocalFile ? { localConversionJobId: jobId } : { derivedFrom: sourceId, conversionJobId: jobId }),
@@ -489,16 +506,97 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
     });
   }
 
+  async function webdavCandidates(filename, digest) {
+    await serialized;
+    return entries.filter(entry => !entry.removedAt && (entry.filename === filename || entry.webdavDigest === digest || entry.digest === digest))
+      .map(entry => entry.id);
+  }
+
+  async function addWebdav(file, digest) {
+    const book = !demo && await inspectLibraryImport(file);
+    if (!book) throw new Error('无法登记 WebDAV 文件');
+    const metadata = await libraryMetadata(book);
+    const [result] = await register([{ book, digest, metadata, source: 'webdav' }]);
+    return result.id;
+  }
+
+  async function sharedMetadata(id) {
+    await serialized;
+    return sharedFields(lookup.byId.get(id));
+  }
+
+  async function mergeWebdav(id, digest, metadata, image, signal) {
+    await change(async () => {
+      const entry = lookup.byId.get(id);
+      if (!entry || entry.source !== 'webdav' || entry.digest !== digest) return;
+      const file = await inspect(entry);
+      if (file.availability !== 'available') throw new Error('书籍已移动。');
+      const next = { ...entry };
+      for (const [key, value] of Object.entries(sharedFields(metadata))) {
+        if (!next[key] || (key === 'title' && next.title === path.parse(entry.filename).name)) next[key] = value;
+      }
+      if (image && !entry.syncedCover) {
+        const version = coverVersion(file, '');
+        await coverCache.storeSynced(id, version, image, signal);
+        next.syncedCover = version;
+      }
+      signal.throwIfAborted();
+      if (Object.keys(next).some(key => next[key] !== entry[key])) await save(entries.map(item => item === entry ? next : item));
+    });
+  }
+
+  function register(records) {
+    return change(async () => {
+      if (demo) throw new Error('演示模式不支持导入。');
+      const next = entries.slice();
+      const byFile = new Map(entries.filter(item => item.file && !item.removedAt).map(item => [pathKey(item.file), item]));
+      const results = [];
+      for (const { book, digest, metadata, mode, source } of records) {
+        if (!/^[a-f0-9]{64}$/.test(digest)) throw new Error('导入校验失败。');
+        const key = pathKey(book.file);
+        if (byFile.has(key)) { results.push({ id: byFile.get(key).id, skipped: true }); continue; }
+        const addedAt = new Date().toISOString();
+        const entry = {
+          id: randomUUID(), source, mode, digest, ...metadata, filename: book.filename, format: book.format, file: book.file,
+          jobs: [], editions: [], completedAt: addedAt, addedAt,
+        };
+        next.push(entry);
+        byFile.set(key, entry);
+        results.push({ id: entry.id });
+      }
+      if (next.length > entries.length) await save(next);
+      return results.map(result => ({ ...result, related: lookup.related(lookup.byId.get(result.id), 1).length > 0 }));
+    });
+  }
+
+  function markOpened(id) {
+    return change(async () => {
+      if (lookup.byId.has(id)) await save(entries.map(entry => entry.id === id ? { ...entry, openedAt: new Date().toISOString() } : entry));
+    });
+  }
+
+  function remove(ids) {
+    return change(async () => {
+      if (!Array.isArray(ids) || !ids.length || !ids.every(validId)) throw new Error('请选择要移出的书籍。');
+      const selected = new Set(ids.filter(id => lookup.byId.has(id)));
+      // Retain job IDs so startup reconciliation cannot resurrect removed downloads or conversions.
+      if (selected.size) await save(entries.flatMap(entry => !selected.has(entry.id) ? [entry]
+        : entry.jobs.length || jobIdForConversion(entry) ? [{ ...entry, file: null, removedAt: new Date().toISOString() }] : []));
+      return { removed: selected.size };
+    });
+  }
+
   async function cover(id, signal) {
     if (demo || !idPattern.test(id)) return null;
     await serialized;
     const entry = lookup.byId.get(id);
     if (!entry) return null;
-    const file = entry.format === 'EPUB' ? await inspectFile(entry.file, entry.format, demo) : null;
+    const file = canReadCover(entry) ? await inspect(entry) : null;
     const embedded = file?.availability === 'available' ? file : null;
     const source = bookCoverUrl(entry.coverSource);
     const version = coverVersion(embedded, source);
-    const image = embedded ? await coverCache.get(id, version, embedded.file, signal) : null;
+    const synced = embedded && entry.syncedCover === version ? await coverCache.getSynced(id, version) : null;
+    const image = synced || (embedded ? await coverCache.get(id, version, embedded.file, signal) : null);
     return image ? { image, version } : source ? { source } : null;
   }
 
@@ -506,7 +604,7 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
     if (typeof jobId !== 'string' || !normalized(jobId, 128) || jobId.length > 128) return null;
     await serialized;
     const indexed = lookup.byDownloadJob.get(jobId);
-    if (indexed) return indexed;
+    if (indexed) return lookup.byId.has(indexed) ? indexed : null;
     const job = getJobs().find(item => item.id === jobId && item.status === 'completed');
     if (!job) return null;
     await sync([job]);
@@ -516,7 +614,7 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
   async function relink(id, file) {
     if (!idPattern.test(id)) return false;
     return change(async () => {
-      const index = entries.findIndex(entry => entry.id === id);
+      const index = entries.findIndex(entry => entry.id === id && !entry.removedAt);
       if (index === -1) return false;
       const validated = await inspectFile(file, entries[index].format, demo);
       if (validated.availability !== 'available') throw new Error('无法读取所选文件或文件格式不匹配，请选择原书籍文件');
@@ -525,6 +623,10 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
       }
       const next = entries.slice();
       next[index] = { ...entries[index], file: validated.file, filename: validated.filename };
+      if (next[index].source === 'local') next[index].mode = 'link';
+      delete next[index].webdavDigest;
+      delete next[index].syncedCover;
+      delete next[index].digest;
       await save(next);
       return true;
     });
@@ -543,5 +645,14 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
       ? { ...entry, downloadedAt: recoveredDownloads.get(entry.id) } : entry), { transient: true });
   }
   await sync(initialJobs);
-  return { sync, list, bookDetails, known, findExisting, resolve, cover, idForJob, relink, conversionSource, conversionWorkKey, addDerived, derivedIdForJob };
+  async function syncCandidates(ids) {
+    await serialized;
+    const candidates = ids ? [...ids].map(id => lookup.byId.get(id)).filter(Boolean) : lookup.byId.values();
+    return Array.from(candidates, entry => ({
+      id: entry.id, filename: entry.filename, source: originOf(entry), converted: !!jobIdForConversion(entry),
+    }));
+  }
+  return { sync, list, bookDetails, known, findExisting, resolve, cover, idForJob, relink, conversionSource, conversionWorkKey,
+    addDerived, derivedIdForJob, webdavCandidates, addWebdav, sharedMetadata, mergeWebdav, register, markOpened, remove, syncCandidates,
+    indexedFiles: () => entries.filter(entry => !entry.removedAt && nativePath(entry.file)).map(entry => entry.file) };
 }

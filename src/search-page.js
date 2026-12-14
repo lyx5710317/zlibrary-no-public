@@ -1,7 +1,18 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { extractBooksDom } from './book-extract.js';
 
-const filterKeys = ['extensions[]', 'languages[]', 'yearFrom', 'yearTo'];
+// The site switches from [] in a new search to [0] on pager links.
+// These are aliases for one selection. Sending both can produce a false empty page.
+const searchFilters = [
+  ['extensions[]', 'extensions[0]'], ['languages[]', 'languages[0]'], ['yearFrom'], ['yearTo'],
+];
+
+function supportedFilterKeys(params) {
+  for (const key of params.keys()) {
+    if (/^(extensions|languages)(?:$|\[)/.test(key) && !/^(extensions|languages)\[0?\]$/.test(key)) return false;
+  }
+  return true;
+}
 
 export function sameSearchPath(url, search) {
   try {
@@ -20,12 +31,21 @@ export function searchPageUrl(value, search) {
   let url;
   try { url = new URL(value); } catch { return null; }
   if (!sameSearchPath(url, search)) return null;
-  for (const key of filterKeys) {
-    const expected = search.searchParams.get(key);
-    const supplied = url.searchParams.getAll(key).filter(Boolean);
-    if (supplied.length && (supplied.length !== 1 || supplied[0] !== expected)) return null;
-    if (expected) url.searchParams.set(key, expected);
-    else url.searchParams.delete(key);
+  if (!supportedFilterKeys(search.searchParams) || !supportedFilterKeys(url.searchParams)) return null;
+  for (const keys of searchFilters) {
+    const expected = keys.flatMap(key => search.searchParams.getAll(key)).filter(Boolean);
+    const supplied = keys.flatMap(key => url.searchParams.getAll(key)).filter(Boolean);
+    if (expected.length > 1 || supplied.length > 1 || (supplied.length && supplied[0] !== expected[0])) return null;
+    // Preserve the site's spelling and cursor. Only fill in omitted filters.
+    const activeKey = keys.find(key => url.searchParams.getAll(key).some(Boolean)) || keys[0];
+    for (const key of keys) {
+      if (key !== activeKey && url.searchParams.has(key)) url.searchParams.delete(key);
+    }
+    if (!expected.length) {
+      if (url.searchParams.has(activeKey)) url.searchParams.delete(activeKey);
+    } else if (url.searchParams.getAll(activeKey).length !== 1 || !supplied.length) {
+      url.searchParams.set(activeKey, expected[0]);
+    }
   }
   url.hash = '';
   return url;
@@ -35,6 +55,12 @@ export function adjacentSearchPages(links, landing, search, pageNumber) {
   const numericPage = url => /^\d+$/.test(url.searchParams.get('page') || '') ? Number(url.searchParams.get('page')) : null;
   const canonical = url => {
     const params = new URLSearchParams(url.search);
+    for (const [key, indexed] of searchFilters) {
+      if (indexed && params.has(indexed)) {
+        params.set(key, params.get(indexed));
+        params.delete(indexed);
+      }
+    }
     if (params.get('page') === '1') params.delete('page');
     params.sort();
     return params.toString();

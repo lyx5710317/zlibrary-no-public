@@ -600,6 +600,24 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
     return found ? completedExportDirectory(exportLocations(found)) : null;
   }
 
+  // Only files produced by a completed, single-book export are eligible. Never
+  // enumerate the user's export folder, or pick up arbitrary edits or new files.
+  async function syncExports(id, digest, formats) {
+    if (demo || closing || !allowExports) return [];
+    const records = await change(current => ({ value: current.filter(job => job.format === 'EXPORT'
+      && job.status === 'completed' && !job.local && job.sourceLibraryId === id && job.exportSourceDigest === digest)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)) }));
+    const results = [];
+    for (const kind of formats) {
+      const job = records.find(item => item.exportDigests?.[kind]);
+      if (!job) continue;
+      const directory = await completedExportDirectory(exportLocations(job));
+      if (!directory) throw new Error('导出目录已变化。');
+      results.push({ kind, file: path.join(directory, exportFileNames[kind]), sha256: job.exportDigests[kind] });
+    }
+    return results;
+  }
+
   async function readyCorpusPdf(job) {
     if (!job?.pdfWorkspace || !job.pageCount || pending(job)) return null;
     const info = await pdfWorkspaces.overview(job.id).catch(() => null);
@@ -660,8 +678,37 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
     return { job: viewJob(job) };
   }
 
+  async function startBatch({ ids, format, destinationId, exportFormats } = {}) {
+    if (!Array.isArray(ids) || !ids.length || ids.length > 20 || !ids.every(isId) || new Set(ids).size !== ids.length) {
+      throw new Error('每批请选择 1 到 20 本不同的书。');
+    }
+    let destination;
+    if (format === 'EXPORT') {
+      if (!isId(destinationId) || destinationSelection?.id !== destinationId) throw new Error('请重新选择导出目录。');
+      destination = destinationSelection;
+      destinationSelection = undefined;
+    }
+    const results = [];
+    for (const id of ids) {
+      try {
+        const source = await library.conversionSource(id);
+        if (!source) throw new Error('文件无法读取，请重新关联。');
+        let selection = { libraryId: id };
+        if (format === 'EXPORT' && source.format === 'PDF') {
+          const parent = await change(current => ({ value: current.findLast(job => job.sourceLibraryId === id
+            && job.pdfWorkspace && !pending(job) && job.fingerprint === sourceFingerprint(source)) }));
+          if (!await readyCorpusPdf(parent)) throw new Error('请先完成此 PDF 的逐页处理。');
+          selection = { pdfJobId: parent.id };
+        }
+        const { job } = await start({ ...selection, format, requestId: randomUUID(), destinationId, exportFormats }, destination);
+        results.push({ id, jobId: job.id });
+      } catch (error) { results.push({ id, error: error.message }); }
+    }
+    return { results };
+  }
+
   async function start({ libraryId, selectionId, previewJobId, pdfJobId, format, requestId, ocr, pages, layout, language, ai, aiSource, aiRevision, outputLayout,
-    destinationId, exportFormats: requestedFormats, pdfMergeAcrossPages, markdownLayout } = {}) {
+    destinationId, exportFormats: requestedFormats, pdfMergeAcrossPages, markdownLayout } = {}, batchDestination) {
     if (demo) throw new Error('演示书籍无法转换，请使用真实书库。');
     if (ai === 'local') throw new Error(legacyLocalAiMessage);
     const ids = [libraryId, selectionId, previewJobId, pdfJobId].filter(id => id !== undefined);
@@ -717,7 +764,7 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
       if (processedPdf && pending(processedPdf)) throw new Error('请等待 PDF 转换任务结束，再使用逐页结果。');
       if (closing) throw new Error('程序正在退出。');
       if (current.filter(pending).length >= 20) throw new Error('转换队列已满，请稍后再试。');
-      const selectedDestination = exporting && destinationSelection?.id === destinationId ? destinationSelection : null;
+      const selectedDestination = batchDestination ?? (exporting && destinationSelection?.id === destinationId ? destinationSelection : null);
       if (exporting && !selectedDestination) throw new Error('请重新选择导出目录。');
       const selected = selectionId && localSelection?.selectionId === selectionId ? localSelection : null;
       const pdfIndex = processedPdf && await pdfWorkspaces.overview(processedPdf.id);
@@ -1424,6 +1471,8 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
     let pageCount = job.pageCount;
     let workspaceSourceFile;
     let exportResult;
+    let exportSourceDigest;
+    const exportDigests = {};
     let exportChapterCount;
     let azw3Warnings;
     let message = '源文件已变更或无法读取，请重新选择源文件并提交。';
@@ -1447,6 +1496,7 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
         const options = { input: source.file, output: files.staged, signal, title: source.title, author: source.author, language: source.language };
         if (exporting) {
           const digest = savedPdf ? savedPdf.sourceDigest : await sourceDigest(source.file, signal);
+          exportSourceDigest = digest;
           const pdfPages = savedPdf ? await pdfWorkspaces.loadPages(job.pdfJobId, savedPdf, signal) : undefined;
           exportResult = await exportBook({ ...options, sourceFormat: source.format, sourceDigest: digest,
             formats: job.exportFormats, directory: files.staged, pdfPages, pdfMergeAcrossPages: job.pdfMergeAcrossPages,
@@ -1462,6 +1512,14 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
               throw new Error('导出的章节文件清单不完整，请重新提交。');
             }
             exportChapterCount = markdownChapters.length;
+          }
+          if (!job.local) {
+            for (const { format, name } of exportResult.files) {
+              if (name !== exportFileNames[format]) continue;
+              const output = path.join(files.staged, name);
+              if (!(await lstat(output)).isFile()) throw new Error('导出文件无效。');
+              exportDigests[format] = await sourceDigest(output, signal);
+            }
           }
         } else if (savedPdf) {
           const packageStart = performance.now();
@@ -1525,6 +1583,7 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
           catch (error) { if (!error.code) message = error.message; throw error; }
           published = true;
           return replace(current, found, withStatus(found, 'completed', { exportFiles: exportResult.files,
+            ...(!job.local && { exportSourceDigest, exportDigests }),
             ...(job.exportFormats.includes('jsonl') && { exportRecords: exportResult.records }) }));
         }
         const summary = { ...(aiSummary && { aiSummary }), ...(pdfTimings && { pdfTimings }) };
@@ -1538,7 +1597,7 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
         const origin = job.local ? { sourceTitle: job.sourceTitle } : { sourceId: job.sourceLibraryId };
         const resultLibraryId = await library.addDerived({ ...origin, jobId: job.id, file: files.file, format: job.format });
         published = true;
-        onLibraryChange();
+        onLibraryChange(resultLibraryId);
         if (pageCount && job.local) pdfSources.set(job.id, { file: source.file, fingerprint: job.fingerprint });
         return replace(current, found, withStatus(found, 'completed', { resultLibraryId, ...summary, ...(pageCount && { pageCount }) }));
       }, { keepOnError: true });
@@ -1616,7 +1675,7 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
     return closeTask;
   }
 
-  return { availability, snapshot, pdfAiPreference, savePdfAiPreference, job, listMcpJobs, selectLocalFile, selectExportDirectory, openableExportDirectory, start, startCorpus, corpusPdfs, cancel,
+  return { availability, snapshot, pdfAiPreference, savePdfAiPreference, job, listMcpJobs, selectLocalFile, selectExportDirectory, openableExportDirectory, syncExports, start, startBatch, startCorpus, corpusPdfs, cancel,
     previewResult, sourceForJupiterPreview, previewImage, pdfWorkspace, pdfPage, pdfPageImage, rerunPdfPage, rerunPdfBatch, resumePdf, relinkPdfSource,
     enhancePdfWithApi, pdfAgentPage, applyPdfAgentJoins,
     close, isWorking: () => Boolean(worker) };

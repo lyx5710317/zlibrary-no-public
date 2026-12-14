@@ -1,8 +1,10 @@
 # ZlibraryNo 开发技术文档
 
+当前优先级和跨版本待办以[后续开发任务](ROADMAP.md)为准。桌面开发版已完成本地书库、WebDAV 手动与自动传输、随书同步和可选托管目录。接下来验证更多网盘并衔接 Android。
+
 以现有 Node.js 下载引擎为基础，先交付可安装的 Windows 和 macOS 应用，再改造高频操作。Android 需要先验证登录、文件保存和后台传输，再确定首版范围。本文记录 ZlibraryNo 的桌面架构和后续验收计划。 [代码来源与许可](../THIRD_PARTY_NOTICES.md)
 
-当前 1.1.8 Windows x64 本地验证版已接入书库和传书、内置格式转换、PDF 逐页处理、Markdown／JSONL 导出、AI 辅助分段和本地 MCP。相关功能与验证边界另见 [转换、AI 与 MCP 开发计划](CONVERSION_AI_MCP_DEVELOPMENT.md) · [发布验收范围](RELEASING.md#当前验证版本)。
+当前基于 1.1.13 继续开发。桌面端已接入书库和传书、内置格式转换、PDF 逐页处理、Markdown／JSONL 导出、AI 辅助分段和本地 MCP。相关功能与验证边界另见 [转换、AI 与 MCP 开发计划](CONVERSION_AI_MCP_DEVELOPMENT.md) · [发布验收范围](RELEASING.md#当前验证版本)。
 
 ## 1. 当前结构
 
@@ -13,8 +15,69 @@
 | 站点与浏览器 | `src/provider.js`、`src/browser-config.js` 通过 Playwright 驱动 Chrome 或 Edge | 专用浏览器配置，用户手动登录和验证，搜索与下载共用会话 |
 | 书单与队列 | `src/booklist*.js`、`src/queue.js`、`src/queue-storage.js`、`src/quota-recovery.js` | 保留部分导入结果、全局与书单级控制、去重、备份及额度保护 |
 | 文件传输 | `src/http-download.js`、`src/browser-stream-download.js`、`src/download-watch.js` | 临时文件、安全落盘、取消、超时和按传输方式如实报告进度 |
+| 本地书库 | `src/local-library.js`、`src/library-import.js`、`src/library-metadata.js`、`src/library-query.js` 和 `public/library-tools.js` | 导入由系统文件选择器授权，按内容去重，保留原文件与不同版本 |
+| WebDAV 手动同步 | `src/webdav-client.js`、`src/webdav-files.js`、`src/webdav-stage.js`、`src/webdav-index.js`、`src/webdav-sync.js` 和 `public/webdav.js` | 用户触发上传或导入。凭据与站点登录分离，独立登记来源与添加时间 |
+| WebDAV 差异与自动同步 | `src/webdav-plan.js`、`src/webdav-automation.js`、`src/webdav-wifi.js`、`public/webdav-plan.js` | 默认关闭自动任务，预览只读，按方向补齐新增文件，保留冲突和移除记录 |
+| WebDAV 随书同步 | `src/webdav-assets.js`、`src/webdav-client.js`、`src/local-library.js`、`src/conversions.js` | 逐书清单、托管目录、远端空间检查、附属文件校验与重试 |
 
 源码发布脚本生成 ZIP。桌面构建提供 Windows 与 macOS 安装包，两端的真实站点流程另行验收。核心 CI 覆盖 Windows、Ubuntu 和 macOS。 [项目说明](../README.md) · [现有 CI](../.github/workflows/ci.yml) · [发布指南](RELEASING.md)
+
+### 本地书库与批量处理
+
+本地文件和目录通过桌面 IPC 选择。浏览器不能直接提交本机路径。递归扫描跳过目录中的点号开头项和符号链接。复制模式先在下载目录的「本地导入」中暂存，再以独占方式提交。关联模式记录原位置。按大小缩小查重范围后，用 SHA-256 判断内容是否相同。每 32 本保存一次索引，停止时保留已完成的部分。
+
+EPUB 读取 OPF，FB2 读取 description，MOBI 和 AZW3 尝试读取 EXTH。TXT 识别开头的书名、作者、出版社、语言、出版年份和 ISBN 标签。PDF 尝试读取基础信息，Windows 版可按需渲染首页。书库不主动联网补充资料。书名和作者相同或 ISBN 相同的书籍可在详情相互查看，仍保留各自的书库 ID。
+
+筛选、排序和全选共用同一查询。切换视图、翻页和排序保留已选项，更改筛选条件会清空选择。移除已有下载或转换记录时保留历史任务标记，避免启动时重新入库。移入回收站必须通过主进程二次确认，并再次核对路径、时间和大小。
+
+运行 `node --test test/library-import.test.js test/webdav.test.js` 检查导入和联动，运行 `node scripts/check-library-import.mjs` 在临时 Electron 用户目录验收桌面交互。验收脚本替代原生选择和确认框，不会操作正式书库。
+
+### WebDAV 手动同步
+
+桌面版「设置 → 同步」位于「外观」下方。应用密码使用 Electron 系统凭据服务加密，绑定服务器地址和用户名。配置、密文和最近 100 条任务保存在用户数据目录的 `webdav.json`。演示和独立网页版禁用同步。使用 HTTPS 和 Basic 认证，仅允许数字回环地址使用 HTTP，不跟随重定向。
+
+连接测试以 `PROPFIND Depth: 0` 检查已有目录，浏览时只读取当前层。手动队列每批最多 50 本，单本不超过 2 GiB。可整批或逐项暂停、继续、取消，失败后可单项或批量重试。提交和入库阶段等待实际操作结束。退出保留暂停状态，未完成的传输重启后由用户手动重试。默认启动时 WebDAV 不联网，两端删除不联动。
+
+**持久索引**　`webdav-index.json` 单独存放核对结果。按服务器、账号和远程目录区分，逐路径记录本机设备 ID、方向、书籍 ID、本地路径、大小、修改和变更时间、内容 SHA-256、远端强 ETag 以及核对时间。账号切换时保留分开的索引，清除配置时一并清除。旧版操作历史仅用于显示，下一次传输重新建立索引。书库筛选仅核对上次结果与本地文件状态。再次传输时需确认远端大小和强 ETag 相符，否则重新读取内容。
+
+**上传**　使用 `If-None-Match: *` 写入随机临时文件，回读核对 SHA-256，再用 `MOVE` 和 `Overwrite: F` 提交。遇到并发同名时重新检查，异内容自动编号。远端清理失败时，已获得强 ETag 的临时文件留在当前配置的清理记录中。下次手动传输核对路径和版本，再用 `If-Match` 删除。无法确认创建或归属的远端残留不做猜测性删除。上传不使用分段 PUT。
+
+**导入**　在下载目录的 WebDAV 子目录里独占创建临时目录。已知大小时预检空间。至少 1 MiB、有强 ETag 且大小已知的文件可保存断点，每 16 MiB 和受控中断时刷新进度并保存前缀哈希。恢复时核对文件身份、已写内容、远端大小和版本，使用 `Range` 和 `If-Match`。响应为 200 时从头写入，206 必须准确匹配剩余区间。核对最终长度、格式和内容，独占提交后才登记书库。取消、清除配置或移除历史时仅清理对应任务创建的文件。
+
+用 `node --test test/webdav.test.js` 跑两套隔离书库的传输和故障测试，用 `node scripts/check-webdav.mjs` 跑浏览器界面验收。两者都使用本机模拟 WebDAV 服务。发布前另用真实服务验证 HTTPS、目录编码、文件大小限制和非覆盖式移动。
+
+### 局域网 NAS 证书
+
+仅对局域网和回环 IPv4 的 HTTPS 地址提供可选的 SHA-256 证书指纹。未填写时沿用常规 HTTPS 校验。填写后先进行一次不带 HTTP 请求的 TLS 握手，取得叶证书并核对预先确认的指纹。实际 WebDAV 请求只信任该证书，保留证书有效期检查，并再次匹配目标主机和指纹。此设置不改变系统信任库。更换指纹时不复用旧凭据、任务或核对记录。
+
+使用 `node --test test/webdav.test.js` 验证指纹格式、地址范围、重启与凭据隔离。使用 `uv run scripts/check-webdav-server.py` 验证指纹匹配与不匹配的 HTTPS 连接。真实设备测试应在独立目录和临时书库内完成，不将地址、账号、指纹或密码写入仓库。
+
+### WebDAV 差异与自动同步
+
+- `POST /api/webdav/compare` 用只读 `PROPFIND Depth: 1` 读取已配置目录，不递归子目录，不下载正文。先按历史路径关联，再按文件名核对。已知两端版本、大小及本地文件状态匹配时显示一致。无有效历史时，同名同大小仅标为待核对。曾移除、同名冲突、版本变化及未完成项不自动选中。
+- `POST /api/webdav/apply` 只接受当前预览的一次性令牌和已列出的书籍操作。令牌 10 分钟有效，切换配置后失效。后端限制每批 50 本，执行前复查本地文件特征或远端大小和 ETag。队列继续负责内容校验、冲突改名、断点和重试。
+- `POST /api/webdav/policy` 将偏好保存在 `webdav.json`。旧版默认关闭。切换服务器、账号或远程目录时重置偏好。修改偏好会取消尚未完成的自动任务，已经进入最终提交的任务按实际结果登记。单独手动传书不受自动偏好影响。
+- 启动事件仅在本机服务成功启动且用户开启启动同步时触发。下载与转换完成事件只提交新增书籍 ID，短时间内的事件合并处理。历史重建、本地导入和 WebDAV 导入不触发回传。仅下载模式使用启动事件。自动任务仅补齐单端新增，每次不超过队列剩余容量，超出部分可再查看差异。
+- 仅 Wi-Fi 使用 Windows 的活动连接类型或 macOS 默认路由对应的硬件端口。无法判断时跳过自动检查，执行中定期复查，失去 Wi-Fi 时暂停，提交阶段等待返回。网络切换的检测有延迟。
+- 运行 `node --test test/webdav-automation.test.js`、`node scripts/check-webdav.mjs` 和 `node scripts/check-library-import.mjs` 验证自动策略、差异页面与 Windows 重启后的实际入库。
+
+### WebDAV 随书同步与托管目录
+
+`managed` 属于连接配置，默认关闭。切换后重置偏好和队列，核对索引按实际书籍目录隔离。所有目录只在上传时按需创建，测试连接和差异预览均不建目录。同步偏好中的 `metadata`、`covers`、`markdown`、`jsonl` 独立控制随书上传和导入，默认全关。任务入队时记下选择，执行时再取与当前许可范围的交集。
+
+| 用途 | 普通目录 | 托管目录 |
+| --- | --- | --- |
+| 书籍 | 所选目录当前层 | `Books/` |
+| 附属文件 | `.zlibraryno/` 下的 `Metadata/`、`Covers/`、`Exports/` | 所选目录下的 `Metadata/`、`Covers/`、`Exports/` |
+| 逐书清单 | `.zlibraryno/manifests/<原书 SHA-256>/`，有附属文件才写 | 同一路径，上传书籍时登记 |
+| 匿名设备标识 | 无独立设备文件 | `.zlibraryno/devices/<作用域内的设备哈希>.json` |
+
+- 附属文件路径由内容 SHA-256 与固定扩展名生成。先核验原书，再发布各文件，最后以不可覆盖的 MOVE 提交版本 1 清单。清单用毫秒时间、种类标记和清单内容哈希命名。按设备时钟排序，存在时钟偏差时选中的版本可能不是最后一次提交。重复内容不覆盖，旧版本不会自动清除。
+- 清单包含匿名设备标识、原书相对位置、哈希、大小和各附件的哈希与大小。种类标记 m、c、d、j 依次表示元数据、封面、Markdown、JSONL。导入每种内容时读取包含对应标记的最新清单，最多读取四份。通过已校验的原书内容定位，忽略清单里的路径，严格限定本地文件名。哈希检测传输损坏，不提供来源认证。
+- 清单上限 16 KiB，元数据 32 KiB，封面 4 MiB，单个导出 256 MiB。仅同步本地封面，入库时在工作线程重新生成缩略图。元数据只接受六个书目字段。只接受本版已完成的书库单书导出，导出时保存原书和单文件结果的哈希，上传时重新核对。跳过分章 Markdown、合并语料、书库外文件与缺少校验记录的历史任务。
+- 原书与附属文件分开提交。附属文件失败时保留原书核对记录，重试或补传时再次核验原书，若原书被移除则停止。附属文件中断后从头校验，已存在且内容相同的本地导出不会重复下载。文件有变化时另存，禁止替换用户修改。
+- 仅采用成功返回的非负安全整数配额，缺失或无效时继续以服务器实际响应为准。WsgiDAV 的目录响应可能省略 ETag 引号，单文件请求再通过 HEAD 验证带引号的强 ETag 和字节数。未确认时继续按内容核对，不启用断点。
+- `node --test test/webdav-assets.test.js` 验证模拟服务上的自动、手动和故障场景。`uv run scripts/check-webdav-server.py` 启动独立 WsgiDAV 和临时 HTTPS 证书，仅监听本机回环地址，只让测试子进程信任临时 CA。首次运行需要下载测试依赖，正式安装包不依赖 Python、uv 或 WsgiDAV。
 
 ## 2. 桌面版技术选型
 
@@ -88,9 +151,36 @@ Windows 安装验收在 GitHub 托管的临时主机上运行，先安装 1.1.0 
 
 **验收**　完成新装、覆盖安装、卸载和意外中断测试。无账号、浏览器配置、书单、下载文件或本地日志进入仓库与安装产物。发布说明写清支持的系统、架构、浏览器依赖和数据位置。
 
-### 阶段四：Android 可行性验证
+<a id="阶段四android-023-验证版"></a>
 
-建立一个最小原型，先验证正当访问流程中的用户登录、单本下载、切到后台、取消和重新打开后的状态，再测试保存位置、重启后的记录，以及站点验证能否继续。覆盖代表性的 Android 版本与设备，记录各版本的后台传输行为。若原型通过，先交付搜索和单本队列，再评估批量书单和本地历史。优先复用错误分类、队列状态和界面行为。桌面依赖的文件路径、浏览器控制和进程生命周期由 Android 平台实现承接。 [Android 后台传输](https://developer.android.com/develop/background-work/background-tasks/uidt) · [Android 文件访问](https://developer.android.com/training/data-storage/shared/documents-files)
+### 阶段四：Android 0.2.4 验证版
+
+[0.2.4 兼容性测试与闪退修复](ANDROID_0.2.4.md)记录了 WebView 异常恢复、Android 10 至 15 的压力测试和复测方法。
+
+[0.2.3 界面调整与验收记录](ANDROID_0.2.3.md)包含书库布局、设置入口、旧版偏好迁移与手机回归结果。
+
+[0.2.2 分页与名单更新](ANDROID_0.2.2.md)记录了真机分页复测和在线名单发布检查。
+
+[Android 0.2.1 传书与日常体验验收记录](ANDROID_0.2.1.md)列出了传书入口、模拟接收结果和实机待验项。0.2.1 可从 0.2.0 同签名覆盖安装，沿用版本 2 的书库数据库。在线名单不可用时，可从「账号与站点 → 从文件导入签名名单」选择发布方的 JSON。
+
+[Android 第二阶段任务单及验收记录](ANDROID_PHASE_2.md)包含真机、模拟器和联网测试结果。0.2.0 可从 0.1.1 或 0.1.2 覆盖安装。数据库由版本 1 迁移至版本 2，保留书库记录和视图偏好。
+
+Android 工程在 [android](../android/)，最低 Android 10。准备 JDK 17、Android SDK Platform 35 和 Build Tools 35.0.0，在 Windows 的仓库根目录执行下列命令。SDK 路径由 `ANDROID_HOME` 或 `android/local.properties` 的 `sdk.dir` 提供。
+
+```powershell
+Set-Location android
+.\gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleValidation
+```
+
+验证包生成在 `app/build/outputs/apk/validation/app-validation.apk`，经 R8 压缩并使用本机调试密钥签名。覆盖安装需使用相同的签名密钥。构建时从仓库的 `src/` 读取签名站点名单、搜索解析和下载判断脚本。更新名单前需先按[名单发布流程](RELEASING.md#更新站点名单)发布签名文件。
+
+从「搜索 → 离线样书」选择 EPUB 或 TXT 节选，检查「下载」「书库」、系统下载目录 `Download/ZlibraryNo` 和重启后的记录。样书由应用本地生成。联网验收另用有权获取的样书，检查站点登录、验证、搜索和下载，覆盖锁屏、切网、限流、取消及中断后重试。外部浏览器保存的文件可从「书库 → 导入文件」选择。 [Android 文件访问](https://developer.android.com/training/data-storage/shared/documents-files)
+
+**登录框**　从「账号与站点 → 打开登录页」进入已核验的站点。点击网页的登录入口，确认弹出软键盘后，邮箱框、密码框和登录按钮仍可见或可以滚动到。也可点顶部「显示登录框」调出站点原有表单。完成登录后点「检查登录」。在仓库根目录运行 `node scripts/check-android-login.mjs`，使用本机 Chrome 和离线测试页验证两种入口、视口缩小、站点限制和防止误提交。测试不需要账号。
+
+**书库**　在搜索框下方切换「表格」「封面」「列表」，检查切换前后的搜索结果一致。表格可点列名排序，三种视图都可用右侧菜单按书名、作者、格式或加入时间排序。重启后检查视图和排序恢复。点书名或封面进入详情，列表还支持直接打开。外部阅读器如要求指定文件夹，应由使用者自行选择。
+
+**第二阶段回归**　检查冷启动是否恢复有效会话。若下载任务返回 HTTP 513，应用保留失败记录，可在下载页对同一版本手动选择「网页重试」。不要用循环重试测试真实站点。遇到额度或验证提示时，按照站点要求处理。使用系统文件选择器导入 EPUB 和 PDF，验证书名、作者、缩略图、按格式和来源筛选、最近打开及文件重新关联。最近打开只记录发起过的打开操作。
 
 ## 4. 开发与回归
 

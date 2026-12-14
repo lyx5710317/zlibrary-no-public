@@ -1,0 +1,271 @@
+package org.zlibraryno.mobile
+
+import android.content.ClipData
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.compose.runtime.*
+import androidx.core.content.edit
+import androidx.core.net.toUri
+import kotlinx.coroutines.*
+import org.json.JSONArray
+import org.json.JSONObject
+import java.security.MessageDigest
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+
+internal enum class Destination(val title: String, val appId: String? = null) {
+    WEREAD("微信读书", "com.tencent.weread"), KINDLE("Kindle", "com.amazon.kindle"),
+    BOOX("BOOX"), OTHER("其他分享")
+}
+
+internal enum class Delivery(val label: String) {
+    FORWARDED("已转交，待确认"), CHOOSER("已打开分享，待确认"), IMPORTED("已手动确认导入"),
+    SKIPPED("未导入"), SENDING("正在发送"), RECEIVED("设备已接收"),
+    UNKNOWN("未收到回执，请先检查设备"), FAILED("设备拒收，请检查同名文件或剩余空间"),
+    CANCELLED("已取消"), OFFLINE("连接失败，未发送")
+}
+
+internal fun Book.shareKey(): String =
+    encodeHash(MessageDigest.getInstance("SHA-256").apply { update(id.toByteArray()) })
+
+internal data class ShareRecord(val key: String, val title: String, val target: Destination, val result: Delivery,
+                                val time: Long = System.currentTimeMillis(), val id: String = UUID.randomUUID().toString()) {
+    fun json(): JSONObject = JSONObject().put("key", key).put("title", title.take(240)).put("target", target.name)
+        .put("result", result.name).put("time", time).put("id", id)
+
+    companion object {
+        fun load(raw: String): List<ShareRecord> = runCatching {
+            val data = JSONArray(raw)
+            (0 until minOf(30, data.length())).map { index ->
+                val item = data.getJSONObject(index)
+                val status = Delivery.valueOf(item.getString("result"))
+                ShareRecord(item.getString("key"), item.getString("title"),
+                    Destination.valueOf(item.getString("target")),
+                    if (status == Delivery.SENDING) Delivery.UNKNOWN else status,
+                    item.getLong("time"), item.getString("id"))
+            }
+        }.getOrDefault(emptyList())
+    }
+}
+
+internal data class ShareFile(val uri: Uri, val name: String, val format: String, val bytes: Long, val digest: String) {
+    fun intent(target: Destination): Intent = Intent(Intent.ACTION_SEND).apply {
+        require(target != Destination.BOOX)
+        type = mime(format)
+        putExtra(Intent.EXTRA_STREAM, uri)
+        clipData = ClipData.newRawUri(name, uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        target.appId?.let { setPackage(it) }
+    }
+}
+
+internal suspend fun LibraryApp.inspect(row: Entry, maxSize: Long = Long.MAX_VALUE): ShareFile = withContext(Dispatchers.IO) {
+    val uri = requireNotNull(row.uri).toUri()
+    require(row.status == Status.SAVED && uri.scheme == "content" && row.book.format in davFormats)
+    val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+        if (it.moveToFirst()) it.getString(0) else null
+    } ?: error("No name")
+    if (name.substringAfterLast('.', "").uppercase() != row.book.format ||
+        Regex("""[\\/"\p{Cc}]""").containsMatchIn(name)) throw Problem("文件名或扩展名有误，请重新关联原文件")
+    val digest = MessageDigest.getInstance("SHA-256")
+    var bytes = 0L
+    requireNotNull(contentResolver.openInputStream(uri)).buffered().use { input ->
+        val buffer = ByteArray(65536)
+        while (true) {
+            ensureActive()
+            val n = input.read(buffer)
+            if (n == -1) break
+            if (bytes == 0L) {
+                val start = buffer.decodeToString(0, minOf(n, 8192))
+                val valid = when (row.book.format) {
+                    "PDF" -> start.startsWith("%PDF-")
+                    "EPUB" -> start.startsWith("PK\u0003\u0004")
+                    "FB2" -> Regex("""<(?:\w+:)?FictionBook(?:\s|>)""").containsMatchIn(start)
+                    "MOBI", "AZW3" -> n >= 68 && buffer.decodeToString(60, 68) == "BOOKMOBI"
+                    "DJVU" -> start.startsWith("AT&TFORM")
+                    else -> '\u0000' !in start && !start.startsWith("%PDF-")
+                }
+                if (!valid) throw Problem("内容与原格式不符，请重新关联原文件")
+            }
+            digest.update(buffer, 0, n)
+            bytes += n
+            if (bytes > maxSize) throw Problem("单本书籍上限为 2 GiB")
+        }
+    }
+    val sha = digest.digest().hex()
+    if (bytes == 0L || row.fingerprint?.let { it != localDigest(sha) } == true)
+        throw Problem("文件为空或内容已变化，请重新关联原文件")
+    ShareFile(uri, name, row.book.format, bytes, sha)
+}
+
+internal class BookSharing(private val app: LibraryApp, private val scope: CoroutineScope) {
+    var row by mutableStateOf<Entry?>(null)
+        private set
+    var history by mutableStateOf(false)
+    var records by mutableStateOf(ShareRecord.load(app.prefs.getString("shares", "[]").orEmpty()))
+        private set
+    var file by mutableStateOf<ShareFile?>(null)
+        private set
+    var error by mutableStateOf("")
+        private set
+    var note by mutableStateOf("")
+    var address by mutableStateOf("")
+        private set
+    var device by mutableStateOf("")
+        private set
+    var busy by mutableStateOf(false)
+        private set
+    var sent by mutableLongStateOf(0L)
+        private set
+    var sending by mutableStateOf(false)
+        private set
+    private var peer: BooxDrop? = null
+    private var lastLaunch = -2000L
+    private var work: Job? = null
+
+    fun show(entry: Entry) {
+        if (busy || row != null || entry.status != Status.SAVED) return
+        row = entry
+        note = ""
+        error = ""
+        file = null
+        editAddress("")
+        busy = true
+        work = scope.launch {
+            try {
+                file = app.inspect(entry)
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { error = (e as? Problem)?.hint ?: "文件已移动或无权读取，请重新关联原文件" }
+            finally { busy = false }
+        }
+    }
+
+    fun dismiss() {
+        if (sending) return
+        work?.cancel()
+        row = null
+        peer = null
+        address = ""
+    }
+
+    fun editAddress(value: String) {
+        if (busy) return
+        address = value.take(120)
+        peer = null
+        device = ""
+        note = ""
+    }
+
+    fun identify() {
+        if (busy) return
+        val target = BooxAddress.parse(address)
+        if (target == null) {
+            note = "请填阅读器显示的局域网地址，例如 192.168.1.20:8085"
+            return
+        }
+        busy = true
+        note = "正在识别设备…"
+        work = scope.launch {
+            try {
+                val client = app.localBoox(target)
+                device = client.identify()
+                peer = client
+                note = ""
+            } catch (e: Exception) {
+                note = (e as? Problem)?.hint ?: "连接失败，请检查 Wi-Fi、地址和 BOOXDrop 开关"
+            } finally { busy = false }
+        }
+    }
+
+    fun last(book: Book, target: Destination? = null): ShareRecord? {
+        val key = book.shareKey()
+        return records.firstOrNull { it.key == key && (target == null || it.target == target) }
+    }
+
+    private fun save(items: List<ShareRecord>) {
+        records = items.take(30)
+        val data = JSONArray()
+        records.forEach { data.put(it.json()) }
+        app.prefs.edit { putString("shares", data.toString()) }
+    }
+
+    fun clear() { if (!sending) save(emptyList()) }
+
+    fun update(record: ShareRecord, result: Delivery) {
+        save(records.map { if (it.id == record.id) it.copy(result = result) else it })
+    }
+
+    fun send(context: Context, target: Destination) {
+        val item = row ?: return
+        val original = file ?: return
+        if (busy || android.os.SystemClock.elapsedRealtime() - lastLaunch < 800) return
+        busy = true
+        note = "正在核对原文件…"
+        work = scope.launch {
+            try {
+                val verified = try { app.inspect(item) } catch (e: CancellationException) { throw e }
+                    catch (e: Exception) { null }
+                if (verified != original) {
+                    error = "无法核对原文件，请重新关联"
+                    file = null
+                    return@launch
+                }
+                val record = ShareRecord(item.book.shareKey(), item.book.title, target, when (target) {
+                    Destination.OTHER -> Delivery.CHOOSER
+                    Destination.BOOX -> Delivery.SENDING
+                    else -> Delivery.FORWARDED
+                })
+                if (target == Destination.BOOX) {
+                    upload(verified, record)
+                } else {
+                    val action = verified.intent(target)
+                    try {
+                        context.startActivity(if (target == Destination.OTHER) Intent.createChooser(action, "分享电子书") else action)
+                        lastLaunch = android.os.SystemClock.elapsedRealtime()
+                        save(listOf(record) + records)
+                        note = ""
+                    } catch (_: Exception) {
+                        note = "无法打开${target.title}，请检查安装和格式，或使用其他分享"
+                    }
+                }
+            } finally { busy = false }
+        }
+    }
+
+    private suspend fun upload(verified: ShareFile, record: ShareRecord) {
+        val client = peer ?: return
+        val name = device
+        sending = true
+        sent = 0L
+        note = ""
+        save(listOf(record) + records)
+        val started = AtomicBoolean()
+        var outcome = Delivery.UNKNOWN
+        try {
+            val result = withContext(Dispatchers.IO) {
+                requireNotNull(app.contentResolver.openInputStream(verified.uri)).use {
+                    client.send(name, verified.name, verified.bytes, it, { started.set(true) }) { n -> sent = n }
+                }
+            }
+            outcome = when (result) {
+                Receipt.ACCEPTED -> Delivery.RECEIVED
+                Receipt.REJECTED -> Delivery.FAILED
+                Receipt.UNKNOWN -> Delivery.UNKNOWN
+            }
+        } catch (e: Exception) {
+            if (!started.get()) {
+                outcome = if (!currentCoroutineContext().isActive) Delivery.CANCELLED else Delivery.OFFLINE
+                note = (e as? Problem)?.hint.orEmpty()
+            }
+        } finally {
+            update(record, outcome)
+            peer = null
+            device = ""
+            sending = false
+        }
+    }
+
+    fun cancel() { work?.cancel() }
+}

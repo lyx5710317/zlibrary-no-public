@@ -185,6 +185,7 @@ function startService() {
       calibreNoHandoffPreferencesPath: demo ? undefined : calibreNoHandoffPreferences(app.getPath('appData')),
       calibreNoHandoffLegacyDirectory: path.join(app.getPath('appData'), 'ZlibraryNo-CalibreNo', 'inbox'),
       transferCredentials: desktopCredentials,
+      webdavCredentials: desktopCredentials,
       aiCredentials: desktopCredentials,
       mcpLauncher: desktopMcpLauncher(),
       onBooklistCompletion: showCompletionNotification,
@@ -446,6 +447,7 @@ function installDirectoryActions() {
     if (!file.endsWith(extension) && !(entry.format === 'DJVU' && file.endsWith('.djv'))) return false;
     const error = await shell.openPath(entry.file);
     if (error) throw new Error('系统无法打开此文件，请先确认已安装适合该格式的阅读器。');
+    await current.markLibraryOpened(id).catch(() => {});
     return true;
   });
   ipcMain.handle('desktop-library:reveal-library-file', async (event, id) => {
@@ -470,6 +472,50 @@ function installDirectoryActions() {
     return service.relinkLibraryFile(id, result.filePaths[0]);
   });
   const canSelectConversionFile = event => !demo && service && trustedRenderer(event) && !importing && !quitting;
+  ipcMain.handle('desktop-library:import-books', async (event, kind, mode) => {
+    if (!canSelectConversionFile(event) || !['files', 'folder'].includes(kind) || !['copy', 'link'].includes(mode)) return null;
+    const current = service;
+    const selection = await dialog.showOpenDialog(mainWindow, kind === 'folder' ? {
+      title: '选择要导入的文件夹（包含子目录）', properties: ['openDirectory'],
+    } : {
+      title: '导入本地电子书', properties: ['openFile', 'multiSelections'],
+      filters: [{ name: '电子书', extensions: ['epub', 'pdf', 'txt', 'fb2', 'mobi', 'azw3', 'djvu', 'djv'] }],
+    });
+    if (selection.canceled || !selection.filePaths.length || current !== service || !canSelectConversionFile(event)) return null;
+    let last = 0;
+    return current.importLibraryBooks(selection.filePaths, mode, update => {
+      const now = Date.now();
+      if (now - last < 150 || event.sender.isDestroyed() || current !== service) return;
+      last = now;
+      event.sender.send('desktop-library:import-progress', update);
+    });
+  });
+  ipcMain.handle('desktop-library:cancel-import-books', event => {
+    if (canSelectConversionFile(event)) service.cancelLibraryImport();
+  });
+  ipcMain.handle('desktop-library:trash-books', async (event, ids) => {
+    if (!canSelectConversionFile(event) || !Array.isArray(ids) || !ids.length || ids.length > 50
+        || !ids.every(id => libraryRequest(event, id)) || new Set(ids).size !== ids.length) return null;
+    const current = service;
+    const files = await Promise.all(ids.map(id => current.resolveLibraryFile(id)));
+    if (files.some(file => !file)) throw new Error('有文件已移动或无法读取，请先检查。');
+    const answer = await dialog.showMessageBox(mainWindow, {
+      type: 'warning', message: '同时将 ' + ids.length + ' 本书的磁盘文件移入回收站？',
+      detail: '包含关联原文件时，原位置的文件也会移走。云端副本保留。\n\n' + files.map(item => item.file).join('\n'),
+      buttons: ['取消', '移入回收站'], defaultId: 0, cancelId: 0,
+    });
+    if (answer.response !== 1 || current !== service || !canSelectConversionFile(event)) return null;
+    const removed = [];
+    for (const [i, id] of ids.entries()) {
+      const book = await current.resolveLibraryFile(id);
+      if (current !== service || !canSelectConversionFile(event)) break;
+      if (!book || ['file', 'mtime', 'ctime', 'bytes'].some(key => book[key] !== files[i][key])) continue;
+      try { await shell.trashItem(book.file); removed.push(id); }
+      catch { /* Keep the library entry for files the OS could not move. */ }
+    }
+    if (removed.length) await current.removeLibraryBooks(removed);
+    return { removed };
+  });
   ipcMain.handle('desktop-library:choose-conversion-file', async event => {
     if (!canSelectConversionFile(event)) return null;
     const result = await dialog.showOpenDialog(mainWindow, {

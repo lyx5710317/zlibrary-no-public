@@ -8,6 +8,7 @@ import { downloadWithBrowserStream } from '../src/browser-stream-download.js';
 
 const directory = await mkdtemp(path.join(os.tmpdir(), 'zlib-stream-check-'));
 const provider = new LibraryProvider({ getSettings: () => ({ browser: 'chrome' }), dataDir: directory, demo: false, headless: true });
+let guardedProvider;
 async function closePage(page) {
   let timer;
   await Promise.race([page.close().catch(() => {}), new Promise(resolve => { timer = setTimeout(resolve, 2000); })]);
@@ -51,13 +52,18 @@ try {
   assert.ok(byteUpdates.length >= 2, 'Response streaming must report advancing bytes before completion');
   console.log('PASS: response streaming and intermediate byte progress');
   await closePage(page);
-  provider.transferHttp = async () => { throw Object.assign(new Error('Fixture direct-connect failure'), { code: 'ECONNREFUSED' }); };
+  guardedProvider = new LibraryProvider({ getSettings: () => ({ browser: 'chrome', site: origin }),
+    dataDir: path.join(directory, 'guarded-profile'), demo: false, headless: true,
+    siteTrust: { requireVerified: site => { assert.equal(site, origin); return origin; } },
+  });
+  await guardedProvider.login();
+  guardedProvider.transferHttp = async () => { throw Object.assign(new Error('Fixture direct-connect failure'), { code: 'ECONNREFUSED' }); };
   const fullProgress = [];
-  const recovered = await provider.download({ title: 'Fallback fixture', format: 'PDF', size: '3 MB', url: `${origin}/book/fixture` }, directory, new AbortController().signal, update => fullProgress.push(update));
+  const recovered = await guardedProvider.download({ title: 'Fallback fixture', format: 'PDF', size: '3 MB', url: `${origin}/book/fixture` }, directory, new AbortController().signal, update => fullProgress.push(update));
   assert.deepEqual(await readFile(path.join(directory, recovered.filename)), payload);
   assert.ok(fullProgress.some(update => typeof update === 'string' && update.includes('直连失败')));
   assert.ok(fullProgress.some(update => typeof update === 'object' && update.receivedBytes > 0 && update.receivedBytes < payload.length));
-  console.log('PASS: production provider switches from failed HTTP to streaming Chrome');
+  console.log('PASS: guarded login loads and the provider falls back from failed HTTP to streaming Chrome');
   page = await context.newPage();
   await page.goto(origin);
   await assert.rejects(downloadWithBrowserStream({ context, page, url: `${origin}/gone`, destination: path.join(directory, 'gone.pdf'), signal: new AbortController().signal }), /HTTP 410/);
@@ -90,6 +96,7 @@ try {
   assert.equal(nativeDownloads, 0, 'No request may reach the native download manager');
   console.log(JSON.stringify({ result: 'PASS', bytes: info.size, intermediateBytes: byteUpdates.map(update => update.receivedBytes), http410: 'reported', stalled: 'cancelled', pause: 'cancelled-without-final-file' }));
 } finally {
+  await guardedProvider?.close();
   await provider.close();
   server.closeAllConnections();
   await new Promise(resolve => server.close(resolve));

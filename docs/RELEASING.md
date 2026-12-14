@@ -2,6 +2,10 @@
 
 ## 当前验证版本
 
+当前源码对应 Windows 1.1.14 与 Android 0.3.2 验证版。[审计与验证记录](AUDIT_2026-12-14.md)
+
+Windows 构建时请使用不含花括号的工作目录。如果 Squirrel 生成安装包时报「Unable to load file」，可仅为打包进程指定纯英文的临时目录。签名隔离测试需要使用项目之外的临时目录。
+
 1.1.13 已公开提供 Windows x64 与 macOS Apple Silicon 验证包。Windows 通过全新安装、覆盖升级、离线转换和安装后 MCP 重启恢复检查。隔离配置中的 Codex 和 Qoder 可在版本目录切换后用同一固定路径连接 MCP，选定版本下载与 CalibreNo 交接按模拟书源验收。 [1.1.13 发布与校验文件](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.13) · [Windows 安装验收](https://github.com/lyx5710317/zlibrary-no-public/actions/runs/47520242629)
 
 - 转换支持 TXT 与 EPUB 互转、可重排 EPUB 横竖排切换和普通 FB2 转 EPUB。Windows 随包提供 PDF 文字层提取与离线 OCR。
@@ -95,3 +99,13 @@ Windows 和 macOS 以根目录 `package.json` 中的版本号构建发布包，�
 | macOS | 在构建主机钥匙串安装 Developer ID Application，设置 `ZLIB_MAC_SIGN_IDENTITY`。通过 `ZLIB_MAC_NOTARY_API_KEY_FILE`、`ZLIB_MAC_NOTARY_API_KEY_ID` 与 `ZLIB_MAC_NOTARY_API_ISSUER` 配置 Apple 公证。 |
 
 签名安装包须用实际分发文件走一遍新装、升级、运行和卸载验收，并确认真实浏览器会话能手动登录和完成经授权的下载。 [Windows 签名](https://www.electronforge.io/guides/code-signing/code-signing-windows) · [macOS 签名与公证](https://www.electronforge.io/guides/code-signing/code-signing-macos)
+
+## 更新站点名单
+
+从已知发布渠道核验新增站点的完整 HTTPS 来源，记录复核日期和可追溯的地址来源。列入名单的站点由 ZlibraryNo 项目维护者复核。遇到已撤销的地址，保留记录并把状态改为 `revoked`。
+
+将 `src/site-registry.json` 复制到仓库外作为草稿。修改 `manifest.sites`，递增 `manifest.version`，并将 `manifest.expiresAt` 更新至适当的日期。从仓库根目录运行 `node scripts/sign-site-registry.mjs <名单草稿.json> <私钥.pem>`。脚本用应用内置的公钥核验新签名，再写回名单。私钥保存在仓库外的受控位置。
+
+提交签名后的名单并发布到 `main` 分支，用户可在应用里点「更新名单」获取它。客户端会核验签名、版本和有效期。发布前运行 `node --test test/site-trust.test.js` 和 `node scripts/check-site-navigation.mjs`。 [当前名单](../src/site-registry.json)
+
+发布后在仓库根目录执行 `node scripts/check-published-registry.mjs`。该命令分别读取 GitHub Raw 和 Contents API 的同一个 `main/src/site-registry.json`，检查 HTTP 200、大小、签名及其与本机名单的一致性。两个地址同时返回 404 时，先核对公开仓库的分支和文件路径。只有 Raw 返回 404 时，待缓存刷新后复查。Android 0.2.2 可在 Raw 暂时失效时改用 Contents API。

@@ -6,6 +6,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { LibraryProvider } from '../src/provider.js';
 import { startLibrary } from '../src/server.js';
+import { defaultSite } from '../src/site-trust.js';
+import { siteTrustFixture } from './fixtures/site-trust.js';
 
 async function fixture(t) {
   const root = await mkdtemp(path.join(tmpdir(), 'zlib-library-service-'));
@@ -50,7 +52,7 @@ test('search details read the current site without changing the download queue',
 });
 
 test('account status checks only an open dedicated session and returns no page details', async t => {
-  const site = 'https://library.example';
+  const site = defaultSite;
   let provider;
   let navigated = false;
   let launchedBrowser = false;
@@ -78,7 +80,7 @@ test('account status checks only an open dedicated session and returns no page d
     this.context = { pages: () => [page], async close() {} };
     return {};
   });
-  const service = await startLibrary({ ...await fixture(t), demo: false });
+  const service = await startLibrary({ ...await fixture(t), demo: false, siteTrustOptions: siteTrustFixture(site) });
   try {
     assert.deepEqual(await sessionStatus(service), { status: 'not-open' });
     await post(service, 'settings', { site });

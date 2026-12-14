@@ -964,6 +964,7 @@ const sessionLabels = {
   'not-open': { label: '待检查账号', tone: 'neutral', detail: '请先打开专用浏览器，完成登录后返回这里。' },
   busy: { label: '待检查账号', tone: 'neutral', detail: '专用浏览器正在处理任务，稍后会重新检查。' },
   unconfirmed: { label: '待检查账号', tone: 'neutral', detail: '在专用浏览器中登录后返回应用，可在账号设置中检查登录状态。' },
+  'site-unverified': { label: '站点待核验', tone: 'attention', detail: '请在账号与站点核对当前地址。' },
   demo: { label: '演示模式', tone: 'neutral', detail: '演示模式可直接体验界面。' },
   disconnected: { label: '服务连接异常', tone: 'error', detail: '无法连接本地服务，请重新打开应用。' },
 };
@@ -974,7 +975,8 @@ let lastSessionCheck = 0;
 let sessionCheck;
 
 function renderSidebarStatus() {
-  const key = serviceConnected === false ? 'disconnected' : state.app?.demo ? 'demo' : sessionStatus;
+  const siteUnverified = state.app?.siteTrust && !['verified', 'demo'].includes(state.app.siteTrust.status);
+  const key = serviceConnected === false ? 'disconnected' : state.app?.demo ? 'demo' : siteUnverified ? 'site-unverified' : sessionStatus;
   const { label, tone, detail, action } = sessionLabels[key];
   if (sidebarStatusText.textContent !== label) sidebarStatusText.textContent = label;
   sidebarStatus.dataset.tone = tone;
@@ -989,6 +991,7 @@ function renderSidebarStatus() {
   const accountText = `账号状态 · ${accountLabel}`;
   if (settingsAccountStatus.textContent !== accountText) settingsAccountStatus.textContent = accountText;
   settingsAccountStatus.dataset.tone = tone;
+  setDisabled('#settings-login', key === 'site-unverified' || pendingButtons.has(loginButton));
 }
 
 function invalidateSessionStatus() {
@@ -1056,7 +1059,7 @@ async function openLoginBrowser() {
     } finally {
       for (const button of loginButtons) {
         button.textContent = button === loginButton ? '登录账号' : '打开登录浏览器 ↗';
-        button.disabled = false;
+        button.disabled = button === $('#settings-login') && state.app?.siteTrust && !['verified', 'demo'].includes(state.app.siteTrust.status);
       }
     }
   });
@@ -1833,13 +1836,47 @@ function bindSettingsForm(selector, readValues, applySaved, message) {
   };
 }
 
+const siteInput = $('#site-url');
+const siteCheck = $('#site-check');
+const siteRegistryRefresh = $('#site-registry-refresh');
+let siteCheckRevision = 0;
+
+function showSiteCheck(result) {
+  const status = $('#site-check-result');
+  status.dataset.status = result?.status || '';
+  const normalizedOrigin = result?.status === 'suspicious' ? result.origin : '';
+  status.textContent = [result?.message, normalizedOrigin, result?.reviewedAt].filter(Boolean).join(' · ');
+  const source = $('#site-check-source');
+  source.hidden = !result?.source;
+  if (result?.source) source.href = result.source;
+  else source.removeAttribute('href');
+}
+
+siteInput.oninput = () => {
+  siteCheckRevision++;
+  showSiteCheck();
+};
+for (const [button, route] of [[siteCheck, 'site/check'], [siteRegistryRefresh, 'site/refresh']]) {
+  button.onclick = () => task(button, async () => {
+    const revision = ++siteCheckRevision;
+    const response = await api(route, { site: siteInput.value });
+    if (revision === siteCheckRevision) showSiteCheck(response.result || response);
+    if (response.active) {
+      invalidateSessionStatus();
+      await refresh();
+      toast('已检查站点名单');
+    }
+  });
+}
+
 bindSettingsForm('#settings-form', () => ({
-  site: $('#site-url').value,
+  site: siteInput.value,
   browser: $('#browser-choice').value,
   browserMode: $('#browser-mode').value,
   restoreSessionOnStart: $('#restore-session-on-start').value === 'on',
 }), settings => {
-  $('#site-url').value = settings.site;
+  siteInput.value = settings.site;
+  siteCheckRevision++;
   $('#browser-choice').value = settings.browser;
   $('#browser-mode').value = settings.browserMode;
   $('#restore-session-on-start').value = settings.restoreSessionOnStart ? 'on' : 'off';
@@ -1945,6 +1982,7 @@ async function readState() {
     $('#app-version-panel').hidden = !data.version;
     $('#app-version').textContent = data.version ? `当前版本 ${data.version}` : '';
     $('#import-legacy').hidden = !desktop?.importLegacy || data.demo;
+    $('#library-import').hidden = !desktop?.importLibraryBooks || data.demo;
     if (first && themeRevision === 0 && ['light', 'dark'].includes(data.appearance?.theme)) {
       savedTheme = data.appearance.theme;
       applyTheme(savedTheme);
@@ -1953,11 +1991,13 @@ async function readState() {
     $('#demo-banner').hidden = !data.demo;
     for (const button of checkSessionButtons) button.hidden = !!data.demo;
     const sessionChanged = previous && (previous.demo !== data.demo || previous.settings.site !== data.settings.site
-      || previous.settings.browser !== data.settings.browser || previous.browserSession?.open !== data.browserSession?.open);
+      || previous.settings.browser !== data.settings.browser || previous.browserSession?.open !== data.browserSession?.open
+      || previous.siteTrust?.status !== data.siteTrust?.status);
     const wasConnected = serviceConnected;
     serviceConnected = true;
     if (!wasConnected || sessionChanged) invalidateSessionStatus();
     if (first) { $('#site-url').value = data.settings.site; $('#browser-choice').value = data.settings.browser || 'chrome'; $('#browser-mode').value = data.settings.browserMode || 'background'; $('#restore-session-on-start').value = data.settings.restoreSessionOnStart ? 'on' : 'off'; $('#download-directory-input').value = data.settings.downloadDirectory || data.directory; $('#download-concurrency').value = data.settings.downloadConcurrency || 2; }
+    if (siteInput.value === data.settings.site) showSiteCheck(data.siteTrust);
     if (first) { $('#quota-auto-resume').value = data.settings.quotaAutoResume ? 'on' : 'off'; $('#quota-check-minutes').value = data.settings.quotaCheckMinutes || 30; }
     $('#download-directory').textContent = data.directory;
     if (first && data.websiteBooklist) $('#website-booklist-url').value = data.websiteBooklist.url;
@@ -2005,6 +2045,14 @@ events.addEventListener('queue', event => { if (!state.app) return; queueRevisio
 events.addEventListener('queue-progress', event => { if (state.app) { queueRevision++; renderProgress(JSON.parse(event.data)); } });
 events.addEventListener('completions', event => updateCompletionNotices(JSON.parse(event.data)));
 events.addEventListener('library', () => window.dispatchEvent(new Event('library:update')));
+events.addEventListener('webdav', event => {
+  const job = JSON.parse(event.data);
+  window.dispatchEvent(new CustomEvent('webdav:update', { detail: job }));
+  if (job.direction === 'upload' && ['failed', 'skipped', 'completed'].includes(job.status)) {
+    const result = job.status === 'failed' ? job.message : [job.status === 'skipped' ? '相同文件已跳过' : '上传完成', job.message].filter(Boolean).join(' · ');
+    toast('WebDAV · ' + job.name + ' · ' + result, job.status === 'failed');
+  }
+});
 events.addEventListener('mcp-activity', () => window.dispatchEvent(new Event('mcp:activity')));
 events.addEventListener('booklist', event => { if (state.app) acceptWebsiteBooklist(JSON.parse(event.data)); });
 function checkOnReturn() {

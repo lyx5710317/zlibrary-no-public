@@ -1,0 +1,287 @@
+package org.zlibraryno.mobile
+
+import android.Manifest
+import android.content.Intent
+import androidx.activity.viewModels
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.edit
+import kotlinx.coroutines.launch
+
+class MainActivity : ComponentActivity() {
+    private val model by viewModels<LibraryModel>()
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == ACTION_TRANSFERS) model.visitDownloads()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        model.restoreAccount()
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (savedInstanceState == null && intent.action == ACTION_TRANSFERS) model.visitDownloads()
+        enableEdgeToEdge()
+        setContent {
+            val colors = if (model.paper) lightColorScheme(
+                primary = Color.Black, onPrimary = Color.White, background = Color.White, surface = Color.White,
+                onSurface = Color.Black, onSurfaceVariant = Color.Black, outline = Color.DarkGray,
+                outlineVariant = Color.Gray, surfaceContainer = Color(0xffeeeeee), secondaryContainer = Color.LightGray,
+                onSecondaryContainer = Color.Black
+            ) else if (isSystemInDarkTheme()) darkColorScheme(
+                primary = Color(0xFF92D1EC), onPrimary = Color(0xFF003549),
+                background = Color(0xFF111B24), surface = Color(0xFF1B2834),
+                surfaceContainer = Color(0xFF233441), secondaryContainer = Color(0xFF254659),
+                onSecondaryContainer = Color(0xFFCAEAFF), onSurfaceVariant = Color(0xFFB3C6D2)
+            ) else lightColorScheme(
+                primary = Color(0xFF12688F), onPrimary = Color.White,
+                onBackground = Color(0xFF152D3B), onSurface = Color(0xFF152D3B),
+                onSurfaceVariant = Color(0xFF506A78), background = Color(0xFFF5F8FA),
+                surface = Color.White, surfaceContainer = Color(0xFFEBF1F5),
+                surfaceContainerLow = Color.White, secondaryContainer = Color(0xFFD8EDFA),
+                onSecondaryContainer = Color(0xFF105E80), outlineVariant = Color(0xFFD9E4EA)
+            )
+            MaterialTheme(colorScheme = colors) { LibraryScreen(model) }
+        }
+    }
+}
+
+val panelShape = RoundedCornerShape(18.dp)
+val palette @Composable get() = MaterialTheme.colorScheme
+
+@Composable
+fun LibraryScreen(model: LibraryModel) {
+    val rows by model.rows.collectAsState(emptyList())
+    val progress by model.app.progress.collectAsState()
+    val snack = remember { SnackbarHostState() }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    var relink by rememberSaveable { mutableStateOf<String?>(null) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) model.import(uri, relink)
+        relink = null
+    }
+    val importFile = {
+        relink = null
+        picker.launch(davFormats.map(::mime).toTypedArray())
+    }
+    val download: (Book) -> Unit = { book ->
+        if (Build.VERSION.SDK_INT >= 33 && !book.sample &&
+            !model.app.prefs.getBoolean("askedNotifications", false)) {
+            model.app.prefs.edit { putBoolean("askedNotifications", true) }
+            permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        model.download(book)
+    }
+    LaunchedEffect(model) {
+        model.messages.collect { text ->
+            snack.currentSnackbarData?.dismiss()
+            launch { snack.showSnackbar(text, duration = SnackbarDuration.Short) }
+        }
+    }
+    val cloud = model.cloud
+    model.readingBook?.let {
+        TextReader(model, it)
+        return
+    }
+    BackHandler(cloud.settings || model.login || model.settings || model.page != Page.SEARCH || model.query != null) {
+        when {
+            cloud.settings -> cloud.settings = false
+            model.login -> model.login = false
+            model.settings -> model.settings = false
+            model.page != Page.SEARCH -> model.page = Page.SEARCH
+            (model.query?.page ?: 1) > 1 -> model.previousPage()
+            else -> model.resetSearch()
+        }
+    }
+    Scaffold(
+        containerColor = if (model.settings || cloud.settings) palette.background else palette.surface,
+        snackbarHost = { SnackbarHost(snack) },
+        bottomBar = {
+            if (!model.settings && !cloud.settings) {
+                Column {
+                    HorizontalDivider(thickness = .5.dp, color = palette.outlineVariant)
+                    NavigationBar(containerColor = palette.surface, tonalElevation = 0.dp,
+                        modifier = Modifier.windowInsetsPadding(NavigationBarDefaults.windowInsets)
+                            .height(if (LocalDensity.current.fontScale > 1.3f) 80.dp else 66.dp),
+                        windowInsets = WindowInsets(0)) {
+                        Page.entries.forEach { tab ->
+                            val chosen = tab == model.page
+                            NavigationBarItem(selected = chosen, onClick = { model.page = tab }, icon = {
+                                when (tab) {
+                                    Page.SEARCH -> Icon(Icons.Default.Search, null)
+                                    Page.TRANSFERS -> BadgedBox(badge = {
+                                        val count = rows.count { it.status == Status.RUNNING || it.status == Status.WAITING }
+                                        if (count > 0) Badge { Text("$count") }
+                                    }) { Icon(painterResource(R.drawable.ic_transfer), null) }
+                                    Page.SHELF -> Icon(painterResource(R.drawable.ic_shelf), null)
+                                }
+                            }, label = { Text(tab.title, fontSize = 12.sp) })
+                        }
+                    }
+                }
+            }
+        }
+    ) { insets ->
+        Column(Modifier.padding(insets).fillMaxSize().imePadding()) {
+            if (model.settings || cloud.settings) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { when {
+                        cloud.settings -> cloud.settings = false
+                        model.login -> model.login = false
+                        else -> model.settings = false
+                    } }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
+                    }
+                    Text(if (cloud.settings) "书库同步" else if (model.login) model.site.removePrefix("https://") else "账号与站点",
+                        fontWeight = FontWeight.Bold, fontSize = 20.sp, modifier = Modifier.weight(1f))
+                }
+            } else if (model.page != Page.SHELF) {
+                MainBar(model) { compact ->
+                    val history = model.page == Page.TRANSFERS
+                    val hideBrand = history && compact && LocalDensity.current.fontScale > 1.3f
+                    if (!hideBrand) {
+                        Text("ZlibraryNo", Modifier.weight(1f), fontSize = 17.sp, color = palette.onSurface,
+                            fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (history) {
+                        TextButton(onClick = { model.sharing.history = true }) { Text("传书记录", fontSize = 13.sp) }
+                    }
+                    if (hideBrand) Spacer(Modifier.weight(1f))
+                }
+            }
+            when {
+                cloud.settings -> CloudSettings(model)
+                model.login -> LoginPage(model)
+                model.settings -> SettingsPage(model)
+                model.page == Page.SEARCH -> SearchPage(model, rows, download)
+                model.page == Page.TRANSFERS -> TransferPage(model, rows, progress, download)
+                else -> ShelfPage(model, rows.filter { it.status == Status.SAVED }, importFile)
+            }
+        }
+    }
+    val sharing = model.sharing
+    cloud.uploadTarget?.let { UploadDialog(cloud, it) }
+    cloud.selection?.let { CloudDetail(model, it, rows, progress, download) }
+    if (sharing.history) ShareHistory(sharing)
+    sharing.row?.let { entry ->
+        ShareSheet(sharing, entry) {
+            sharing.dismiss()
+            relink = entry.book.id
+            picker.launch(arrayOf(mime(entry.book.format)))
+        }
+    }
+    model.selected?.let { book ->
+        BookSheet(model, book, rows, download) {
+            relink = book.id
+            model.selected = null
+            picker.launch(arrayOf(mime(book.format)))
+        }
+    }
+}
+
+internal fun accountLabel(state: SiteState?, account: String) = when {
+    state == null -> "核验中"
+    state != SiteState.VERIFIED -> "核验"
+    account == SIGNED_IN -> SIGNED_IN
+    account == SIGN_IN || account == "本机会话已清除" -> "登录"
+    account == VERIFY -> "去验证"
+    account == WEB_UNAVAILABLE -> "待修复"
+    account == "检查登录中…" -> "检查中"
+    account == "正在清除会话…" -> "清除中"
+    else -> "待确认"
+}
+
+@Composable
+fun MainBar(model: LibraryModel, switcher: (@Composable () -> Unit)? = null,
+            content: @Composable RowScope.(compact: Boolean) -> Unit) {
+    val focus = LocalFocusManager.current
+    val label = accountLabel(model.registry?.check(model.site), model.account)
+    val openSettings = { focus.clearFocus(); model.settings = true }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val scale = LocalDensity.current.fontScale
+        val compact = maxWidth < 352.dp || scale > 1.15f
+        val wrap = switcher != null && (maxWidth < (268 + 36 * scale).dp || (scale > 1.6f && maxWidth < 372.dp))
+        Column(Modifier.fillMaxWidth().padding(start = if (compact) 8.dp else 16.dp, end = 2.dp)) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 54.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                if (!wrap) switcher?.invoke()
+                content(compact && !wrap)
+                Row(Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp)
+                    .clickable(role = Role.Button, onClickLabel = "打开账号与站点", onClick = openSettings),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                    if (label == SIGNED_IN) {
+                        Spacer(Modifier.size(6.dp).background(
+                            if (isSystemInDarkTheme()) Color(0xFF83CEB5) else Color(0xFF248067),
+                            androidx.compose.foundation.shape.CircleShape))
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    if (label.endsWith("中")) {
+                        CircularProgressIndicator(Modifier.size(16.dp).semantics { contentDescription = label }, strokeWidth = 2.dp)
+                    } else {
+                        Text(label, fontSize = 12.sp, maxLines = 1, color = if (label == SIGNED_IN)
+                            palette.onSurfaceVariant else palette.primary)
+                    }
+                }
+                IconButton(onClick = openSettings) {
+                    Icon(Icons.Default.Settings, "账号与站点", Modifier.size(21.dp), tint = palette.onSurface)
+                }
+            }
+            if (wrap) switcher?.invoke()
+        }
+    }
+}
+
+@Composable
+fun Header(title: String, action: String? = null, onClick: () -> Unit = {}) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, fontSize = 27.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        if (action != null) TextButton(onClick = onClick) { Text(action) }
+    }
+}
+
+@Composable
+fun Muted(text: String, modifier: Modifier = Modifier) {
+    Text(text, modifier, color = palette.onSurfaceVariant, fontSize = 14.sp, lineHeight = 21.sp)
+}
+
+@Composable
+fun Notice(title: String, detail: String, actions: @Composable RowScope.() -> Unit = {}) {
+    Column(Modifier.fillMaxWidth().background(palette.surface, panelShape).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(title, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+        Muted(detail)
+        Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, content = actions)
+    }
+}

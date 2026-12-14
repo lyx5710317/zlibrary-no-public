@@ -87,9 +87,10 @@ export function extractBooksDom({ booklist = false, html } = {}) {
 
   const pager = '.paginator, .pagination, z-pagination, [data-pagination]';
   const controls = 'a[href], [data-href], [data-url]';
-  const nav = elements(document, `:is(${pager}) :is(${controls}), a[rel~="next"], a[rel~="prev"], a[rel~="previous"], a.next, a.prev, a.previous, .next a, .prev a, .previous a`);
+  const nav = elements(document, 'a[rel~="next"], a[rel~="prev"], a[rel~="previous"], a.next, a.prev, a.previous, .next a, .prev a, .previous a');
   const disabled = '.disabled, [disabled], [aria-disabled="true"]';
   for (const widget of elements(document, pager)) {
+    nav.push(...elements(widget, controls));
     if (widget.shadowRoot && !widget.closest(disabled)) nav.push(...elements(widget.shadowRoot, controls));
   }
   nav.push(...document.head.querySelectorAll('link[rel~="next"], link[rel~="prev"], link[rel~="previous"]'));

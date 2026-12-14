@@ -1,0 +1,83 @@
+plugins {
+    id 'com.android.application' version '8.9.2'
+    id 'org.jetbrains.kotlin.android' version '2.1.20'
+    id 'org.jetbrains.kotlin.plugin.compose' version '2.1.20'
+    id 'com.google.devtools.ksp' version '2.1.20-1.0.32'
+}
+
+android {
+    namespace 'org.zlibraryno.mobile'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'org.zlibraryno.mobile'
+        minSdk 29
+        targetSdk 35
+        versionCode 12
+        versionName '0.3.2'
+    }
+    buildFeatures { compose true; buildConfig true }
+    buildTypes {
+        debug { applicationIdSuffix '.debug' }
+        validation {
+            initWith release
+            signingConfig signingConfigs.debug
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+        }
+    }
+    packaging.resources.excludes += 'META-INF/versions/9/OSGI-INF/MANIFEST.MF'
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = '17' }
+    sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/site'))
+}
+
+// Keep the web adapter usable on the stock WebView shipping with Android 10.
+configurations { jsCompiler }
+def scripts = ['book-extract.js', 'search-page.js', 'download-link.js', 'download-limit.js']
+def prepareScripts = tasks.register('prepareScripts', Sync) {
+    from('../../src') { include scripts }
+    filteringCharset = 'UTF-8'
+    filter { line -> line.startsWith('import ') ? null : line.replaceFirst('^export ', '') }
+    into layout.buildDirectory.dir('intermediates/siteScripts')
+}
+def adapter = tasks.register('compileAdapter', JavaExec) {
+    dependsOn prepareScripts
+    classpath = configurations.jsCompiler
+    mainClass = 'com.google.javascript.jscomp.CommandLineRunner'
+    def input = layout.buildDirectory.dir('intermediates/siteScripts').get().asFile
+    def output = layout.buildDirectory.file('intermediates/js/adapter.js').get().asFile
+    inputs.dir(input)
+    outputs.file(output)
+    args '--compilation_level', 'WHITESPACE_ONLY', '--language_out', 'ECMASCRIPT_2018',
+        '--rewrite_polyfills=false', '--js_output_file', output
+    scripts.each { args '--js', new File(input, it) }
+}
+def siteAssets = tasks.register('siteAssets', Sync) {
+    from('../../src/site-registry.json')
+    from(adapter)
+    into layout.buildDirectory.dir('generated/site')
+}
+preBuild.dependsOn siteAssets
+
+dependencies {
+    jsCompiler 'com.google.javascript:closure-compiler:v20240317'
+    implementation platform('androidx.compose:compose-bom:2025.04.01')
+    implementation 'androidx.activity:activity-compose:1.10.1'
+    implementation 'androidx.compose.material3:material3'
+    implementation 'androidx.compose.material:material-icons-core'
+    implementation 'androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7'
+    implementation 'androidx.room:room-runtime:2.7.1'
+    implementation 'androidx.room:room-ktx:2.7.1'
+    ksp 'androidx.room:room-compiler:2.7.1'
+    implementation 'androidx.core:core-ktx:1.15.0'
+    implementation 'io.coil-kt:coil-compose:2.7.0'
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    implementation 'com.google.code.gson:gson:2.11.0'
+    implementation 'org.bouncycastle:bcprov-jdk18on:1.80'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20250107'
+}

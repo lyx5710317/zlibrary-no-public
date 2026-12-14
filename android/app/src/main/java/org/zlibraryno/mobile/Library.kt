@@ -1,0 +1,188 @@
+package org.zlibraryno.mobile
+
+import android.app.Application
+import android.net.Uri
+import android.provider.MediaStore
+import androidx.room.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import okhttp3.OkHttpClient
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import java.util.concurrent.TimeUnit
+
+enum class Status { WAITING, RUNNING, SAVED, FAILED, CANCELLED, PAUSED }
+
+data class Book(
+    val id: String,
+    val title: String,
+    val author: String,
+    val format: String,
+    val url: String,
+    val language: String = "",
+    val year: String = "",
+    val size: String = "",
+    val cover: String = ""
+) {
+    val sample get() = url.startsWith("$SAMPLE_SITE/")
+}
+
+@Entity(tableName = "books", primaryKeys = ["id"])
+data class Entry(
+    @Embedded val book: Book,
+    val status: Status = Status.WAITING,
+    val added: Long = System.currentTimeMillis(),
+    val downloaded: Long? = null,
+    val uri: String? = null,
+    val error: String = "",
+    val fingerprint: String? = null,
+    val opened: Long? = null
+)
+
+@Dao
+interface LibraryDao {
+    @Query("SELECT * FROM books ORDER BY added DESC")
+    fun all(): Flow<List<Entry>>
+
+    @Query("SELECT * FROM books WHERE id=:id")
+    suspend fun get(id: String): Entry?
+
+    @Upsert suspend fun put(entry: Entry)
+
+    @Query("SELECT * FROM books WHERE status='SAVED' AND (fingerprint=:hash OR id=:legacy OR uri=:uri) LIMIT 1")
+    suspend fun match(hash: String, legacy: String, uri: String): Entry?
+
+    @Query("UPDATE books SET opened=:time WHERE id=:id AND status='SAVED'")
+    suspend fun markOpened(id: String, time: Long)
+
+    @Query("SELECT * FROM books WHERE status='SAVED' AND fingerprint IS NULL")
+    suspend fun unindexed(): List<Entry>
+
+    @Query("UPDATE books SET fingerprint=:hash, title=:title, author=:author, cover=:cover " +
+        "WHERE id=:id AND uri=:uri AND status='SAVED' AND fingerprint IS NULL")
+    suspend fun index(id: String, uri: String, hash: String, title: String, author: String, cover: String)
+
+    @Query("DELETE FROM books WHERE id=:id AND status NOT IN ('RUNNING','WAITING')")
+    suspend fun remove(id: String)
+
+    @Query("SELECT * FROM books WHERE status IN ('WAITING','RUNNING')")
+    suspend fun unfinished(): List<Entry>
+
+    @Query("UPDATE books SET status='PAUSED', error=:reason WHERE status='WAITING' AND (:includeCloud OR id NOT LIKE 'dav-%')")
+    suspend fun pause(reason: String, includeCloud: Boolean)
+
+    @Query("UPDATE books SET status='RUNNING' WHERE id=:id AND status='WAITING'")
+    suspend fun startWaiting(id: String): Int
+
+    @Query("UPDATE books SET status='CANCELLED', error='' WHERE id=:id AND status='WAITING'")
+    suspend fun cancelWaiting(id: String)
+}
+
+@Database(entities = [Entry::class], version = 2, exportSchema = false)
+abstract class LibraryDb : RoomDatabase() {
+    abstract fun books(): LibraryDao
+}
+
+class LibraryApp : Application() {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    val prefs by lazy { getSharedPreferences("settings", MODE_PRIVATE) }
+    val client = OkHttpClient.Builder()
+        .followRedirects(false).followSslRedirects(false)
+        .connectTimeout(15, TimeUnit.SECONDS).readTimeout(45, TimeUnit.SECONDS).build()
+    // A dropped connection must not spend another download request automatically.
+    val fileClient by lazy { client.newBuilder().retryOnConnectionFailure(false).build() }
+    val registry by lazy { SiteRegistry(this) }
+    val db by lazy {
+        Room.databaseBuilder(this, LibraryDb::class.java, "library.db")
+            .addMigrations(object : androidx.room.migration.Migration(1, 2) {
+                override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                    db.execSQL("ALTER TABLE books ADD COLUMN fingerprint TEXT")
+                    db.execSQL("ALTER TABLE books ADD COLUMN opened INTEGER")
+                }
+            }).build()
+    }
+    val dao by lazy { db.books() }
+    val progress = MutableStateFlow<Progress?>(null)
+    val pending = linkedMapOf<String, Ticket>()
+    var activeTransfer: Job? = null
+    @Volatile var activeCall: okhttp3.Call? = null
+    val site: String get() = prefs.getString("site", DEFAULT_SITE) ?: DEFAULT_SITE
+
+    fun permitted(origin: String) = origin == SAMPLE_SITE ||
+        (origin == site && registry.current.check(origin) == SiteState.VERIFIED)
+
+    // A process restart loses temporary links. Reconcile a completed publish before offering a retry.
+    val ready by lazy {
+        scope.async(Dispatchers.IO) {
+            registry.current
+            for (row in dao.unfinished()) {
+                val uri = row.uri?.let(Uri::parse)
+                val published = uri != null && runCatching {
+                    contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.IS_PENDING), null, null, null)
+                        ?.use { it.moveToFirst() && it.getInt(0) == 0 } == true
+                }.getOrDefault(false)
+                if (published) {
+                    dao.put(row.copy(status = Status.SAVED, downloaded = row.added))
+                } else {
+                    if (uri != null) runCatching { deletePending(uri) }
+                    dao.put(row.copy(status = Status.FAILED, uri = null, error = "上次下载中断，请重新下载"))
+                }
+            }
+            cacheDir.listFiles()?.filter { it.name.endsWith(".part") }?.forEach { it.delete() }
+        }
+    }
+
+    fun deletePending(uri: Uri) {
+        contentResolver.delete(uri, "is_pending=1", null)
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        ready.start()
+        scope.launch(Dispatchers.IO) {
+            ready.await()
+            indexExistingBooks()
+        }
+    }
+}
+
+fun validBookId(site: String, link: String): String? {
+    if (originOf(link) != site) return null
+    val path = link.toHttpUrlOrNull()?.encodedPath ?: return null
+    val id = Regex("""^/book/([\w-]+)(?:/|$)""").find(path)?.groupValues?.get(1) ?: return null
+    return "$site/book/$id"
+}
+
+val formats = listOf("EPUB", "PDF", "TXT")
+val languages = linkedMapOf("" to "全部语言", "chinese" to "中文", "english" to "英语", "japanese" to "日语",
+    "french" to "法语", "german" to "德语", "spanish" to "西班牙语")
+
+internal fun searchTerm(raw: String): String {
+    val text = raw.trim().replace(Regex("""[\s\p{Z}]+"""), " ")
+    val isbn = text.replace(Regex("""(?i)^ISBN(?:-1[03])?\s*[:：]?\s*"""), "")
+        .replace(Regex("""[ \-‐‑–]"""), "").uppercase()
+    return if (isbn.matches(Regex("""(?:97[89]\d{10}|\d{9}[\dX])"""))) isbn else text
+}
+
+data class Search(val text: String, val format: String, val language: String, val page: Int = 1,
+                  val pageLink: String? = null) {
+    fun url(site: String): String {
+        require(page > 0 && text.isNotBlank() && text.trim() !in listOf(".", ".."))
+        val builder = requireNotNull(site.toHttpUrlOrNull()).newBuilder().addPathSegment("s").addPathSegment(text.trim())
+        if (format.isNotEmpty()) builder.addQueryParameter("extensions[]", format.lowercase())
+        if (language.isNotEmpty()) builder.addQueryParameter("languages[]", language)
+        val expected = builder.addQueryParameter("page", page.toString()).build()
+        if (pageLink == null) return expected.toString()
+        val link = requireNotNull(pageLink.toHttpUrlOrNull())
+        require(originOf(pageLink) == site && link.encodedPath.trimEnd('/') == expected.encodedPath)
+        val pages = link.queryParameterValues("page")
+        require(pages.isEmpty() || pages.singleOrNull()?.toIntOrNull() == page)
+        for (name in listOf("extensions", "languages")) {
+            // Match the website's indexed spelling without adding a second copy.
+            val keys = link.queryParameterNames.filter { it == name || it.startsWith("$name[") }
+            require(keys.all { it == "$name[]" || it == "$name[0]" })
+            require(keys.flatMap(link::queryParameterValues) == expected.queryParameterValues("$name[]"))
+        }
+        return link.toString()
+    }
+}

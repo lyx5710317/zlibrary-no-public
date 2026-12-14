@@ -120,7 +120,7 @@ function diagnosticReport(version, checks, failureStages) {
 }
 
 export async function checkEnvironment({
-  settings, directory, demo, provider, busy = () => false, version = appVersion, failureStages = [],
+  settings, directory, demo, provider, siteVerified = true, busy = () => false, version = appVersion, failureStages = [],
 }, {
   findBrowser = resolveBrowser, checkSite = probeSite, checkWritable = checkDirectoryWritable, filesystemStat = statfs,
 } = {}) {
@@ -128,7 +128,9 @@ export async function checkEnvironment({
   const skip = id => result(id, 'skipped', 'DEMO_OFFLINE', '演示模式不依赖实际网站或账号。');
   const checks = await Promise.all([
     browserCheck(settings.browser, findBrowser),
-    demo ? skip('site') : occupied()
+    demo ? skip('site') : !siteVerified
+      ? result('site', 'skipped', 'SITE_NOT_VERIFIED', '当前站点尚未核验。', '在「账号与站点」检测地址。')
+      : occupied()
       ? result('site', 'unknown', 'SITE_PROBE_BUSY', '当前有任务在运行，暂缓站点检查。', '任务结束后重新检查。')
       : siteCheck(settings.site, checkSite),
     demo ? skip('session') : sessionCheck(provider, occupied),

@@ -119,7 +119,7 @@ function thumbnail(data) {
   }
 }
 
-async function extract(file) {
+export async function extractEpub(file, metadataOnly = false) {
   const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW || 0));
   try {
     if (!(await handle.stat()).isFile()) return null;
@@ -129,6 +129,13 @@ async function extract(file) {
     const packages = nodes(container, 'rootfile').map(item => archivePath('', item.getAttribute('full-path'))).filter(Boolean);
     for (const packagePath of packages.slice(0, 4)) {
       const metadata = xml(await readEntry(zip, entries.get(packagePath), xmlLimit));
+      if (metadataOnly) {
+        const info = nodes(metadata, 'metadata')[0];
+        if (!info) continue;
+        const values = name => nodes(info, name).map(node => node.textContent.trim()).filter(Boolean);
+        return { title: values('title')[0], author: values('creator').join('、'), publisher: values('publisher')[0],
+          language: values('language')[0], year: values('date')[0], identifiers: values('identifier') };
+      }
       for (const href of [...coverCandidates(metadata)].slice(0, 12)) {
         const imagePath = archivePath(packagePath, href);
         const data = await readEntry(zip, entries.get(imagePath), imageLimit);
@@ -149,7 +156,13 @@ async function extract(file) {
   }
 }
 
-if (parentPort) {
-  const result = await extract(workerData).catch(() => null);
+if (parentPort && workerData instanceof Uint8Array) {
+  parentPort.postMessage(thumbnail(Buffer.from(workerData)));
+} else if (parentPort && typeof workerData === 'string') {
+  const result = await (async () => {
+    if (/\.epub$/i.test(workerData)) return extractEpub(workerData);
+    const { readEmbeddedImage } = await import('./library-metadata.js');
+    return thumbnail(await readEmbeddedImage(workerData));
+  })().catch(() => null);
   parentPort.postMessage(result);
 }

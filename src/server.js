@@ -18,7 +18,9 @@ import { QuotaRecovery, quotaRecoverySettings } from './quota-recovery.js';
 import { checkDirectoryWritable, checkEnvironment } from './environment-diagnostics.js';
 import { BooklistCompletions } from './booklist-completions.js';
 import { createLocalLibrary } from './local-library.js';
+import { createLibraryImporter } from './library-import.js';
 import { createTransfers } from './transfers.js';
+import { createWebdavSync } from './webdav-sync.js';
 import { createCalibreNoHandoff } from './calibreno-handoff.js';
 import { createConversions } from './conversions.js';
 import { createAiSettings } from './ai-settings.js';
@@ -30,6 +32,7 @@ import { createMcpHandoffs } from './mcp-handoffs.js';
 import { createManagedModelRuntime } from './local-model.js';
 import { createJupiterModel, jupiterAsset } from './jupiter-model.js';
 import { createJupiterPreview } from './jupiter-preview.js';
+import { createSiteTrust, defaultSite } from './site-trust.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const bookLayouts = new Set(['cover', 'grid', 'list']);
@@ -50,6 +53,8 @@ export async function startLibrary({
   onBooklistCompletion = () => {},
   onThemeChange = () => {},
   transferCredentials,
+  webdavCredentials,
+  webdavWifi,
   aiCredentials,
   mcpLauncher,
   localModelRuntime,
@@ -63,6 +68,7 @@ export async function startLibrary({
   calibreNoHandoffDirectory,
   calibreNoHandoffPreferencesPath,
   calibreNoHandoffLegacyDirectory,
+  siteTrustOptions,
 } = {}) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('PORT 必须为 0–65535');
   let closing = null;
@@ -108,7 +114,7 @@ export async function startLibrary({
     }
     return target;
   }
-  let settings = { site: 'https://zh.z-library.sk', browser: 'chrome', browserMode: 'background', restoreSessionOnStart: false, downloadDirectory: defaultDirectory, downloadConcurrency: 2, ...quotaRecoverySettings() };
+  let settings = { site: defaultSite, browser: 'chrome', browserMode: 'background', restoreSessionOnStart: false, downloadDirectory: defaultDirectory, downloadConcurrency: 2, ...quotaRecoverySettings() };
   let hasSavedSettings = false;
   try {
     const saved = JSON.parse(await readFile(configFile, 'utf8'));
@@ -119,7 +125,8 @@ export async function startLibrary({
   // must not prevent opening the library, changing settings, or converting local books.
   let directory = hasSavedSettings ? settings.downloadDirectory : await prepareDownloadDirectory(settings.downloadDirectory);
   const downloadNetwork = demo ? { active: false, source: 'demo', message: '演示模式无需外部下载网络。' } : await configureDownloadProxy();
-  const provider = new LibraryProvider({ getSettings: () => settings, dataDir, demo });
+  const siteTrust = await createSiteTrust({ ...siteTrustOptions, dataDir, demo });
+  const provider = new LibraryProvider({ getSettings: () => settings, dataDir, demo, siteTrust });
   const clients = new Map();
   const changedProgress = new Map();
   let queueEventTimer, needsQueueSnapshot = false;
@@ -157,7 +164,7 @@ export async function startLibrary({
     onChange: snapshot => { if (clients.size) broadcast('completions', snapshot); },
     onNotify: record => { if (!demo && !closing) onBooklistCompletion(record); },
   });
-  let library;
+  let library, webdav;
   const queue = new DownloadQueue({
     file: path.join(dataDir, 'queue.json'), provider, directory, concurrency: settings.downloadConcurrency,
     delayMs: demo ? 150 : 2500, onChange: queueChanged, moveLegacyFiles,
@@ -169,8 +176,26 @@ export async function startLibrary({
     },
   });
   await queue.init();
-  library = await createLocalLibrary({ dataDir, demo, getJobs: () => queue.jobs, filePath: job => queue.filePath(job) });
+  library = await createLocalLibrary({ dataDir, demo, pdfWorkerPath, getJobs: () => queue.jobs, filePath: job => queue.filePath(job),
+    onDownloaded: ids => webdav?.trigger('download', ids) });
+  const libraryChanged = () => { if (clients.size && !closing) broadcast('library', {}); };
+  const importer = createLibraryImporter({ library, demo, getDirectory: () => directory, onChange: libraryChanged });
+  async function removeLibraryBooks(ids) {
+    const result = await library.remove(ids);
+    libraryChanged();
+    return result;
+  }
   const transfers = createTransfers({ dataDir, demo, library, getBrowser: () => settings.browser, credentials: transferCredentials });
+  webdav = await createWebdavSync({
+    dataDir, demo, library, credentials: webdavCredentials, isWifi: webdavWifi, getDirectory: () => directory,
+    syncExports: (...args) => conversions.syncExports(...args),
+    onChange(job) {
+      if (closing || !clients.size) return;
+      if (job?.direction === 'import' && (job.status === 'completed' || job.bookSaved)) broadcast('library', {});
+      broadcast('webdav', job ? { direction: job.direction, status: job.status, name: job.name,
+        libraryId: job.libraryId, message: job.message } : {});
+    },
+  });
   const calibreNoHandoff = createCalibreNoHandoff({ dataDir, demo, directory: calibreNoHandoffDirectory,
     preferencesPath: calibreNoHandoffPreferencesPath, legacyDirectory: calibreNoHandoffLegacyDirectory, library });
   await completions.init(queue.jobs).catch(error => {
@@ -214,6 +239,7 @@ export async function startLibrary({
 
   async function accountSessionStatus() {
     if (demo) return 'demo';
+    if (siteTrust.inspect(settings.site).status !== 'verified') return 'unconfirmed';
     if (accountCheckBusy()) return 'busy';
     const { site, browser } = settings;
     const context = provider.context;
@@ -264,7 +290,7 @@ export async function startLibrary({
         return profile && { id: profile.id, model: profile.model, version: jupiterAsset.version };
       },
     },
-    onLibraryChange: () => { if (clients.size && !closing) broadcast('library', {}); },
+    onLibraryChange: id => { libraryChanged(); webdav.trigger('conversion', [id]); },
     onError: error => diagnostics.record('conversion_state_save_failed', { code: error.code }),
   });
   const jupiterPreview = createJupiterPreview({ dataDir, demo, asset: jupiterAsset, pdfWorkerPath,
@@ -276,6 +302,7 @@ export async function startLibrary({
   }
 
   async function addBooks(books, source, options) {
+    siteTrust.requireVerified(settings.site);
     const existingFiles = await library.findExisting(books);
     return queue.add(books, { ...options, source, existingFiles });
   }
@@ -358,11 +385,13 @@ export async function startLibrary({
       const url = new URL(req.url, origin);
       if (req.method === 'GET' && url.pathname === '/api/browser/session') return json(res, 200, { status: await accountSessionStatus() });
       if (req.method === 'GET' && url.pathname === '/api/health') return json(res, 200, { app: APP_ID, demo, directory, workspace: root, profile, pid: process.pid });
-      if (req.method === 'GET' && url.pathname === '/api/state') return json(res, 200, { demo, version, appearance, settings, directory, downloadNetwork, browserSession: provider.sessionStatus(), queue: queueSnapshot(), matching, websiteBooklist });
-      if (req.method === 'GET' && url.pathname === '/api/library') return json(res, 200, await library.list(Object.fromEntries(url.searchParams)));
+      if (req.method === 'GET' && url.pathname === '/api/state') return json(res, 200, { demo, version, appearance, settings, directory, downloadNetwork, browserSession: provider.sessionStatus(), siteTrust: siteTrust.inspect(settings.site), queue: queueSnapshot(), matching, websiteBooklist });
+      if (req.method === 'GET' && url.pathname === '/api/library') return json(res, 200,
+        await library.list(Object.fromEntries(url.searchParams), webdav.libraryStatuses()));
       if (req.method === 'GET' && url.pathname === '/api/library/layout') return json(res, 200, { layout: appearance.libraryLayout });
       if (req.method === 'GET' && url.pathname === '/api/search/layout') return json(res, 200, { layout: appearance.searchLayout ?? null });
       if (req.method === 'GET' && url.pathname === '/api/transfers') return json(res, 200, await transfers.snapshot());
+      if (req.method === 'GET' && url.pathname === '/api/webdav') return json(res, 200, webdav.snapshot());
       if (req.method === 'GET' && url.pathname === '/api/calibreno-handoff') {
         const input = Object.fromEntries(url.searchParams);
         const snapshot = await calibreNoHandoff.snapshot(input);
@@ -460,11 +489,21 @@ export async function startLibrary({
           if (closing) return json(res, 503, { error: '程序正在退出' });
         }
         switch (url.pathname) {
+          case '/api/site/check': return json(res, 200, siteTrust.inspect(input.site));
+          case '/api/site/refresh': {
+            try { await siteTrust.refresh(); }
+            catch { return json(res, 503, { error: '站点名单更新失败。请检查网络或稍后重试。' }); }
+            const active = siteTrust.inspect(settings.site);
+            if (!demo && active.status !== 'verified' && (provider.context || provider.launching)) await provider.close();
+            return json(res, 200, { active, result: siteTrust.inspect(input.site ?? settings.site) });
+          }
           case '/api/appearance': {
             const { theme } = input;
             if (theme !== 'light' && theme !== 'dark') throw new Error('请选择明亮或暗色主题');
             return json(res, 200, { theme: (await saveAppearance({ theme })).theme });
           }
+          case '/api/library/selection': return json(res, 200, await library.list(input, webdav.libraryStatuses(), true));
+          case '/api/library/remove': return json(res, 200, await removeLibraryBooks(input.ids));
           case '/api/library/layout': {
             if (!bookLayouts.has(input.layout)) throw new Error('请选择封面、网格或列表');
             const { libraryLayout } = await saveAppearance({ libraryLayout: input.layout });
@@ -480,6 +519,16 @@ export async function startLibrary({
           case '/api/transfers/book': return json(res, 200, await transfers.preview(input));
           case '/api/transfers/send': return json(res, 200, await transfers.send(input));
           case '/api/transfers/confirm': return json(res, 200, await transfers.confirmImport(input.id));
+          case '/api/webdav/settings': return json(res, 200, await webdav.save(input));
+          case '/api/webdav/test': return json(res, 200, await webdav.test(input));
+          case '/api/webdav/list': return json(res, 200, await webdav.list(input));
+          case '/api/webdav/import': return json(res, 202, await webdav.enqueue('import', input));
+          case '/api/webdav/upload': return json(res, 202, await webdav.enqueue('upload', input));
+          case '/api/webdav/retry': return json(res, 202, await webdav.enqueue('retry', input));
+          case '/api/webdav/control': return json(res, 200, await webdav.control(input));
+          case '/api/webdav/policy': return json(res, 200, await webdav.savePolicy(input));
+          case '/api/webdav/compare': return json(res, 200, await webdav.compare());
+          case '/api/webdav/apply': return json(res, 202, await webdav.apply(input));
           case '/api/calibreno-handoff/send': return json(res, 200, await calibreNoHandoff.send(input));
           case '/api/ai/settings': return json(res, 200, await aiSettings.save(input));
           case '/api/ai/preference': return json(res, 200, await conversions.savePdfAiPreference(input));
@@ -494,6 +543,7 @@ export async function startLibrary({
           case '/api/jupiter/preview': return json(res, 202, await jupiterPreview.start(input));
           case '/api/jupiter/preview/cancel': return json(res, 200, await jupiterPreview.cancel(input));
           case '/api/conversions/start': return json(res, 200, await conversions.start(input));
+          case '/api/conversions/batch': return json(res, 200, await conversions.startBatch(input));
           case '/api/conversions/corpus': return json(res, 200, await conversions.startCorpus(input));
           case '/api/conversions/cancel': return json(res, 200, await conversions.cancel(input));
           case '/api/conversions/pdf/rerun': return json(res, 200, await conversions.rerunPdfPage(input));
@@ -543,10 +593,14 @@ export async function startLibrary({
             }
             return;
           }
-          case '/api/login': return json(res, 200, await provider.login());
-          case '/api/browser/check': return json(res, 200, await provider.inspectSession());
+          case '/api/login':
+            siteTrust.requireVerified(settings.site);
+            return json(res, 200, await provider.login());
+          case '/api/browser/check':
+            siteTrust.requireVerified(settings.site);
+            return json(res, 200, await provider.inspectSession());
           case '/api/diagnostics': return json(res, 200, await checkEnvironment({
-            settings, directory, demo, provider,
+            settings, directory, demo, provider, siteVerified: siteTrust.inspect(settings.site).status === 'verified',
             busy: () => queue.busy || matching?.running || websiteBooklist?.running,
             failureStages: [
               ...(searchFailed ? ['search'] : []),
@@ -580,6 +634,7 @@ export async function startLibrary({
             savingSettings = true;
             try {
               const site = input.site === undefined ? settings.site : siteUrl(input.site);
+              if (site !== settings.site) siteTrust.requireVerified(input.site);
               const browser = browserPreference(input.browser ?? settings.browser);
               const mode = browserMode(input.browserMode ?? settings.browserMode);
               const concurrency = downloadConcurrency(input.downloadConcurrency ?? settings.downloadConcurrency);
@@ -588,6 +643,7 @@ export async function startLibrary({
               const downloadDirectory = await prepareDownloadDirectory(input.downloadDirectory ?? settings.downloadDirectory);
               await stopStartupSessionCheck();
               await provider.close();
+              if (site !== settings.site) siteTrust.requireVerified(input.site);
               const updated = { ...settings, site, browser, browserMode: mode, restoreSessionOnStart, downloadDirectory, downloadConcurrency: concurrency };
               await atomicJson(configFile, updated);
               settings = updated; directory = downloadDirectory; queue.setDirectory(directory); queue.setConcurrency(concurrency);
@@ -728,7 +784,8 @@ export async function startLibrary({
   else {
     await mcp.start(origin);
     quotaRecovery.start();
-    if (!demo && settings.restoreSessionOnStart && !accountCheckBusy() && !settingsDependentRequests) {
+    webdav.trigger('startup');
+    if (!demo && settings.restoreSessionOnStart && siteTrust.inspect(settings.site).status === 'verified' && !accountCheckBusy() && !settingsDependentRequests) {
       startupSessionTask = provider.restoreSession(startupSessionController.signal).catch(() => {}).finally(() => {
         startupSessionTask = null;
         if (!closing && !startupSessionController.signal.aborted) broadcast('account-session', {});
@@ -754,7 +811,7 @@ export async function startLibrary({
       const queueStopped = queue.close();
       const browserStopped = provider.close({ shutdown: true });
       const results = await Promise.allSettled([queueStopped, browserStopped, quotaRecovery.close(), transfers.close(),
-        calibreNoHandoff.close(), conversions.close(), mcp.close(),
+        calibreNoHandoff.close(), webdav.close(), importer.close(), conversions.close(), mcp.close(),
         jupiterPreview.close(), jupiterModel.close(), jupiterRuntime.close(), stopStartupSessionCheck(),
         importTask, matchingTask, ...requests, stopped]);
       const failures = results.filter(result => result.status === 'rejected').map(result => result.reason);
@@ -774,6 +831,10 @@ export async function startLibrary({
   return {
     origin, reused: started.reused, get directory() { return directory; }, networkMessage: downloadNetwork.message, close, findCompletedFile,
     resolveLibraryFile: id => library.resolve(id),
+    importLibraryBooks: importer.start,
+    cancelLibraryImport: importer.cancel,
+    removeLibraryBooks,
+    async markLibraryOpened(id) { await library.markOpened(id); libraryChanged(); },
     getCalibreNoHandoffDirectory: id => calibreNoHandoff.getDirectory(id),
     setCalibreNoHandoffDirectory: directory => calibreNoHandoff.setDirectory(directory),
     selectLocalConversionFile: file => conversions.selectLocalFile(file),
@@ -786,7 +847,7 @@ export async function startLibrary({
       return linked;
     },
     isWorking: () => Boolean(queue.busy || provider.active || provider.launching || matching?.running || websiteBooklist?.running
-      || conversions.isWorking() || jupiterPreview.isWorking() || jupiterModel.isWorking() || requests.size),
+      || importer.isWorking() || webdav.isWorking() || conversions.isWorking() || jupiterPreview.isWorking() || jupiterModel.isWorking() || requests.size),
   };
 }
 

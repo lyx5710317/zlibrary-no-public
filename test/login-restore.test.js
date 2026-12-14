@@ -6,6 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { LibraryProvider } from '../src/provider.js';
 import { startLibrary } from '../src/server.js';
+import { siteTrustFixture } from './fixtures/site-trust.js';
 
 const site = 'https://library.example';
 
@@ -60,7 +61,7 @@ test('startup session verification reuses an existing dedicated profile in the b
 
 test('startup verification is opt-in across restarts and never starts in demo', async t => {
   const directory = await tempDirectory(t);
-  const options = { dataDir: path.join(directory, 'state'), defaultDirectory: path.join(directory, 'books') };
+  const options = { dataDir: path.join(directory, 'state'), defaultDirectory: path.join(directory, 'books'), siteTrustOptions: siteTrustFixture(site) };
   const started = Promise.withResolvers();
   const release = Promise.withResolvers();
   const restore = t.mock.method(LibraryProvider.prototype, 'restoreSession', async function (signal) {
@@ -125,7 +126,7 @@ test('opening the login window interrupts a pending background check', async t =
     order.push('login');
     return { message: 'login window' };
   });
-  const service = await startLibrary({ dataDir, defaultDirectory: path.join(directory, 'books') });
+  const service = await startLibrary({ dataDir, defaultDirectory: path.join(directory, 'books'), siteTrustOptions: siteTrustFixture(site) });
   try {
     const response = await fetch(service.origin + '/api/login', {
       method: 'POST', headers: { 'x-local-client': '1', 'content-type': 'application/json' },

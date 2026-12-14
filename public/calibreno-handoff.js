@@ -197,6 +197,26 @@ async function loadRecords(view, chooseDirectory = false) {
   }
 }
 
+export async function sendCalibreBatch(books, progress) {
+  if (sending) throw new Error('正在发送其他书籍，请稍后再试。');
+  sending = true;
+  try {
+    const snapshot = await api();
+    if (!snapshot.available) throw new Error('CalibreNo 发送暂不可用。');
+    if (!snapshot.configured && !(await bridge?.chooseCalibreNoInbox?.())?.directory) return null;
+    const results = [];
+    for (const book of books) {
+      progress(book, results.length + 1);
+      try {
+        const { item } = await api('/send', { libraryId: book.id });
+        if (!item || item.state === 'failed') throw new Error('未能发送到待整理目录。');
+        results.push({ id: book.id });
+      } catch (error) { results.push({ id: book.id, error: error.message }); }
+    }
+    return results;
+  } finally { sending = false; }
+}
+
 export async function sendToCalibreNo(source, title) {
   if (!formats.size) return;
   if (sending) {
