@@ -184,7 +184,8 @@ async function checkUpgrade() {
     const { configuration, ready } = await api(origin, 'mcp');
     assert.equal(ready, true);
     const launcher = configuration.mcpServers.zlibrary;
-    assert.equal(launcher.command, path.join(installRoot, 'mcp-runtime', 'Z-Library.exe'));
+    assert.equal(launcher.command, path.join(await realpath(profile), 'mcp-runtime', 'Z-Library.exe'));
+    assert.equal(await exists(path.join(installRoot, 'mcp-runtime')), false);
     assert.equal(await realpath(launcher.command), await realpath(candidate.executable));
     assert.equal((await api(origin, 'mcp/test', {})).ok, true);
     return launcher;

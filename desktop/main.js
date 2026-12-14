@@ -57,7 +57,7 @@ function desktopMcpLauncher() {
   let entry = path.join(app.getAppPath(), 'src', 'mcp-stdio.js');
   if (root) {
     try {
-      const runtime = windowsMcpRuntime(root, command);
+      const runtime = windowsMcpRuntime(app.getPath('userData'), command);
       entry = path.join(runtime, path.relative(path.dirname(command), entry));
       command = path.join(runtime, path.basename(command));
     } catch (error) {

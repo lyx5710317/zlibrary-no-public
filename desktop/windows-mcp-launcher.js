@@ -2,10 +2,17 @@ import { lstatSync, realpathSync, renameSync, symlinkSync, unlinkSync } from 'no
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 
-export function windowsMcpRuntime(root, executable) {
+export function windowsMcpRuntime(profile, executable) {
+  // Squirrel recursively removes the install root during a full upgrade, following
+  // directory junctions in it. Keep the stable launcher in the profile instead.
+  const root = realpathSync.native(profile);
   const current = path.join(root, 'mcp-runtime');
   const version = path.dirname(executable);
   const expected = realpathSync.native(version);
+  const relative = path.relative(path.dirname(expected), root);
+  if (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep)) {
+    throw new Error('The MCP runtime must be outside the Squirrel installation');
+  }
   let replacing = false;
   try {
     if (!lstatSync(current).isSymbolicLink()) throw new Error('MCP runtime path is not a junction');
