@@ -1,14 +1,24 @@
 # ZlibraryNo
 
-ZlibraryNo 把电子书搜索、书单导入、下载和本地书库放在同一个桌面应用里。Windows x64 版可离线转换电子书、识别扫描 PDF、导出 Markdown 和 JSONL，也可以把书发送到阅读器或交给 CalibreNo 整理。支持本机 MCP 的 Agent 可查询书库，并按你授予的权限发起任务。
+在电脑上搜索、下载或导入电子书，用 WebDAV 把书库接到手机和 BOOX。手机先看书目与封面，想读哪本再下载哪本。Windows 版还支持离线 PDF 识别、格式转换、Markdown 与 JSONL 导出，以及通过本机 MCP 让 Agent 协助处理书籍。
 
 这是独立的非官方项目。请只获取你有权下载的书籍。
 
-**快速入口**　[首次使用](#首次使用) · [安装](#安装与启动) · [让 Agent 协助安装](#让-agent-协助安装) · [配置 MCP](#配置本机-mcp) · [转换与导出](#离线转换与导出)
+**[桌面 1.1.16 · Android 0.3.2 验证版](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.16)**　2026 年 12 月 14 日
+
+| [Windows x64 · EXE](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.16/ZlibraryNo-1.1.16-windows-x64-setup.exe) | [macOS Apple Silicon · DMG](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.16/ZlibraryNo-1.1.16-macos-arm64.dmg) | [Android 10+ · APK](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.16/ZlibraryNo-0.3.2-android-validation.apk) |
+| :---: | :---: | :---: |
+| 约 310 MB | 约 139 MB | 约 5 MB |
+
+[SHA-256 校验文件](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.16/SHA256SUMS.txt) · [安装与升级](#安装与启动) · [首次登录](#首次使用) · [手机取书](#手机与-boox) · [Agent 安装](#让-agent-协助安装) · [配置 MCP](#配置本机-mcp) · [转换与导出](#离线转换与导出)
+
+![桌面 1.1.16 的书库网格，可按作者、格式与添加时间查找书籍](docs/images/readme-library.png)
 
 ## 首次使用
 
-先[安装并打开 ZlibraryNo](#安装与启动)，确认电脑上已安装 Google Chrome 或 Microsoft Edge。
+**只看自己的书**可以直接进入桌面「我的书库 → 导入」或手机「书库 → 本机 → ＋ 导入」，无需登录 Z-Library。已有 WebDAV 书库可以直接[在手机上连接](#手机与-boox)。
+
+**需要联网搜书时**，桌面端先安装 Google Chrome 或 Microsoft Edge。首次登录或网站更换域名后，按下面的步骤操作。
 
 1. **填写并检测 Z-Library 地址。** 打开「设置 → 账号与站点」，填写 `https://域名/` 格式的首页地址，点「检测站点」。显示「已核验」后，点「保存账号与站点设置」。更换域名后可能需要重新登录。
 2. **登录 Z-Library。** 在同一页点「打开登录浏览器」，在弹出的专用浏览器里登录你的 Z-Library 账号，按网站提示完成验证。回到应用点「检查登录状态」。搜索页显示「登录账号」时，也可以从那里打开登录浏览器。
@@ -21,17 +31,16 @@ ZlibraryNo 把电子书搜索、书单导入、下载和本地书库放在同一
 
 ## 安装与启动
 
-从 [ZlibraryNo v1.1.13 桌面验证版](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.13) 下载对应系统的安装包。下载后可对照 [SHA-256 校验文件](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.13/SHA256SUMS.txt) 核验。
+从[本次发布页](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.16)下载对应文件和同页的 `SHA256SUMS.txt`。Windows 用 `Get-FileHash 文件名 -Algorithm SHA256`，macOS 用 `shasum -a 256 文件名`。与清单中同名文件的摘要一致后再安装。
 
-**中国大陆备用下载**　百度网盘提供 v1.1.13 的 Windows x64、macOS Apple Silicon 安装包和 `SHA256SUMS.txt`。提取码为 `fvhw`。 [v1.1.13 百度网盘镜像](https://pan.baidu.com/s/1rhzodzPg0ao72jWw6tETIQ?pwd=fvhw)
+- **Windows x64**　运行 `.exe`。安装包未签名。使用过 MCP 的用户请先退出桌面应用和相关客户端。升级后打开「AI 配置 → MCP 连接」，重新复制一次配置。旧版升级若提示目录占用，请查阅[升级说明](docs/RELEASING.md#当前验证版本)。
+- **macOS Apple Silicon**　打开 `.dmg`，将应用拖到「应用程序」。应用使用临时签名，未公证。下载、书库、WebDAV 和 MCP 可用。随包 OCR、部分 Kindle 格式转换和本地语义模型以 Windows x64 版为准。
+- **Android 10 及以上**　在手机或兼容的 BOOX 上打开 APK。版本代码 12，使用与上一轮 0.3.1 相同的本机验证签名。签名不同时无法覆盖安装，请先保留原应用和数据。
 
-| 环境 | 获取方式 | 适合使用的功能 |
-| --- | --- | --- |
-| Windows x64（Intel / AMD） | [下载 Windows 安装包（.exe）](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.13/ZlibraryNo-1.1.13-windows-x64-setup.exe) | 下载、书库、传书、CalibreNo、本机 MCP，以及随包提供的离线 OCR、Kindle 格式转换和小模型运行时 |
-| macOS Apple Silicon（arm64） | [下载 macOS 安装包（.dmg）](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.13/ZlibraryNo-1.1.13-macos-arm64.dmg) | 桌面下载、书库和本机 MCP。随包 OCR、部分 Kindle 格式转换及模型下载以 Windows x64 为准 |
-| 本地网页版 | 克隆源码后使用 Node.js 启动 | 在浏览器里搜索、管理下载和查看书库 |
+<details>
+<summary>历史镜像、指定提交构建与本地网页版</summary>
 
-Windows 运行下载的 `.exe`。macOS 打开 `.dmg` 后，将应用拖到「应用程序」。
+百度网盘仅提供[旧版 1.1.13 的 Windows 和 macOS 安装包与校验文件](https://pan.baidu.com/s/1rhzodzPg0ao72jWw6tETIQ?pwd=fvhw)，提取码为 `fvhw`。本次三个安装包均在 GitHub。
 
 若要验证指定 Git 提交，可从 GitHub Actions 的 **Desktop validation builds** 获取。登录 GitHub，打开目标提交对应的成功构建，在 **Artifacts** 下载适合系统的 ZIP。解压后，Windows 运行 `Z-Library-Setup.exe`，macOS 打开 `.dmg` 并把应用拖到「应用程序」。校验文件 `SHA256SUMS.txt` 与构建记录 `build-evidence.json` 随产物提供。构建的 Git 提交决定包内的功能，验证包可能未签名，产物也会过期。 [桌面验证构建](https://github.com/lyx5710317/zlibrary-no-public/actions/workflows/desktop.yml) · [GitHub 产物下载说明](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts) · [发布与签名](docs/RELEASING.md)
 
@@ -44,20 +53,21 @@ npm run start:background
 
 默认打开 `http://127.0.0.1:3210`，实际地址以终端输出为准。用 `npm run stop:background` 停止同一个项目的后台服务。只想体验界面可以运行 `npm run demo`，桌面源码演示使用 `npm run desktop:demo`。演示与真实数据分开保存。
 
+</details>
+
 ## 让 Agent 协助安装
 
 将下面这段交给能操作你电脑或本地终端的 Agent。安装与 MCP 配置是两步，先确认应用能够打开。
 
-> 请帮我安装 ZlibraryNo。先确认本机系统和架构，从 `lyx5710317/zlibrary-no-public` 的 GitHub Actions 找到 **Desktop validation builds** 中与目标提交和本机平台匹配的成功构建。告诉我构建提交、安装包路径和 `build-evidence.json` 中的签名状态，并对照 `SHA256SUMS.txt` 核验下载文件。校验通过后请打开安装器，遇到系统确认或 GitHub 登录时由我处理。装好后启动应用，打开「AI 配置 → MCP 连接」，先等我确认授权范围。
+> 请帮我安装 ZlibraryNo 桌面验证版。先确认本机系统和架构，从 GitHub 仓库 `lyx5710317/zlibrary-no-public` 的 v1.1.16 发布页下载对应的 EXE 或 DMG，以及同一版本的 `SHA256SUMS.txt`。告诉我签名情况，核对同名文件的 SHA-256。校验通过后打开安装器，遇到系统确认时由我处理。装好后启动应用，打开「AI 配置 → MCP 连接」，先等我确认授权范围。
 
-Agent 使用已登录的 GitHub CLI 时，可按下面的顺序查找构建并下载。把 `RUN_ID` 换成第一条命令输出的目标构建 ID。macOS 将产物名改为 `desktop-validation-macos-arm64`。 [GitHub CLI 下载产物](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts#downloading-workflow-artifacts)
+使用 GitHub CLI 下载 Windows 安装包和校验文件时，可执行下面的命令。macOS 将文件名后缀 `windows-x64-setup.exe` 换为 `macos-arm64.dmg`。
 
 ```sh
-gh run list --repo lyx5710317/zlibrary-no-public --workflow desktop.yml --status success --limit 5
-gh run download RUN_ID --repo lyx5710317/zlibrary-no-public --name desktop-validation-windows-x64 --dir zlibraryno-setup
+gh release download v1.1.16 --repo lyx5710317/zlibrary-no-public --pattern ZlibraryNo-1.1.16-windows-x64-setup.exe --pattern SHA256SUMS.txt --dir zlibraryno-setup
 ```
 
-在 Windows 进入解压目录后可用 `Get-FileHash .\Z-Library-Setup.exe -Algorithm SHA256`，将结果与 `SHA256SUMS.txt` 中同名文件的摘要对照。校验不符或产物过期时，换用同一仓库里已验证的产物，或从所需提交自行构建。 [从源码构建](#开发与测试)
+进入 `zlibraryno-setup` 目录，按[安装说明](#安装与启动)核对摘要。校验不符时停止安装。 [从源码构建](#开发与测试)
 
 ## 配置本机 MCP
 
@@ -88,18 +98,20 @@ MCP 通过本机 `stdio` 把 Agent 接到桌面应用。ZlibraryNo 和客户端�
 从源码的 `skills/` 或应用包的 `resources/skills/` 复制所需的**整个目录**。Codex 可将目录放到项目的 `.agents/skills/`。Kimi Code CLI 可用 `--skills-dir` 指向包含 Skill 目录的父目录。已连接 MCP 后，在新会话按名称调用或直接描述任务。 [Skill 安装与实测](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#离线转换-skill)
 
 - **离线转换**。例如「在本地书库找这本 PDF，试转第 1 页给我看，经确认后转全书并告诉我 EPUB 在哪里」。 [zlibraryno-offline-conversion](skills/zlibraryno-offline-conversion/SKILL.md)
-- **PDF 疑难页增强（开发版）**。通过 MCP 查看疑难页、离线重跑、辅助合段并生成新版 EPUB。Agent 可使用自身模型，也可在另行授权后使用应用中保存的 API。 [zlibraryno-pdf-enhancement](skills/zlibraryno-pdf-enhancement/SKILL.md)
+- **PDF 疑难页增强**。通过 MCP 查看疑难页、离线重跑、辅助合段并生成新版 EPUB。Agent 可使用自身模型，也可在另行授权后使用应用中保存的 API。 [zlibraryno-pdf-enhancement](skills/zlibraryno-pdf-enhancement/SKILL.md)
 - **下载与交接**。例如「找这本书的中文 EPUB，先列候选。我选择后，再下载并送到 CalibreNo，最后查入库回执」。首次发送前，在桌面选好 CalibreNo 的待整理目录。 [zlibraryno-calibreno-handoff](skills/zlibraryno-calibreno-handoff/SKILL.md)
 
 ## 当前功能与界面
 
-截图使用 1.1.8 界面和隔离的演示数据。
+截图来自 Windows 1.1.16 和 Android 0.3.2。两端书库展示同一组文学与哲学作品，站点地址、搜索结果、书单与下载状态使用隔离的示例数据。
 
 ### 搜书、书单和下载
 
-按书名、作者或 ISBN 搜索，可按语言、格式和出版年份筛选。比较版本后选择所需文件，已有版本会标明「本地已有」。支持导入可访问的网站书单，或粘贴和导入 UTF-8 TXT / CSV 书目，由你确认匹配结果后入队。 [书单示例](examples/)
+按书名、作者或 ISBN 搜索，按语言、格式和出版年份筛选。在应用内点封面或书名看详情，点作者另开搜索标签，保留原来的结果。比较版本后选择所需文件，已有版本会标明「本地已有」。
 
 ![搜索结果与网格视图](docs/images/readme-open-login-browser.png)
+
+「书单导入」支持读取可访问的网站书单，也可以粘贴书目或导入 UTF-8 TXT / CSV 文件。核对匹配结果，勾选需要的版本再加入队列。 [书单示例](examples/)
 
 ![书单读取及选择待下载书籍](docs/images/readme-booklist.png)
 
@@ -111,7 +123,7 @@ MCP 通过本机 `stdio` 把 Agent 接到桌面应用。ZlibraryNo 和客户端�
 
 用封面、网格或列表查看下载的书，按书名、作者或格式查找。桌面版可打开文件及文件夹，原件移动后可重新关联。转换结果以派生版本入库，任务记录与原件可以分别管理。
 
-**本地导入与批量管理（桌面开发版，尚未发布）**
+**本地导入与批量管理**
 
 1. 在「我的书库 → 导入」选择多个文件或整个文件夹，可包含子目录。支持 EPUB、PDF、TXT、MOBI、AZW3、FB2 和 DJVU。默认复制到下载目录下的「本地导入」，选「关联原文件」可节省空间。两种方式都保留原件。
 2. 内容完全相同的文件自动跳过。同名但内容不同的副本会加序号。书名、作者、出版信息和封面尽量从文件读取，缺少书名时使用文件名。打开详情可查看关联或相近版本。
@@ -119,9 +131,11 @@ MCP 通过本机 `stdio` 把 Agent 接到桌面应用。ZlibraryNo 和客户端�
 4. 点「多选」可跨页选书，或全选当前查询结果。可批量发送到 CalibreNo、上传 WebDAV（每批最多 50 本）、转换或逐本导出 Markdown 和 JSONL（每批最多 20 本）。PDF 导出需要已有完整逐页结果。
 5. 「移出书库」默认保留磁盘文件和云端副本。一次选择不超过 50 本时，还可以勾选将磁盘文件移入回收站。**关联的原件也会被移走**，请在系统确认框里核对路径。
 
-![书库封面视图和书籍操作](docs/images/readme-library.png)
+### WebDAV 书库同步
 
-### WebDAV 书库同步（桌面开发版）
+电脑与手机连接同一个 WebDAV 目录，便可在电脑上整理书籍，在手机上按需取书。先确认两端的「使用托管目录」开关一致。图中的服务器地址仅供示例。
+
+![桌面「设置 → 同步」中的服务器、远程目录、托管模式和测试连接](docs/images/readme-webdav.png)
 
 1. **连接网盘**　在「设置 → 同步」填写 WebDAV 的 HTTPS 地址、已有书籍目录、用户名和应用密码。如果地址已包含目标目录，将远程书籍目录填为 `/`。点「测试连接」确认目录可读，再点「保存设置」。应用密码在本机加密保存。
 2. **查看差异**　点「书库同步 → 查看差异」，比较本地书库与远程目录当前层。预览只读，不传输书籍。新增书籍会按方向预选，最多 50 本。同名、版本有变化或曾在一端移除的书默认跳过。逐项选好上传、导入或跳过后，点「立即同步」。
@@ -131,7 +145,7 @@ MCP 通过本机 `stdio` 把 Agent 接到桌面应用。ZlibraryNo 和客户端�
 
 启动同步会检查现有书库。上传范围中的原书也包括本地导入和关联的书籍。下载或转换完成后只检查新书。自动任务只补齐新增书籍，每次最多 50 本。开启「仅 Wi-Fi」后，无法确认连接类型时跳过自动任务，手动操作不受限制。上传会回读临时文件校验内容，首次上传会额外使用下载流量。
 
-同名文件内容一致时跳过，内容不同时加序号保留两份。界面显示最近 100 条任务，核对记录单独保存。「上次核对一致」只反映上次同步的结果和当前本地文件状态。两端各自删除书籍不会删除另一端的副本。阅读进度、账号和应用设置不随书籍传输。
+同名文件内容一致时跳过，内容不同时加序号保留两份。界面显示最近 100 条任务，核对记录单独保存。「上次核对一致」只反映上次同步的结果和当前本地文件状态。一端删除书籍，另一端的副本会保留。账号和设置不会同步，阅读进度需在 Android 设备上手动上传和采用。
 
 #### 随书同步与托管目录
 
@@ -141,7 +155,7 @@ MCP 通过本机 `stdio` 把 Agent 接到桌面应用。ZlibraryNo 和客户端�
 | --- | --- |
 | 元数据 | 书名、作者、出版社、年份、语言、ISBN。导入时只补全 WebDAV 入库书籍缺失的字段和用文件名代替的书名 |
 | 封面 | 本机可读取的封面，导入后可离线显示。不会为了上传封面访问原网站 |
-| Markdown、JSONL | 当前开发版从书库单本导出的、未经修改的完整文件，每种格式选最近一次可核验的结果。旧版导出、分章 Markdown 和合并语料不参与 |
+| Markdown、JSONL | 从书库单本导出的、未经修改的完整文件，每种格式选最近一次可核验的结果。旧版导出、分章 Markdown 和合并语料不参与 |
 
 **已有书籍如何补传**　先保存随书同步选项，点「查看差异」，选择「已核对一致」。按需选择「上传附属文件」或「导入附属文件」，再点「立即同步」。无法确认版本时，可从书库重新上传或从网盘重新导入这本书，程序会先核对原书。导入的附属文件保存在下载目录下的 `WebDAV/附属文件`，个人修改会保留。附属文件失败时可在同步记录点「重试」。
 
@@ -151,12 +165,17 @@ MCP 通过本机 `stdio` 把 Agent 接到桌面应用。ZlibraryNo 和客户端�
 
 **局域网 NAS**　使用局域网 IPv4 的 HTTPS 地址时，设置页会出现可选的「NAS 证书指纹」。证书验证正常时留空。如果 NAS 使用私有证书，请先通过可信的管理端独立核对 WebDAV 服务所用证书的 SHA-256 指纹，再填写指纹和应用密码。证书变化后连接会停止，需核实新证书并重新填写密码。切换指纹会重置同步偏好和队列。
 
-### Android 与 BOOX 连接桌面书库（0.3.2 验证版）
+### 手机与 BOOX
 
-1. **电脑上传**　在桌面开发版「设置 → 同步」连接 WebDAV，开启随书同步的元数据和封面，再从书库上传书籍。已有书籍可按上文补传附属文件。
+[下载 Android 0.3.2 验证包](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.16/ZlibraryNo-0.3.2-android-validation.apk)。不使用网盘时，点「书库 → 本机 → ＋ 导入」选择手机里的电子书。点封面可以打开阅读器、使用纯文字阅读或传书。
+
+| 本机书库 · 封面模式 | 书籍详情 · 阅读与传书 | 书库同步 · WebDAV |
+| :---: | :---: | :---: |
+| <img src="docs/images/readme-android-covers.png" width="260" alt="Android 0.3.2 本机书库的八本 EPUB"> | <img src="docs/images/readme-android-details.png" width="260" alt="理想国的阅读和传书入口"> | <img src="docs/images/readme-android-webdav.png" width="260" alt="Android 的 WebDAV 目录与封面设置"> |
+
+1. **电脑上传**　在桌面「设置 → 同步」连接 WebDAV，开启随书同步的元数据和封面，再从书库上传书籍。已有书籍可按上文补传附属文件。
 2. **手机连接**　进入「书库 → 云端 → WebDAV 设置」，或从右上角齿轮进入「书库同步」。填写相同的 HTTPS 服务器和目录，核对托管模式，输入有读取权限的账号和应用密码。使用托管目录时选择 `Books` 的上一级目录。点「测试连接」，再点「保存并同步」。
 3. **按需阅读**　点云端页右上角刷新。默认只取清单、书目和封面。关闭「同步封面」可进一步节省流量。点书籍后选「下载到本机」，完成后可离线「打开阅读」，也可选「传书 → 传到 BOOX · 局域网」。
-
 4. **手机上传**　在「本机」打开书籍详情，点「上传到 WebDAV」，核对目标后确认。上传需要写入权限，支持原书、基本书目和可用封面。遇到同名文件会核对内容，有差异时另存。随后可从桌面端「从 WebDAV 导入」取回。
 5. **换设备续读**　TXT 和 EPUB 可用「纯文字阅读」，本机会记住阅读位置。在「阅读进度」中点「读取网盘进度」，核对后选择「上传本机进度」。在另一台设备下载同一个文件，读取进度并点「采用网盘进度」。使用外部阅读器时可手动记录已读百分比、章节或页码。
 
@@ -174,6 +193,8 @@ MCP 通过本机 `stdio` 把 Agent 接到桌面应用。ZlibraryNo 和客户端�
 | EPUB、TXT、FB2、已处理的 PDF | 可一次导出 Markdown 和带原文定位的 JSONL。EPUB、TXT、FB2 的 Markdown 支持按章拆分，PDF JSONL 保留原页码 |
 
 「批量语料导出」可对 2–20 本书做质量筛选、去重和按作品划分训练集与验证集。 [PDF 工作区](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#pdf-逐页处理与双格式导出) · [批量语料导出](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#多书批量语料导出)
+
+![在批量语料导出中选择三本书、去除相同正文并设置数据集划分](docs/images/readme-export.png)
 
 ### PDF 的 AI 处理方式
 

@@ -2,11 +2,21 @@
 
 ## 当前验证版本
 
-当前源码对应 Windows 1.1.16 与 Android 0.3.2 验证版。[审计与验证记录](AUDIT_2026-12-14.md)
+[桌面 1.1.16 和 Android 0.3.2](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.16) 共用一份 [SHA-256 校验清单](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.16/SHA256SUMS.txt)。构建源码为 [55cec47](https://github.com/lyx5710317/zlibrary-no-public/commit/55cec471ddc1d4ffed7d1b08622f4362433e3ad1)。[审计与验证记录](AUDIT_2026-12-14.md)
+
+| 验证包 | 发布检查 |
+| --- | --- |
+| Windows x64 | 未签名。同一安装包通过[全新安装和升级验收](https://github.com/lyx5710317/zlibrary-no-public/actions/runs/49213436397)，升级基线为 1.1.0 |
+| macOS Apple Silicon | 应用为临时签名，DMG 未签名，未公证。通过[双平台构建](https://github.com/lyx5710317/zlibrary-no-public/actions/runs/49212492533)和[附件校验](https://github.com/lyx5710317/zlibrary-no-public/actions/runs/49213790791) |
+| Android 10+ | 版本代码 12。本机验证签名与 0.3.1 一致。47 项单元测试通过，Android 10 模拟器断网导入 8 本 EPUB，检查封面、详情和 WebDAV 设置 |
+
+同一版同时发布 Android 时，在 `android/` 中运行 `gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleValidation`。用 Android SDK 的 `apksigner verify --print-certs` 对照前一版证书，用 `aapt dump badging` 检查包名、版本代码和最低系统。将 APK 的 SHA-256 追加到桌面构建生成的清单中。发布前逐个核对上传后的三个安装包和清单摘要。验证签名仅用于测试。
 
 从 1.1.13 到 1.1.15 的旧版升级前，退出桌面程序和相关 MCP 客户端。若安装器报告无法移除原目录，检查 Squirrel 安装日志中的路径。仅在确认安装根目录下的 mcp-runtime 是指向同一安装根目录内旧 app 版本的目录联接时，移除该联接本身后再运行安装包。保留目标文件夹和用户数据。1.1.16 起联接改在用户配置目录，升级后首次启动会更新目标。
 
 Windows 构建时请使用不含花括号的工作目录。如果 Squirrel 生成安装包时报「Unable to load file」，可仅为打包进程指定纯英文的临时目录。签名隔离测试需要使用项目之外的临时目录。
+
+## 既往版本与功能验收
 
 1.1.13 已公开提供 Windows x64 与 macOS Apple Silicon 验证包。Windows 通过全新安装、覆盖升级、离线转换和安装后 MCP 重启恢复检查。隔离配置中的 Codex 和 Qoder 可在版本目录切换后用同一固定路径连接 MCP，选定版本下载与 CalibreNo 交接按模拟书源验收。 [1.1.13 发布与校验文件](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.13) · [Windows 安装验收](https://github.com/lyx5710317/zlibrary-no-public/actions/runs/47520242629)
 

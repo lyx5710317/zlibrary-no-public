@@ -33,4 +33,4 @@
 
 本轮未获得 BOOX Leaf 的 USB 调试授权，按用户选择用 Android 10 模拟器完成直连验证。BOOX 实机墨水屏效果、实机直连群晖以及长期离线恢复仍需补测。上轮 BOOXDrop 实机回执仅代表收书成功。
 
-验证包和 SHA-256 校验文件保存在本机 `out/android/`。未发布到 GitHub。
+0.3.1 仅在本机验证。后续 [Android 0.3.2 验证包与 SHA-256 清单](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.16) 已随桌面 1.1.16 发布。参见[新版截图与连接步骤](../README.md#手机与-boox)。
