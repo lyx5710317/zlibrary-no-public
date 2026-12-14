@@ -245,8 +245,9 @@ test('active import blocks settings changes, stops on shutdown and is explicitly
   faults.stall = true;
   await api('webdav/settings', config);
   await api('webdav/import', { paths: ['大文件.pdf'] });
-  for (let n = 0; n < 100 && !(await api()).progress; n++) await delay(20);
-  assert.equal((await api()).progress.bytes, 1);
+  // Progress starts at zero before the stalled response delivers its first byte.
+  const state = await waitState(api, s => s.progress?.bytes > 0);
+  assert.equal(state.progress.bytes, 1);
   assert.equal(service.isWorking(), true);
   await assert.rejects(api('webdav/settings', { clear: true }), /同步完成/);
   await service.close();
