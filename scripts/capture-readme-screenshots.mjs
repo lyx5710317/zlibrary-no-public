@@ -19,18 +19,22 @@ const library = snapshot.queue.jobs.filter(job => knownBookIds.has(job.book.id))
 const loginShot = { view: 'search', filename: 'readme-open-login-browser.png' };
 const accountShot = { view: 'settings', filename: 'readme-account-site.png', category: '[data-settings="site-settings-title"]' };
 const settingsShot = { view: 'settings', filename: 'readme-settings.png', category: '[data-settings="download-settings-title"]' };
+const webdavShot = { view: 'settings', filename: 'readme-webdav.png', category: '[data-settings="sync-title"]', ready: '#webdav-server:enabled' };
+const transferShot = { view: 'settings', filename: 'readme-transfer-settings.png', category: '[data-settings="transfer-settings-title"]', ready: '#transfer-settings-status:not([hidden])', height: 960 };
 const featureShots = [
   { view: 'booklist', filename: 'readme-booklist.png' },
   { view: 'queue', filename: 'readme-download-manager.png' },
-  { view: 'library', filename: 'readme-library.png', ready: '#local-library-results .library-cover-tile' },
+  { view: 'library', filename: 'readme-library.png', ready: '#local-library-results .library-grid-card', height: 600 },
   accountShot,
   settingsShot,
+  webdavShot,
+  transferShot,
   { view: 'ai', filename: 'readme-local-model.png', category: '[data-ai-settings="model"]', ready: '#jupiter-model-download:enabled' },
   { view: 'ai', filename: 'readme-mcp.png', category: '[data-ai-settings="mcp"]', ready: '#mcp-tool-groups table' },
 ];
 let shots = [loginShot, ...featureShots];
 if (process.argv.includes('--session-only')) shots = [loginShot];
-if (process.argv.includes('--settings-only')) shots = [accountShot, settingsShot];
+if (process.argv.includes('--settings-only')) shots = [accountShot, settingsShot, webdavShot, transferShot];
 const server = createServer(async (req, res) => {
   const asset = rendererAssets[new URL(req.url, 'http://localhost').pathname];
   if (req.method !== 'GET' || !asset) { res.writeHead(404); res.end(); return; }
@@ -60,7 +64,7 @@ try {
     if (url.pathname === '/api/state') return route.fulfill({ json: snapshot });
     if (url.pathname === '/api/events') return route.fulfill({ contentType: 'text/event-stream', body: ': fictional screenshot\n\n' });
     if (url.pathname === '/api/search/layout') return route.fulfill({ json: { layout: 'grid' } });
-    if (url.pathname === '/api/library/layout') return route.fulfill({ json: { layout: 'cover' } });
+    if (url.pathname === '/api/library/layout') return route.fulfill({ json: { layout: 'grid' } });
     if (url.pathname === '/api/library') return route.fulfill({ json: { items: library, page: 1, pages: 1, total: library.length } });
     if (url.pathname === '/api/ai/preference') return route.fulfill({ json: { source: 'rules', available: true, sources: {} } });
     if (url.pathname === '/api/jupiter/model') return route.fulfill({ json: {
@@ -70,6 +74,16 @@ try {
       available: true, enabled: true, ready: true, permissions: defaultMcpPermissions,
       toolCatalog: mcpToolCatalog(defaultMcpPermissions, true),
     } });
+    if (url.pathname === '/api/mcp/activity') return route.fulfill({ json: {
+      available: true, enabled: true, ready: true, activeCalls: [], agentActivity: [], agents: [],
+    } });
+    if (url.pathname === '/api/webdav') return route.fulfill({ json: {
+      available: true, jobs: [], settings: { server: 'https://demo.example/dav', username: 'demo', folder: '/书库', managed: true },
+      policy: { enabled: false, mode: 'both', originals: true, bookInfo: true, cover: true, wifiOnly: true },
+    } });
+    if (url.pathname === '/api/transfers') return route.fulfill({ json: {
+      demo: true, credentials: 'system', history: [], targets: [{ id: 'kindle' }, { id: 'boox' }],
+    } });
     if (url.pathname.startsWith('/api/')) throw new Error(`Unexpected screenshot API request: ${url.pathname}`);
     return route.continue();
   });
@@ -77,7 +91,8 @@ try {
   await page.locator('#demo-banner').waitFor();
   const output = new URL('../out/readme-fixtures/', import.meta.url);
   await mkdir(output, { recursive: true });
-  for (const { view, filename, category, ready } of shots) {
+  for (const { view, filename, category, ready, height = 840 } of shots) {
+    await page.setViewportSize({ width: 1280, height });
     if (view !== 'search') await page.locator('.nav[data-view="' + view + '"]').click();
     if (category) await page.locator(category).click();
     if (view === 'search') {
@@ -86,6 +101,11 @@ try {
       await page.locator('.book-card').first().waitFor();
     }
     if (ready) await page.locator(ready).first().waitFor();
+    if (category === transferShot.category) {
+      await page.locator('#transfer-settings .transfer-panel > summary').evaluateAll(summaries => {
+        for (const summary of summaries) summary.parentElement.open = true;
+      });
+    }
     await page.evaluate(() => scrollTo(0, 0));
     await page.evaluate(() => document.fonts.ready);
     if (category === settingsShot.category) {

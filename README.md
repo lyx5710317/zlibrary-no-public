@@ -1,6 +1,6 @@
 # ZlibraryNo
 
-在电脑上搜索、下载或导入电子书，用 WebDAV 把书库接到手机和 BOOX。手机先看书目与封面，想读哪本再下载哪本。Windows 版还支持离线 PDF 识别、格式转换、Markdown 与 JSONL 导出，以及通过本机 MCP 让 Agent 协助处理书籍。
+ZlibraryNo 是开源电子书管理工具，提供 Windows、macOS 和 Android 验证版。可以批量导入本地书籍、整理书库、通过 WebDAV 同步到手机或 BOOX，也可以搜索第三方站点、导入书单并管理下载队列。Windows x64 版内置离线 PDF OCR、电子书格式转换和 Markdown、JSONL 导出工具。桌面版支持通过本机 MCP 按权限让 Agent 查询书库或处理转换任务。
 
 这是独立的非官方项目。请只获取你有权下载的书籍。
 
@@ -10,9 +10,15 @@
 | :---: | :---: | :---: |
 | 约 310 MB | 约 139 MB | 约 5 MB |
 
-[SHA-256 校验文件](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.17/SHA256SUMS.txt) · [安装与升级](#安装与启动) · [首次登录](#首次使用) · [手机取书](#手机与-boox) · [Agent 安装](#让-agent-协助安装) · [配置 MCP](#配置本机-mcp) · [转换与导出](#离线转换与导出)
+[SHA-256 校验文件](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.17/SHA256SUMS.txt) · [安装与升级](#安装与启动) · [首次使用](#首次使用) · [Android 截图与传书](#手机与-boox) · [转换与导出](#离线转换与导出) · [配置 MCP](#配置本机-mcp)
 
-![桌面 1.1.16 的书库网格，可按作者、格式与添加时间查找书籍](docs/images/readme-library.png)
+![桌面 1.1.17 的书库网格，包含多选、格式筛选和排序入口](docs/images/readme-library.png)
+
+**这版更新**
+
+- **手机批量取书**。云端书库支持按搜索和筛选结果全选，可在下载前核对本数和预计大小。已下载或排队中的书籍会自动跳过。
+- **WebDAV 目录与封面**。测试连接会显示所选目录的书籍数量，目录为空时会检查另一种托管模式。桌面首次配置时默认同步元数据和封面。
+- **登录与书库**。桌面重新核验已保存的登录会话，并改进旧 MOBI、AZW3 下载记录的封面提取。手机支持删除应用下载的本机副本，保留网盘和电脑中的文件。 [完整更新记录](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.17)
 
 ## 首次使用
 
@@ -103,7 +109,7 @@ MCP 通过本机 `stdio` 把 Agent 接到桌面应用。ZlibraryNo 和客户端�
 
 ## 当前功能与界面
 
-截图来自 Windows 1.1.16 和 Android 0.3.2。两端书库展示同一组文学与哲学作品，站点地址、搜索结果、书单与下载状态使用隔离的示例数据。
+桌面书库、下载和设置截图来自 1.1.17 的隔离演示界面。Android 0.3.3 的实机截图展示本机书架、WebDAV 入库后的书籍详情及传书面板。
 
 ### 搜书、书单和下载
 
@@ -169,11 +175,11 @@ MCP 通过本机 `stdio` 把 Agent 接到桌面应用。ZlibraryNo 和客户端�
 
 ### 手机与 BOOX
 
-[下载 Android 0.3.3 验证包](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.17/ZlibraryNo-0.3.3-android-validation.apk)。不使用网盘时，点「书库 → 本机 → ＋ 导入」选择手机里的电子书。点封面可以打开阅读器、使用纯文字阅读或传书。
+[下载 Android 0.3.3 验证包](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.17/ZlibraryNo-0.3.3-android-validation.apk)。点「书库 → 本机 → ＋ 导入」可添加手机已有的电子书。点封面进入详情，可以打开阅读器、传书，或对 TXT 和 EPUB 使用纯文字阅读。
 
-| 本机书库 · 封面模式 | 书籍详情 · 阅读与传书 | 书库同步 · WebDAV |
+| 本机书库 | 书籍详情 | 传书与导入确认 |
 | :---: | :---: | :---: |
-| <img src="docs/images/readme-android-covers.png" width="260" alt="Android 0.3.2 本机书库的八本 EPUB"> | <img src="docs/images/readme-android-details.png" width="260" alt="理想国的阅读和传书入口"> | <img src="docs/images/readme-android-webdav.png" width="260" alt="Android 的 WebDAV 目录与封面设置"> |
+| <img src="docs/images/readme-android-covers.png" width="240" alt="Android 0.3.3 本机书库的封面视图，顶部可切换本机和云端"> | <img src="docs/images/readme-android-details.png" width="240" alt="来自 WebDAV 的 PDF 详情，包含阅读、传书和阅读进度入口"> | <img src="docs/images/readme-android-transfer.png" width="240" alt="Android 传书面板包含微信读书、Kindle 和 BOOX，微信读书显示已转交、待确认"> |
 
 1. **电脑上传**　在桌面「设置 → 同步」连接 WebDAV，开启随书同步的元数据和封面，再从书库上传书籍。已有书籍可按上文补传附属文件。
 2. **手机连接**　进入「书库 → 云端 → WebDAV 设置」，或从右上角齿轮进入「书库同步」。填写相同的 HTTPS 服务器和目录，核对托管模式，输入有读取权限的账号和应用密码。使用托管目录时选择 `Books` 的上一级目录。点「测试连接」，再点「保存并同步」。
@@ -183,7 +189,9 @@ MCP 通过本机 `stdio` 把 Agent 接到桌面应用。ZlibraryNo 和客户端�
 6. **手机上传**　在「本机」打开书籍详情，点「上传到 WebDAV」，核对目标后确认。上传需要写入权限，支持原书、基本书目和可用封面。遇到同名文件会核对内容，有差异时另存。随后可从桌面端「从 WebDAV 导入」取回。
 7. **换设备续读**　TXT 和 EPUB 可用「纯文字阅读」，本机会记住阅读位置。在「阅读进度」中点「读取网盘进度」，核对后选择「上传本机进度」。在另一台设备下载同一个文件，读取进度并点「采用网盘进度」。使用外部阅读器时可手动记录已读百分比、章节或页码。
 
-运行 Android 10 及以上系统的 BOOX 可安装同一验证包，按手机步骤直连 WebDAV。只需收书时仍可用 BOOXDrop。断开 WebDAV 会清除连接和云端书目缓存，已下载文件、本机进度和网盘原件都会保留。[使用说明](docs/ANDROID_0.3.1.md) · [0.3.2 更新与审计记录](docs/AUDIT_2026-12-14.md)
+手机传书时，微信读书和 Kindle 由相应接收应用处理。在微信读书看到文件进入书架后，再回到 ZlibraryNo 点「确认已导入」。「已转交，待确认」表示文件已交给接收应用。BOOX 局域网传书使用阅读器上的 BOOXDrop。
+
+运行 Android 10 及以上系统的 BOOX 可安装同一验证包，按手机步骤连接 WebDAV。断开 WebDAV 会清除连接和云端书目缓存，已下载文件、本机进度和网盘原件都会保留。 [Android 使用说明](docs/ANDROID_0.3.1.md) · [0.3.3 更新记录](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.17)
 
 ### 离线转换与导出
 
@@ -214,6 +222,8 @@ MCP 通过本机 `stdio` 把 Agent 接到桌面应用。ZlibraryNo 和客户端�
 - **微信读书**。通过专用浏览器扫码登录后发送 EPUB。在手机确认书已出现后，可在「最近传书记录」点「确认已导入」。
 - **BOOX**。电脑和阅读器在同一网络时，使用 BOOXDrop 显示的设备地址。也可打开相应的官方传书网页。
 - **CalibreNo**。第一次点「送到 CalibreNo」时手动选它的待整理目录。以后点击即发送，副本以原文件名保存。「发送记录」可查看待入库或已入库状态。
+
+![桌面传书设置，包含 Kindle 邮件传书、微信读书和 BOOXDrop](docs/images/readme-transfer-settings.png)
 
 ### 设置与诊断
 
