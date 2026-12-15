@@ -23,6 +23,25 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
+@Composable
+internal fun DeleteDownload(model: LibraryModel, row: Entry, dismiss: () -> Unit) {
+    if (!row.isAppDownload()) return
+    var confirm by remember(row.uri) { mutableStateOf(false) }
+    val ready = !model.deleting && !model.importing && !model.cloud.busy
+    TextButton({ confirm = true }, enabled = ready) {
+        Text("删除本机文件", color = palette.error)
+    }
+    if (confirm) AlertDialog(onDismissRequest = { confirm = false },
+        title = { Text("删除本机文件？") },
+        text = { Text("将永久删除手机中的《" + row.book.title + "》及其书库记录。电脑和 WebDAV 上的副本会保留。") },
+        confirmButton = { TextButton({
+            confirm = false
+            model.deleteLocal(row)
+            dismiss()
+        }, enabled = ready) { Text("确认删除", color = palette.error) } },
+        dismissButton = { TextButton({ confirm = false }) { Text("取消") } })
+}
+
 internal fun timeText(time: Long): String = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
     .withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(time))
 
@@ -196,7 +215,10 @@ fun BookSheet(model: LibraryModel, book: Book, rows: List<Entry>, download: (Boo
                     TextButton(onClick = { launchFile(true) }) { Text("换阅读器") }
                     TextButton(onClick = relink, enabled = !model.importing) { Text("重新关联文件") }
                 }
-                TextButton(onClick = { remove = true }) { Text("移除记录，保留文件") }
+                FlowRow {
+                    TextButton(onClick = { remove = true }) { Text("移除记录，保留文件") }
+                    DeleteDownload(model, row) { model.selected = null }
+                }
             } else if (row?.status == Status.RUNNING || row?.status == Status.WAITING) {
                 Button(onClick = { model.page = Page.TRANSFERS; model.selected = null }) { Text("查看进度") }
             } else if (book.format in formats) {

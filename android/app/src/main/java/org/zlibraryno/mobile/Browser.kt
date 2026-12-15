@@ -87,6 +87,7 @@ open class SiteClient(private val app: LibraryApp, val site: String, private val
             429 -> error(Problem("站点限制请求，请稍后手动重试", true))
             401 -> error(Problem("登录已失效，请重新登录", true, SIGN_IN))
             403, 517 -> error(Problem("请打开登录页完成网站验证", true, VERIFY))
+            513 -> error(Problem("网站未提供文件（513），请先检查账号和下载额度", true))
             in 500..599 -> error(Problem("站点暂时不可用，请稍后重试"))
             else -> error(Problem("网页访问失败（HTTP ${response.statusCode}）"))
         }
@@ -157,7 +158,7 @@ suspend fun accountStatus(view: WebView, site: String): String {
     return sessionLabel(status, site)
 }
 
-// A manual retry keeps navigation in the verified WebView until a file download starts.
+// Keep site navigation in the verified WebView until a file download starts.
 // Cross-origin redirects are never rendered. Only the file client can follow the URL, without site cookies.
 internal suspend fun webDownload(app: LibraryApp, ticket: Ticket, site: String): Ticket {
     if (!app.permitted(site) || originOf(ticket.link) != site || originOf(ticket.book.url) != site)
@@ -221,17 +222,19 @@ class SiteReader(private val app: LibraryApp) {
                 View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY))
             view.layout(0, 0, 1080, 1920)
             return withTimeoutOrNull(15_000) {
+                view.settings.blockNetworkImage = true
                 view.loadUrl(site)
-                loaded.await()
-                repeat(10) {
+                var samples = 0
+                repeat(22) {
                     delay(if (it < 3) 350 else 700)
                     if (!app.permitted(site)) return@withTimeoutOrNull UNCONFIRMED
                     failure?.let { return@withTimeoutOrNull it.account ?: it.hint }
                     val label = accountStatus(view, site)
-                    if (label == SIGNED_IN || label == VERIFY || (label == SIGN_IN && it >= 3) || it == 9)
+                    if (loaded.isCompleted) samples++
+                    if (label == SIGNED_IN || label == VERIFY || (label == SIGN_IN && samples >= 3) || samples >= 10)
                         return@withTimeoutOrNull label
                 }
-                UNCONFIRMED
+                if (samples == 0) "登录检查超时，请检查网络或打开登录页" else UNCONFIRMED
             } ?: "登录检查超时，请检查网络或打开登录页"
         } finally {
             client.release(view)
@@ -250,12 +253,14 @@ class SiteReader(private val app: LibraryApp) {
         }
         val view = browser(app, client)
         // Compose loads visible covers itself. A slow image must not block pagination.
-        if (!detail) view.settings.blockNetworkImage = true
+        view.settings.blockNetworkImage = true
+        view.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY))
         view.layout(0, 0, 1080, 1920)
         try {
             return withTimeoutOrNull(35_000) {
                 view.loadUrl(address)
-                if (detail) loaded.await() else {
+                if (!detail) {
                     // Search can be rendered before the window load event (analytics / frames).
                     while (!loaded.isCompleted) {
                         if (withTimeoutOrNull(650) { loaded.await() } != null) break
@@ -282,6 +287,7 @@ class SiteReader(private val app: LibraryApp) {
                     return {...result, ...pages, page:location.href};
                 """
                 val js = """(() => {
+                    if (location.href === 'about:blank' || !document.body) return {pending:true};
                     if (location.origin !== ${JSONObject.quote(site)}) return {blocked:true};
                     $STATUS_SCRIPT
                     if (login) return {login:true,challenge};
@@ -291,11 +297,13 @@ class SiteReader(private val app: LibraryApp) {
                 var best: JSONObject? = null
                 var previous = ""
                 var stable = 0
-                repeat(15) {
+                repeat(if (detail) 78 else 15) {
                     delay(if (it == 0) 150L else 450L)
                     failure?.let { throw it }
+                    if (detail && originOf(view.url.orEmpty()) != site) return@repeat
                     val snapshot = view.inspect(js) ?: return@repeat
                     when {
+                        snapshot.optBoolean("pending") -> return@repeat
                         snapshot.optBoolean("blocked") -> throw Problem("页面跳转异常，请检查站点", true)
                         snapshot.optBoolean("challenge") -> throw Problem("请打开登录页完成网站验证", true, VERIFY)
                         snapshot.optBoolean("login") -> throw Problem("请先登录站点", true, SIGN_IN)
@@ -305,7 +313,9 @@ class SiteReader(private val app: LibraryApp) {
                     if (originOf(page) != site || !app.permitted(site)) throw Problem("站点未通过核验", true)
                     if (detail) {
                         if (validBookId(site, page) != validBookId(site, address)) throw Problem("页面与所选版本不一致")
-                        if (snapshot.has("href")) return@withTimeoutOrNull snapshot
+                        if (snapshot.optString("href").isNotBlank()) return@withTimeoutOrNull snapshot
+                        if (loaded.isCompleted && ++stable >= 15)
+                            throw Problem("未找到可下载的文件，请检查账号或更换版本")
                     } else {
                         if (page.toHttpUrl().pathSegments.take(2) != address.toHttpUrl().pathSegments.take(2))
                             throw Problem("搜索页面已变化，请检查登录或验证状态", true)
@@ -328,7 +338,7 @@ class SiteReader(private val app: LibraryApp) {
                 }
                 best?.put("busy", true) ?: throw Problem(if (detail) "未找到可下载的文件，请检查账号或更换版本"
                     else "未能识别搜索结果，请检查登录状态后重试")
-            } ?: throw Problem("网页加载超时，请检查连接后重试")
+            } ?: throw Problem(if (detail) "获取下载地址超时，请检查网络或更换版本" else "网页加载超时，请检查连接后重试")
         } finally {
             client.release(view)
         }

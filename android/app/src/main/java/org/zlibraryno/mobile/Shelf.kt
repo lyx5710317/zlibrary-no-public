@@ -115,7 +115,8 @@ private fun ShelfSwitcher(view: ShelfView, change: (ShelfView) -> Unit) {
 }
 
 @Composable
-fun ShelfPage(model: LibraryModel, saved: List<Entry>, importFile: () -> Unit) {
+fun ShelfPage(model: LibraryModel, records: List<Entry>, importFile: () -> Unit) {
+    val saved = remember(records) { records.filter { it.status == Status.SAVED } }
     val cloud = model.cloud
     val remote = cloud.visible
     val catalog = remember(cloud.items) { cloud.items.associateBy { it.book.id } }
@@ -124,7 +125,8 @@ fun ShelfPage(model: LibraryModel, saved: List<Entry>, importFile: () -> Unit) {
     val shelf = remember(saved, remote, catalog) {
         if (!remote) saved else catalog.values.map { item ->
             val copy = stored[item.book.id] ?: local[item.localHash]
-            Entry(item.book, added = item.date, uri = copy?.uri, opened = copy?.opened,
+            val book = if (item.book.cover.isBlank() && copy != null) item.book.copy(cover = copy.book.cover) else item.book
+            Entry(book, added = item.date, uri = copy?.uri, opened = copy?.opened,
                 status = if (copy == null) Status.WAITING else Status.SAVED)
         }
     }
@@ -138,14 +140,36 @@ fun ShelfPage(model: LibraryModel, saved: List<Entry>, importFile: () -> Unit) {
     val focus = LocalFocusManager.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val available = remember(entries, catalog, records, remote) {
+        if (!remote) emptyMap() else availableBooks(entries.mapNotNull { catalog[it.book.id] }, records).associateBy { it.book.id }
+    }
+    var choosing by remember(remote, catalog) { mutableStateOf(false) }
+    var selected by remember(remote, catalog, model.shelfQuery, filter) { mutableStateOf(emptySet<String>()) }
+    val picked = selected.mapNotNull { available[it] }
+    androidx.activity.compose.BackHandler(choosing) { choosing = false }
+    fun longPress(entry: Entry): (() -> Unit)? =
+        if (!remote || entry.book.id !in available || choosing) null else ({
+            focus.clearFocus()
+            choosing = true
+            selected = setOf(entry.book.id)
+        })
     val details: (Entry) -> Unit = { row ->
         focus.clearFocus()
-        if (remote) cloud.selection = catalog[row.book.id] else model.selected = row.book
+        val id = row.book.id
+        if (choosing) {
+            if (id in available) selected = if (id in selected) selected - id else selected + id
+        } else if (remote) cloud.selection = catalog[id] else model.selected = row.book
     }
     MainBar(model, switcher = {
         ShelfSwitcher(view) { focus.clearFocus(); model.showShelf(it, entries) }
     }) { compact ->
         Spacer(Modifier.weight(1f))
+        if (remote && catalog.isNotEmpty()) TextButton({
+            focus.clearFocus()
+            choosing = !choosing
+            selected = emptySet()
+        }) { Text(if (choosing) "取消" else "多选") }
+        else
         Row(Modifier.widthIn(min = 48.dp).heightIn(min = 48.dp)
             .clickable(enabled = !model.importing, role = Role.Button, onClick = importFile)
             .padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically,
@@ -159,6 +183,21 @@ fun ShelfPage(model: LibraryModel, saved: List<Entry>, importFile: () -> Unit) {
         }
     }
     CloudTabs(model, saved.size)
+    if (choosing) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            val all = available.isNotEmpty() && picked.size == available.size
+            TextButton({ selected = if (all) emptySet() else available.keys }, enabled = available.isNotEmpty()) {
+                Text(if (all) "取消全选" else "全选")
+            }
+            val bytes = if (picked.any { it.bytes < 0 }) "" else " · " +
+                android.text.format.Formatter.formatFileSize(context, picked.sumOf { it.bytes })
+            Text("已选 " + picked.size + " 本" + bytes, Modifier.weight(1f), fontSize = 13.sp)
+            Button({
+                cloud.enqueueSelected(picked, model::message)
+                choosing = false
+            }, enabled = picked.isNotEmpty() && !cloud.busy) { Text("下载所选") }
+        }
+    }
     if (shelf.isNotEmpty()) {
         ShelfSearch(model.shelfQuery, model::searchShelf, entries.size,
             filter != ShelfFilter() || order != ShelfOrder()) {
@@ -215,7 +254,8 @@ fun ShelfPage(model: LibraryModel, saved: List<Entry>, importFile: () -> Unit) {
                 val start = row * view.columns
                 if (view == ShelfView.LIST) {
                     val entry = entries[start]
-                    ListBook(entry, remote, { details(entry) }) {
+                    ListBook(entry, remote, longPress(entry), choosing, entry.book.id in available,
+                        entry.book.id in selected, { details(entry) }) {
                         focus.clearFocus()
                         if (remote) details(entry) else scope.launch { openBook(context, entry, model) }
                     }
@@ -229,8 +269,10 @@ fun ShelfPage(model: LibraryModel, saved: List<Entry>, importFile: () -> Unit) {
                                 when {
                                     entry == null -> Spacer(cell)
                                     else -> Box(cell) {
-                                        if (view == ShelfView.COVERS) CoverBook(entry.book, Modifier.fillMaxWidth(), coverWidth) { details(entry) }
-                                        else GridBook(entry.book, Modifier.fillMaxWidth(), coverWidth) { details(entry) }
+                                        if (view == ShelfView.COVERS) CoverBook(entry.book, Modifier.fillMaxWidth(), coverWidth, longPress(entry)) { details(entry) }
+                                        else GridBook(entry.book, Modifier.fillMaxWidth(), coverWidth, longPress(entry)) { details(entry) }
+                                        if (choosing && entry.book.id in available) Checkbox(entry.book.id in selected, null,
+                                            Modifier.align(Alignment.TopStart).background(palette.surface, RoundedCornerShape(5.dp)))
                                         if (remote && entry.uri != null) Text("已下载", Modifier.align(Alignment.TopEnd)
                                             .background(palette.primary, RoundedCornerShape(5.dp)).padding(3.dp, 1.dp),
                                             color = palette.onPrimary, fontSize = 10.sp, maxLines = 1)
@@ -253,8 +295,8 @@ fun ShelfPage(model: LibraryModel, saved: List<Entry>, importFile: () -> Unit) {
 private val BookRatio = 5f / 7f
 
 @Composable
-private fun CoverBook(book: Book, modifier: Modifier, width: Dp, detail: () -> Unit) {
-    Box(modifier.clickable(role = Role.Button, onClickLabel = "查看详情", onClick = detail)
+private fun CoverBook(book: Book, modifier: Modifier, width: Dp, hold: (() -> Unit)?, detail: () -> Unit) {
+    Box(modifier.combinedClickable(role = Role.Button, onLongClick = hold, onClick = detail)
         .semantics { contentDescription = listOf(book.title, book.author, book.format)
             .filter(String::isNotBlank).joinToString("，") }, contentAlignment = Alignment.Center) {
         Cover(book, Modifier.width(width).aspectRatio(BookRatio).shadow(3.dp, RoundedCornerShape(4.dp)))
@@ -262,10 +304,10 @@ private fun CoverBook(book: Book, modifier: Modifier, width: Dp, detail: () -> U
 }
 
 @Composable
-private fun GridBook(book: Book, modifier: Modifier, width: Dp, detail: () -> Unit) {
+private fun GridBook(book: Book, modifier: Modifier, width: Dp, hold: (() -> Unit)?, detail: () -> Unit) {
     val shape = RoundedCornerShape(10.dp)
     Column(modifier.fillMaxHeight().clip(shape).border(1.dp, palette.outlineVariant, shape)
-        .clickable(onClickLabel = "查看详情", onClick = detail).padding(horizontal = 7.dp, vertical = 9.dp)) {
+        .combinedClickable(onLongClick = hold, onClick = detail).padding(horizontal = 7.dp, vertical = 9.dp)) {
         Cover(book, Modifier.align(Alignment.CenterHorizontally).size(width, width / BookRatio)
             .shadow(2.dp, RoundedCornerShape(4.dp)))
         Text(book.title, Modifier.padding(top = 6.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
@@ -285,9 +327,10 @@ private fun GridBook(book: Book, modifier: Modifier, width: Dp, detail: () -> Un
 }
 
 @Composable
-private fun ListBook(entry: Entry, remote: Boolean, detail: () -> Unit, open: () -> Unit) {
+private fun ListBook(entry: Entry, remote: Boolean, hold: (() -> Unit)?, choosing: Boolean,
+                     available: Boolean, checked: Boolean, detail: () -> Unit, open: () -> Unit) {
     val book = entry.book
-    Row(Modifier.fillMaxWidth().clickable(onClickLabel = "查看详情", onClick = detail)
+    Row(Modifier.fillMaxWidth().combinedClickable(onLongClick = hold, onClick = detail)
         .padding(vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
         Cover(book, Modifier.width(46.dp).aspectRatio(BookRatio))
         Column(Modifier.weight(1f).padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -300,7 +343,8 @@ private fun ListBook(entry: Entry, remote: Boolean, detail: () -> Unit, open: ()
             val source = if (remote) (if (entry.uri == null) "仅云端" else "已下载") else book.sourceLabel()
             Text(listOfNotNull(source, date).joinToString(" · "), fontSize = 12.sp, lineHeight = 17.sp, color = palette.onSurfaceVariant)
         }
-        TextButton(onClick = open, contentPadding = PaddingValues(horizontal = 5.dp)) { Text(if (remote) "详情" else "打开") }
+        if (choosing) Checkbox(checked && available, null, enabled = available)
+        else TextButton(onClick = open, contentPadding = PaddingValues(horizontal = 5.dp)) { Text(if (remote) "详情" else "打开") }
     }
     HorizontalDivider(color = palette.outlineVariant, thickness = .5.dp)
 }

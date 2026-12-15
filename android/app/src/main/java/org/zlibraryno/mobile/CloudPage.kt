@@ -173,6 +173,7 @@ internal fun CloudDetail(model: LibraryModel, item: CloudItem, rows: List<Entry>
                         Button({ scope.launch { openBook(context, local, model); dismiss() } }) { Text("打开阅读") }
                         OutlinedButton({ dismiss(); model.sharing.show(local) }) { Text("传书") }
                         TextButton({ dismiss(); model.selected = local.book }) { Text("本机详情") }
+                        DeleteDownload(model, local, dismiss)
                     }
                     ReadingActions(model, local, dismiss)
                 }

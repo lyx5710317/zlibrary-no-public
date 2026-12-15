@@ -283,6 +283,23 @@ class MobileTest {
             val book = Book("$SAMPLE_SITE/book/1", "岳阳楼记", "范仲淹", "EPUB", "$SAMPLE_SITE/book/1")
             file.writeBytes(sampleFile(book))
             validateFile(file, "EPUB")
+            val sample = file.readBytes()
+            for (mime in listOf("application/epub+zip\n", null, "application/zip")) {
+                java.util.zip.ZipInputStream(sample.inputStream()).use { input ->
+                    java.util.zip.ZipOutputStream(file.outputStream()).use { out ->
+                        while (true) {
+                            val name = input.nextEntry?.name ?: break
+                            if (name == "mimetype" && mime == null) continue
+                            out.putNextEntry(java.util.zip.ZipEntry(name))
+                            if (name == "mimetype") out.write(mime!!.toByteArray()) else input.copyTo(out)
+                            out.closeEntry()
+                        }
+                    }
+                }
+                if (mime == "application/zip") assertThrows(Problem::class.java) { validateFile(file, "EPUB") }
+                else validateFile(file, "EPUB")
+            }
+            file.writeBytes(sample)
             assertThrows(Problem::class.java) { validateFile(file, "TXT") }
             file.writeText("%PDF-1.5\ntruncated")
             assertThrows(Problem::class.java) { validateFile(file, "PDF") }

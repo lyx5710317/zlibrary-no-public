@@ -40,6 +40,16 @@ class DailyTest {
         }
     }
 
+    @Test fun reconnectOnlyBeforeSendingAndNeverOnCertificateFailures() {
+        val interrupted = javax.net.ssl.SSLHandshakeException("closed").apply { initCause(java.io.EOFException()) }
+        assertTrue(canReconnectFile(interrupted, false))
+        assertFalse(canReconnectFile(interrupted, true))
+        assertFalse(canReconnectFile(javax.net.ssl.SSLPeerUnverifiedException("host"), false))
+        assertFalse(canReconnectFile(javax.net.ssl.SSLHandshakeException("certificate").apply {
+            initCause(java.security.cert.CertificateException(java.io.EOFException()))
+        }, false))
+    }
+
     @Test fun manualWebRetryIsOnlySuggestedForTheFirst513() {
         val blocked = Problem("未收到文件（HTTP 513）", true)
         assertTrue(downloadFailure(blocked, false).contains("HTTP 513"))

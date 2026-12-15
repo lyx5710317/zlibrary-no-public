@@ -316,7 +316,9 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
   }
 
   const inspect = entry => inspectFile(entry.file, entry.format, demo);
-  const canReadCover = entry => entry.syncedCover || entry.format === 'EPUB' || entry.hasImage || (entry.format === 'PDF' && !!pdfWorkerPath);
+  // Downloaded Kindle books may predate metadata indexing but still have an EXTH cover.
+  const canReadCover = entry => entry.syncedCover || ['EPUB', 'AZW3', 'MOBI'].includes(entry.format)
+    || entry.hasImage || (entry.format === 'PDF' && !!pdfWorkerPath);
   async function list(filters = {}, statuses = new Map(), selection = false) {
     await sync();
     const { query: rawQuery, format: rawFormat, page: rawPage } = filters;

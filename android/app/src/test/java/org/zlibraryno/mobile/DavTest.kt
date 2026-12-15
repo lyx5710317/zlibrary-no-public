@@ -20,6 +20,20 @@ class DavTest {
     private val metadata = """{"title":"逍遥游","author":"庄子","publisher":"书局","isbn":"1234","year":"2026"}""".toByteArray()
     private val jpeg = byteArrayOf(-1, -40, -1, -39)
 
+    @Test fun selectionSkipsSavedQueuedAndDuplicateContent() {
+        fun item(n: String, hash: String) = cloudItem(config, temp.root, JSONObject()
+            .put("name", n + ".epub").put("bytes", 12).put("digest", hash))
+        val a = item("a", digest)
+        val duplicate = item("b", digest)
+        val other = item("c", "unrelated".toByteArray().sha())
+        val all = listOf(a, duplicate, other)
+        assertEquals(listOf(a, other), availableBooks(all, emptyList()))
+        for (status in listOf(Status.WAITING, Status.RUNNING, Status.SAVED))
+            assertEquals(listOf(other), availableBooks(all, listOf(Entry(a.book, status))))
+        assertEquals(listOf(a), availableBooks(all, listOf(Entry(other.book.copy(id = "local"), Status.SAVED,
+            fingerprint = other.localHash), Entry(a.book, Status.FAILED))))
+    }
+
     @Test fun directoriesAreEncodedAndCredentialsAreScoped() {
         assertTrue(config.sameConnection(config.copy(managed = false, covers = false)))
         assertFalse(config.sameConnection(config.copy(user = "another")))

@@ -6,6 +6,7 @@ import android.net.Uri
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import androidx.core.net.toUri
+import androidx.room.withTransaction
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
@@ -38,9 +39,16 @@ fun validateFile(file: File, format: String) {
     val valid = when (format) {
         "EPUB" -> runCatching {
             ZipFile(file).use { archive ->
-                val type = archive.getEntry("mimetype")
-                type != null && type.size == 20L && archive.getInputStream(type).bufferedReader().use { it.readText() } == "application/epub+zip" &&
-                    archive.getEntry("META-INF/container.xml") != null
+                val type = archive.part("mimetype", 128)?.decodeToString()?.removePrefix("\uFEFF")?.trim()
+                if (type == "application/epub+zip") archive.getEntry("META-INF/container.xml") != null
+                else if (archive.getEntry("mimetype") != null) false
+                else {
+                    // Older EPUBs sometimes omit mimetype. Require the actual package and reading order.
+                    val path = archive.xml("META-INF/container.xml").tags("rootfile").first().getAttribute("full-path")
+                    val doc = archive.xml(path)
+                    doc.documentElement.localName == "package" && doc.tags("manifest").any() &&
+                        doc.tags("spine").any() && doc.tags("itemref").any()
+                }
             }
         }.getOrDefault(false)
         "PDF" -> prefix.startsWith("%PDF-") && java.io.RandomAccessFile(file, "r").use {
@@ -60,6 +68,11 @@ fun validateFile(file: File, format: String) {
         "DJVU" -> prefix.startsWith("AT&TFORM")
         else -> false
     }
+    if (!valid && format == "EPUB") throw Problem(when {
+        prefix.startsWith("PK") -> "EPUB 压缩包不完整或缺少书目，请更换版本"
+        prefix.trimStart().startsWith("<") -> "下载服务器返回网页，请检查账号、验证和额度"
+        else -> "下载服务器未返回有效 EPUB（" + file.length() + " 字节），请更换版本"
+    })
     if (!valid) throw Problem("文件与 $format 格式不符，请检查文件或重新登录")
 }
 
@@ -106,6 +119,35 @@ suspend fun LibraryApp.publish(row: Entry, source: File, verifiedHash: String? =
     } finally {
         if (!published) runCatching { deletePending(uri) }
     }
+}
+
+internal fun Entry.isAppDownload(): Boolean = status == Status.SAVED && fingerprint != null &&
+    uri?.matches(Regex("content://media/external/downloads/[1-9][0-9]*")) == true
+
+internal suspend fun LibraryApp.deleteDownload(row: Entry) {
+    require(row.isAppDownload())
+    val uri = requireNotNull(row.uri).toUri()
+    val filter = "relative_path=? AND owner_package_name=? AND is_pending=0"
+    val args = arrayOf("Download/ZlibraryNo/", packageName)
+    contentResolver.query(uri, arrayOf("_id"), filter, args, null).use { check(it?.moveToFirst() == true) }
+    val digest = MessageDigest.getInstance("SHA-256")
+    requireNotNull(contentResolver.openInputStream(uri)).use { stream ->
+        val buffer = ByteArray(65536)
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val n = stream.read(buffer)
+            if (n < 0) break
+            digest.update(buffer, 0, n)
+        }
+    }
+    check(encodeHash(digest) == row.fingerprint)
+    db.withTransaction {
+        val current = dao.get(row.book.id)
+        check(current?.uri == row.uri && current?.fingerprint == row.fingerprint && current?.status == Status.SAVED)
+        check(contentResolver.delete(uri, filter, args) == 1)
+        dao.remove(row.book.id)
+    }
+    runCatching { dropCover(row.book) }
 }
 
 fun LibraryApp.releaseBookAccess(uri: Uri) {

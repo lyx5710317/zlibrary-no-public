@@ -48,6 +48,13 @@ suspend fun LibraryApp.hold(reason: String, includeCloud: Boolean = false) {
     dao.pause(reason, includeCloud)
 }
 
+internal fun canReconnectFile(error: IOException, sent: Boolean): Boolean {
+    if (sent || error is javax.net.ssl.SSLPeerUnverifiedException) return false
+    val chain = generateSequence<Throwable>(error) { it.cause }.take(6).toList()
+    if (chain.any { it is java.security.cert.CertificateException || it is java.security.cert.CertPathValidatorException }) return false
+    return chain.any { it is java.io.EOFException || it is java.net.SocketException || it is java.net.SocketTimeoutException }
+}
+
 internal fun downloadFailure(e: Exception, webRetry: Boolean): String {
     val reason = e.message.orEmpty()
     return when {
@@ -60,7 +67,9 @@ internal fun downloadFailure(e: Exception, webRetry: Boolean): String {
             "无法连接下载站点，请检查网络后重试"
         e is java.net.SocketException || e is java.io.EOFException || e is java.net.ProtocolException ->
             "连接中断，文件未保存。请在网络稳定后重新下载"
-        e is IOException -> "网络中断或文件写入失败，请检查网络和存储空间"
+        e is javax.net.ssl.SSLPeerUnverifiedException -> "下载服务器身份验证失败，请检查网络和站点"
+        e is javax.net.ssl.SSLException -> "下载服务器安全连接失败，请检查网络和设备时间"
+        e is IOException -> "文件传输失败（" + e.javaClass.simpleName + "），请检查网络和存储空间"
         else -> "保存失败，请检查存储空间和权限"
     }
 }
@@ -199,6 +208,26 @@ class TransferService : Service() {
         }
     }
 
+    private suspend fun connectFile(request: Request, fileHost: Boolean): okhttp3.Response {
+        var sent = false
+        val listener = object : okhttp3.EventListener() {
+            override fun requestHeadersStart(call: okhttp3.Call) { sent = true }
+        }
+        val client = app.fileClient.newBuilder().eventListener(listener).build()
+        for (attempt in 0..2) {
+            currentCoroutineContext().ensureActive()
+            val call = client.newCall(request)
+            app.activeCall = call
+            try {
+                return call.execute()
+            } catch (e: IOException) {
+                if (!fileHost || attempt == 2 || call.isCanceled() || !canReconnectFile(e, sent)) throw e
+                delay(750L * (attempt + 1))
+            }
+        }
+        error("unreachable")
+    }
+
     private suspend fun fetch(ticket: Ticket, site: String, temp: File) {
         var url = ticket.link.toHttpUrl()
         repeat(6) {
@@ -211,9 +240,17 @@ class TransferService : Service() {
                 webComponent { CookieManager.getInstance().getCookie(url.toString()) }?.let { request.header("Cookie", it) }
                 request.header("Referer", ticket.book.url)
             }
-            val call = app.fileClient.newCall(request.build())
-            app.activeCall = call
-            call.execute().use { response ->
+            val reply = try { connectFile(request.build(), origin != site) } catch (e: javax.net.ssl.SSLException) {
+                val causes = generateSequence<Throwable>(e) { it.cause }.take(5).toList()
+                val reason = when {
+                    causes.any { it is java.security.cert.CertificateException } -> "证书校验失败"
+                    e is javax.net.ssl.SSLPeerUnverifiedException -> "证书与域名不符"
+                    causes.any { it is java.io.EOFException || it is java.net.SocketException } -> "连接被中断"
+                    else -> "安全连接失败"
+                }
+                throw Problem("下载服务器" + reason + "，请检查网络和设备时间")
+            }
+            reply.use { response ->
                 val next = inspectDownload(response)
                 if (next != null) {
                     url = next

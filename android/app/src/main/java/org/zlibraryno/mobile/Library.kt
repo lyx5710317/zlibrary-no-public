@@ -44,10 +44,14 @@ interface LibraryDao {
     @Query("SELECT * FROM books ORDER BY added DESC")
     fun all(): Flow<List<Entry>>
 
+    @Query("SELECT * FROM books WHERE status IN ('SAVED','WAITING','RUNNING')")
+    suspend fun reserved(): List<Entry>
+
     @Query("SELECT * FROM books WHERE id=:id")
     suspend fun get(id: String): Entry?
 
     @Upsert suspend fun put(entry: Entry)
+    @Upsert suspend fun putAll(entries: List<Entry>)
 
     @Query("SELECT * FROM books WHERE status='SAVED' AND (fingerprint=:hash OR id=:legacy OR uri=:uri) LIMIT 1")
     suspend fun match(hash: String, legacy: String, uri: String): Entry?

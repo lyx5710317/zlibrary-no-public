@@ -172,7 +172,13 @@ fun LibraryScreen(model: LibraryModel) {
                     val history = model.page == Page.TRANSFERS
                     val hideBrand = history && compact && LocalDensity.current.fontScale > 1.3f
                     if (!hideBrand) {
-                        Text("ZlibraryNo", Modifier.weight(1f), fontSize = 17.sp, color = palette.onSurface,
+                        val brand = androidx.compose.ui.text.buildAnnotatedString {
+                            append("ZlibraryNo")
+                            val blue = androidx.compose.ui.text.SpanStyle(color = Color(0xFF02A0E4))
+                            addStyle(blue, 0, 1)
+                            addStyle(blue, length - 1, length)
+                        }
+                        Text(brand, Modifier.weight(1f), fontSize = 17.sp, color = palette.onSurface,
                             fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     if (history) {
@@ -187,7 +193,7 @@ fun LibraryScreen(model: LibraryModel) {
                 model.settings -> SettingsPage(model)
                 model.page == Page.SEARCH -> SearchPage(model, rows, download)
                 model.page == Page.TRANSFERS -> TransferPage(model, rows, progress, download)
-                else -> ShelfPage(model, rows.filter { it.status == Status.SAVED }, importFile)
+                else -> ShelfPage(model, rows, importFile)
             }
         }
     }

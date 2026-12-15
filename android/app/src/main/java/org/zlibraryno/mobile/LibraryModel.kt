@@ -272,7 +272,7 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
             preparing = book
             val row = Entry(book)
             var registered = false
-            val webRetry = viaPage && !book.sample
+            val webRetry = !book.sample && (viaPage || app.site != SAMPLE_SITE)
             try {
                 app.ready.await()
                 if (app.dao.get(book.id)?.status in listOf(Status.WAITING, Status.RUNNING, Status.SAVED)) return@launch
@@ -429,6 +429,24 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
 
     fun opened(id: String) {
         app.scope.launch { app.dao.markOpened(id, System.currentTimeMillis()) }
+    }
+
+    var deleting by mutableStateOf(false)
+        private set
+
+    fun deleteLocal(row: Entry) {
+        if (deleting || importing || cloud.busy) return
+        deleting = true
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { app.deleteDownload(row) }
+                message("已删除本机文件，云端书籍不受影响")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                message("无法删除，请检查文件是否已更改或移走。书库记录已保留")
+            } finally { deleting = false }
+        }
     }
 
     fun remove(id: String) {

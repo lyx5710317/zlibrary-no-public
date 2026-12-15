@@ -3,6 +3,7 @@ package org.zlibraryno.mobile
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import androidx.compose.runtime.*
+import androidx.room.withTransaction
 import kotlinx.coroutines.*
 import org.json.JSONObject
 import java.io.File
@@ -231,7 +232,47 @@ internal class CloudLibrary(private val app: LibraryApp, private val scope: Coro
         items = next
         updated = System.currentTimeMillis()
         prefs.edit().putLong("updated", updated).apply()
-        return "已更新 " + items.size + " 本 · 原书按需下载"
+        val covered = items.count { it.book.cover.isNotBlank() }
+        return when {
+            !config.covers || items.isEmpty() -> "已更新 " + items.size + " 本 · 原书按需下载"
+            covered == 0 -> "已更新 " + items.size + " 本 · 未发现封面，请在电脑端开启封面同步并重新同步书籍"
+            else -> "已更新 " + items.size + " 本 · " + covered + " 本有封面"
+        }
+    }
+
+    fun enqueueSelected(selected: List<CloudItem>, message: (String) -> Unit) {
+        val config = saved ?: return message("请先连接 WebDAV")
+        if (busy || starting.isNotEmpty()) return message("请等待当前操作完成")
+        val ids = selected.map { it.book.id }
+        starting.addAll(ids)
+        scope.launch {
+            try {
+                app.ready.await()
+                val live = items.associateBy { it.book.id }
+                if (saved != config || busy || selected.any { live[it.book.id] != it })
+                    return@launch message("书目已变化，请重新选择")
+                val scopeKey = config.scope()
+                val batch = app.db.withTransaction {
+                    val eligible = availableBooks(selected, app.dao.reserved())
+                    app.dao.putAll(eligible.map { Entry(it.book) })
+                    eligible
+                }
+                if (batch.isEmpty()) return@launch message("所选书籍已下载或已在队列中")
+                for (item in batch) {
+                    app.pending[item.book.id] = Ticket(item.book, "", "", cloud = item, davScope = scopeKey)
+                }
+                try {
+                    app.startForegroundService(android.content.Intent(app, TransferService::class.java))
+                } catch (_: Exception) {
+                    batch.forEach { app.pending.remove(it.book.id) }
+                    app.dao.putAll(batch.map { Entry(it.book, Status.FAILED, error = "请在应用前台重试下载") })
+                    return@launch message("请在应用前台重试下载")
+                }
+                message("已加入网盘下载 " + batch.size + " 本")
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { message("无法加入网盘下载，请检查本机存储空间") }
+            finally { starting.removeAll(ids.toSet()) }
+        }
     }
 
     fun enqueue(book: Book, message: (String) -> Unit) {
@@ -262,6 +303,14 @@ internal class CloudLibrary(private val app: LibraryApp, private val scope: Coro
             } finally { starting.remove(book.id) }
         }
     }
+}
+
+internal fun availableBooks(items: List<CloudItem>, rows: List<Entry>): List<CloudItem> {
+    val blocked = rows.filter { it.status in listOf(Status.SAVED, Status.WAITING, Status.RUNNING) }
+    val ids = blocked.mapTo(hashSetOf()) { it.book.id }
+    val hashes = blocked.mapNotNullTo(hashSetOf()) { it.fingerprint ?: it.book.id.takeIf { id -> id.startsWith("local-") }?.removePrefix("local-") }
+    items.filter { it.book.id in ids }.mapNotNullTo(hashes) { it.localHash }
+    return items.filter { ids.add(it.book.id) && (it.localHash == null || hashes.add(it.localHash)) }
 }
 
 internal fun LibraryApp.cloudClient(expectedScope: String): DavClient {
