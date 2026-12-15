@@ -266,7 +266,10 @@ export class LibraryProvider {
       if (!response?.ok() && !['login-required', 'verification', 'denied'].includes(status)) return;
       this.sessionProbePage = page;
     } catch {
-      if (!signal?.aborted) this.sessionMessage = '暂时无法核验已保存的登录会话，可打开专用浏览器重新检查。';
+      if (!signal?.aborted) {
+        this.sessionMessage = '暂时无法核验已保存的登录会话，可打开专用浏览器重新检查。';
+        return 'unreachable';
+      }
     } finally {
       signal?.removeEventListener('abort', abort);
       if (this.sessionProbePage !== page) await closePage(page);

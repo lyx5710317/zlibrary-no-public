@@ -63,12 +63,7 @@ internal class CloudCatalog(private val config: DavConfig, root: File) {
     }
 
     suspend fun refresh(client: DavCatalogSource, report: (Int, Int) -> Unit): List<CloudItem> {
-        val listed = try { client.list(config.books) } catch (e: DavMissing) {
-            if (!config.managed) throw e
-            client.list("", children = false)
-            emptyList()
-        }
-        val books = listed.filter { !it.folder && it.name.substringAfterLast('.', "").uppercase() in davFormats }
+        val books = client.bookListing(config)
         if (books.size > maxBooks) throw Problem("书籍超过 3000 本，请按目录拆分后同步")
         val byName = books.associateBy { it.name }
         val manifests = ".zlibraryno/manifests"

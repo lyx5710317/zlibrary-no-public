@@ -28,7 +28,7 @@ test('read-only connection, account-bound encryption, restart and clearing confi
   await assert.rejects(api('webdav/test', { ...config, password: 'wrong' }), /认证失败/);
   await api('webdav/test', config);
   assert.equal(requests.length, 2);
-  assert.ok(requests.every(r => r.method === 'PROPFIND' && r.depth === '0'));
+  assert.ok(requests.every(r => r.method === 'PROPFIND' && r.depth === '1'));
   assert.equal((await api()).settings, null);
   await api('webdav/settings', config);
   assert.ok(!(await readFile(path.join(dataDir, 'webdav.json'), 'utf8')).includes(config.password));
@@ -237,6 +237,25 @@ test('partial and invalid imports stay out of library, retry works and MOVE fail
   assert.ok(![...files.keys()].some(name => name.endsWith('.part')));
 });
 
+test('connection counts the selected level and diagnoses both directory mode mismatches', async t => {
+  const { api, files, config, requests } = await setup(t);
+  files.set('one.epub', Buffer.from('book'));
+  files.set('ignore.jpg', Buffer.from('image'));
+  const managed = { ...config, managed: true };
+  assert.equal((await api('webdav/test', config)).count, 1);
+  assert.match((await api('webdav/test', managed)).message, /当前目录有 1 本，请关闭/);
+  files.delete('one.epub');
+  files.set('Books/', null);
+  files.set('Books/two.pdf', Buffer.from('book'));
+  assert.match((await api('webdav/test', config)).message, /子目录有 1 本，请开启/);
+  assert.equal((await api('webdav/test', managed)).count, 1);
+  assert.ok(requests.every(r => r.method === 'PROPFIND'));
+  const first = await api('webdav/settings', { ...config, initialBookInfo: true });
+  assert.ok(first.policy.metadata && first.policy.covers && !first.policy.enabled);
+  await api('webdav/policy', { ...first.policy, covers: false });
+  assert.equal((await api('webdav/settings', { ...config, initialBookInfo: true })).policy.covers, false);
+});
+
 test('active import blocks settings changes, stops on shutdown and is explicitly retryable after restart', async t => {
   const { api, config, faults, files, service, start, requests } = await setup(t);
   const pdf = Buffer.alloc(12 * 1024 * 1024);
@@ -427,6 +446,19 @@ for (const mode of ['ignoreRange', 'badRange', 'changedRemote', 'changedPrefix']
     if (mode === 'badRange') assert.equal(gets[2].range, undefined);
   });
 }
+
+test('a missing previous strong ETag leaves same-size books pending verification', async t => {
+  const { api, config, files, faults } = await setup(t);
+  faults.weak = true;
+  files.set('旧记录.txt', Buffer.from('abc'));
+  await api('webdav/settings', config);
+  await api('webdav/import', { paths: ['旧记录.txt'] });
+  await done(api);
+  faults.weak = false;
+  const plan = await api('webdav/compare', {});
+  assert.equal(plan.items[0].status, 'unchecked');
+  assert.ok(!plan.items[0].suggested);
+});
 
 test('weak ETags force re-reading, corruption blocks publication and bulk retry preserves changed remote copies', async t => {
   const { api, config, files, requests, faults, defaultDirectory } = await setup(t);

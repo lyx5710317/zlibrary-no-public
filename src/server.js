@@ -121,6 +121,9 @@ export async function startLibrary({
     settings = { site: siteUrl(saved.site), browser: browserPreference(saved.browser), browserMode: browserMode(saved.browserMode), restoreSessionOnStart: saved.restoreSessionOnStart === true, downloadDirectory: downloadDirectoryPath(saved.downloadDirectory || defaultDirectory), downloadConcurrency: downloadConcurrency(saved.downloadConcurrency), ...quotaRecoverySettings(saved) };
     hasSavedSettings = true;
   } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  if (!demo && !hasSavedSettings) {
+    settings.restoreSessionOnStart = true;
+  }
   // Validate saved paths when the user changes them or starts a download. An offline drive
   // must not prevent opening the library, changing settings, or converting local books.
   let directory = hasSavedSettings ? settings.downloadDirectory : await prepareDownloadDirectory(settings.downloadDirectory);
@@ -227,8 +230,16 @@ export async function startLibrary({
       console.warn('无法恢复网站书单记录：', error.code || 'UNKNOWN');
     }
   }
-  const startupSessionController = new AbortController();
+  let startupSessionController;
   let startupSessionTask;
+  function probeSavedAccount() {
+    const controller = startupSessionController = new AbortController();
+    startupSessionTask = provider.restoreSession(controller.signal).catch(() => 'unreachable').finally(() => {
+      startupSessionTask = null;
+      if (!closing && !controller.signal.aborted) broadcast('account-session', {});
+    });
+    return startupSessionTask;
+  }
   async function stopStartupSessionCheck() {
     if (!startupSessionTask) return;
     startupSessionController.abort();
@@ -593,6 +604,15 @@ export async function startLibrary({
             }
             return;
           }
+          case '/api/browser/session': {
+            if (demo) return json(res, 200, { status: 'demo' });
+            siteTrust.requireVerified(settings.site);
+            if (accountCheckBusy() || settingsDependentRequests) return json(res, 200, { status: 'busy' });
+            if (!provider.context && await probeSavedAccount() === 'unreachable') {
+              return json(res, 200, { status: 'unreachable' });
+            }
+            return json(res, 200, { status: await accountSessionStatus() });
+          }
           case '/api/login':
             siteTrust.requireVerified(settings.site);
             return json(res, 200, await provider.login());
@@ -785,11 +805,10 @@ export async function startLibrary({
     await mcp.start(origin);
     quotaRecovery.start();
     webdav.trigger('startup');
-    if (!demo && settings.restoreSessionOnStart && siteTrust.inspect(settings.site).status === 'verified' && !accountCheckBusy() && !settingsDependentRequests) {
-      startupSessionTask = provider.restoreSession(startupSessionController.signal).catch(() => {}).finally(() => {
-        startupSessionTask = null;
-        if (!closing && !startupSessionController.signal.aborted) broadcast('account-session', {});
-      });
+    if (!demo && settings.restoreSessionOnStart && siteTrust.inspect(settings.site).status === 'verified'
+        && (hasSavedSettings || (await stat(path.join(dataDir, 'browser-profile-chrome')).catch(() => null))?.isDirectory())
+        && !accountCheckBusy() && !settingsDependentRequests) {
+      probeSavedAccount();
     }
   }
 

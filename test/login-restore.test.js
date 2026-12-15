@@ -59,7 +59,7 @@ test('startup session verification reuses an existing dedicated profile in the b
   assert.equal(await provider.diagnoseSession(), 'logged-in');
 });
 
-test('startup verification is opt-in across restarts and never starts in demo', async t => {
+test('startup verification skips fresh profiles and demo, then follows saved preferences', async t => {
   const directory = await tempDirectory(t);
   const options = { dataDir: path.join(directory, 'state'), defaultDirectory: path.join(directory, 'books'), siteTrustOptions: siteTrustFixture(site) };
   const started = Promise.withResolvers();
@@ -72,7 +72,7 @@ test('startup verification is opt-in across restarts and never starts in demo', 
   const first = await startLibrary(options);
   try {
     const state = await fetch(first.origin + '/api/state').then(response => response.json());
-    assert.equal(state.settings.restoreSessionOnStart, false);
+    assert.equal(state.settings.restoreSessionOnStart, true);
     assert.equal(restore.mock.callCount(), 0);
     const saved = await fetch(first.origin + '/api/settings', {
       method: 'POST', headers: { 'x-local-client': '1', 'content-type': 'application/json' },
@@ -108,6 +108,29 @@ test('startup verification is opt-in across restarts and never starts in demo', 
   } finally {
     release.resolve();
     await restarted.close();
+  }
+});
+
+test('disabled automatic restoration stays offline until explicit account check', async t => {
+  const directory = await tempDirectory(t);
+  const dataDir = path.join(directory, 'state');
+  await mkdir(path.join(dataDir, 'browser-profile-chrome'), { recursive: true });
+  await writeFile(path.join(dataDir, 'settings.json'), JSON.stringify({ site, restoreSessionOnStart: false }));
+  const restore = t.mock.method(LibraryProvider.prototype, 'restoreSession', async function () {
+    this.context = { pages: () => [authenticPage()], close: async () => {} };
+  });
+  const service = await startLibrary({ dataDir, defaultDirectory: path.join(directory, 'books'), siteTrustOptions: siteTrustFixture(site) });
+  try {
+    const url = service.origin + '/api/browser/session';
+    assert.equal((await (await fetch(url)).json()).status, 'not-open');
+    assert.equal((await fetch(url, { method: 'POST' })).status, 403);
+    assert.equal(restore.mock.callCount(), 0);
+    const response = await fetch(url, { method: 'POST', headers: { 'x-local-client': '1', 'content-type': 'application/json' }, body: '{}' });
+    assert.equal(response.status, 200, response.ok ? '' : await response.text());
+    assert.equal((await response.json()).status, 'logged-in');
+    assert.equal(restore.mock.callCount(), 1);
+  } finally {
+    await service.close();
   }
 });
 

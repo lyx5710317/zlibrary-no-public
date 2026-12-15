@@ -957,6 +957,9 @@ const [loginButton] = loginButtons;
 const checkSessionButtons = [$('#settings-recheck')];
 const settingsAccountStatus = $('#settings-account-status');
 const sessionLabels = {
+  checking: { label: '正在检查账号', tone: 'neutral', detail: '正在检查已保存的登录会话。' },
+  saved: { label: '上次已登录', tone: 'neutral', detail: '浏览器已关闭。点「检查登录状态」重新核验。' },
+  unreachable: { label: '连接检查失败', tone: 'attention', detail: '未能打开登录页面，请检查网络和浏览器后重试。' },
   'logged-in': { label: '正常运行', tone: 'ok', detail: '本地服务已连接，账号已确认登录。' },
   'login-required': { label: '请登录账号', tone: 'login', detail: '点击打开专用浏览器并登录账号。', action: 'login' },
   verification: { label: '请完成验证', tone: 'attention', detail: '点击打开专用浏览器，按网站提示完成验证。', action: 'login' },
@@ -983,7 +986,7 @@ function renderSidebarStatus() {
   sidebarStatus.title = detail;
   if (action) sidebarStatus.dataset.action = action;
   else delete sidebarStatus.dataset.action;
-  const needsLogin = action === 'login' || key === 'not-open' || key === 'unconfirmed';
+  const needsLogin = action === 'login' || key === 'not-open' || key === 'unconfirmed' || key === 'unreachable';
   loginButton.hidden = !needsLogin;
   if (!pendingButtons.has(loginButton)) loginButton.textContent = key === 'verification' ? '前往验证' : '登录账号';
   sidebarStatus.title = detail + ' 查看账号与站点';
@@ -1008,12 +1011,19 @@ function checkAccount({ force = false, manual = false } = {}) {
   if (!force && Date.now() - lastSessionCheck < 15_000) return;
   lastSessionCheck = Date.now();
   const revision = sessionRevision;
+  const previous = sessionStatus;
+  if (manual) {
+    sessionStatus = 'checking';
+    renderSidebarStatus();
+  }
   const promise = api('browser/session', undefined, AbortSignal.timeout(5000))
+    .then(result => manual && result.status === 'not-open' && revision === sessionRevision
+      ? api('browser/session', {}, AbortSignal.timeout(30000)) : result)
     .then(({ status }) => {
       if (revision !== sessionRevision) return;
       const account = Object.hasOwn(sessionLabels, status) && status !== 'demo' && status !== 'disconnected' ? status : 'unconfirmed';
       // An in-flight browser task is inconclusive. Preserve the last verified result.
-      if (account !== 'busy') sessionStatus = account;
+      sessionStatus = account === 'busy' ? previous : account;
       renderSidebarStatus();
       return sessionLabels[account];
     })
@@ -1995,7 +2005,13 @@ async function readState() {
       || previous.siteTrust?.status !== data.siteTrust?.status);
     const wasConnected = serviceConnected;
     serviceConnected = true;
-    if (!wasConnected || sessionChanged) invalidateSessionStatus();
+    if (!wasConnected || sessionChanged) {
+      const closedAfterLogin = wasConnected && previous?.browserSession?.open && !data.browserSession?.open
+        && previous.settings.site === data.settings.site && previous.settings.browser === data.settings.browser
+        && sessionStatus === 'logged-in' && data.siteTrust?.status === 'verified';
+      invalidateSessionStatus();
+      if (closedAfterLogin) { sessionStatus = 'saved'; renderSidebarStatus(); }
+    }
     if (first) { $('#site-url').value = data.settings.site; $('#browser-choice').value = data.settings.browser || 'chrome'; $('#browser-mode').value = data.settings.browserMode || 'background'; $('#restore-session-on-start').value = data.settings.restoreSessionOnStart ? 'on' : 'off'; $('#download-directory-input').value = data.settings.downloadDirectory || data.directory; $('#download-concurrency').value = data.settings.downloadConcurrency || 2; }
     if (siteInput.value === data.settings.site) showSiteCheck(data.siteTrust);
     if (first) { $('#quota-auto-resume').value = data.settings.quotaAutoResume ? 'on' : 'off'; $('#quota-check-minutes').value = data.settings.quotaCheckMinutes || 30; }

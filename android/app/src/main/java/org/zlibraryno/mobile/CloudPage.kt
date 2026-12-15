@@ -77,12 +77,12 @@ internal fun CloudTabs(model: LibraryModel, count: Int) {
 internal fun CloudSettings(model: LibraryModel) {
     val cloud = model.cloud
     val saved = cloud.saved
-    var form by remember(saved) { mutableStateOf(saved ?: DavConfig()) }
+    var form by remember(saved) { mutableStateOf(saved ?: DavConfig(managed = false)) }
     var password by remember { mutableStateOf("") }
     var forget by remember { mutableStateOf(false) }
     val candidate = form.copy(server = form.server.trim(), folder = form.folder.trim(), user = form.user.trim(),
         pin = form.pin.replace(Regex("[:\\s]"), "").lowercase())
-    val previous = saved != null && saved.copy(covers = candidate.covers) == candidate
+    val previous = saved?.sameConnection(candidate) == true
     var edited by remember(cloud.busy, saved) { mutableStateOf(false) }
     @Composable fun field(label: String, text: String, type: KeyboardType = KeyboardType.Text, change: (String) -> Unit) {
         OutlinedTextField(text, { edited = true; change(it.take(2048)) }, Modifier.fillMaxWidth(), singleLine = true,

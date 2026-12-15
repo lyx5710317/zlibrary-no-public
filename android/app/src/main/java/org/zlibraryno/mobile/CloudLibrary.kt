@@ -162,24 +162,19 @@ internal class CloudLibrary(private val app: LibraryApp, private val scope: Coro
 
     private fun password(config: DavConfig, input: String = ""): String {
         if (input.isNotEmpty()) return input
-        if (saved?.scope() != config.scope()) throw Problem("请填写 WebDAV 应用密码")
-        return config.unlock(prefs.getString("secret", null).orEmpty())
+        val original = saved?.takeIf { it.sameConnection(config) } ?: throw Problem("请填写 WebDAV 应用密码")
+        return original.unlock(prefs.getString("secret", null).orEmpty())
     }
 
     fun connect(config: DavConfig, input: String, save: Boolean, done: () -> Unit) = work("正在测试连接…") {
-        val secret = withContext(Dispatchers.IO) {
+        val (secret, count) = withContext(Dispatchers.IO) {
             config.root()
             val value = password(config, input)
             val client = DavClient(config, value)
-            try {
-                client.list(config.books, children = false)
-            } catch (e: DavMissing) {
-                if (!config.managed) throw e
-                client.list("", children = false)
-            }
-            if (save) config.seal(value) else ""
+            val books = client.bookListing(config)
+            (if (save) config.seal(value) else "") to books.size
         }
-        if (!save) return@work "连接成功，目录可读取"
+        if (!save) return@work "连接成功 · " + (if (config.managed) "Books 子目录" else "当前目录") + " · $count 本"
         checkTransfers()
         val old = saved
         val reset = old?.scope() != config.scope()

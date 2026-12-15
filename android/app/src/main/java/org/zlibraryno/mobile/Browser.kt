@@ -2,6 +2,7 @@ package org.zlibraryno.mobile
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.*
 import kotlinx.coroutines.*
@@ -216,19 +217,22 @@ class SiteReader(private val app: LibraryApp) {
         }
         val view = browser(app, client)
         try {
+            view.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY))
             view.layout(0, 0, 1080, 1920)
             return withTimeoutOrNull(15_000) {
                 view.loadUrl(site)
                 loaded.await()
-                repeat(4) {
-                    delay(350)
+                repeat(10) {
+                    delay(if (it < 3) 350 else 700)
                     if (!app.permitted(site)) return@withTimeoutOrNull UNCONFIRMED
-                    failure?.let { return@withTimeoutOrNull it.account ?: UNCONFIRMED }
+                    failure?.let { return@withTimeoutOrNull it.account ?: it.hint }
                     val label = accountStatus(view, site)
-                    if (label == SIGNED_IN || label == VERIFY || it == 3) return@withTimeoutOrNull label
+                    if (label == SIGNED_IN || label == VERIFY || (label == SIGN_IN && it >= 3) || it == 9)
+                        return@withTimeoutOrNull label
                 }
                 UNCONFIRMED
-            } ?: UNCONFIRMED
+            } ?: "登录检查超时，请检查网络或打开登录页"
         } finally {
             client.release(view)
         }

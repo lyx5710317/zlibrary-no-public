@@ -63,7 +63,7 @@ try {
   await el('options').locator('[name="startup"]').uncheck();
   for (const name of ['metadata', 'covers', 'markdown', 'jsonl']) {
     const input = el('options').locator('[name="' + name + '"]');
-    assert.equal(await input.isChecked(), false);
+    assert.equal(await input.isChecked(), ['metadata', 'covers'].includes(name));
     await input.check();
   }
   await el('options').scrollIntoViewIfNeeded();

@@ -123,6 +123,8 @@ function fill() {
   el('username').value = saved?.username || '';
   el('folder').value = saved?.folder || '/';
   el('managed').checked = !!saved?.managed;
+  el('initial-row').hidden = !!saved;
+  el('initial-info').checked = true;
   el('password').value = '';
   notice('status', !state.available ? '请在桌面正式模式中使用同步。' : saved ? '已保存，可测试连接。' : '尚未配置 WebDAV。');
 }
@@ -263,7 +265,7 @@ el('test').onclick = () => {
   void perform('status', async () => {
     const result = await api('/test', config());
     const space = result.availableBytes === undefined ? '' : '可用空间 ' + size(result.availableBytes) + '。';
-    notice('status', result.message + space + (dirty ? '请保存设置。' : ''), 'success');
+    notice('status', result.message + space + (dirty && !result.mismatch ? '请保存设置。' : ''), result.mismatch ? 'danger' : 'success');
   });
 };
 
@@ -271,11 +273,20 @@ form.onsubmit = event => {
   event.preventDefault();
   if (el('save').disabled) return;
   const next = config();
+  if (!state.settings) next.initialBookInfo = el('initial-info').checked;
   if (state.settings && (state.jobs.length || state.policy.enabled) &&
       (next.managed !== !!state.settings.managed || next.fingerprint !== (state.settings.fingerprint || '')
         || ['server', 'username', 'folder'].some(key => next[key] !== state.settings[key]))
       && !confirm('切换账号、证书、目录或托管模式会重置同步偏好，并清除当前队列和断点。两端书籍都保留。继续保存？')) return;
   void perform('status', async () => {
+    if (!state.settings || next.managed !== !!state.settings.managed || next.folder !== state.settings.folder
+        || next.server !== state.settings.server || next.username !== state.settings.username) {
+      const probe = await api('/test', next);
+      if (probe.mismatch && !confirm(probe.message + '仍要使用当前选择的空目录吗？')) {
+        notice('status', probe.message, 'danger');
+        return;
+      }
+    }
     render(await api('/settings', next), true);
     notice('status', 'WebDAV 设置已保存。', 'success');
   });

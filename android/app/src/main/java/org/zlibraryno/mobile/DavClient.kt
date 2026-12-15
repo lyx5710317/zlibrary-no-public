@@ -67,6 +67,32 @@ internal data class DavConfig(val server: String = "", val folder: String = "/",
 
 internal data class DavFile(val name: String, val folder: Boolean, val size: Long, val etag: String)
 
+internal fun DavConfig.sameConnection(other: DavConfig) =
+    copy(managed = other.managed, covers = other.covers) == other
+
+internal fun DavFile.isBook() = !folder && name.substringAfterLast('.', "").uppercase() in davFormats
+
+/** Inspect the configured level only, probing the alternate level when it could explain an empty shelf. */
+internal suspend fun DavCatalogSource.bookListing(config: DavConfig): List<DavFile> {
+    val selected = try { list(config.books) } catch (e: DavMissing) {
+        if (!config.managed) throw e
+        emptyList()
+    }
+    val books = selected.filter { it.isBook() }
+    if (books.isNotEmpty()) return books
+    val alternate = when {
+        config.managed -> list("")
+        selected.any { it.folder && it.name == "Books" } ->
+            try { list("Books") } catch (_: DavMissing) { emptyList() }
+        else -> emptyList()
+    }
+    val count = alternate.count { it.isBook() }
+    if (count > 0) throw Problem(if (config.managed)
+        "Books 中没有书，当前目录有 $count 本。请关闭「使用托管目录」后保存并同步。"
+        else "当前目录没有书，Books 中有 $count 本。请开启「使用托管目录」后保存并同步。")
+    return books
+}
+
 private fun Element.elements(name: String): List<Element> = buildList {
     var node = firstChild
     while (node != null) {

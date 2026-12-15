@@ -143,7 +143,11 @@ export async function createWebdavSync({ dataDir, demo, credentials, library, ge
       try { secret = await credentials.seal(JSON.stringify({ server, username, fingerprint, password })); }
       catch { throw new SyncError('系统凭据存储不可用，未保存应用密码。'); }
       const keep = sameAccount(data.settings, settings) && data.settings.folder === settings.folder && data.settings.managed === settings.managed;
-      return { ...(keep ? data : empty()), settings, secret };
+      const next = keep ? data : empty();
+      if (!data.settings && input.initialBookInfo === true) {
+        next.policy = syncPolicy({ metadata: true, covers: true });
+      }
+      return { ...next, settings, secret };
     });
     automation.reset();
     return snapshot();
@@ -204,16 +208,32 @@ export async function createWebdavSync({ dataDir, demo, credentials, library, ge
 
   async function test(input) {
     const client = await connect(input);
-    const { self } = await bookSpace(client, input).inspect('', { directory: true });
-    return { message: '连接成功，远程书籍目录可读取。', availableBytes: self.availableBytes };
+    const options = { directory: true, list: true };
+    const selected = await bookSpace(client, input).inspect('', options);
+    const count = selected.items.filter(visibleBook).length;
+    let message = '连接成功 · ' + (input.managed ? 'Books 子目录' : '当前目录') + ' · ' + count + ' 本。';
+    let mismatch = false;
+    if (!count && (input.managed || selected.items.some(item => item.directory && item.name === 'Books'))) {
+      const other = await client.inspect(input.managed ? '' : 'Books', { ...options, optional: true });
+      const found = other?.items.filter(visibleBook).length;
+      if (found) {
+        mismatch = true;
+        message += (input.managed ? '当前目录有 ' : 'Books 子目录有 ') + found + ' 本，请'
+          + (input.managed ? '关闭' : '开启') + '「使用托管目录」后重新测试。';
+      }
+    }
+    return { count, mismatch, message, availableBytes: selected.self.availableBytes };
+  }
+
+  function visibleBook(item) {
+    if (item.directory) return false;
+    try { return !!bookName(item.name); } catch { return false; }
   }
 
   async function list({ folder = '' }) {
     const { items } = await bookSpace(await connect(), data.settings).inspect(folder, { directory: true, list: true });
-    const visible = items.filter(item => {
-      if (item.directory) return item.name !== '.zlibraryno';
-      try { return !!bookName(item.name); } catch { return false; }
-    }).map(({ name, directory, bytes }) => ({ name, directory, bytes }));
+    const visible = items.filter(item => item.directory ? item.name !== '.zlibraryno' : visibleBook(item))
+      .map(({ name, directory, bytes }) => ({ name, directory, bytes }));
     visible.sort((a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name, 'zh-CN'));
     return { folder, items: visible };
   }

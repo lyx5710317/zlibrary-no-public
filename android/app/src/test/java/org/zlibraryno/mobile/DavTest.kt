@@ -21,6 +21,11 @@ class DavTest {
     private val jpeg = byteArrayOf(-1, -40, -1, -39)
 
     @Test fun directoriesAreEncodedAndCredentialsAreScoped() {
+        assertTrue(config.sameConnection(config.copy(managed = false, covers = false)))
+        assertFalse(config.sameConnection(config.copy(user = "another")))
+        assertFalse(config.sameConnection(config.copy(pin = digest)))
+        assertFalse(config.sameConnection(config.copy(folder = "/other")))
+        assertFalse(config.sameConnection(config.copy(server = "https://other.example/")))
         assertEquals("https://cloud.example.net/dav/%E6%88%91%E7%9A%84%E4%B9%A6/", config.root().toString())
         assertEquals("/dav/", config.copy(folder = "/").root().encodedPath)
         assertEquals(config.scope(), config.copy(covers = false).scope())
@@ -38,6 +43,24 @@ class DavTest {
         assertEquals("192.168.0.1", config.copy(server = "https://192.168.0.1", pin = digest).root().host)
         assertFalse(DavConfig.isLan("192.168.0.1.example.org"))
         assertFalse(DavConfig.isLan("172.32.0.1"))
+    }
+
+    @Test fun emptyShelfSuggestsCorrectModeWithoutDownloading() = runBlocking {
+        val book = DavFile(name, false, 10L, "")
+        val dirs = mutableMapOf("" to List(19) { book.copy(name = "$it.epub") })
+        val source = object : DavCatalogSource {
+            override suspend fun list(relative: String, children: Boolean) = dirs[relative] ?: throw DavMissing()
+            override suspend fun asset(relative: String, hash: String, limit: Int): ByteArray = error("unexpected download")
+        }
+        val flat = config.copy(managed = false)
+        assertEquals(19, source.bookListing(flat).size)
+        assertTrue(runCatching { source.bookListing(config) }.exceptionOrNull()?.message.orEmpty().contains("19 本"))
+        dirs[""] = listOf(DavFile("Books", true, 0L, ""))
+        dirs["Books"] = listOf(book)
+        assertTrue(runCatching { source.bookListing(flat) }.exceptionOrNull()?.message.orEmpty().contains("开启"))
+        assertEquals(listOf(book), source.bookListing(config))
+        dirs["Books"] = emptyList()
+        assertTrue(source.bookListing(flat).isEmpty())
     }
 
     @Test fun listingRejectsEscapesAndNonDavDocuments() {
@@ -90,6 +113,7 @@ class DavTest {
                 folder -> files.filterKeys { it.startsWith("$folder/") }.map { (path, data) ->
                     DavFile(path.substringAfterLast('/'), false, data.size.toLong(), "")
                 }
+                "" -> listOf(DavFile("Books", true, -1, ""))
                 else -> error("unexpected listing $relative")
             }
         }

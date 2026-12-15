@@ -119,7 +119,7 @@ export async function buildSyncPlan({ library, client, index, policy, jobs, ids,
       } else if (record && record.relative === remoteFile.name) {
         const sameLocal = syncLabel(record, file) === 'synced';
         const sameRemote = remoteFile.etag && remoteFile.etag === record.etag && remoteFile.bytes === record.bytes;
-        status = (record.invalidated || !remoteFile.etag) && remoteFile.bytes === record.bytes && sameLocal ? 'unchecked'
+        status = (record.invalidated || !record.etag || !remoteFile.etag) && remoteFile.bytes === record.bytes && sameLocal ? 'unchecked'
           : sameLocal && sameRemote ? 'same' : sameLocal ? 'remoteChanged' : sameRemote ? 'localChanged' : 'conflict';
       } else {
         status = remoteFile.bytes === file.bytes && candidates.length === 1 && localGroups.get(key).length === 1

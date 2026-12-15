@@ -343,6 +343,10 @@ try {
     assert.equal(await status.isVisible(), true);
     const [darkRed, darkGreen] = await dotColor();
     assert.ok(darkGreen > darkRed, 'Confirmed running dot should remain green in the dark theme');
+    browserOpen = false;
+    accountStatus = 'not-open';
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expectStatus('上次已登录', 'neutral');
     await page.evaluate(() => window.scrollTo(0, 0));
     const longFooter = await footerLayout();
     const settingsBottom = await page.locator('#view-settings').evaluate(view => view.getBoundingClientRect().bottom);
