@@ -4,13 +4,13 @@
 
 这是独立的非官方项目。请只获取你有权下载的书籍。
 
-**[桌面 1.1.16 · Android 0.3.2 验证版](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.16)**　2026 年 12 月 14 日
+**[桌面 1.1.17 · Android 0.3.3 验证版](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.17)**　2026 年 12 月 15 日
 
-| [Windows x64 · EXE](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.16/ZlibraryNo-1.1.16-windows-x64-setup.exe) | [macOS Apple Silicon · DMG](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.16/ZlibraryNo-1.1.16-macos-arm64.dmg) | [Android 10+ · APK](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.16/ZlibraryNo-0.3.2-android-validation.apk) |
+| [Windows x64 · EXE](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.17/ZlibraryNo-1.1.17-windows-x64-setup.exe) | [macOS Apple Silicon · DMG](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.17/ZlibraryNo-1.1.17-macos-arm64.dmg) | [Android 10+ · APK](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.17/ZlibraryNo-0.3.3-android-validation.apk) |
 | :---: | :---: | :---: |
 | 约 310 MB | 约 139 MB | 约 5 MB |
 
-[SHA-256 校验文件](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.16/SHA256SUMS.txt) · [安装与升级](#安装与启动) · [首次登录](#首次使用) · [手机取书](#手机与-boox) · [Agent 安装](#让-agent-协助安装) · [配置 MCP](#配置本机-mcp) · [转换与导出](#离线转换与导出)
+[SHA-256 校验文件](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.17/SHA256SUMS.txt) · [安装与升级](#安装与启动) · [首次登录](#首次使用) · [手机取书](#手机与-boox) · [Agent 安装](#让-agent-协助安装) · [配置 MCP](#配置本机-mcp) · [转换与导出](#离线转换与导出)
 
 ![桌面 1.1.16 的书库网格，可按作者、格式与添加时间查找书籍](docs/images/readme-library.png)
 
@@ -31,11 +31,11 @@
 
 ## 安装与启动
 
-从[本次发布页](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.16)下载对应文件和同页的 `SHA256SUMS.txt`。Windows 用 `Get-FileHash 文件名 -Algorithm SHA256`，macOS 用 `shasum -a 256 文件名`。与清单中同名文件的摘要一致后再安装。
+从[本次发布页](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.17)下载对应文件和同页的 `SHA256SUMS.txt`。Windows 用 `Get-FileHash 文件名 -Algorithm SHA256`，macOS 用 `shasum -a 256 文件名`。与清单中同名文件的摘要一致后再安装。
 
 - **Windows x64**　运行 `.exe`。安装包未签名。使用过 MCP 的用户请先退出桌面应用和相关客户端。升级后打开「AI 配置 → MCP 连接」，重新复制一次配置。旧版升级若提示目录占用，请查阅[升级说明](docs/RELEASING.md#当前验证版本)。
 - **macOS Apple Silicon**　打开 `.dmg`，将应用拖到「应用程序」。应用使用临时签名，未公证。下载、书库、WebDAV 和 MCP 可用。随包 OCR、部分 Kindle 格式转换和本地语义模型以 Windows x64 版为准。
-- **Android 10 及以上**　在手机或兼容的 BOOX 上打开 APK。版本代码 12，使用与上一轮 0.3.1 相同的本机验证签名。签名不同时无法覆盖安装，请先保留原应用和数据。
+- **Android 10 及以上**　在手机或兼容的 BOOX 上打开 APK。版本代码 13，使用与上一轮 0.3.2 相同的本机验证签名。签名不同时无法覆盖安装，请先保留原应用和数据。
 
 <details>
 <summary>历史镜像、指定提交构建与本地网页版</summary>
@@ -59,12 +59,12 @@ npm run start:background
 
 将下面这段交给能操作你电脑或本地终端的 Agent。安装与 MCP 配置是两步，先确认应用能够打开。
 
-> 请帮我安装 ZlibraryNo 桌面验证版。先确认本机系统和架构，从 GitHub 仓库 `lyx5710317/zlibrary-no-public` 的 v1.1.16 发布页下载对应的 EXE 或 DMG，以及同一版本的 `SHA256SUMS.txt`。告诉我签名情况，核对同名文件的 SHA-256。校验通过后打开安装器，遇到系统确认时由我处理。装好后启动应用，打开「AI 配置 → MCP 连接」，先等我确认授权范围。
+> 请帮我安装 ZlibraryNo 桌面验证版。先确认本机系统和架构，从 GitHub 仓库 `lyx5710317/zlibrary-no-public` 的 v1.1.17 发布页下载对应的 EXE 或 DMG，以及同一版本的 `SHA256SUMS.txt`。告诉我签名情况，核对同名文件的 SHA-256。校验通过后打开安装器，遇到系统确认时由我处理。装好后启动应用，打开「AI 配置 → MCP 连接」，先等我确认授权范围。
 
 使用 GitHub CLI 下载 Windows 安装包和校验文件时，可执行下面的命令。macOS 将文件名后缀 `windows-x64-setup.exe` 换为 `macos-arm64.dmg`。
 
 ```sh
-gh release download v1.1.16 --repo lyx5710317/zlibrary-no-public --pattern ZlibraryNo-1.1.16-windows-x64-setup.exe --pattern SHA256SUMS.txt --dir zlibraryno-setup
+gh release download v1.1.17 --repo lyx5710317/zlibrary-no-public --pattern ZlibraryNo-1.1.17-windows-x64-setup.exe --pattern SHA256SUMS.txt --dir zlibraryno-setup
 ```
 
 进入 `zlibraryno-setup` 目录，按[安装说明](#安装与启动)核对摘要。校验不符时停止安装。 [从源码构建](#开发与测试)
@@ -149,9 +149,9 @@ MCP 通过本机 `stdio` 把 Agent 接到桌面应用。ZlibraryNo 和客户端�
 
 #### 随书同步与托管目录
 
-桌面端在「设置 → 同步 → 同步偏好 → 随书同步」选择内容。开发版首次配置默认勾选元数据和封面，现有配置沿用原选择。Markdown 和 JSONL 默认关闭。保存后对手动和自动传书都生效。传书时只带上已有的内容，不会自动运行 OCR、转换或导出。
+桌面端在「设置 → 同步 → 同步偏好 → 随书同步」选择内容。首次配置默认勾选元数据和封面，现有配置沿用原选择。Markdown 和 JSONL 默认关闭。保存后对手动和自动传书都生效。传书时只带上已有的内容，不会自动运行 OCR、转换或导出。
 
-**连接成功却显示 0 本？** 如果原书直接放在所选目录，两端都关闭「使用托管目录」。如果原书在 `Books` 子目录内，两端都选它的父目录并开启托管模式。在手机上点「保存并同步」。Android 0.3.2 切换模式时需再填一次应用密码。
+**连接成功却显示 0 本？** 如果原书直接放在所选目录，两端都关闭「使用托管目录」。如果原书在 `Books` 子目录内，两端都选它的父目录并开启托管模式。在手机上点「保存并同步」。Android 0.3.3 只切换托管模式时可沿用原密码。测试连接会显示当前目录的书籍数量，目录为空时也会检查另一种模式。
 
 | 选项 | 同步内容 |
 | --- | --- |
@@ -169,7 +169,7 @@ MCP 通过本机 `stdio` 把 Agent 接到桌面应用。ZlibraryNo 和客户端�
 
 ### 手机与 BOOX
 
-[下载 Android 0.3.2 验证包](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.16/ZlibraryNo-0.3.2-android-validation.apk)。不使用网盘时，点「书库 → 本机 → ＋ 导入」选择手机里的电子书。点封面可以打开阅读器、使用纯文字阅读或传书。
+[下载 Android 0.3.3 验证包](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.17/ZlibraryNo-0.3.3-android-validation.apk)。不使用网盘时，点「书库 → 本机 → ＋ 导入」选择手机里的电子书。点封面可以打开阅读器、使用纯文字阅读或传书。
 
 | 本机书库 · 封面模式 | 书籍详情 · 阅读与传书 | 书库同步 · WebDAV |
 | :---: | :---: | :---: |
@@ -178,8 +178,10 @@ MCP 通过本机 `stdio` 把 Agent 接到桌面应用。ZlibraryNo 和客户端�
 1. **电脑上传**　在桌面「设置 → 同步」连接 WebDAV，开启随书同步的元数据和封面，再从书库上传书籍。已有书籍可按上文补传附属文件。
 2. **手机连接**　进入「书库 → 云端 → WebDAV 设置」，或从右上角齿轮进入「书库同步」。填写相同的 HTTPS 服务器和目录，核对托管模式，输入有读取权限的账号和应用密码。使用托管目录时选择 `Books` 的上一级目录。点「测试连接」，再点「保存并同步」。
 3. **按需阅读**　点云端页右上角刷新。默认只取清单、书目和封面。关闭「同步封面」可进一步节省流量。点书籍后选「下载到本机」，完成后可离线「打开阅读」，也可选「传书 → 传到 BOOX · 局域网」。
-4. **手机上传**　在「本机」打开书籍详情，点「上传到 WebDAV」，核对目标后确认。上传需要写入权限，支持原书、基本书目和可用封面。遇到同名文件会核对内容，有差异时另存。随后可从桌面端「从 WebDAV 导入」取回。
-5. **换设备续读**　TXT 和 EPUB 可用「纯文字阅读」，本机会记住阅读位置。在「阅读进度」中点「读取网盘进度」，核对后选择「上传本机进度」。在另一台设备下载同一个文件，读取进度并点「采用网盘进度」。使用外部阅读器时可手动记录已读百分比、章节或页码。
+4. **批量下载**　在「云端」点「多选」或长按封面，勾选书籍后点「下载所选」。可以先搜索或筛选，再点「全选」。已下载和队列中的书籍会自动跳过。
+5. **清理手机空间**　在书籍详情里点「删除本机文件」并确认，可删除应用下载的副本，电脑和网盘上的书会保留。「移除记录，保留文件」只移除书库记录。外部导入的文件仅支持移除记录。
+6. **手机上传**　在「本机」打开书籍详情，点「上传到 WebDAV」，核对目标后确认。上传需要写入权限，支持原书、基本书目和可用封面。遇到同名文件会核对内容，有差异时另存。随后可从桌面端「从 WebDAV 导入」取回。
+7. **换设备续读**　TXT 和 EPUB 可用「纯文字阅读」，本机会记住阅读位置。在「阅读进度」中点「读取网盘进度」，核对后选择「上传本机进度」。在另一台设备下载同一个文件，读取进度并点「采用网盘进度」。使用外部阅读器时可手动记录已读百分比、章节或页码。
 
 运行 Android 10 及以上系统的 BOOX 可安装同一验证包，按手机步骤直连 WebDAV。只需收书时仍可用 BOOXDrop。断开 WebDAV 会清除连接和云端书目缓存，已下载文件、本机进度和网盘原件都会保留。[使用说明](docs/ANDROID_0.3.1.md) · [0.3.2 更新与审计记录](docs/AUDIT_2026-12-14.md)
 

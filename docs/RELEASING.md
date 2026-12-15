@@ -2,13 +2,13 @@
 
 ## 当前验证版本
 
-[桌面 1.1.16 和 Android 0.3.2](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.16) 共用一份 [SHA-256 校验清单](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.16/SHA256SUMS.txt)。构建源码为 [55cec47](https://github.com/lyx5710317/zlibrary-no-public/commit/55cec471ddc1d4ffed7d1b08622f4362433e3ad1)。[审计与验证记录](AUDIT_2026-12-14.md)
+[桌面 1.1.17 和 Android 0.3.3](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.17) 共用一份 [SHA-256 校验清单](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.17/SHA256SUMS.txt)。构建源码为 [c798ca9](https://github.com/lyx5710317/zlibrary-no-public/commit/c798ca9a4da9ed634078db078cb09c94dd84e50d)。[自动化检查](https://github.com/lyx5710317/zlibrary-no-public/actions/runs/49484139127)
 
 | 验证包 | 发布检查 |
 | --- | --- |
-| Windows x64 | 未签名。同一安装包通过[全新安装和升级验收](https://github.com/lyx5710317/zlibrary-no-public/actions/runs/49213436397)，升级基线为 1.1.0 |
-| macOS Apple Silicon | 应用为临时签名，DMG 未签名，未公证。通过[双平台构建](https://github.com/lyx5710317/zlibrary-no-public/actions/runs/49212492533)和[附件校验](https://github.com/lyx5710317/zlibrary-no-public/actions/runs/49213790791) |
-| Android 10+ | 版本代码 12。本机验证签名与 0.3.1 一致。47 项单元测试通过，Android 10 模拟器断网导入 8 本 EPUB，检查封面、详情和 WebDAV 设置 |
+| Windows x64 | 未签名。同一安装包通过[全新安装和升级验收](https://github.com/lyx5710317/zlibrary-no-public/actions/runs/49485030907)，升级基线为 1.1.16 |
+| macOS Apple Silicon | 应用为临时签名，DMG 未签名，未公证。通过[双平台构建](https://github.com/lyx5710317/zlibrary-no-public/actions/runs/49484141027)和[附件校验](https://github.com/lyx5710317/zlibrary-no-public/actions/runs/49485803903) |
+| Android 10+ | 版本代码 13。验证签名与 0.3.2 一致。50 项单元测试通过。索尼真机已验证登录后下载 EPUB、WebDAV 批量取书和全选跳过已下载文件。 |
 
 同一版同时发布 Android 时，在 `android/` 中运行 `gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleValidation`。用 Android SDK 的 `apksigner verify --print-certs` 对照前一版证书，用 `aapt dump badging` 检查包名、版本代码和最低系统。将 APK 的 SHA-256 追加到桌面构建生成的清单中。发布前逐个核对上传后的三个安装包和清单摘要。验证签名仅用于测试。
 
