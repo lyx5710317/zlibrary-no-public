@@ -165,7 +165,7 @@ MCP 通过本机 `stdio` 把 Agent 接到桌面应用。ZlibraryNo 和客户端�
 
 **局域网 NAS**　使用局域网 IPv4 的 HTTPS 地址时，设置页会出现可选的「NAS 证书指纹」。证书验证正常时留空。如果 NAS 使用私有证书，请先通过可信的管理端独立核对 WebDAV 服务所用证书的 SHA-256 指纹，再填写指纹和应用密码。证书变化后连接会停止，需核实新证书并重新填写密码。切换指纹会重置同步偏好和队列。
 
-### 手机与 BOOX
+### 安卓版本
 
 [下载 Android 0.3.3 验证包](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.17/ZlibraryNo-0.3.3-android-validation.apk)。点「书库 → 本机 → ＋ 导入」可添加手机已有的电子书。点封面进入详情，可以打开阅读器、传书，或对 TXT 和 EPUB 使用纯文字阅读。
 
