@@ -109,7 +109,7 @@ fun SearchPage(model: LibraryModel, rows: List<Entry>, download: (Book) -> Unit)
                         modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
                     TextButton(onClick = model::resetSearch) { Text("收起") }
                 }
-                if (model.searching) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (model.searching) LoadingLine("正在搜索…")
             }
             val problem = model.problem
             if (problem != null) item {
@@ -222,16 +222,30 @@ private fun PaintedCover(title: String, index: Int) {
 
 @Composable
 fun Cover(book: Book, modifier: Modifier) {
-    Box(modifier.clip(RoundedCornerShape(3.dp)).clearAndSetSemantics {}) {
+    val ink = LocalPaper.current
+    val filter = remember(ink) {
+        if (ink) ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }) else null
+    }
+    Box(modifier.clip(RoundedCornerShape(3.dp)).clearAndSetSemantics {}
+        .then(if (ink) Modifier.border(1.dp, Color.Black, RoundedCornerShape(3.dp)) else Modifier)) {
         val index = if (book.sample) ((book.id.substringAfterLast('/').toIntOrNull() ?: 1) - 1).mod(6)
             else book.title.hashCode().mod(6)
         var loaded by remember(book.cover) { mutableStateOf(false) }
-        if (!loaded) PaintedCover(book.title, index)
+        if (!loaded && ink) {
+            BoxWithConstraints(Modifier.fillMaxSize().background(Color.White)) {
+                val size = with(androidx.compose.ui.platform.LocalDensity.current) {
+                    (maxWidth * .16f).coerceIn(7.dp, 17.dp).toSp()
+                }
+                Text(book.title, Modifier.padding(maxWidth * .08f), fontSize = size, fontWeight = FontWeight.Bold,
+                    color = Color.Black, lineHeight = size * 1.25f, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(maxHeight * .09f).background(Color.Black))
+            }
+        } else if (!loaded) PaintedCover(book.title, index)
         if (book.cover.isNotBlank()) {
             AsyncImage(book.cover, null, Modifier.fillMaxSize()
                 .then(if (loaded) Modifier.background(palette.surfaceContainer) else Modifier),
                 onSuccess = { loaded = true }, onError = { loaded = false },
-                contentScale = ContentScale.Fit)
+                colorFilter = filter, contentScale = ContentScale.Fit)
         }
     }
 }

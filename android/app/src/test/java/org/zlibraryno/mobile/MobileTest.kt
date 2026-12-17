@@ -15,6 +15,33 @@ import javax.xml.parsers.DocumentBuilderFactory
 import org.w3c.dom.Document
 
 class MobileTest {
+    @Test fun continueReadingChoosesTheLatestSavedLocalVersionOnlyOnUnfilteredShelf() {
+        val first = Entry(Book("a", "同名书", "", "EPUB", ""), status = Status.SAVED, uri = "content://a", opened = 11)
+        val latest = first.copy(book = first.book.copy(id = "dav-b"), uri = "content://b", opened = 22)
+        val rows = listOf(first, latest, first.copy(uri = null, opened = 34),
+            first.copy(opened = null), first.copy(status = Status.FAILED, opened = 45))
+        assertEquals(latest, recentBook(rows, false, "", ShelfFilter()))
+        assertEquals(first, recentBook(rows - latest, false, "", ShelfFilter()))
+        assertNull(recentBook(rows.drop(2), false, "", ShelfFilter()))
+        assertNull(recentBook(rows, true, "", ShelfFilter()))
+        assertNull(recentBook(rows, false, "同名", ShelfFilter()))
+        assertNull(recentBook(rows, false, "", ShelfFilter(recent = true)))
+        assertNull(recentBook(rows, false, "", ShelfFilter(format = "EPUB")))
+    }
+
+    @Test fun resumeUsesTheLastReaderAndOnlyInfersLegacyTextPositionsFromBlocks() {
+        val book = Book("x", "阅读记录", "", "EPUB", "")
+        val entry = Entry(book, fingerprint = localDigest("a".repeat(64)))
+        val point = ReadingPoint(31, "第 4 段", 3)
+        assertTrue(entry.resumeInTextReader(true, null))
+        assertTrue(entry.resumeInTextReader(null, point))
+        assertTrue(entry.copy(book = book.copy(format = "TXT")).resumeInTextReader(true, point))
+        assertFalse(entry.resumeInTextReader(false, point))
+        assertFalse(entry.resumeInTextReader(null, ReadingPoint(50, "第 4 页")))
+        assertFalse(entry.copy(fingerprint = null).resumeInTextReader(true, point))
+        assertFalse(entry.copy(book = book.copy(format = "PDF")).resumeInTextReader(true, point))
+    }
+
     @Test fun cancelledCopyStopsBeforeWritingRemainder() = runBlocking {
         val source = ByteArray(210_000) { 9 }
         val target = java.io.ByteArrayOutputStream()
@@ -284,6 +311,15 @@ class MobileTest {
             file.writeBytes(sampleFile(book))
             validateFile(file, "EPUB")
             val sample = file.readBytes()
+            java.util.zip.ZipOutputStream(file.outputStream()).use { out ->
+                out.putNextEntry(java.util.zip.ZipEntry("mimetype"))
+                out.write("application/epub+zip".toByteArray())
+                out.closeEntry()
+                out.putNextEntry(java.util.zip.ZipEntry("META-INF/container.xml"))
+                out.write("""<container><rootfiles><rootfile full-path="missing.opf"/></rootfiles></container>""".toByteArray())
+                out.closeEntry()
+            }
+            assertThrows(Problem::class.java) { validateFile(file, "EPUB") }
             for (mime in listOf("application/epub+zip\n", null, "application/zip")) {
                 java.util.zip.ZipInputStream(sample.inputStream()).use { input ->
                     java.util.zip.ZipOutputStream(file.outputStream()).use { out ->
@@ -314,5 +350,33 @@ class MobileTest {
         } finally {
             file.delete()
         }
+    }
+
+    @Test fun downloadNameNeverCutsASurrogatePair() {
+        val title = "书".repeat(64) + "😀附录"
+        val name = fileName(Book("1", title, "", "EPUB", ""))
+        assertEquals(name, name.toByteArray().decodeToString())
+        assertTrue(name.endsWith(".epub"))
+        assertTrue(name.toByteArray().size <= 255)
+    }
+
+    @Test fun publishedFileRetriesOnlyTheIndexAndRetainsRecoveryDataOnFailure() = runBlocking {
+        val writing = Entry(Book("dav-test", "test", "", "TXT", "webdav:dav-test"),
+            status = Status.RUNNING, uri = "content://media/external/downloads/7",
+            fingerprint = localDigest("a".repeat(64)), cloudRequest = "{}")
+        val attempts = mutableListOf<Entry>()
+        writing.recordPublication {
+            attempts.add(it)
+            if (attempts.size == 1) throw java.io.IOException("temporary write error")
+        }
+        assertEquals(2, attempts.size)
+        assertEquals(attempts.first(), attempts.last())
+        assertEquals(Status.SAVED, attempts.last().status)
+        assertEquals(writing.uri, attempts.last().uri)
+        assertNull(attempts.last().cloudRequest)
+        val failure = runCatching { writing.recordPublication { throw java.io.IOException("disk full") } }
+        assertTrue(failure.exceptionOrNull() is PublishedFilePendingIndex)
+        assertEquals(Status.RUNNING, writing.status)
+        assertNotNull(writing.uri)
     }
 }

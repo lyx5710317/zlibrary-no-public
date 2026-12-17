@@ -49,6 +49,7 @@ fun SettingsPage(model: LibraryModel) {
             ?: "连接桌面书库，按需下载到本机。") {
             OutlinedButton(onClick = { model.cloud.settings = true }) { Text("WebDAV 设置") }
         }
+        DisplaySettings(model)
         Column(Modifier.fillMaxWidth().background(palette.surface, panelShape).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("站点地址", fontWeight = FontWeight.Bold)

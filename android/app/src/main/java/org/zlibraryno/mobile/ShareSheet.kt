@@ -96,7 +96,7 @@ internal fun ShareSheet(sharing: BookSharing, row: Entry, relink: () -> Unit) {
                     Text(sharing.error, color = palette.error)
                     Button(relink) { Text("重新关联文件") }
                 } else {
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    LoadingLine()
                     Muted("正在核对原文件…")
                 }
                 return@Column

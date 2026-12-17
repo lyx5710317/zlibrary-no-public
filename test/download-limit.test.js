@@ -4,11 +4,11 @@ import { mkdtemp, rm, readFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { DownloadQueue } from '../src/queue.js';
+import { until, waitForIdle } from './fixtures/queue.js';
 import { downloadLimitFromText, downloadLimitError, readDownloadNotice } from '../src/download-limit.js';
 import { downloadHttpError } from '../src/download-errors.js';
 
 const book = id => ({ title: 'Fixture ' + id, url: 'https://fixture.example/book/' + id + '/hash', format: 'EPUB' });
-const until = async predicate => { for (let i = 0; i < 300; i++) { if (predicate()) return; await new Promise(resolve => setTimeout(resolve, 5)); } throw new Error('Fixture condition timed out'); };
 async function setup(t, download, options = {}) {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'zlib-quota-'));
   const queue = new DownloadQueue({ file: path.join(directory, 'queue.json'), directory, provider: { download }, delayMs: 0, ...options });
@@ -44,13 +44,13 @@ test('quota exhaustion leaves the whole queue pending without retrying subsequen
   let full = true, calls = 0;
   const queue = await setup(t, async () => { calls++; if (full) throw downloadLimitFromText('999/999 每日限额'); return { filename: 'fixture.epub', bytes: 42 }; });
   await queue.add([book(1), book(2), book(3)]);
-  await until(() => !queue.busy);
+  await waitForIdle(queue);
   assert.equal(calls, 1); assert.equal(queue.paused, true);
   assert.deepEqual(queue.jobs.map(job => job.status), ['queued', 'queued', 'queued']);
   assert.equal(queue.snapshot().autoPause.kind, 'quota');
   await queue.add([book(4)]);
   assert.equal(queue.paused, true); assert.equal(calls, 1, 'Adding a book must not silently reopen an account-blocked queue');
-  full = false; await queue.action('resume'); await until(() => !queue.busy);
+  full = false; await queue.action('resume'); await waitForIdle(queue);
   assert.equal(calls, 5); assert.equal(queue.autoPause, null);
   assert.ok(queue.jobs.every(job => job.status === 'completed'));
   assert.ok(queue.jobs.every(job => !job.autoPause));
@@ -60,14 +60,14 @@ test('HTTP 429 pauses as an ambiguous request limit rather than claiming daily q
   let calls = 0;
   const queue = await setup(t, async () => { calls++; throw downloadHttpError(429); });
   await queue.add([book(1), book(2)]);
-  await until(() => !queue.busy);
+  await waitForIdle(queue);
   assert.equal(calls, 1); assert.equal(queue.snapshot().autoPause.kind, 'request-limit');
   assert.match(queue.lastError, /可能是/); assert.ok(queue.jobs.every(job => job.status === 'queued'));
 });
 
 test('plain failures that mention checking quota never stop other books', async t => {
   const queue = await setup(t, async b => { if (b.title.endsWith('1')) throw new Error('请检查下载额度或该版本是否允许下载'); return { filename: 'fixture.epub', bytes: 42 }; });
-  await queue.add([book(1), book(2)]); await until(() => !queue.busy);
+  await queue.add([book(1), book(2)]); await waitForIdle(queue);
   assert.deepEqual(queue.jobs.map(job => job.status), ['failed', 'completed']);
   assert.equal(queue.autoPause, null); assert.equal(queue.paused, false);
 });
@@ -89,7 +89,7 @@ test('in-flight bytes finish, unopened requests abort, and no further jobs start
     });
   }, { concurrency: 3 });
   await queue.add([book(1), book(2), book(3), book(4), book(5)]);
-  await until(() => !queue.busy);
+  await waitForIdle(queue);
   assert.equal(queue.jobs[0].status, 'completed'); assert.equal(queue.jobs[0].bytes, 42);
   assert.ok(queue.jobs.slice(1).every(job => job.status === 'queued'));
   assert.ok(!requests.includes('Fixture 4') && !requests.includes('Fixture 5'));
@@ -99,7 +99,7 @@ test('in-flight bytes finish, unopened requests abort, and no further jobs start
 test('auto pause metadata survives restart even if the triggering record was removed', async t => {
   let calls = 0;
   const queue = await setup(t, async () => { calls++; throw downloadLimitError(); });
-  await queue.add([book(1), book(2)]); await until(() => !queue.busy);
+  await queue.add([book(1), book(2)]); await waitForIdle(queue);
   await queue.action('cancel', queue.jobs[0].id); await queue.action('clear');
   assert.equal(queue.jobs.length, 1); assert.ok(!queue.jobs[0].autoPause);
   const restarted = new DownloadQueue({ file: queue.file, directory: queue.directory, provider: queue.provider, delayMs: 0 });
@@ -122,7 +122,7 @@ test('quota pause preserves a confirmed native download with unavailable byte pr
     throw downloadLimitError();
   }, { concurrency: 2 });
   await queue.add([book(1), book(2), book(3)]);
-  await until(() => !queue.busy);
+  await waitForIdle(queue);
   assert.equal(queue.jobs[0].status, 'completed');
   assert.ok(queue.jobs.slice(1).every(job => job.status === 'queued'));
   assert.equal(queue.paused, true);
@@ -131,7 +131,7 @@ test('quota pause preserves a confirmed native download with unavailable byte pr
 test('local resume and retry cannot override an account-wide auto pause', async t => {
   const source = { id: 'list', title: 'Fixture list' };
   const queue = await setup(t, async () => { throw downloadLimitError(); });
-  await queue.add([book(1), book(2)], { source }); await until(() => !queue.busy);
+  await queue.add([book(1), book(2)], { source }); await waitForIdle(queue);
   await queue.action('batch-pause', 'list'); await queue.action('batch-resume', 'list');
   assert.equal(queue.paused, true); assert.match(queue.lastError, /额度已用完/);
   await queue.action('cancel', queue.jobs[0].id); await queue.action('retry', queue.jobs[0].id);

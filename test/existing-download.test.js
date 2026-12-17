@@ -5,7 +5,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { declaredBytes, findExistingDownload } from '../src/existing-download.js';
-import { bookFilename, reserveFilename } from '../src/download-name.js';
+import { bookFilename, booklistFolder, reserveFilename } from '../src/download-name.js';
 import { LibraryProvider } from '../src/provider.js';
 
 const book = { title: 'Fixture Book', author: 'Test Author', year: '2020', format: 'EPUB', size: '1 MB' };
@@ -21,6 +21,22 @@ test('declaredBytes parses common website sizes', () => {
   assert.equal(declaredBytes('4.28 MB'), Math.round(4.28 * 1024 ** 2));
   assert.equal(declaredBytes('1,024 KB'), 1024 * 1024);
   assert.equal(declaredBytes(''), 0);
+});
+
+test('long Unicode book titles, author names and booklist paths keep valid characters', () => {
+  for (const metadata of [
+    { title: 'a'.repeat(174) + '📖', format: 'EPUB' },
+    { title: '书', author: 'a'.repeat(63) + '📖', year: 'b'.repeat(23) + '📖', format: 'PDF' },
+  ]) {
+    const name = bookFilename(metadata);
+    assert.ok(name.isWellFormed());
+    assert.doesNotMatch(name, /\uFFFD/u);
+  }
+  const title = '书目.'.repeat(53);
+  const folder = booklistFolder(title);
+  assert.ok(Buffer.byteLength(folder) <= 255);
+  assert.notEqual(folder, booklistFolder(title + '二'));
+  assert.equal(booklistFolder(folder), folder);
 });
 
 test('findExistingDownload reuses a valid current canonical or numbered file', async () => {

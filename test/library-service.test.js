@@ -177,10 +177,22 @@ test('embedded demo service sends progress to opt-in clients and a full queue on
     assert.deepEqual((await legacyEvents()).data.jobs, []);
     const result = await post(service, 'search', { query: 'Pride' });
     await post(service, 'queue/add', { books: result.books });
-    const running = await events();
-    assert.equal(running.type, 'queue');
-    assert.equal(running.data.jobs[0].status, 'running');
-    assert.equal((await legacyEvents()).type, 'queue');
+    // Slow journal writes can span the SSE coalescing window. Both streams
+    // may publish a queued snapshot before the running snapshot.
+    async function nextRunning(next) {
+      let snapshot = await next();
+      assert.equal(snapshot.type, 'queue');
+      if (snapshot.data.jobs[0].status === 'queued') {
+        const id = snapshot.data.jobs[0].id;
+        snapshot = await next();
+        assert.equal(snapshot.type, 'queue');
+        assert.equal(snapshot.data.jobs[0].id, id);
+      }
+      assert.equal(snapshot.data.jobs[0].status, 'running');
+      return snapshot;
+    }
+    const running = await nextRunning(events);
+    assert.equal((await nextRunning(legacyEvents)).data.jobs[0].id, running.data.jobs[0].id);
     assert.equal(service.isWorking(), true);
     const reportProgress = await downloadStarted.promise;
     reportProgress({ message: 'fixture transfer', receivedBytes: 100, totalBytes: 200, percent: 50 });

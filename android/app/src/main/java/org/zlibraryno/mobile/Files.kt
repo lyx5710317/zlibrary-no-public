@@ -26,7 +26,7 @@ fun mime(format: String) = when (format) {
 
 fun fileName(book: Book): String {
     val name = book.title.replace(Regex("""[\\/:*?"<>|\p{Cntrl}]"""), "_").trim(' ', '.').take(65)
-    return name.ifBlank { "电子书" } + "." + book.format.lowercase()
+    return name.dropLastWhile { it.isHighSurrogate() }.ifBlank { "电子书" } + "." + book.format.lowercase()
 }
 
 fun validateFile(file: File, format: String) {
@@ -40,11 +40,12 @@ fun validateFile(file: File, format: String) {
         "EPUB" -> runCatching {
             ZipFile(file).use { archive ->
                 val type = archive.part("mimetype", 128)?.decodeToString()?.removePrefix("\uFEFF")?.trim()
-                if (type == "application/epub+zip") archive.getEntry("META-INF/container.xml") != null
-                else if (archive.getEntry("mimetype") != null) false
-                else {
+                if (archive.getEntry("mimetype") != null && type != "application/epub+zip") return@use false
+                val path = archive.xml("META-INF/container.xml").tags("rootfile").first().getAttribute("full-path")
+                val packageFile = archive.getEntry(path) ?: return@use false
+                if (packageFile.isDirectory || packageFile.size <= 0) return@use false
+                if (type == "application/epub+zip") true else {
                     // Older EPUBs sometimes omit mimetype. Require the actual package and reading order.
-                    val path = archive.xml("META-INF/container.xml").tags("rootfile").first().getAttribute("full-path")
                     val doc = archive.xml(path)
                     doc.documentElement.localName == "package" && doc.tags("manifest").any() &&
                         doc.tags("spine").any() && doc.tags("itemref").any()
@@ -90,6 +91,20 @@ suspend fun copyStream(input: InputStream, output: OutputStream, report: (Long) 
     return bytes
 }
 
+// Once MediaStore has published the file, a failed database write must not
+// replace the recoverable RUNNING entry (with its URI) with a retryable failure.
+internal class PublishedFilePendingIndex(cause: Exception) : Exception(cause)
+
+internal suspend fun Entry.recordPublication(put: suspend (Entry) -> Unit) {
+    val saved = copy(status = Status.SAVED, downloaded = System.currentTimeMillis(), cloudRequest = null)
+    try {
+        put(saved)
+    } catch (_: Exception) {
+        // Only repeat the idempotent Room upsert, never the file or network operation.
+        try { put(saved) } catch (e: Exception) { throw PublishedFilePendingIndex(e) }
+    }
+}
+
 suspend fun LibraryApp.publish(row: Entry, source: File, verifiedHash: String? = null) {
     val hash = verifiedHash ?: fingerprint(source)
     val book = describe(row.book, source)
@@ -114,7 +129,7 @@ suspend fun LibraryApp.publish(row: Entry, source: File, verifiedHash: String? =
             val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
             check(contentResolver.update(uri, done, null, null) == 1)
             published = true
-            dao.put(writing.copy(status = Status.SAVED, downloaded = System.currentTimeMillis()))
+            writing.recordPublication(dao::put)
         }
     } finally {
         if (!published) runCatching { deletePending(uri) }

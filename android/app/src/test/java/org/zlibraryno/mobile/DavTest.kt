@@ -34,6 +34,48 @@ class DavTest {
             fingerprint = other.localHash), Entry(a.book, Status.FAILED))))
     }
 
+    @Test fun interruptedBatchCanBeRebuiltWithoutACloudCatalogOrCompletedBooks() {
+        val books = (1..10).map { n ->
+            val format = listOf("txt", "epub", "pdf")[(n - 1) % 3]
+            cloudItem(config, temp.root, JSONObject().put("name", "同题书 $n.$format").put("title", "同题书")
+                .put("bytes", 12).put("etag", "\"v$n\"").put("digest", "version $n".toByteArray().sha()))
+        }
+        val interrupted = books.mapIndexed { index, item ->
+            val row = Entry(item.book, cloudRequest = item.json().toString())
+            when (index) {
+                in 0..2 -> row.copy(status = Status.SAVED, fingerprint = item.localHash, cloudRequest = null)
+                3 -> row.copy(status = Status.RUNNING, uri = "pending", fingerprint = item.localHash).interruptedDownload()
+                4 -> row.copy(status = Status.CANCELLED)
+                else -> row.interruptedDownload()
+            }
+        }
+        assertNull(interrupted[3].uri)
+        assertNull(interrupted[3].fingerprint)
+        assertEquals(Status.PAUSED, interrupted[3].status)
+        val retry = interrupted.filter(Entry::canRetryCloud)
+        assertEquals(6, retry.size)
+        val restored = retry.map { requireNotNull(it.restoreCloudRequest(config, temp.root)) }
+        assertEquals(books.filterIndexed { i, _ -> i == 3 || i >= 5 }, availableBooks(restored, interrupted))
+        assertTrue(retry.none { it.restoreCloudRequest(config.copy(folder = "/其他书库"), temp.root) != null })
+        assertNull(retry.first().copy(cloudRequest = "{}").restoreCloudRequest(config, temp.root))
+        assertFalse(Entry(Book("site-id", "文档", "", "PDF", "https://demo.example/")).interruptedDownload().canRetryCloud())
+    }
+
+    @Test fun separateSelectionsReserveContentAndExcludeKnownInvalidSizes() {
+        fun item(name: String, bytes: Long = 12L) = cloudItem(config, temp.root, JSONObject()
+            .put("name", "$name.epub").put("bytes", bytes).put("digest", digest))
+        val first = item("first")
+        val alias = item("renamed")
+        for (status in listOf(Status.WAITING, Status.RUNNING)) {
+            val pending = Entry(first.book, status, cloudRequest = first.json().toString())
+            assertTrue(availableBooks(listOf(alias), listOf(pending)).isEmpty())
+            assertEquals(listOf(alias), availableBooks(listOf(alias), listOf(pending.copy(status = Status.CANCELLED))))
+            assertEquals(listOf(alias), availableBooks(listOf(alias), listOf(pending.copy(cloudRequest = "bad"))))
+        }
+        val unknown = item("unknown", -1)
+        assertEquals(listOf(unknown), availableBooks(listOf(item("too big", maxDavBytes + 1), item("empty", 0), unknown), emptyList()))
+    }
+
     @Test fun directoriesAreEncodedAndCredentialsAreScoped() {
         assertTrue(config.sameConnection(config.copy(managed = false, covers = false)))
         assertFalse(config.sameConnection(config.copy(user = "another")))

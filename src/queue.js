@@ -4,12 +4,13 @@ import path from 'node:path';
 import { atomicJson, downloadConcurrency, safeFilename } from './utils.js';
 import { summarizeJobs, summarizeBatches } from './booklist.js';
 import { findExistingDownload } from './existing-download.js';
+import { booklistFolder } from './download-name.js';
 import { downloadFailureStage, downloadHttpStatus, isRetryableDownloadHttpError } from './download-errors.js';
 import { isDownloadLimit, downloadLimitError } from './download-limit.js';
 import { loadQueueFile, loadQueueState, recoverySummary } from './queue-storage.js';
 
 function folderForSource(source) {
-  return source ? safeFilename(String(source.title || '').trim() || '未命名书单') : '';
+  return source ? booklistFolder(source.title) : '';
 }
 
 function normalizedSource(source) {
@@ -185,8 +186,8 @@ export class DownloadQueue {
   async add(books, { source, existingFiles, includeJobs = false, preservePause = false } = {}) {
     if (this.closing) throw new Error('下载队列正在退出');
     const controlVersion = this.controlVersion;
-    const preserveExistingPause = preservePause && this.paused
-      && (this.manualPause || this.lastError || this.jobs.some(job => job.status === 'queued'));
+    const preserveExistingPause = this.paused && (this.manualPause || this.lastError ||
+      (preservePause && this.jobs.some(job => job.status === 'queued')));
     const jobIds = includeJobs ? [] : null;
     const folder = folderForSource(source);
     const batchSource = source ? normalizedSource({ ...source, createdAt: source.createdAt || new Date().toISOString(), state: 'active' }) : null;
@@ -349,8 +350,11 @@ export class DownloadQueue {
               this.controllers.get(job.id)?.abort();
             }
             if (this.tasks.has(job.id)) waitFor.push(this.tasks.get(job.id));
-          } else if (!runnable(job) && job.status === 'running') {
-            job.status = 'queued'; job.message = '等待其他书单继续'; job.progress = null;
+          } else if (!runnable(job) && ['queued', 'running'].includes(job.status)) {
+            const remaining = hasRemainingBatch(job);
+            job.status = remaining ? 'queued' : 'cancelled';
+            job.message = remaining ? '等待其他书单继续' : '书单下载已取消';
+            job.progress = null;
             this.controllers.get(job.id)?.abort();
           }
         }
@@ -372,8 +376,11 @@ export class DownloadQueue {
         this.controllers.get(id)?.abort();
       } else if (action === 'retry' && ['failed', 'cancelled'].includes(job.status)) {
         if (this.controllers.has(id)) throw new Error('任务正在取消，请稍后重试');
-        job.status = 'queued'; job.message = '等待重试'; job.progress = null; this.paused = Boolean(this.autoPause || this.recovery);
-        if (!this.paused) this.manualPause = false;
+        if (!runnable(job)) throw new Error('所属书单已暂停或取消，请先继续书单或重新添加书籍');
+        job.status = 'queued'; job.message = '等待重试'; job.progress = null;
+        delete job.finishedAt;
+        delete job.failureStage;
+        this.paused = Boolean(this.manualPause || this.autoPause || this.recovery || this.lastError);
       } else throw new Error('当前任务状态不支持此操作');
     }
     await this.save(); this.kick();

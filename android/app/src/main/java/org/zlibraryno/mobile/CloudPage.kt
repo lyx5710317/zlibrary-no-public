@@ -67,7 +67,7 @@ internal fun CloudTabs(model: LibraryModel, count: Int) {
             }
         }
         if (cloud.visible) {
-            if (cloud.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (cloud.busy) LoadingLine()
             CloudStatus(cloud)
         }
     }
@@ -101,7 +101,7 @@ internal fun CloudSettings(model: LibraryModel) {
         Column(Modifier.fillMaxWidth().background(palette.surface, panelShape).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(9.dp)) {
             Text("WebDAV", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-            Muted("手机和 BOOX 可直接连接 WebDAV。两端使用相同的服务器、目录和托管模式。")
+            Muted("直接连接 WebDAV。请在各设备上使用相同的服务器、目录和托管模式。")
             field("HTTPS 服务器", form.server, KeyboardType.Uri) { form = form.copy(server = it, pin = ""); password = "" }
             field("远程书籍目录", form.folder) { form = form.copy(folder = it) }
             if (DavConfig.isLan(form.server.trim().toHttpUrlOrNull()?.host.orEmpty())) {
@@ -117,7 +117,7 @@ internal fun CloudSettings(model: LibraryModel) {
             Muted(if (form.covers) "刷新只同步书目和封面，原书按需下载。" else "刷新只同步书目，原书按需下载。")
             Muted("在书籍详情手动上传书籍或进度时才需要写入权限。")
             if (!edited) CloudStatus(cloud)
-            if (cloud.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (cloud.busy) LoadingLine()
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton({ edited = false; cloud.connect(candidate, password, false) {} }, enabled = !cloud.busy) { Text("测试连接") }
                 Button({
@@ -146,6 +146,10 @@ internal fun CloudSettings(model: LibraryModel) {
 internal fun CloudDetail(model: LibraryModel, item: CloudItem, rows: List<Entry>, progress: Progress?, download: (Book) -> Unit) {
     val book = item.book
     val job = rows.find { it.book.id == book.id }
+    val sameContentQueued = remember(rows, item) {
+        item.localHash != null && rows.any { it.book.id != book.id &&
+            it.status in listOf(Status.WAITING, Status.RUNNING) && it.reservedHash() == item.localHash }
+    }
     val local = rows.find { it.status == Status.SAVED && (it.book.id == book.id || item.localHash != null && it.fingerprint == item.localHash) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -179,16 +183,21 @@ internal fun CloudDetail(model: LibraryModel, item: CloudItem, rows: List<Entry>
                 }
                 job?.status == Status.RUNNING || job?.status == Status.WAITING -> {
                     val p = progress?.takeIf { it.id == book.id && it.total > 0 }
-                    if (p == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (p == null) LoadingLine("正在等待下载…")
                     else LinearProgressIndicator({ (p.bytes.toFloat() / p.total).coerceIn(0f, 1f) }, Modifier.fillMaxWidth())
                     TextButton({ model.app.cancel(book.id) }) { Text("取消下载") }
                 }
+                sameContentQueued -> Muted("相同内容的书籍已在下载队列中")
                 else -> {
-                    if (!job?.error.isNullOrBlank()) Text(job!!.error, color = palette.error)
-                    if (item.bytes > maxDavBytes) Muted("单本书籍上限为 2 GiB。")
+                    val paused = job?.status == Status.NETWORK_PAUSED
+                    val blocked = if (paused) cloudBlock(model) else null
+                    if (paused) Muted(blocked ?: "网盘下载已暂停，可手动继续")
+                    else if (!job?.error.isNullOrBlank()) Text(job!!.error, color = palette.error)
+                    if (!item.downloadableSize()) Muted(if (item.bytes > maxDavBytes) "单本书籍上限为 2 GiB。" else "网盘文件为空或大小无效。")
                     else if (item.digest.isBlank()) Muted("未找到桌面端清单，下载后将检查文件格式。")
-                    Button({ download(book) }, Modifier.fillMaxWidth(), enabled = !model.cloud.busy && item.bytes <= maxDavBytes) {
-                        Text("下载到本机")
+                    Button({ download(book) }, Modifier.fillMaxWidth(),
+                        enabled = !model.cloud.busy && blocked == null && item.downloadableSize()) {
+                        Text(if (paused) "继续下载" else "下载到本机")
                     }
                 }
             }

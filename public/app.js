@@ -1004,6 +1004,10 @@ function invalidateSessionStatus() {
   renderSidebarStatus();
 }
 
+function previouslyLoggedIn(status) {
+  return status === 'logged-in' || status === 'saved';
+}
+
 function checkAccount({ force = false, manual = false } = {}) {
   if (!serviceConnected || !state.app || state.app.demo || pendingButtons.has(loginButton)) return;
   if (!manual && !state.app.browserSession?.open) return;
@@ -1023,9 +1027,11 @@ function checkAccount({ force = false, manual = false } = {}) {
       if (revision !== sessionRevision) return;
       const account = Object.hasOwn(sessionLabels, status) && status !== 'demo' && status !== 'disconnected' ? status : 'unconfirmed';
       // An in-flight browser task is inconclusive. Preserve the last verified result.
-      sessionStatus = account === 'busy' ? previous : account;
+      const justClosed = account === 'not-open' && previouslyLoggedIn(previous) &&
+        state.app.siteTrust?.status === 'verified';
+      sessionStatus = account === 'busy' ? previous : justClosed ? 'saved' : account;
       renderSidebarStatus();
-      return sessionLabels[account];
+      return sessionLabels[justClosed ? 'saved' : account];
     })
     .catch(() => {
       if (revision !== sessionRevision) return;
@@ -2008,7 +2014,8 @@ async function readState() {
     if (!wasConnected || sessionChanged) {
       const closedAfterLogin = wasConnected && previous?.browserSession?.open && !data.browserSession?.open
         && previous.settings.site === data.settings.site && previous.settings.browser === data.settings.browser
-        && sessionStatus === 'logged-in' && data.siteTrust?.status === 'verified';
+        && previouslyLoggedIn(sessionStatus) && previous.siteTrust?.status === 'verified'
+        && data.siteTrust?.status === 'verified' && previous.demo === data.demo;
       invalidateSessionStatus();
       if (closedAfterLogin) { sessionStatus = 'saved'; renderSidebarStatus(); }
     }

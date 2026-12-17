@@ -238,17 +238,36 @@ test('partial and invalid imports stay out of library, retry works and MOVE fail
 });
 
 test('connection counts the selected level and diagnoses both directory mode mismatches', async t => {
-  const { api, files, config, requests } = await setup(t);
+  const { api, files, config, requests, faults } = await setup(t);
   files.set('one.epub', Buffer.from('book'));
   files.set('ignore.jpg', Buffer.from('image'));
   const managed = { ...config, managed: true };
-  assert.equal((await api('webdav/test', config)).count, 1);
-  assert.match((await api('webdav/test', managed)).message, /当前目录有 1 本，请关闭/);
+  const flat = await api('webdav/test', config);
+  assert.equal(flat.count, 1);
+  assert.equal(flat.folder, config.folder);
+  assert.equal(flat.canAdd, null);
+  faults.privileges = ['read', 'bind'];
+  const missing = await api('webdav/test', managed);
+  assert.match(missing.message, /当前目录有 1 本，请关闭/);
+  assert.equal(missing.folder, config.folder + '/Books');
+  assert.equal(missing.missing, true);
+  assert.equal(missing.canAdd, true);
+  assert.deepEqual(missing.recommendation, { folder: config.folder, managed: false, count: 1 });
   files.delete('one.epub');
   files.set('Books/', null);
   files.set('Books/two.pdf', Buffer.from('book'));
-  assert.match((await api('webdav/test', config)).message, /子目录有 1 本，请开启/);
-  assert.equal((await api('webdav/test', managed)).count, 1);
+  assert.deepEqual((await api('webdav/test', config)).recommendation,
+    { folder: config.folder + '/Books', managed: true, count: 1 });
+  faults.privileges = ['read', 'write-content'];
+  const readOnly = await api('webdav/test', managed);
+  assert.equal(readOnly.count, 1);
+  assert.equal(readOnly.canAdd, false);
+  delete faults.privileges;
+  faults.rejectAclProperty = true;
+  const legacy = await api('webdav/test', managed);
+  assert.equal(legacy.count, 1);
+  assert.equal(legacy.canAdd, null);
+  assert.equal(legacy.missing, false);
   assert.ok(requests.every(r => r.method === 'PROPFIND'));
   const first = await api('webdav/settings', { ...config, initialBookInfo: true });
   assert.ok(first.policy.metadata && first.policy.covers && !first.policy.enabled);

@@ -1384,6 +1384,12 @@ main > .settings-view {
 #webdav-options, #webdav-diff { border-block-start: 1px solid var(--line); }
 #webdav-options { padding-bottom: 10px; }
 #group-sync-title .webdav-checks { display: flex; gap: 8px 14px; flex-wrap: wrap; }
+.webdav-connection-result { border-block-start: 1px solid var(--line); padding-block: 12px; }
+.webdav-connection-result dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: 8px 16px; margin-block: 8px; }
+.webdav-connection-result dt { color: var(--muted); font-size: .85rem; }
+.webdav-connection-result dd { margin: 2px 0 0; overflow-wrap: anywhere; }
+#webdav-tested-access span { display: block; }
+.webdav-connection-result .webdav-actions { justify-content: flex-start; margin-block-start: 6px; }
 .webdav-checks label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
 #group-sync-title .webdav-checks input { margin: 0; }
 #webdav-diff-items { max-block-size: min(350px, 42vh); overflow: auto; padding-inline: 10px; border-radius: 6px; border: 1px solid var(--line); }

@@ -1,22 +1,27 @@
 package org.zlibraryno.mobile
 
 import android.content.Context
+import androidx.compose.runtime.mutableStateOf
+import androidx.core.content.edit
 import java.util.Base64
 import org.json.JSONObject
 
 // A locator refers to a text block in the built-in text view, never a fragment of the book.
-internal data class ReadingPoint(val percent: Int, val label: String = "", val block: Int? = null) {
+internal data class ReadingPoint(val percent: Int, val label: String = "", val block: Int? = null, val offset: Int = 0) {
     init {
         require(percent in 0..100 && label.length <= 100 && label.none { it.isISOControl() })
         require(block == null || block in 0..99999)
+        require(offset in 0..159 && (offset == 0 || block != null))
     }
     val summary get() = listOf("$percent%", label).filter { it.isNotBlank() }.joinToString(" · ")
     fun json() = JSONObject().put("percent", percent).put("label", label).put("block", block)
+        .also { if (offset > 0) it.put("offset", offset) }
 
     companion object {
         fun parse(obj: JSONObject): ReadingPoint {
             val percent = obj.get("percent") as Int
-            return ReadingPoint(percent, obj.getString("label"), if (obj.has("block")) obj.get("block") as Int else null)
+            return ReadingPoint(percent, obj.getString("label"), if (obj.has("block")) obj.get("block") as Int else null,
+                if (obj.has("offset")) obj.get("offset") as Int else 0)
         }
     }
 }
@@ -25,15 +30,33 @@ internal val Entry.bookDigest: String? get() = fingerprint?.let { input ->
     runCatching { Base64.getUrlDecoder().decode(input).takeIf { it.size == 32 }?.hex() }.getOrNull()
 }
 
+internal data class ReadingSession(val entry: Entry, val fromShelf: Boolean = false)
+
+internal fun Entry.resumeInTextReader(usedTextReader: Boolean?, point: ReadingPoint?): Boolean =
+    book.format in listOf("TXT", "EPUB") && bookDigest != null &&
+        (usedTextReader ?: (point?.block != null))
+
 internal class ReadingHistory(context: Context) {
     private val prefs = context.getSharedPreferences("reading", Context.MODE_PRIVATE)
-    fun load(digest: String): ReadingPoint? = prefs.getString(digest, null)?.let {
-        runCatching { ReadingPoint.parse(JSONObject(it)) }.getOrNull()
+    private val lastSaved = mutableStateOf<Pair<String, ReadingPoint>?>(null)
+    fun load(digest: String): ReadingPoint? {
+        lastSaved.value?.takeIf { it.first == digest }?.let { return it.second }
+        return prefs.getString(digest, null)?.let {
+            runCatching { ReadingPoint.parse(JSONObject(it)) }.getOrNull()
+        }
     }
     fun save(digest: String, point: ReadingPoint) {
         require(davHash.matches(digest))
-        prefs.edit().putString(digest, point.json().toString()).apply()
+        prefs.edit { putString(digest, point.json().toString()) }
+        lastSaved.value = digest to point
     }
+
+    // Reader choice is local to this device. Older versions only recorded text positions.
+    fun rememberReader(digest: String, builtIn: Boolean) {
+        prefs.edit { putBoolean("text-$digest", builtIn) }
+    }
+    fun lastReader(digest: String): Boolean? =
+        if (prefs.contains("text-$digest")) prefs.getBoolean("text-$digest", false) else null
 }
 
 internal data class RemotePoint(val revision: Long, val point: ReadingPoint?)

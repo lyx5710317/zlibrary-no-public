@@ -207,22 +207,31 @@ export async function createWebdavSync({ dataDir, demo, credentials, library, ge
   }
 
   async function test(input) {
+    const settings = webdavSettings(input);
     const client = await connect(input);
-    const options = { directory: true, list: true };
-    const selected = await bookSpace(client, input).inspect('', options);
+    const { folder, managed = false } = settings;
+    const options = { directory: true, list: true, permissions: true };
+    const space = bookSpace(client, settings);
+    const selected = await space.inspect('', options).catch(error => {
+      if (![400, 403, 405, 501].includes(error.status)) throw error;
+      return space.inspect('', { ...options, permissions: false });
+    });
+    const booksFolder = (folder === '/' ? '' : folder) + '/Books';
     const count = selected.items.filter(visibleBook).length;
-    let message = '连接成功 · ' + (input.managed ? 'Books 子目录' : '当前目录') + ' · ' + count + ' 本。';
-    let mismatch = false;
-    if (!count && (input.managed || selected.items.some(item => item.directory && item.name === 'Books'))) {
-      const other = await client.inspect(input.managed ? '' : 'Books', { ...options, optional: true });
+    let message = '连接成功 · ' + (managed ? 'Books 子目录' : '当前目录') + ' · ' + count + ' 本。';
+    let recommendation = null;
+    if (!count && (managed || selected.items.some(item => item.directory && item.name === 'Books'))) {
+      const other = await client.inspect(managed ? '' : 'Books', { directory: true, list: true, optional: true });
       const found = other?.items.filter(visibleBook).length;
       if (found) {
-        mismatch = true;
-        message += (input.managed ? '当前目录有 ' : 'Books 子目录有 ') + found + ' 本，请'
-          + (input.managed ? '关闭' : '开启') + '「使用托管目录」后重新测试。';
+        recommendation = { folder: managed ? folder : booksFolder, managed: !managed, count: found };
+        message += (managed ? '当前目录有 ' : 'Books 子目录有 ') + found + ' 本，请'
+          + (managed ? '关闭' : '开启') + '「使用托管目录」后重新测试。';
       }
     }
-    return { count, mismatch, message, availableBytes: selected.self.availableBytes };
+    return { count, managed, folder: managed ? booksFolder : folder, missing: !!selected.missing,
+      canAdd: selected.self.canAdd ?? null, mismatch: !!recommendation, recommendation,
+      message, availableBytes: selected.self.availableBytes };
   }
 
   function visibleBook(item) {

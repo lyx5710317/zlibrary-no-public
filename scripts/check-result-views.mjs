@@ -241,7 +241,8 @@ try {
       const state = await response.json();
       return route.fulfill({
         response,
-        json: { ...state, demo, appearance: { theme }, browserSession: { ...state.browserSession, open: browserOpen } },
+        json: { ...state, demo, appearance: { theme }, browserSession: { ...state.browserSession, open: browserOpen },
+          siteTrust: { ...state.siteTrust, status: demo ? 'demo' : 'verified' } },
       });
     });
     // Losing the event stream exercises the app's existing fast state polling without shutting down the server.
@@ -343,9 +344,13 @@ try {
     assert.equal(await status.isVisible(), true);
     const [darkRed, darkGreen] = await dotColor();
     assert.ok(darkGreen > darkRed, 'Confirmed running dot should remain green in the dark theme');
-    browserOpen = false;
+    // The browser may close between fetching /state and /browser/session.
     accountStatus = 'not-open';
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expectStatus('上次已登录', 'neutral');
+    browserOpen = false;
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await page.locator('#browser-session').filter({ hasText: '未打开' }).waitFor({ state: 'attached' });
     await expectStatus('上次已登录', 'neutral');
     await page.evaluate(() => window.scrollTo(0, 0));
     const longFooter = await footerLayout();

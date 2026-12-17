@@ -5,11 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { DownloadQueue, isRetryableDownloadError } from '../src/queue.js';
 import { downloadHttpError } from '../src/download-errors.js';
+import { until, waitForIdle } from './fixtures/queue.js';
 
-async function until(predicate) {
-  for (let n = 0; n < 200; n++) { if (predicate()) return; await new Promise(r => setTimeout(r, 10)); }
-  throw new Error('Timed out waiting for queue');
-}
 async function setup(t, download, options = {}) {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'zlib-queue-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -117,7 +114,7 @@ test('cancelling while the running status is being persisted skips the download'
     const cancelled = queue.action('cancel', queue.jobs[0].id);
     saved.resolve();
     await cancelled;
-    await until(() => !queue.busy);
+    await waitForIdle(queue);
     assert.equal(downloads, 0);
     assert.equal(queue.jobs[0].status, 'cancelled');
   } finally { saved.resolve(); }
@@ -145,7 +142,7 @@ test('adding a book during batch deletion waits for cleanup and creates a surviv
     cleanup.resolve();
     await removing;
     const result = await adding;
-    await until(() => !queue.busy);
+    await waitForIdle(queue);
     assert.equal(result.added, 1);
     assert.notEqual(result.jobIds[0], oldId);
     assert.deepEqual(queue.jobs.map(job => [job.id, job.status]), [[result.jobIds[0], 'completed']]);
@@ -163,7 +160,7 @@ test('a completed history entry with a missing file does not block a new downloa
   const result = await queue.add([book()], { existingFiles: new Map(), includeJobs: true });
   assert.equal(result.added, 1);
   assert.notEqual(result.jobIds[0], original.id);
-  await until(() => !queue.busy);
+  await waitForIdle(queue);
   assert.equal(downloads, 1);
   assert.equal(queue.jobs[0].status, 'completed');
 });
@@ -173,7 +170,7 @@ test('downloads serially, skips duplicates and persists completion', async t => 
   const queue = await setup(t, async () => { active++; peak = Math.max(peak, active); await new Promise(r => setTimeout(r, 15)); active--; return { filename: 'book.epub', bytes: 10 }; });
   const result = await queue.add([book(), book(), book(2)]);
   assert.deepEqual(result, { added: 2, skipped: 1 });
-  await until(() => !queue.busy);
+  await waitForIdle(queue);
   assert.equal(peak, 1); assert.ok(queue.jobs.every(j => j.status === 'completed'));
   assert.equal(JSON.parse(await readFile(queue.file, 'utf8')).length, 2);
   assert.equal((await queue.add([book()])).skipped, 1);
@@ -186,11 +183,15 @@ test('runs up to the configured number of downloads concurrently', async t => {
     await gate; active--;
     return { filename: `${b.title}.epub`, bytes: 1 };
   }, { concurrency: 3 });
-  await queue.add([book(), book(2), book(3), book(4)]);
-  await until(() => peak === 3);
-  assert.equal(queue.snapshot().concurrency, 3);
-  assert.equal(queue.jobs.filter(job => job.status === 'running').length, 3);
-  release(); await until(() => !queue.busy);
+  try {
+    await queue.add([book(), book(2), book(3), book(4)]);
+    await until(() => peak === 3);
+    assert.equal(queue.snapshot().concurrency, 3);
+    assert.equal(queue.jobs.filter(job => job.status === 'running').length, 3);
+  } finally {
+    release();
+  }
+  await waitForIdle(queue);
   assert.equal(peak, 3); assert.ok(queue.jobs.every(job => job.status === 'completed'));
 });
 
@@ -206,7 +207,7 @@ test('a pause made during an add remains in effect after its save finishes', asy
   const paused = queue.action('pause');
   releaseSave.resolve();
   await Promise.all([added, paused]);
-  await until(() => !queue.busy);
+  await waitForIdle(queue);
   assert.equal(downloads, 0);
   assert.equal(queue.paused, true);
   assert.equal(queue.jobs[0].status, 'queued');
@@ -215,11 +216,9 @@ test('a pause made during an add remains in effect after its save finishes', asy
 test('resuming does not start the same job while its cancelled transfer is cleaning up', async t => {
   const cleanup = [Promise.withResolvers(), Promise.withResolvers()];
   const attempts = new Map();
-  const thirdStarted = Promise.withResolvers();
   const queue = await setup(t, async b => {
     const attempt = (attempts.get(b.url) || 0) + 1;
     attempts.set(b.url, attempt);
-    if (b.url === book(3).url) thirdStarted.resolve();
     if (attempt === 1 && b.url === book().url) {
       await cleanup[0].promise;
       throw new Error('first transfer cancelled');
@@ -233,11 +232,11 @@ test('resuming does not start the same job while its cancelled transfer is clean
     await queue.action('pause');
     await queue.action('resume');
     cleanup[1].resolve();
-    await thirdStarted.promise;
+    await until(() => attempts.has(book(3).url));
     assert.equal(attempts.get(book().url), 1);
   } finally {
     for (const gate of cleanup) gate.resolve();
-    await until(() => !queue.busy);
+    await waitForIdle(queue);
   }
   assert.equal(attempts.get(book().url), 2);
   assert.ok(queue.jobs.every(job => job.status === 'completed'));
@@ -245,11 +244,46 @@ test('resuming does not start the same job while its cancelled transfer is clean
 test('a failed book does not interrupt later downloads and can be retried separately', async t => {
   let fail = true;
   const queue = await setup(t, async () => { if (fail) { fail = false; throw new Error('额度不足'); } return { filename: 'x', bytes: 10 }; });
-  await queue.add([book(), book(2)]); await until(() => !queue.busy);
+  await queue.add([book(), book(2)]); await waitForIdle(queue);
   assert.equal(queue.paused, false); assert.deepEqual(queue.jobs.map(j => j.status), ['failed', 'completed']);
-  await queue.action('retry', queue.jobs[0].id); await until(() => !queue.busy);
+  await queue.action('retry', queue.jobs[0].id); await waitForIdle(queue);
   assert.deepEqual(queue.jobs.map(j => j.status), ['completed', 'completed']);
   assert.equal(queue.jobs[0].attempts, 2);
+});
+
+test('adding and retrying while manually paused never restarts unrelated downloads', async t => {
+  const calls = [];
+  const queue = await setup(t, async b => {
+    calls.push(b.url);
+    if (calls.length === 1) throw new Error('fixture failure');
+    return { filename: b.title + '.epub', bytes: 1 };
+  });
+  await queue.add([book()]);
+  await waitForIdle(queue);
+  await queue.action('pause');
+  await queue.add([book(2)]);
+  assert.equal(queue.paused, true);
+  await queue.action('retry', queue.jobs[0].id);
+  assert.equal(queue.paused, true);
+  assert.deepEqual(calls, [book().url]);
+  assert.ok(queue.jobs.every(job => job.status === 'queued'));
+  await queue.action('resume');
+  await waitForIdle(queue);
+  assert.deepEqual(calls, [book().url, book().url, book(2).url]);
+});
+
+test('removing the last active list cancels a shared job whose other list was cancelled', async t => {
+  const queue = await setup(t, async () => assert.fail('cancelled book should not start'));
+  await queue.action('pause');
+  for (const id of ['first', 'second']) {
+    await queue.add([book()], { source: { id, title: 'Same' }, preservePause: true });
+  }
+  await queue.action('batch-cancel', 'first');
+  assert.equal(queue.jobs[0].status, 'queued');
+  await queue.action('batch-delete', 'second');
+  assert.equal(queue.jobs[0].status, 'cancelled');
+  await assert.rejects(queue.action('retry', queue.jobs[0].id), /书单/);
+  assert.equal(queue.snapshot().summary.queued, 0);
 });
 
 test('transient download gateway failures retry automatically with a fresh attempt', async t => {
@@ -260,7 +294,7 @@ test('transient download gateway failures retry automatically with a fresh attem
     return { filename: 'recovered.epub', bytes: 42 };
   }, { retryDelays: [0, 0, 0] });
   await queue.add([book()]);
-  await until(() => !queue.busy);
+  await waitForIdle(queue);
   assert.equal(calls, 3);
   assert.equal(queue.jobs[0].status, 'completed');
   assert.equal(queue.jobs[0].attempts, 3);
@@ -283,7 +317,7 @@ test('HTTP 522 retries with origin-specific backoff and can recover', async t =>
     if (++calls < 3) throw downloadHttpError(522);
     return { filename: 'recovered.epub', bytes: 42 };
   }, { originRetryDelays: [0, 0, 0] });
-  await queue.add([book()]); await until(() => !queue.busy);
+  await queue.add([book()]); await waitForIdle(queue);
   assert.equal(calls, 3); assert.equal(queue.jobs[0].status, 'completed');
   assert.deepEqual(queue.retryDelays, [5000, 15000, 30000]);
 });
@@ -294,7 +328,7 @@ test('permanent HTTP 522 exhausts bounded retries without blocking the next book
     if (b.url === book().url) { failures++; throw downloadHttpError(522); }
     return { filename: 'next.epub', bytes: 42 };
   }, { originRetryDelays: [0, 0, 0] });
-  await queue.add([book(), book(2)]); await until(() => !queue.busy);
+  await queue.add([book(), book(2)]); await waitForIdle(queue);
   assert.equal(failures, 4);
   assert.deepEqual(queue.jobs.map(job => job.status), ['failed', 'completed']);
   assert.match(queue.jobs[0].message, /522（网站源站连接超时）/);
@@ -308,15 +342,15 @@ test('pause interrupts HTTP 522 backoff and resume starts a fresh attempt', asyn
   });
   assert.deepEqual(queue.originRetryDelays, [30000, 60000, 120000]);
   await queue.add([book()]); await until(() => queue.jobs[0]?.message.includes('30 秒后自动重试'));
-  await queue.action('pause'); await until(() => !queue.busy);
+  await queue.action('pause'); await waitForIdle(queue);
   assert.equal(calls, 1); assert.equal(queue.jobs[0].status, 'queued');
-  await queue.action('resume'); await until(() => !queue.busy);
+  await queue.action('resume'); await waitForIdle(queue);
   assert.equal(calls, 2); assert.equal(queue.jobs[0].status, 'completed');
 });
 
 test('clear-selected removes only selected finished records', async t => {
   const queue = await setup(t, async b => ({ filename: `${b.title}.epub`, bytes: 1 }));
-  await queue.add([book(), book(2), book(3)]); await until(() => !queue.busy);
+  await queue.add([book(), book(2), book(3)]); await waitForIdle(queue);
   const [first, second, third] = queue.jobs;
   await queue.action('clear-selected', null, [first.id, third.id]);
   assert.deepEqual(queue.jobs.map(job => job.id), [second.id]);
@@ -332,9 +366,9 @@ test('booklist batch counts include skipped completed files and live byte progre
   });
   queue.onChange = () => { events++; if (queue.jobs.some(j => j.progress?.percent === 25)) sawProgress = true; };
   const source = { id: 'list1', title: '书单' };
-  await queue.add([book()], { source }); await until(() => !queue.busy);
+  await queue.add([book()], { source }); await waitForIdle(queue);
   const result = await queue.add([book(), book(2)], { source });
-  await until(() => !queue.busy);
+  await waitForIdle(queue);
   assert.deepEqual(result, { added: 1, skipped: 1 });
   assert.equal(queue.snapshot().batches[0].total, 2);
   assert.equal(queue.snapshot().batches[0].completed, 2);
@@ -359,7 +393,7 @@ test('booklist batches pause and resume independently', async t => {
   await queue.add(pausedBooks, { source: { id: 'paused-list', title: '暂停书单' } });
   await until(() => attempts.size === 2);
   await queue.action('batch-pause', 'paused-list');
-  await until(() => !queue.busy);
+  await waitForIdle(queue);
   assert.equal(queue.paused, false, 'pausing one booklist must not pause the global queue');
   assert.ok(queue.jobs.every(job => job.status === 'queued'));
   assert.equal(queue.snapshot().batches[0].state, 'paused');
@@ -369,7 +403,7 @@ test('booklist batches pause and resume independently', async t => {
   assert.ok(queue.jobs.filter(job => job.book.title.startsWith('Paused')).every(job => job.status === 'queued'));
 
   await queue.action('batch-resume', 'paused-list');
-  await until(() => !queue.busy);
+  await waitForIdle(queue);
   assert.ok(queue.jobs.every(job => job.status === 'completed'));
   assert.equal(queue.snapshot().batches.find(batch => batch.id === 'paused-list').state, 'active');
 });
@@ -383,7 +417,7 @@ test('booklist batches can be cancelled and selected records can be deleted', as
   });
   await queue.add([book(21)], { source: { id: 'keep-list', title: '保留书单' } });
   await queue.add([book(22)], { source: { id: 'remove-list', title: '删除书单' } });
-  await until(() => !queue.busy);
+  await waitForIdle(queue);
   await queue.action('batch-cancel', 'keep-list');
   assert.equal(queue.snapshot().batches.find(batch => batch.id === 'keep-list').state, 'cancelled');
   await queue.action('batch-delete-selected', null, ['remove-list']);
@@ -397,7 +431,7 @@ test('booklists use sanitized independent folders and dedupe within each folder'
   const directories = [];
   const queue = await setup(t, async (b, directory) => { directories.push(directory); return { filename: `${b.title}.epub`, bytes: 1 }; });
   const first = { id: 'list-a', title: '财经/周刊' };
-  await queue.add([book()], { source: first }); await until(() => !queue.busy);
+  await queue.add([book()], { source: first }); await waitForIdle(queue);
   assert.equal(queue.jobs[0].folder, '财经_周刊');
   assert.equal(directories[0], path.join(queue.directory, '财经_周刊'));
 
@@ -405,8 +439,8 @@ test('booklists use sanitized independent folders and dedupe within each folder'
   assert.deepEqual(repeated, { added: 0, skipped: 1 });
   assert.equal(queue.jobs.length, 1);
 
-  await queue.add([book()], { source: { id: 'list-b', title: '另一个书单' } }); await until(() => !queue.busy);
-  await queue.add([book()]); await until(() => !queue.busy);
+  await queue.add([book()], { source: { id: 'list-b', title: '另一个书单' } }); await waitForIdle(queue);
+  await queue.add([book()]); await waitForIdle(queue);
   assert.equal(queue.jobs.length, 3);
   assert.deepEqual(directories.slice(1), [path.join(queue.directory, '另一个书单'), queue.directory]);
 });
@@ -415,12 +449,12 @@ test('changing the configured root affects new jobs while old jobs keep their pa
   const directories = [];
   const queue = await setup(t, async (b, directory) => { directories.push(directory); return { filename: `${b.title}.epub`, bytes: 1 }; });
   const originalRoot = queue.directory;
-  await queue.add([book()]); await until(() => !queue.busy);
+  await queue.add([book()]); await waitForIdle(queue);
   const originalJob = queue.jobs[0];
 
   const newRoot = path.join(originalRoot, 'custom-library');
   queue.setDirectory(newRoot);
-  await queue.add([book(2)]); await until(() => !queue.busy);
+  await queue.add([book(2)]); await waitForIdle(queue);
 
   assert.deepEqual(directories, [originalRoot, newRoot]);
   assert.equal(originalJob.downloadRoot, originalRoot);
@@ -433,9 +467,9 @@ test('re-adding a failed booklist retries its existing entry without inflating t
   let fail = true;
   const queue = await setup(t, async () => { if (fail) throw new Error('test failure'); return { filename: 'book.pdf', bytes: 1 }; });
   const options = { source: { id: 'same-list', title: 'Same list' } };
-  await queue.add([book()], options); await until(() => !queue.busy);
+  await queue.add([book()], options); await waitForIdle(queue);
   fail = false;
-  await queue.add([book()], options); await until(() => !queue.busy);
+  await queue.add([book()], options); await waitForIdle(queue);
   assert.equal(queue.jobs.length, 1); assert.equal(queue.jobs[0].attempts, 2);
   assert.equal(queue.snapshot().batches[0].total, 1); assert.equal(queue.snapshot().batches[0].completed, 1);
 });
@@ -445,7 +479,7 @@ test('cancelling an active download aborts it without marking it failed', async 
     else signal.addEventListener('abort', () => reject(new Error('abort')), { once: true });
   }));
   await queue.add([book()]); await until(() => queue.jobs[0].status === 'running');
-  await queue.action('cancel', queue.jobs[0].id); await until(() => !queue.busy);
+  await queue.action('cancel', queue.jobs[0].id); await waitForIdle(queue);
   assert.equal(queue.jobs[0].status, 'cancelled');
 });
 
@@ -466,7 +500,7 @@ test('cancelling during a completed-file lookup preserves the reused file', asyn
     await queue.action('cancel', queue.jobs[0].id);
   } finally {
     finishLookup.resolve();
-    await until(() => !queue.busy);
+    await waitForIdle(queue);
   }
   assert.equal(queue.jobs[0].status, 'cancelled');
   assert.equal(await readFile(file, 'utf8'), 'already here');
@@ -481,7 +515,7 @@ test('cancelling one concurrent download does not abort its neighbour', async t 
     return { filename: `${b.title}.epub`, bytes: 1 };
   }, { concurrency: 2 });
   await queue.add([book(), book(2)]); await until(() => queue.jobs.every(job => job.status === 'running'));
-  await queue.action('cancel', queue.jobs[0].id); await until(() => !queue.busy);
+  await queue.action('cancel', queue.jobs[0].id); await waitForIdle(queue);
   assert.deepEqual(queue.jobs.map(job => job.status), ['cancelled', 'completed']);
 });
 test('pause aborts active concurrent downloads and resume continues them', async t => {
@@ -496,11 +530,11 @@ test('pause aborts active concurrent downloads and resume continues them', async
   }, { concurrency: 2 });
   await queue.add([book(), book(2), book(3)]);
   await until(() => attempts.size === 2);
-  await queue.action('pause'); await until(() => !queue.busy);
+  await queue.action('pause'); await waitForIdle(queue);
   assert.equal(queue.paused, true);
   assert.deepEqual(queue.jobs.map(job => job.status), ['queued', 'queued', 'queued']);
   assert.ok(queue.jobs.every(job => job.message === '已暂停，等待继续' || job.message === '等待下载'));
-  await queue.action('resume'); await until(() => !queue.busy);
+  await queue.action('resume'); await waitForIdle(queue);
   assert.deepEqual(queue.jobs.map(job => job.status), ['completed', 'completed', 'completed']);
 });
 test('restart recovers running jobs but waits for explicit resume', async t => {

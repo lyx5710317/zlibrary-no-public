@@ -1,6 +1,7 @@
 package org.zlibraryno.mobile
 
 import android.text.Html
+import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -21,6 +22,14 @@ import java.net.URI
 import java.util.zip.ZipFile
 
 private const val maxText = 4 * 1024 * 1024
+
+internal fun pageDirection(code: Int, volume: Boolean): Boolean? = when (code) {
+    KeyEvent.KEYCODE_PAGE_DOWN -> true
+    KeyEvent.KEYCODE_PAGE_UP -> false
+    KeyEvent.KEYCODE_VOLUME_DOWN -> true.takeIf { volume }
+    KeyEvent.KEYCODE_VOLUME_UP -> false.takeIf { volume }
+    else -> null
+}
 
 internal fun splitText(text: String, out: MutableList<String>) {
     for (line in text.lineSequence()) {
@@ -110,7 +119,8 @@ private suspend fun LibraryApp.readBlocks(row: Entry): List<String> = withContex
 }
 
 @Composable
-internal fun TextReader(model: LibraryModel, row: Entry) {
+internal fun TextReader(model: LibraryModel, session: ReadingSession) {
+    val row = session.entry
     val digest = requireNotNull(row.bookDigest)
     val history = model.reading
     var blocks by remember(row) { mutableStateOf<List<String>?>(null) }
@@ -121,14 +131,17 @@ internal fun TextReader(model: LibraryModel, row: Entry) {
     LaunchedEffect(row) {
         try {
             blocks = model.app.readBlocks(row)
-            model.opened(row.book.id)
+            model.opened(row, builtIn = true)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             error = (e as? Problem)?.hint ?: "暂不支持这本书的纯文字阅读，请用外部阅读器打开"
         }
     }
-    fun close() { model.readingBook = null; model.selected = row.book }
+    fun close() {
+        model.readingBook = null
+        if (!session.fromShelf || error.isNotEmpty()) model.selected = row.book
+    }
     BackHandler { close() }
     Surface(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().systemBarsPadding()) {
@@ -148,20 +161,27 @@ internal fun TextReader(model: LibraryModel, row: Entry) {
             if (text == null) {
                 Text(error.ifEmpty { "正在读取…" }, Modifier.padding(20.dp))
             } else {
-                LaunchedEffect(list, target) {
-                    if (target != null) list.scrollToItem(target.index(text.size))
-                    // The first measured position can be clamped to fit the last screen.
-                    // Do not replace a restored/manual percentage or chapter until the reader moves.
-                    snapshotFlow { if (list.layoutInfo.totalItemsCount > 0) position else null }
-                        .filterNotNull().drop(1).collect {
-                            val point = textPoint(it, text.size)
-                            current = point
-                            history.save(digest, point)
-                        }
-                }
-                LazyColumn(state = list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp, 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(text.size) { i -> Text(text[i], fontSize = 19.sp, lineHeight = 32.sp) }
+                if (model.paper) {
+                    PaperReader(text, current, dialog, model.app.inkDevice, Modifier.weight(1f)) { point ->
+                        current = point
+                        history.save(digest, point)
+                    }
+                } else {
+                    LaunchedEffect(list, target) {
+                        if (target != null) list.scrollToItem(target.index(text.size))
+                        // The first measured position can be clamped to fit the last screen.
+                        // Do not replace a restored/manual percentage or chapter until the reader moves.
+                        snapshotFlow { if (list.layoutInfo.totalItemsCount > 0) position else null }
+                            .filterNotNull().drop(1).collect {
+                                val point = textPoint(it, text.size)
+                                current = point
+                                history.save(digest, point)
+                            }
+                    }
+                    LazyColumn(state = list, modifier = Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(20.dp, 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(text.size) { i -> Text(text[i], fontSize = 19.sp, lineHeight = 32.sp) }
+                    }
                 }
                 if (dialog) ReadingDialog(model, digest, { dialog = false }) { point ->
                     current = point

@@ -99,13 +99,21 @@ test('PDF cancellation closes a worker pipe even when a descendant inherited it'
     setTimeout(() => {}, 5000);
   `);
   const controller = new AbortController();
-  const extraction = extractPdfPages({ executable, input, signal: controller.signal, onPage: () => controller.abort() });
+  // Measure cancellation latency from the abort, independently of process startup.
+  const aborting = Promise.withResolvers();
+  const extraction = extractPdfPages({ executable, input, signal: controller.signal, onPage() {
+    aborting.resolve();
+    controller.abort();
+  } });
   try {
     await Promise.race([
       assert.rejects(extraction, { name: 'AbortError' }),
-      setTimeout(3000, undefined, { ref: false }).then(() => assert.fail('the inherited pipe delayed cancellation')),
+      aborting.promise.then(() => setTimeout(3000, undefined, { ref: false }))
+        .then(() => assert.fail('the inherited pipe delayed cancellation')),
+      setTimeout(20000, undefined, { ref: false }).then(() => assert.fail('worker did not reach cancellation')),
     ]);
   } finally {
+    controller.abort();
     const pid = Number(await readFile(pidFile, 'utf8').catch(() => ''));
     if (pid) {
       try { process.kill(pid); } catch (error) { if (error.code !== 'ESRCH') throw error; }

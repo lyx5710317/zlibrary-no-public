@@ -9,6 +9,7 @@ import { DOMParser } from '@xmldom/xmldom';
 const properties = Buffer.from('<?xml version="1.0" encoding="utf-8"?>' +
   '<d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getcontentlength/><d:getetag/></d:prop></d:propfind>');
 const directoryProperties = Buffer.from(properties.toString().replace('</d:prop>', '<d:quota-available-bytes/></d:prop>'));
+const connectionProperties = Buffer.from(directoryProperties.toString().replace('</d:prop>', '<d:current-user-privilege-set/></d:prop>'));
 const badSegment = /[\\/\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]|%(?:25|2e|2f|5c|00)/i;
 const maxXml = 2 * 1024 * 1024;
 
@@ -137,7 +138,7 @@ function parseListing(xml, requested, directory) {
     for (const block of children(response, 'propstat')) {
       if (!/^HTTP\/\S+\s+2\d\d\b/i.test(children(block, 'status')[0]?.textContent.trim() || '')) continue;
       const prop = children(block, 'prop')[0];
-      for (const key of ['resourcetype', 'getcontentlength', 'getetag', 'quota-available-bytes']) {
+      for (const key of ['resourcetype', 'getcontentlength', 'getetag', 'quota-available-bytes', 'current-user-privilege-set']) {
         const field = children(prop, key)[0];
         if (field) fields.set(key, field);
       }
@@ -155,6 +156,11 @@ function parseListing(xml, requested, directory) {
       self = item;
       const quota = fields.get('quota-available-bytes')?.textContent.trim();
       if (item.directory && /^\d+$/.test(quota) && Number.isSafeInteger(Number(quota))) self.availableBytes = Number(quota);
+      const privileges = fields.get('current-user-privilege-set');
+      if (item.directory && privileges) {
+        self.canAdd = children(privileges, 'privilege').some(privilege =>
+          ['bind', 'write', 'all'].some(name => children(privilege, name).length > 0));
+      }
     }
     else entries.set(item.name, item);
   }
@@ -226,9 +232,9 @@ export function webdavClient(settings, password, signal, trackTemporary) {
     }
   }
 
-  async function inspect(relative, { directory = false, list = false, optional = false } = {}) {
+  async function inspect(relative, { directory = false, list = false, optional = false, permissions = false } = {}) {
     const url = urlFor(relative, directory);
-    const body = directory ? directoryProperties : properties;
+    const body = directory ? (permissions ? connectionProperties : directoryProperties) : properties;
     const listing = await request('PROPFIND', url, {
       headers: { Depth: list ? '1' : '0', 'Content-Type': 'application/xml; charset=utf-8', 'Content-Length': body.length },
       body, accept: optional ? [207, 404] : [207],
@@ -356,8 +362,8 @@ export function bookSpace(client, settings = {}) {
       if (relative) return client.inspect('Books/' + relative, options);
       const books = await client.inspect('Books', { ...options, optional: true });
       if (books) return books;
-      const { self } = await client.inspect('', { directory: true });
-      return { self, items: [] };
+      const { self } = await client.inspect('', { directory: true, permissions: options?.permissions });
+      return { self, items: [], missing: true };
     },
     get(relative, ...args) {
       return client.get(/^\.zlibraryno-[a-f0-9-]{36}\.part$/.test(relative) ? relative : 'Books/' + relative, ...args);

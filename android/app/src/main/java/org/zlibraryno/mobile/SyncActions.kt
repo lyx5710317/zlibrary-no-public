@@ -27,7 +27,7 @@ internal fun UploadDialog(cloud: CloudLibrary, entry: Entry) {
             } else Text(cloud.note, color = if (cloud.issue) palette.error else palette.onSurface)
             if (cloud.busy) {
                 if (cloud.fraction >= 0f) LinearProgressIndicator({ cloud.fraction }, Modifier.fillMaxWidth())
-                else LinearProgressIndicator(Modifier.fillMaxWidth())
+                else LoadingLine()
             }
         }
     }, confirmButton = {
@@ -52,7 +52,7 @@ internal fun ReadingActions(model: LibraryModel, entry: Entry, dismiss: () -> Un
             if (entry.book.format in listOf("TXT", "EPUB")) {
                 OutlinedButton({
                     dismiss()
-                    model.readingBook = entry
+                    model.readingBook = ReadingSession(entry)
                 }, Modifier.weight(1f)) { Text(if (point == null) "纯文字阅读" else "继续读文字") }
             }
             OutlinedButton({ dialog = true }, Modifier.weight(1f)) { Text("阅读进度") }
@@ -135,7 +135,7 @@ internal fun ReadingDialog(model: LibraryModel, digest: String, dismiss: () -> U
                         }
                     }
                 }
-                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (busy) LoadingLine("正在同步进度…")
                 if (notice.isNotEmpty()) Text(notice, color = palette.error)
             }
         }

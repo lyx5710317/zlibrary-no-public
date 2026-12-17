@@ -752,6 +752,21 @@
                   <button type="submit" class="button primary" id="webdav-save" disabled>保存设置</button>
                 </div>
               </div>
+              <section id="webdav-connection-result" class="webdav-connection-result" aria-labelledby="webdav-connection-title" hidden>
+                <h3 id="webdav-connection-title" class="setting-title">连接结果</h3>
+                <dl>
+                  <div><dt>书籍目录</dt><dd id="webdav-tested-folder"></dd></div>
+                  <div><dt>目录模式</dt><dd id="webdav-tested-mode"></dd></div>
+                  <div><dt>可见书籍</dt><dd id="webdav-tested-count"></dd></div>
+                  <div><dt>权限</dt><dd id="webdav-tested-access"></dd></div>
+                </dl>
+                <p id="webdav-tested-space" class="setting-description" hidden></p>
+                <p id="webdav-tested-next" class="setting-description"></p>
+                <div class="webdav-actions">
+                  <button type="button" class="button small" id="webdav-use-mode" hidden></button>
+                  <button type="button" class="button small" id="webdav-trial-upload" hidden>去书库选一本试传</button>
+                </div>
+              </section>
             </form>
             <div id="webdav-sync" class="panel settings-panel webdav-section" hidden>
               <div class="setting-row">

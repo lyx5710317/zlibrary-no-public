@@ -26,10 +26,10 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
     internal val sharing = BookSharing(app, viewModelScope)
     internal val cloud = CloudLibrary(app, viewModelScope)
     internal val reading = ReadingHistory(app)
-    internal var readingBook by mutableStateOf<Entry?>(null)
-    internal val paper = listOf(android.os.Build.BRAND, android.os.Build.MANUFACTURER).any {
-        it.contains("onyx", true) || it.contains("boox", true)
-    }
+    internal var readingBook by mutableStateOf<ReadingSession?>(null)
+    internal val paper get() = app.paper
+    internal var volumePages by mutableStateOf(app.prefs.getBoolean("volumePages", false))
+        private set
     var page by mutableStateOf(if (paper) Page.SHELF else Page.SEARCH)
     var settings by mutableStateOf(false)
     var login by mutableStateOf(false)
@@ -174,6 +174,19 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
         shelfList.requestScrollToItem(view.rowFor(entries, firstId))
         shelfView = view
         app.prefs.edit { putString("shelfView", view.name) }
+    }
+
+    internal fun changeDisplay(mode: DisplayMode) {
+        app.setDisplay(mode)
+        if (!app.prefs.contains("shelfView")) {
+            shelfView = if (paper) ShelfView.LIST else ShelfView.COVERS
+            shelfList.requestScrollToItem(0)
+        }
+    }
+
+    internal fun changeVolumePages(enabled: Boolean) {
+        volumePages = enabled
+        app.prefs.edit { putBoolean("volumePages", enabled) }
     }
 
     fun clearHistory() {
@@ -427,8 +440,9 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun opened(id: String) {
-        app.scope.launch { app.dao.markOpened(id, System.currentTimeMillis()) }
+    fun opened(row: Entry, builtIn: Boolean) {
+        row.bookDigest?.let { reading.rememberReader(it, builtIn) }
+        app.scope.launch { app.dao.markOpened(row.book.id, System.currentTimeMillis()) }
     }
 
     var deleting by mutableStateOf(false)

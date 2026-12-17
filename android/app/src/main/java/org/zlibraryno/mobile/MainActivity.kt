@@ -5,6 +5,7 @@ import android.content.Intent
 import androidx.activity.viewModels
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -38,6 +39,21 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val model by viewModels<LibraryModel>()
+    internal var turnPage: ((Boolean) -> Unit)? = null
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (turnPage != null && pageDirection(keyCode, model.volumePages) != null) return true
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        val turn = turnPage ?: return super.onKeyUp(keyCode, event)
+        val forward = pageDirection(keyCode, model.volumePages) ?: return super.onKeyUp(keyCode, event)
+        // Leaf can consume the first DOWN after a touch when it changes focus.
+        // Turn once on release, including after a long press, unless cancelled.
+        if (!event.isCanceled) turn(forward)
+        return true
+    }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -54,12 +70,7 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null && intent.action == ACTION_TRANSFERS) model.visitDownloads()
         enableEdgeToEdge()
         setContent {
-            val colors = if (model.paper) lightColorScheme(
-                primary = Color.Black, onPrimary = Color.White, background = Color.White, surface = Color.White,
-                onSurface = Color.Black, onSurfaceVariant = Color.Black, outline = Color.DarkGray,
-                outlineVariant = Color.Gray, surfaceContainer = Color(0xffeeeeee), secondaryContainer = Color.LightGray,
-                onSecondaryContainer = Color.Black
-            ) else if (isSystemInDarkTheme()) darkColorScheme(
+            val colors = if (model.paper) paperColors() else if (isSystemInDarkTheme()) darkColorScheme(
                 primary = Color(0xFF92D1EC), onPrimary = Color(0xFF003549),
                 background = Color(0xFF111B24), surface = Color(0xFF1B2834),
                 surfaceContainer = Color(0xFF233441), secondaryContainer = Color(0xFF254659),
@@ -72,7 +83,9 @@ class MainActivity : ComponentActivity() {
                 surfaceContainerLow = Color.White, secondaryContainer = Color(0xFFD8EDFA),
                 onSecondaryContainer = Color(0xFF105E80), outlineVariant = Color(0xFFD9E4EA)
             )
-            MaterialTheme(colorScheme = colors) { LibraryScreen(model) }
+            CompositionLocalProvider(LocalPaper provides model.paper) {
+                MaterialTheme(colorScheme = colors) { LibraryScreen(model) }
+            }
         }
     }
 }
@@ -110,6 +123,17 @@ fun LibraryScreen(model: LibraryModel) {
         }
     }
     val cloud = model.cloud
+    if (rows.any { it.status == Status.NETWORK_PAUSED }) {
+        LaunchedEffect(model) {
+            model.app.davNetwork.restored.collect {
+                if (model.page != Page.TRANSFERS || model.settings || cloud.settings) {
+                    snack.currentSnackbarData?.dismiss()
+                    val result = snack.showSnackbar("网络已连接，网盘下载待继续", "查看", duration = SnackbarDuration.Short)
+                    if (result == SnackbarResult.ActionPerformed) model.visitDownloads()
+                }
+            }
+        }
+    }
     model.readingBook?.let {
         TextReader(model, it)
         return
@@ -164,7 +188,7 @@ fun LibraryScreen(model: LibraryModel) {
                     } }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
                     }
-                    Text(if (cloud.settings) "书库同步" else if (model.login) model.site.removePrefix("https://") else "账号与站点",
+                    Text(if (cloud.settings) "书库同步" else if (model.login) model.site.removePrefix("https://") else "设置",
                         fontWeight = FontWeight.Bold, fontSize = 20.sp, modifier = Modifier.weight(1f))
                 }
             } else if (model.page != Page.SHELF) {
@@ -174,7 +198,7 @@ fun LibraryScreen(model: LibraryModel) {
                     if (!hideBrand) {
                         val brand = androidx.compose.ui.text.buildAnnotatedString {
                             append("ZlibraryNo")
-                            val blue = androidx.compose.ui.text.SpanStyle(color = Color(0xFF02A0E4))
+                            val blue = androidx.compose.ui.text.SpanStyle(color = if (model.paper) Color.Black else Color(0xFF02A0E4))
                             addStyle(blue, 0, 1)
                             addStyle(blue, length - 1, length)
                         }
@@ -249,11 +273,11 @@ fun MainBar(model: LibraryModel, switcher: (@Composable () -> Unit)? = null,
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
                     if (label == SIGNED_IN) {
                         Spacer(Modifier.size(6.dp).background(
-                            if (isSystemInDarkTheme()) Color(0xFF83CEB5) else Color(0xFF248067),
+                            if (model.paper) Color.Black else if (isSystemInDarkTheme()) Color(0xFF83CEB5) else Color(0xFF248067),
                             androidx.compose.foundation.shape.CircleShape))
                         Spacer(Modifier.width(4.dp))
                     }
-                    if (label.endsWith("中")) {
+                    if (label.endsWith("中") && !model.paper) {
                         CircularProgressIndicator(Modifier.size(16.dp).semantics { contentDescription = label }, strokeWidth = 2.dp)
                     } else {
                         Text(label, fontSize = 12.sp, maxLines = 1, color = if (label == SIGNED_IN)
@@ -261,7 +285,7 @@ fun MainBar(model: LibraryModel, switcher: (@Composable () -> Unit)? = null,
                     }
                 }
                 IconButton(onClick = openSettings) {
-                    Icon(Icons.Default.Settings, "账号与站点", Modifier.size(21.dp), tint = palette.onSurface)
+                    Icon(Icons.Default.Settings, "设置", Modifier.size(21.dp), tint = palette.onSurface)
                 }
             }
             if (wrap) switcher?.invoke()

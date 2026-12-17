@@ -40,6 +40,12 @@ internal fun cloudItem(config: DavConfig, dir: File, info: JSONObject): CloudIte
         info.optString("publisher").clean(), info.optString("isbn").clean(), info.optBoolean("hasMetadata"))
 }
 
+internal fun Entry.restoreCloudRequest(config: DavConfig, root: File): CloudItem? {
+    val request = cloudRequest ?: return null
+    return runCatching { cloudItem(config, File(root, config.scope()), JSONObject(request)) }
+        .getOrNull()?.takeIf { it.book.id == book.id }
+}
+
 private data class Snapshot(val date: Long, val digest: String, val flags: String, val data: JSONObject)
 
 private fun atomic(file: File, data: ByteArray) {

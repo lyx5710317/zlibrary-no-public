@@ -3,6 +3,10 @@ package org.zlibraryno.mobile
 import android.app.Application
 import android.net.Uri
 import android.provider.MediaStore
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.content.edit
 import androidx.room.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.Flow
@@ -11,7 +15,7 @@ import okhttp3.OkHttpClient
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.util.concurrent.TimeUnit
 
-enum class Status { WAITING, RUNNING, SAVED, FAILED, CANCELLED, PAUSED }
+enum class Status { WAITING, RUNNING, SAVED, FAILED, CANCELLED, PAUSED, NETWORK_PAUSED }
 
 data class Book(
     val id: String,
@@ -36,7 +40,8 @@ data class Entry(
     val uri: String? = null,
     val error: String = "",
     val fingerprint: String? = null,
-    val opened: Long? = null
+    val opened: Long? = null,
+    val cloudRequest: String? = null
 )
 
 @Dao
@@ -75,6 +80,13 @@ interface LibraryDao {
     @Query("UPDATE books SET status='PAUSED', error=:reason WHERE status='WAITING' AND (:includeCloud OR id NOT LIKE 'dav-%')")
     suspend fun pause(reason: String, includeCloud: Boolean)
 
+    @Query("UPDATE books SET status='NETWORK_PAUSED', error=:reason WHERE id IN (:ids) " +
+        "AND id LIKE 'dav-%' AND status IN ('WAITING','RUNNING')")
+    suspend fun pauseNetwork(ids: List<String>, reason: String)
+
+    @Query("SELECT id FROM books WHERE status='NETWORK_PAUSED'")
+    fun networkPausedIds(): Flow<List<String>>
+
     @Query("UPDATE books SET status='RUNNING' WHERE id=:id AND status='WAITING'")
     suspend fun startWaiting(id: String): Int
 
@@ -82,7 +94,7 @@ interface LibraryDao {
     suspend fun cancelWaiting(id: String)
 }
 
-@Database(entities = [Entry::class], version = 2, exportSchema = false)
+@Database(entities = [Entry::class], version = 3, exportSchema = false)
 abstract class LibraryDb : RoomDatabase() {
     abstract fun books(): LibraryDao
 }
@@ -90,6 +102,17 @@ abstract class LibraryDb : RoomDatabase() {
 class LibraryApp : Application() {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val prefs by lazy { getSharedPreferences("settings", MODE_PRIVATE) }
+    internal val inkDevice by lazy {
+        paperDevice(android.os.Build.BRAND, android.os.Build.MANUFACTURER, android.os.Build.MODEL)
+    }
+    internal var displayMode by mutableStateOf(DisplayMode.AUTO)
+        private set
+    internal val paper get() = displayMode.paper(inkDevice)
+    internal fun setDisplay(mode: DisplayMode) {
+        displayMode = mode
+        prefs.edit { putString("displayMode", mode.name) }
+    }
+    internal fun progressInterval(normal: Long) = if (paper) 1500L else normal
     val client = OkHttpClient.Builder()
         .followRedirects(false).followSslRedirects(false)
         .connectTimeout(15, TimeUnit.SECONDS).readTimeout(45, TimeUnit.SECONDS).build()
@@ -103,9 +126,14 @@ class LibraryApp : Application() {
                     db.execSQL("ALTER TABLE books ADD COLUMN fingerprint TEXT")
                     db.execSQL("ALTER TABLE books ADD COLUMN opened INTEGER")
                 }
+            }, object : androidx.room.migration.Migration(2, 3) {
+                override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                    db.execSQL("ALTER TABLE books ADD COLUMN cloudRequest TEXT")
+                }
             }).build()
     }
     val dao by lazy { db.books() }
+    internal val davNetwork by lazy { DavNetwork(this) }
     val progress = MutableStateFlow<Progress?>(null)
     val pending = linkedMapOf<String, Ticket>()
     var activeTransfer: Job? = null
@@ -126,10 +154,10 @@ class LibraryApp : Application() {
                         ?.use { it.moveToFirst() && it.getInt(0) == 0 } == true
                 }.getOrDefault(false)
                 if (published) {
-                    dao.put(row.copy(status = Status.SAVED, downloaded = row.added))
+                    dao.put(row.copy(status = Status.SAVED, downloaded = row.added, cloudRequest = null))
                 } else {
                     if (uri != null) runCatching { deletePending(uri) }
-                    dao.put(row.copy(status = Status.FAILED, uri = null, error = "上次下载中断，请重新下载"))
+                    dao.put(row.interruptedDownload())
                 }
             }
             cacheDir.listFiles()?.filter { it.name.endsWith(".part") }?.forEach { it.delete() }
@@ -142,6 +170,7 @@ class LibraryApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        displayMode = DisplayMode.restore(prefs.getString("displayMode", null))
         ready.start()
         scope.launch(Dispatchers.IO) {
             ready.await()
@@ -149,6 +178,10 @@ class LibraryApp : Application() {
         }
     }
 }
+
+internal fun Entry.interruptedDownload(): Entry = copy(uri = null, fingerprint = null,
+    status = if (book.cloud) Status.PAUSED else Status.FAILED,
+    error = if (book.cloud) "网盘下载已中断，可在下载页继续" else "上次下载中断，请重新下载")
 
 fun validBookId(site: String, link: String): String? {
     if (originOf(link) != site) return null

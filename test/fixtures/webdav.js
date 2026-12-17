@@ -20,7 +20,9 @@ export async function webdavFixture() {
   const etag = bytes => (faults.weak ? 'W/' : '') + '"' + createHash('sha256').update(bytes).digest('hex') + '"';
   function entry(key, content) {
     const href = (prefix + key).split('/').map(encodeURIComponent).join('/');
-    const props = content === null ? '<D:resourcetype><D:collection/></D:resourcetype>' +
+    const privileges = content === null && faults.privileges ? '<D:current-user-privilege-set>' +
+      faults.privileges.map(name => '<D:privilege><D:' + name + '/></D:privilege>').join('') + '</D:current-user-privilege-set>' : '';
+    const props = content === null ? '<D:resourcetype><D:collection/></D:resourcetype>' + privileges +
       (faults.quota === undefined ? '' : '<D:quota-available-bytes>' + faults.quota + '</D:quota-available-bytes>') :
       '<D:resourcetype/><D:getcontentlength>' + content.length + '</D:getcontentlength><D:getetag>' + etag(content) + '</D:getetag>';
     return '<D:response><D:href>' + href + '</D:href><D:propstat><D:prop>' + props +
@@ -56,6 +58,11 @@ export async function webdavFixture() {
     if (!files.has(key)) return send(404);
     const value = files.get(key);
     if (method === 'PROPFIND') {
+      if (faults.rejectAclProperty) {
+        let body = '';
+        for await (const part of req) body += part;
+        if (body.includes('current-user-privilege-set')) return send(403);
+      }
       let children = '';
       if (headers.depth === '1') {
         for (const [name, content] of files) {

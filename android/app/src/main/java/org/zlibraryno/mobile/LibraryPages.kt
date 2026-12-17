@@ -33,7 +33,7 @@ internal fun DeleteDownload(model: LibraryModel, row: Entry, dismiss: () -> Unit
     }
     if (confirm) AlertDialog(onDismissRequest = { confirm = false },
         title = { Text("删除本机文件？") },
-        text = { Text("将永久删除手机中的《" + row.book.title + "》及其书库记录。电脑和 WebDAV 上的副本会保留。") },
+        text = { Text("将永久删除本机中的《" + row.book.title + "》及其书库记录。电脑和 WebDAV 上的副本会保留。") },
         confirmButton = { TextButton({
             confirm = false
             model.deleteLocal(row)
@@ -60,10 +60,17 @@ internal suspend fun openBook(context: Context, row: Entry, model: LibraryModel,
     action.clipData = ClipData.newRawUri(row.book.title, uri)
     try {
         context.startActivity(if (choose) Intent.createChooser(action, "选择阅读器") else action)
-        model.opened(row.book.id)
+        model.opened(row, builtIn = false)
     } catch (e: Exception) {
         model.message("没有可打开 ${row.book.format} 的应用，请尝试分享或安装阅读器")
     }
+}
+
+@Composable
+internal fun cloudBlock(model: LibraryModel): String? {
+    val config = model.cloud.saved ?: return "请先连接原 WebDAV 目录"
+    val link by model.app.davNetwork.state.collectAsState()
+    return link.blocked(config.route)
 }
 
 @Composable
@@ -78,6 +85,10 @@ fun TransferPage(model: LibraryModel, rows: List<Entry>, progress: Progress?, do
             dismissButton = { TextButton({ retry = null }) { Text("取消") } })
     }
     val jobs = rows.filter { it.book.url.isNotBlank() && it.book.id != current?.id }
+    val cloudRetries = jobs.filter(Entry::canRetryCloud)
+    val networkPaused = cloudRetries.count { it.status == Status.NETWORK_PAUSED }
+    val blocked = if (cloudRetries.isNotEmpty()) cloudBlock(model) else null
+    val cloudActive = jobs.count { it.book.cloud && it.status in listOf(Status.RUNNING, Status.WAITING) }
     LazyColumn(Modifier.fillMaxSize(), state = model.downloadsList, contentPadding = PaddingValues(16.dp, 2.dp, 16.dp, 20.dp)) {
         if ((current != null || jobs.any { it.status in listOf(Status.RUNNING, Status.WAITING) }) &&
             !NotificationManagerCompat.from(context).areNotificationsEnabled()) item {
@@ -86,6 +97,19 @@ fun TransferPage(model: LibraryModel, rows: List<Entry>, progress: Progress?, do
         if (current != null) item {
             Notice(current.title, "正在获取下载地址…") {
                 TextButton(onClick = model::stopPreparing) { Text("取消") }
+            }
+        }
+        if (cloudRetries.isNotEmpty() || cloudActive > 0) item {
+            val summary = listOfNotNull(
+                blocked ?: "本机网络已连接".takeIf { networkPaused > 0 },
+                cloudActive.takeIf { it > 0 }?.let { "进行中或等待 $it 本" },
+                cloudRetries.size.takeIf { it > 0 }?.let { "待继续 $it 本" }
+            ).joinToString(" · ")
+            Notice(if (networkPaused > 0 && cloudActive == 0) "网盘下载已暂停" else "网盘下载", summary) {
+                if (cloudRetries.isNotEmpty()) FilledTonalButton(
+                    onClick = { model.cloud.retryDownloads(cloudRetries.asReversed(), model::message) },
+                    enabled = !model.cloud.busy && blocked == null
+                ) { Text("继续未完成的下载") }
             }
         }
         if (jobs.isEmpty() && current == null) item {
@@ -101,6 +125,7 @@ fun TransferPage(model: LibraryModel, rows: List<Entry>, progress: Progress?, do
                 Status.WAITING -> "等待下载"
                 Status.FAILED -> "下载失败"
                 Status.PAUSED -> "已暂停"
+                Status.NETWORK_PAUSED -> if (blocked == null) "待继续" else "等待网络"
                 Status.RUNNING -> "下载中"
             }
             Column(Modifier.fillMaxWidth().padding(vertical = 12.dp),
@@ -110,7 +135,8 @@ fun TransferPage(model: LibraryModel, rows: List<Entry>, progress: Progress?, do
                     Column(Modifier.weight(1f).padding(start = 12.dp, end = 4.dp)) {
                         Text(book.title, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold,
                             maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text("$status · ${book.format}", fontSize = 12.sp, lineHeight = 18.sp, color = palette.onSurfaceVariant)
+                        val source = if (book.cloud) " · 网盘" else ""
+                        Text("$status · ${book.format}$source", fontSize = 12.sp, lineHeight = 18.sp, color = palette.onSurfaceVariant)
                         if (row.status != Status.SAVED) Text(timeText(row.added), fontSize = 12.sp,
                             lineHeight = 17.sp, color = palette.onSurfaceVariant)
                     }
@@ -126,11 +152,12 @@ fun TransferPage(model: LibraryModel, rows: List<Entry>, progress: Progress?, do
                         Muted(if (progress.bytes == progress.total) "正在校验并保存文件…"
                             else "${(fraction * 100).toInt()}% · ${Formatter.formatFileSize(context, progress.bytes)} / ${Formatter.formatFileSize(context, progress.total)}")
                     } else {
-                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                        LoadingLine()
                         Muted(if (progress.bytes > 0) "已接收 ${Formatter.formatFileSize(context, progress.bytes)}" else "正在连接…")
                     }
                 }
-                if (row.error.isNotBlank()) Text(row.error, fontSize = 14.sp, color = palette.error)
+                if (row.status != Status.NETWORK_PAUSED && row.error.isNotBlank())
+                    Text(row.error, fontSize = 14.sp, color = palette.error)
                 if (row.status != Status.SAVED) Row(Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     when (row.status) {
@@ -138,7 +165,10 @@ fun TransferPage(model: LibraryModel, rows: List<Entry>, progress: Progress?, do
                         else -> {
                             val viaPage = row.error.contains("HTTP 513") && !book.sample && !book.cloud
                             FilledTonalButton(onClick = { if (viaPage) retry = book else download(book) },
-                                enabled = current == null) { Text(if (viaPage) "网页重试" else "重试") }
+                                enabled = if (book.cloud) !model.cloud.busy && blocked == null else current == null) {
+                                Text(if (viaPage) "网页重试" else if (book.cloud &&
+                                    (row.status == Status.PAUSED || row.status == Status.NETWORK_PAUSED)) "继续" else "重试")
+                            }
                             if (book.cloud) TextButton(onClick = { model.cloud.settings = true }) { Text("同步设置") }
                             else TextButton(onClick = { model.settings = true }) { Text("账号与站点") }
                             TextButton(onClick = { model.remove(book.id) }) { Text("移除") }

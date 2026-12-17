@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { open } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { safeFilename } from './utils.js';
+import { filenamePrefix, safeFilename } from './utils.js';
 
 // Leave room for " (10000)" and the ".<uuid>.part" required during transfer.
 const downloadFilenameBytes = 255 - 8 - 42;
@@ -11,12 +11,19 @@ function downloadExtension(filename) {
 }
 
 export function limitDownloadFilename(filename) {
-  if (Buffer.byteLength(filename) <= downloadFilenameBytes) return filename;
-  const extension = downloadExtension(filename);
+  return limitComponent(filename, downloadFilenameBytes, downloadExtension(filename));
+}
+
+export function booklistFolder(title) {
+  return limitComponent(safeFilename(String(title || '').trim() || '未命名书单'), 255, '');
+}
+
+function limitComponent(filename, maxBytes, extension) {
+  if (Buffer.byteLength(filename) <= maxBytes) return filename;
   const stem = filename.slice(0, filename.length - extension.length);
   const fingerprint = createHash('sha256').update(filename).digest('hex').slice(0, 12);
   const suffix = `-${fingerprint}${extension}`;
-  const limit = downloadFilenameBytes - Buffer.byteLength(suffix);
+  const limit = maxBytes - Buffer.byteLength(suffix);
   let bytes = 0, end = 0;
   for (const char of stem) {
     bytes += Buffer.byteLength(char);
@@ -40,13 +47,13 @@ export function bookFilename(book, suggested = '', { demo = false } = {}) {
   const suffix = demo ? '.demo.txt' : `.${extension}`;
   const title = safeFilename(cleanMetadata(book.title) || '未命名书籍');
   const rawAuthor = cleanMetadata(book.author);
-  const author = rawAuthor ? safeFilename(rawAuthor).slice(0, 64).replace(/[. ]+$/g, '') : '';
+  const author = rawAuthor ? filenamePrefix(safeFilename(rawAuthor), 64) : '';
   const rawYear = cleanMetadata(book.year);
-  const year = rawYear ? safeFilename(rawYear).slice(0, 24).replace(/[. ]+$/g, '') : '';
+  const year = rawYear ? filenamePrefix(safeFilename(rawYear), 24) : '';
   const authorPart = author ? `(${author})` : '';
   const yearPart = year ? `-${year}` : '';
   // Reserve room for author, year and extension when a long title must be shortened.
-  const titlePart = title.slice(0, 180 - suffix.length - authorPart.length - yearPart.length).replace(/[. ]+$/g, '');
+  const titlePart = filenamePrefix(title, 180 - suffix.length - authorPart.length - yearPart.length);
   return `${titlePart}${authorPart}${yearPart}${suffix}`;
 }
 
@@ -57,9 +64,9 @@ export function legacyBookFilename(book, suggested = '', { demo = false } = {}) 
   const suffix = demo ? '.demo.txt' : `.${extension}`;
   const title = safeFilename(cleanMetadata(book.title) || '未命名书籍');
   const rawAuthor = cleanMetadata(book.author);
-  const author = rawAuthor ? safeFilename(rawAuthor).slice(0, 64).replace(/[. ]+$/g, '') : '';
+  const author = rawAuthor ? filenamePrefix(safeFilename(rawAuthor), 64) : '';
   const authorPart = author ? ` - ${author}` : '';
-  const titlePart = title.slice(0, 180 - suffix.length - authorPart.length).replace(/[. ]+$/g, '');
+  const titlePart = filenamePrefix(title, 180 - suffix.length - authorPart.length);
   return `${titlePart}${authorPart}${suffix}`;
 }
 

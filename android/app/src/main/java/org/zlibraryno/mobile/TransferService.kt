@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.IBinder
 import android.webkit.CookieManager
 import androidx.core.app.NotificationCompat
+import androidx.room.withTransaction
 import kotlinx.coroutines.*
 import okhttp3.Request
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -16,8 +17,12 @@ data class Ticket(val book: Book, val link: String, val userAgent: String, val v
 data class Progress(val id: String, val bytes: Long = 0, val total: Long = -1)
 
 const val ACTION_TRANSFERS = "org.zlibraryno.mobile.SHOW_DOWNLOADS"
-private const val CHANNEL = "downloads"
+internal const val CHANNEL = "downloads"
 private const val NOTICE = 21
+
+internal fun LibraryApp.openDownloads(): PendingIntent = PendingIntent.getActivity(
+    this, 0, Intent(this, MainActivity::class.java).setAction(ACTION_TRANSFERS)
+        .setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE)
 
 suspend fun LibraryApp.enqueue(ticket: Ticket, row: Entry): Boolean {
     val key = ticket.book.id
@@ -46,6 +51,25 @@ suspend fun LibraryApp.hold(reason: String, includeCloud: Boolean = false) {
     // Account and site errors have no bearing on the user's independent WebDAV account.
     pending.entries.removeAll { includeCloud || it.value.cloud == null }
     dao.pause(reason, includeCloud)
+}
+
+internal fun MutableMap<String, Ticket>.takeCloudBatch(active: Ticket): Set<String> {
+    require(active.cloud != null && active.davScope.isNotBlank())
+    val ids = linkedSetOf(active.book.id)
+    entries.removeAll { (id, ticket) ->
+        if (ticket.cloud == null || ticket.davScope != active.davScope) false
+        else { ids.add(id); true }
+    }
+    return ids
+}
+
+private suspend fun LibraryApp.pauseCloudBatch(active: Ticket, loss: DavLinkLost) {
+    val ids = pending.takeCloudBatch(active)
+    val reason = davNetwork.state.value.blocked(loss.route) ?: "网盘连接中断，请检查连接后继续"
+    db.withTransaction {
+        ids.chunked(500).forEach { dao.pauseNetwork(it, reason) }
+    }
+    davNetwork.remindWhenConnected(loss, ids)
 }
 
 internal fun canReconnectFile(error: IOException, sent: Boolean): Boolean {
@@ -105,6 +129,7 @@ class TransferService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val manager by lazy { getSystemService(NotificationManager::class.java) }
     private var loop: Job? = null
+    private var stopped: String? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -114,10 +139,8 @@ class TransferService : Service() {
     }
 
     private fun notification(title: String, percent: Int? = null): Notification {
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java)
-            .setAction(ACTION_TRANSFERS).setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_transfer)
-            .setContentTitle(title).setContentIntent(open).setOnlyAlertOnce(true)
+            .setContentTitle(title).setContentIntent(app.openDownloads()).setOnlyAlertOnce(true)
             .setOngoing(true).setProgress(100, percent ?: 0, percent == null).build()
     }
 
@@ -133,9 +156,11 @@ class TransferService : Service() {
                         val transfer = launch(start = CoroutineStart.LAZY) { runTicket(ticket) }
                         app.activeTransfer = transfer
                         transfer.start()
-                        transfer.join()
-                        app.activeTransfer = null
-                        app.progress.value = null
+                        try { transfer.join() }
+                        finally {
+                            app.activeTransfer = null
+                            app.progress.value = null
+                        }
                     }
                 } finally {
                     stopForeground(STOP_FOREGROUND_REMOVE)
@@ -159,12 +184,15 @@ class TransferService : Service() {
                     val tmp = File.createTempFile("dav-", ".part", cacheDir)
                     try {
                         var last = 0L
-                        val hash = app.cloudClient(ticket.davScope).download(item, tmp) { bytes, total ->
-                            val now = android.os.SystemClock.elapsedRealtime()
-                            if (now - last >= 350 || bytes == total) {
-                                last = now
-                                app.progress.value = Progress(book.id, bytes, total)
-                                manager.notify(NOTICE, notification(book.title, if (total > 0) (bytes * 100 / total).toInt() else null))
+                        val client = app.cloudClient(ticket.davScope)
+                        val hash = app.davNetwork.state.readBook(client.config.route) {
+                            client.download(item, tmp) { bytes, total ->
+                                val now = android.os.SystemClock.elapsedRealtime()
+                                if (now - last >= app.progressInterval(350) || bytes == total) {
+                                    last = now
+                                    app.progress.value = Progress(book.id, bytes, total)
+                                    manager.notify(NOTICE, notification(book.title, if (total > 0) (bytes * 100 / total).toInt() else null))
+                                }
                             }
                         }
                         validateFile(tmp, book.format)
@@ -191,17 +219,31 @@ class TransferService : Service() {
                     tmp.delete()
                 }
             }
+        } catch (_: PublishedFilePendingIndex) {
+            // LibraryApp.ready checks IS_PENDING and finishes indexing on the next launch.
+            android.widget.Toast.makeText(app, "文件已保存，书库记录未更新。请检查存储空间后重启应用。", android.widget.Toast.LENGTH_LONG).show()
         } catch (e: Exception) {
             withContext(NonCancellable) {
                 if (app.dao.get(book.id)?.status == Status.SAVED) return@withContext
+                val interrupted = if (book.cloud) stopped else null
+                if (e is DavLinkLost && interrupted == null && app.activeTransfer?.isCancelled != true) {
+                    app.pauseCloudBatch(ticket, e)
+                    return@withContext
+                }
                 val cancelled = e is CancellationException || app.activeTransfer?.isCancelled == true
                 val message = when {
+                    interrupted != null -> interrupted
                     cancelled -> ""
                     book.cloud && e is javax.net.ssl.SSLException -> "证书验证失败，请检查 NAS 证书指纹"
                     else -> downloadFailure(e, ticket.viaPage)
                 }
                 if (e is Problem && e.hold) app.hold("队列已暂停，请检查账号和网络后手动重试")
-                app.dao.put(row.copy(status = if (cancelled) Status.CANCELLED else Status.FAILED, error = message))
+                val status = when {
+                    interrupted != null -> Status.PAUSED
+                    cancelled -> Status.CANCELLED
+                    else -> Status.FAILED
+                }
+                app.dao.put(row.copy(status = status, error = message))
             }
         } finally {
             app.activeCall = null
@@ -263,7 +305,7 @@ class TransferService : Service() {
                 val count = temp.outputStream().use { out ->
                     copyStream(body.byteStream(), out) { bytes ->
                         val now = android.os.SystemClock.elapsedRealtime()
-                        if (now - lastUpdate >= 400) {
+                        if (now - lastUpdate >= app.progressInterval(400) || bytes == total) {
                             lastUpdate = now
                             app.progress.value = Progress(ticket.book.id, bytes, total)
                             val percent = if (total > 0) (bytes * 100 / total).toInt().coerceAtMost(100) else null
@@ -280,14 +322,20 @@ class TransferService : Service() {
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
-        app.activeCall?.cancel()
-        serviceScope.cancel()
-        app.scope.launch { app.hold("后台下载超时，请回到应用重试", includeCloud = true) }
+        stopDownloads("后台下载超时，请回到应用继续")
         stopSelf()
     }
 
     override fun onDestroy() {
+        if (loop?.isActive == true && stopped == null) stopDownloads("后台下载已中断，可在下载页继续")
         serviceScope.cancel()
         super.onDestroy()
+    }
+
+    private fun stopDownloads(reason: String) {
+        stopped = reason
+        app.activeCall?.cancel()
+        serviceScope.cancel()
+        app.scope.launch { app.hold(reason, includeCloud = true) }
     }
 }

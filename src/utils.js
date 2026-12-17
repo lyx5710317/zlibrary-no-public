@@ -20,8 +20,12 @@ export async function atomicJson(file, value, { backup = false, mode } = {}) {
   } finally { await unlink(temp).catch(error => { if (error.code !== 'ENOENT') throw error; }); }
 }
 
+export function filenamePrefix(value, units) {
+  return value.slice(0, units).replace(/[\uD800-\uDBFF]$/, '').replace(/[. ]+$/g, '');
+}
+
 export function safeFilename(value) {
-  const clean = String(value).normalize('NFKC').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 180).replace(/[. ]+$/g, '');
+  const clean = filenamePrefix(String(value).toWellFormed().normalize('NFKC').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_'), 180);
   return !clean || /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(clean) ? `book_${clean || 'download'}` : clean;
 }
 

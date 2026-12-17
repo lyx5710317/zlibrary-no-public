@@ -12,6 +12,7 @@ const statuses = { queued: '等待中', running: '正在核对', paused: '已暂
 const phases = { verifyLocal: '核对本地文件', verifyRemote: '核对远端内容', uploading: '正在上传', downloading: '正在下载',
   resuming: '续传中', committing: '正在提交到远端', registering: '正在加入书库', attachments: '正在同步附属文件' };
 let state, busy = false, dirty = false, timer, revision = 0, folder = '', jobSignature;
+let connectionResult;
 const visible = () => !section.hidden && !settingsView.hidden;
 const running = () => state?.jobs.some(job => ['queued', 'running'].includes(job.status));
 
@@ -91,6 +92,8 @@ function controls() {
   el('password').required = !same;
   el('password').placeholder = same ? '已保存，留空保持不变' : '填写应用密码';
   el('test').disabled = disabled;
+  el('use-mode').disabled = disabled;
+  el('trial-upload').disabled = disabled;
   el('save').disabled = disabled || !dirty || running();
   el('clear').hidden = !saved || dirty;
   el('reset').hidden = !dirty;
@@ -117,6 +120,7 @@ function closePicker() {
 function fill() {
   dirty = false;
   closePicker();
+  showConnectionResult(null);
   const saved = state.settings;
   el('server').value = saved?.server || '';
   el('fingerprint').value = saved?.fingerprint || '';
@@ -249,6 +253,7 @@ form.addEventListener('input', event => {
   if ([el('server'), el('username'), el('fingerprint')].includes(event.target)) el('password').value = '';
   dirty = true;
   closePicker();
+  showConnectionResult(null);
   notice('status', '配置尚未保存。');
   controls();
 });
@@ -260,12 +265,48 @@ function config() {
 
 el('reset').onclick = () => { fill(); controls(); };
 
+function showConnectionResult(result) {
+  connectionResult = result;
+  el('connection-result').hidden = !result;
+  if (!result) return;
+  el('tested-folder').textContent = result.folder;
+  el('tested-mode').textContent = result.managed ? '托管目录' : '普通目录';
+  el('tested-count').textContent = result.count + ' 本';
+  const addAccess = result.canAdd === true ? '服务器报告可新建文件' :
+    result.canAdd === false ? '服务器未授予新建权限' : '写入权限未确认';
+  el('tested-access').replaceChildren(text('span', result.missing ? '父目录可访问' : '可读取目录'), text('span', addAccess));
+  notice('tested-space', result.availableBytes === undefined ? '' : '可用空间 ' + size(result.availableBytes));
+  const suggestion = result.recommendation;
+  const mode = suggestion?.managed ? '开启托管目录' : '关闭托管目录';
+  el('use-mode').hidden = !suggestion;
+  el('use-mode').textContent = mode;
+  el('trial-upload').hidden = dirty || !state?.settings || !!suggestion || result.canAdd === false;
+  el('tested-next').textContent = suggestion ? `${suggestion.folder} 中有 ${suggestion.count} 本书。${mode}后重新测试。` :
+    [result.missing && '首次上传时创建 Books 子目录。',
+      result.canAdd !== false && (dirty ? '保存设置后可从书库选一本试传。' :
+        '在书籍菜单中选「上传到 WebDAV」，完成后在手机云端书库刷新核对。')].filter(Boolean).join('');
+}
+
+el('use-mode').onclick = () => {
+  const suggestion = connectionResult?.recommendation;
+  if (!suggestion) return;
+  el('managed').checked = suggestion.managed;
+  el('managed').dispatchEvent(new Event('input', { bubbles: true }));
+  el('test').focus();
+};
+
+el('trial-upload').onclick = () => {
+  document.querySelector('.nav[data-view="library"]').click();
+  document.getElementById('local-library-query').focus();
+};
+
 el('test').onclick = () => {
   if (!form.reportValidity()) return;
+  showConnectionResult(null);
   void perform('status', async () => {
     const result = await api('/test', config());
-    const space = result.availableBytes === undefined ? '' : '可用空间 ' + size(result.availableBytes) + '。';
-    notice('status', result.message + space + (dirty && !result.mismatch ? '请保存设置。' : ''), result.mismatch ? 'danger' : 'success');
+    showConnectionResult(result);
+    notice('status', '连接成功。', 'success');
   });
 };
 
@@ -279,15 +320,16 @@ form.onsubmit = event => {
         || ['server', 'username', 'folder'].some(key => next[key] !== state.settings[key]))
       && !confirm('切换账号、证书、目录或托管模式会重置同步偏好，并清除当前队列和断点。两端书籍都保留。继续保存？')) return;
   void perform('status', async () => {
-    if (!state.settings || next.managed !== !!state.settings.managed || next.folder !== state.settings.folder
-        || next.server !== state.settings.server || next.username !== state.settings.username) {
-      const probe = await api('/test', next);
-      if (probe.mismatch && !confirm(probe.message + '仍要使用当前选择的空目录吗？')) {
-        notice('status', probe.message, 'danger');
-        return;
-      }
+    // Verify the exact credentials and pin being saved, even for a password-only edit.
+    showConnectionResult(null);
+    const probe = await api('/test', next);
+    if (probe.mismatch && !confirm(probe.message + '仍要使用当前选择的空目录吗？')) {
+      showConnectionResult(probe);
+      notice('status', probe.message, 'danger');
+      return;
     }
     render(await api('/settings', next), true);
+    showConnectionResult(probe);
     notice('status', 'WebDAV 设置已保存。', 'success');
   });
 };

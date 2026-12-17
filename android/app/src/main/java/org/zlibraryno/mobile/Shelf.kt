@@ -92,6 +92,7 @@ data class ShelfOrder(val column: ShelfColumn = ShelfColumn.ADDED, val descendin
 
 @Composable
 private fun ShelfSwitcher(view: ShelfView, change: (ShelfView) -> Unit) {
+    val paper = LocalPaper.current
     Box(contentAlignment = Alignment.Center) {
         Spacer(Modifier.matchParentSize().padding(vertical = 6.dp)
             .background(palette.surfaceContainer, RoundedCornerShape(12.dp)))
@@ -101,16 +102,57 @@ private fun ShelfSwitcher(view: ShelfView, change: (ShelfView) -> Unit) {
                 Box(Modifier.widthIn(min = 48.dp).heightIn(min = 48.dp)
                     .selectable(selected, role = Role.Tab, onClick = { change(option) })
                     .padding(vertical = 9.dp, horizontal = 2.dp)
-                    .then(if (selected) Modifier.shadow(1.dp, RoundedCornerShape(9.dp))
+                    .then(if (selected && paper) Modifier.background(palette.primary, RoundedCornerShape(9.dp))
+                        else if (selected) Modifier.shadow(1.dp, RoundedCornerShape(9.dp))
                         .background(palette.surface) else Modifier)
                     .widthIn(min = 44.dp).heightIn(min = 30.dp),
                     contentAlignment = Alignment.Center) {
                     Text(option.label, fontSize = 13.sp, maxLines = 1,
-                        color = if (selected) palette.primary else palette.onSurfaceVariant,
+                        color = if (selected && paper) palette.onPrimary else if (selected) palette.primary else palette.onSurfaceVariant,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
                 }
             }
         }
+    }
+}
+
+internal fun recentBook(rows: List<Entry>, remote: Boolean, query: String, filter: ShelfFilter): Entry? {
+    if (remote || query.isNotBlank() || filter != ShelfFilter()) return null
+    return rows.asSequence().filter {
+        it.status == Status.SAVED && !it.uri.isNullOrBlank() && it.opened != null
+    }.maxByOrNull { requireNotNull(it.opened) }
+}
+
+@Composable
+private fun ContinueReading(model: LibraryModel, row: Entry) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val digest = row.bookDigest
+    val point = digest?.let(model.reading::load)
+    val previous = digest?.let(model.reading::lastReader)
+    val builtIn = row.resumeInTextReader(previous, point)
+    val caption = when {
+        builtIn -> point?.summary ?: "纯文字阅读"
+        previous == null -> point?.summary ?: "最近打开"
+        else -> "外部阅读器"
+    }
+    Row(Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(12.dp))
+        .background(palette.surfaceContainer).clickable(role = Role.Button) {
+            when {
+                builtIn -> model.readingBook = ReadingSession(row, fromShelf = true)
+                previous == null -> model.selected = row.book
+                else -> scope.launch { openBook(context, row, model) }
+            }
+        }.padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Cover(row.book, Modifier.size(30.dp, 42.dp))
+        Column(Modifier.weight(1f)) {
+            Text(row.book.title, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(row.book.format + " · " + caption, fontSize = 12.sp, lineHeight = 17.sp,
+                color = palette.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Text("继续阅读", fontSize = 13.sp, color = palette.primary, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -135,6 +177,9 @@ fun ShelfPage(model: LibraryModel, records: List<Entry>, importFile: () -> Unit)
     val filter = if (remote) model.shelfFilter.copy(source = ShelfSource.ALL) else model.shelfFilter
     val entries = remember(shelf, model.shelfQuery, order, filter) {
         filter.applyTo(order.arrange(shelf, model.shelfQuery))
+    }
+    val latest = remember(saved, remote, model.shelfQuery, filter) {
+        recentBook(saved, remote, model.shelfQuery, filter)
     }
     var filtersOpen by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
@@ -174,7 +219,8 @@ fun ShelfPage(model: LibraryModel, records: List<Entry>, importFile: () -> Unit)
             .clickable(enabled = !model.importing, role = Role.Button, onClick = importFile)
             .padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center) {
-            if (model.importing) {
+            if (model.importing && model.paper) Text("导入中", fontSize = 12.sp)
+            else if (model.importing) {
                 CircularProgressIndicator(Modifier.size(16.dp).semantics { contentDescription = "导入中" }, strokeWidth = 2.dp)
             } else {
                 Icon(Icons.Default.Add, "导入文件", Modifier.size(18.dp), tint = palette.primary)
@@ -222,7 +268,7 @@ fun ShelfPage(model: LibraryModel, records: List<Entry>, importFile: () -> Unit)
                     FilledTonalButton({ cloud.settings = true }) { Text("WebDAV 设置") }
                 }
             } else if (saved.isEmpty() && !remote) {
-                Notice("书库里还没有书", "下载的书会自动加入，也可以从手机导入电子书。") {
+                Notice("书库里还没有书", "下载的书会自动加入，也可以从本机导入电子书。") {
                     FilledTonalButton(onClick = importFile, enabled = !model.importing) { Text("选择本地文件") }
                 }
             } else {
@@ -251,6 +297,8 @@ fun ShelfPage(model: LibraryModel, records: List<Entry>, importFile: () -> Unit)
             contentPadding = PaddingValues(side, if (view == ShelfView.LIST) 0.dp else 10.dp, side, 20.dp),
             verticalArrangement = Arrangement.spacedBy(if (view == ShelfView.LIST) 0.dp else 10.dp)) {
             items(rows, key = { entries[it * view.columns].book.id }, contentType = { view }) { row ->
+                // Keep the first book's key and row index when changing shelf layouts.
+                if (row == 0 && latest != null) ContinueReading(model, latest)
                 val start = row * view.columns
                 if (view == ShelfView.LIST) {
                     val entry = entries[start]
@@ -282,8 +330,8 @@ fun ShelfPage(model: LibraryModel, records: List<Entry>, importFile: () -> Unit)
                         }
                         if (view == ShelfView.COVERS) {
                             Spacer(Modifier.height(2.dp))
-                            Spacer(Modifier.fillMaxWidth().height(4.dp).shadow(2.dp)
-                                .background(palette.outlineVariant))
+                            if (LocalPaper.current) HorizontalDivider()
+                            else Spacer(Modifier.fillMaxWidth().height(4.dp).shadow(2.dp).background(palette.outlineVariant))
                         }
                     }
                 }
@@ -299,7 +347,8 @@ private fun CoverBook(book: Book, modifier: Modifier, width: Dp, hold: (() -> Un
     Box(modifier.combinedClickable(role = Role.Button, onLongClick = hold, onClick = detail)
         .semantics { contentDescription = listOf(book.title, book.author, book.format)
             .filter(String::isNotBlank).joinToString("，") }, contentAlignment = Alignment.Center) {
-        Cover(book, Modifier.width(width).aspectRatio(BookRatio).shadow(3.dp, RoundedCornerShape(4.dp)))
+        Cover(book, Modifier.width(width).aspectRatio(BookRatio)
+            .then(if (LocalPaper.current) Modifier else Modifier.shadow(3.dp, RoundedCornerShape(4.dp))))
     }
 }
 
@@ -309,7 +358,7 @@ private fun GridBook(book: Book, modifier: Modifier, width: Dp, hold: (() -> Uni
     Column(modifier.fillMaxHeight().clip(shape).border(1.dp, palette.outlineVariant, shape)
         .combinedClickable(onLongClick = hold, onClick = detail).padding(horizontal = 7.dp, vertical = 9.dp)) {
         Cover(book, Modifier.align(Alignment.CenterHorizontally).size(width, width / BookRatio)
-            .shadow(2.dp, RoundedCornerShape(4.dp)))
+            .then(if (LocalPaper.current) Modifier else Modifier.shadow(2.dp, RoundedCornerShape(4.dp))))
         Text(book.title, Modifier.padding(top = 6.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
             lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.weight(1f))
