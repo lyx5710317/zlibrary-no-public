@@ -9,8 +9,13 @@ import { createLocalLibrary, inspectLocalConversionSource } from '../src/local-l
 const pdf = '%PDF-1.7\n演示用书页\n%%EOF\n';
 const rootUrl = 'https://books.example';
 
-async function fixture() {
-  const dataDir = await mkdtemp(path.join(tmpdir(), 'zlibrary-index-test-'));
+async function fixture(t) {
+  const temp = await realpath(tmpdir());
+  const dataDir = await mkdtemp(path.join(temp, 'zlibrary-index-test-'));
+  t.after(async () => {
+    assert.equal(path.dirname(await realpath(dataDir)), temp);
+    await rm(dataDir, { recursive: true, force: true });
+  });
   const jobs = [];
   const options = { dataDir, getJobs: () => jobs, filePath: job => job.path };
   return { dataDir, jobs, options };
@@ -21,8 +26,8 @@ function completed(file, id, format = 'PDF', extra = {}) {
   return { id, status: 'completed', path: file, filename: path.basename(file), finishedAt: '2026-11-12T00:00:00.000Z', book };
 }
 
-test('backfills, deduplicates one physical path and keeps the saved index after queue history is deleted', async () => {
-  const { dataDir, jobs, options } = await fixture();
+test('backfills, deduplicates one physical path and keeps the saved index after queue history is deleted', async t => {
+  const { dataDir, jobs, options } = await fixture(t);
   const file = path.join(dataDir, 'saved.pdf');
   await writeFile(file, pdf);
   jobs.push(completed(file, '123'), { ...completed(file, '456'), reused: true, finishedAt: '2026-11-13T00:00:00.000Z' },
@@ -55,8 +60,7 @@ test('backfills, deduplicates one physical path and keeps the saved index after 
 });
 
 test('recovers legacy download times from completed transfers and keeps estimated addition times distinct', async t => {
-  const { dataDir, jobs, options } = await fixture();
-  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  const { dataDir, jobs, options } = await fixture(t);
   const completedAt = '2026-11-14T11:00:00.000Z';
   const entries = ['downloaded', 'reused', 'no-history'].map(job => ({
     id: randomUUID(), file: null, filename: job + '.pdf', title: job, format: 'PDF',
@@ -79,12 +83,7 @@ test('recovers legacy download times from completed transfers and keeps estimate
 });
 
 test('download lookups reuse the catalog and register only the requested newly completed book', async t => {
-  const temp = await realpath(tmpdir());
-  const { dataDir, jobs, options } = await fixture();
-  t.after(async () => {
-    assert.equal(path.dirname(await realpath(dataDir)), temp);
-    await rm(dataDir, { recursive: true, force: true });
-  });
+  const { dataDir, jobs, options } = await fixture(t);
   let queueReads = 0;
   options.getJobs = () => { queueReads++; return jobs; };
   for (const id of ['1', '2', '3']) await writeFile(path.join(dataDir, `${id}.pdf`), pdf);
@@ -104,8 +103,8 @@ test('download lookups reuse the catalog and register only the requested newly c
   assert.ok(await library.idForJob('3'));
 });
 
-test('a moved book remains visible and accepts a format-verified relink that survives restart', async () => {
-  const { dataDir, jobs, options } = await fixture();
+test('a moved book remains visible and accepts a format-verified relink that survives restart', async t => {
+  const { dataDir, jobs, options } = await fixture(t);
   const file = path.join(dataDir, 'original.pdf');
   const moved = path.join(dataDir, 'moved.pdf');
   const disguised = path.join(dataDir, 'disguised.pdf');
@@ -127,8 +126,7 @@ test('a moved book remains visible and accepts a format-verified relink that sur
 });
 
 test('registers a validated conversion once without treating it as the original website edition', async t => {
-  const { dataDir, jobs, options } = await fixture();
-  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  const { dataDir, jobs, options } = await fixture(t);
   const input = path.join(dataDir, '原书.pdf');
   const output = path.join(dataDir, '派生版本.txt');
   const original = completed(input, 'converted', 'PDF', { language: 'chinese' });
@@ -182,8 +180,7 @@ test('registers a validated conversion once without treating it as the original 
 });
 
 test('reads unindexed local conversion sources and only registers the validated output', async t => {
-  const { dataDir, options } = await fixture();
-  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  const { dataDir, options } = await fixture(t);
   const input = path.join(dataDir, '我的书 扫描件.PDF');
   const disguising = path.join(dataDir, '不是 EPUB.epub');
   const unrecognized = path.join(dataDir, '只支持部分格式.mobi');
@@ -228,8 +225,7 @@ test('reads unindexed local conversion sources and only registers the validated 
 });
 
 test('book details paginate related versions and resolve older chains without a source entry', async t => {
-  const { dataDir, options } = await fixture();
-  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  const { dataDir, options } = await fixture(t);
   const root = randomUUID();
   const entry = (data = {}) => ({
     id: randomUUID(), title: '版本测试', format: 'TXT', file: null, filename: '书稿.txt', author: '', year: '',
@@ -256,8 +252,8 @@ test('book details paginate related versions and resolve older chains without a 
   assert.deepEqual(missing.lineage, { original: null, parent: null, derived: [], page: 1, pages: 1, total: 0 });
 });
 
-test('uses the successful-save snapshot and treats demo placeholders as their requested edition only in demo mode', async () => {
-  const { dataDir, options } = await fixture();
+test('uses the successful-save snapshot and treats demo placeholders as their requested edition only in demo mode', async t => {
+  const { dataDir, options } = await fixture(t);
   const file = path.join(dataDir, 'Pride.demo.txt');
   await writeFile(file, '演示下载占位文件（不是电子书）\nPride and Prejudice\n');
   const job = completed(file, 'example', 'EPUB');
@@ -272,8 +268,8 @@ test('uses the successful-save snapshot and treats demo placeholders as their re
   assert.equal(await live.resolve(items[0].id), null);
 });
 
-test('restores the last index backup and archives the corrupted main generation', async () => {
-  const { dataDir, options } = await fixture();
+test('restores the last index backup and archives the corrupted main generation', async t => {
+  const { dataDir, options } = await fixture(t);
   const library = await createLocalLibrary(options);
   const a = path.join(dataDir, 'a.pdf');
   const b = path.join(dataDir, 'b.pdf');
@@ -294,8 +290,8 @@ test('restores the last index backup and archives the corrupted main generation'
   assert.equal(await readFile(path.join(dataDir, archived), 'utf8'), damaged);
 });
 
-test('still backfills readable queue records when the index cannot be opened', async () => {
-  const { dataDir, jobs, options } = await fixture();
+test('still backfills readable queue records when the index cannot be opened', async t => {
+  const { dataDir, jobs, options } = await fixture(t);
   const file = path.join(dataDir, 'a.pdf');
   await writeFile(file, pdf);
   await mkdir(path.join(dataDir, 'local-library.json'));
@@ -307,8 +303,8 @@ test('still backfills readable queue records when the index cannot be opened', a
   await assert.rejects(library.relink(result.items[0].id, file), /暂时无法写入/);
 });
 
-test('keeps an inaccessible cross-system location private and deduplicates its history', async () => {
-  const { dataDir, jobs, options } = await fixture();
+test('keeps an inaccessible cross-system location private and deduplicates its history', async t => {
+  const { dataDir, jobs, options } = await fixture(t);
   const runningOnWindows = process.platform === 'win32';
   const previous = runningOnWindows ? '/Volumes/OldBooks' : 'G:\\OldBooks';
   const foreign = runningOnWindows ? path.posix : path.win32;
