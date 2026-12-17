@@ -92,9 +92,11 @@ export async function createWebdavSync({ dataDir, demo, credentials, library, ge
       const discarded = data.jobs.filter(job => job.partial && !retained.has(job.partial.id));
       try { await atomicJson(file, next, { mode: 0o600 }); }
       catch { throw new SyncError('无法保存同步记录，请检查数据目录权限和可用空间。'); }
+      // Journal first so a failed save never destroys a resumable file.
+      // Keep the previous snapshot visible until local cleanup has settled.
+      for (const job of discarded) await discardPartial(job);
       data = next;
       warning = '';
-      for (const job of discarded) await discardPartial(job);
     });
     changes = task.catch(() => {});
     return task;
