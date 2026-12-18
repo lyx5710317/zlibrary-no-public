@@ -3,11 +3,39 @@ import { randomUUID } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { buffer } from 'node:stream/consumers';
 import { test } from 'node:test';
-import { createLocalLibrary, inspectLocalConversionSource } from '../src/local-library.js';
+import yazl from 'yazl';
+import { createLocalLibrary, inspectLibraryImport, inspectLocalConversionSource } from '../src/local-library.js';
 
 const pdf = '%PDF-1.7\n演示用书页\n%%EOF\n';
 const rootUrl = 'https://books.example';
+
+test('a repacked EPUB needs the correct type and a readable package with real spine entries', async t => {
+  const { dataDir } = await fixture(t);
+  const file = path.join(dataDir, 'repacked.epub');
+  async function make({ mime = 'application/epub+zip', href = 'chapter.xhtml', duplicate = false, container = true } = {}) {
+    const zip = new yazl.ZipFile();
+    const result = buffer(zip.outputStream);
+    const add = (name, content) => zip.addBuffer(Buffer.from(content), name, { compress: name !== 'mimetype' });
+    add('notice.txt', 'Repacked');
+    add('OPS/chapter.xhtml', '<html><body>Chapter one</body></html>');
+    add('OPS/book.opf', '<package><manifest><item id="c" href="' + href + '"/></manifest><spine><itemref idref="c"/></spine></package>');
+    if (container) add('META-INF/container.xml', '<container><rootfiles><rootfile full-path="OPS/book.opf"/></rootfiles></container>');
+    add('mimetype', mime);
+    if (duplicate) add('mimetype', mime);
+    zip.end();
+    await writeFile(file, await result);
+  }
+  await make();
+  assert.equal((await inspectLibraryImport(file)).format, 'EPUB');
+  assert.equal((await inspectLocalConversionSource(file)).format, 'EPUB');
+  for (const bad of [{ mime: 'application/zip' }, { container: false }, { duplicate: true },
+    { href: 'missing.xhtml' }, { href: 'https://example.invalid/chapter.xhtml' }]) {
+    await make(bad);
+    assert.equal(await inspectLibraryImport(file), null);
+  }
+});
 
 async function fixture(t) {
   const temp = await realpath(tmpdir());

@@ -8,6 +8,7 @@ const empty = Object.freeze({ baseUrl: '', model: '' });
 const completionPath = '/chat/completions';
 const maxResponseBytes = 256 * 1024;
 const timeoutMs = 60_000;
+const localTestTimeoutMs = 120_000;
 const idPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const badSettings = 'AI 配置无法读取，请检查数据目录中的 ai-settings.json。';
 const pdfSources = new Set(['rules', 'api', 'model']);
@@ -99,7 +100,7 @@ async function readCompletion(response, signal) {
   }
 }
 
-function buildFormatter(data, key, fetchImpl) {
+function buildFormatter(data, key, fetchImpl, requestTimeoutMs = timeoutMs) {
   const { baseUrl, model } = data;
   const endpoint = new URL(baseUrl + completionPath);
   return {
@@ -114,7 +115,7 @@ function buildFormatter(data, key, fetchImpl) {
         model, messages: messages.map(({ role, content }) => ({ role, content })), stream: false, [budget]: maxTokens,
       });
       if (Buffer.byteLength(body) > maxResponseBytes) throw new Error('提交给 AI 的文本过长，请减少试转页或拆分文件。');
-      const timeout = AbortSignal.timeout(timeoutMs);
+      const timeout = AbortSignal.timeout(requestTimeoutMs);
       const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
       let response;
       try {
@@ -298,8 +299,12 @@ export function createAiSettings({ dataDir, demo, credentials, fetchImpl = fetch
     await writes;
     const data = resolveSettings(draft === undefined ? {} : draft, await read());
     if (!data.baseUrl || !data.model) throw new Error('请填写 API 地址和模型名称。');
-    const service = buildFormatter(data, data.key || await storedKey(data), fetchImpl);
-    await service.complete({ messages: [{ role: 'user', content: '连接测试。请回复 OK。' }], signal, maxTokens: 64 });
+    // Local models may cold-start and spend the first tokens on reasoning before replying.
+    const localTest = apiLocation(data.baseUrl) === 'local';
+    const service = buildFormatter(data, data.key || await storedKey(data), fetchImpl, localTest ? localTestTimeoutMs : timeoutMs);
+    await service.complete({
+      messages: [{ role: 'user', content: '连接测试。请回复 OK。' }], signal, maxTokens: localTest ? 512 : 64,
+    });
     return { ok: true };
   }
 

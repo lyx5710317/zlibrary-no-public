@@ -53,6 +53,25 @@ test('testing a draft never saves it or sends the old key to another endpoint', 
   assert.equal(await readFile(file, 'utf8'), saved);
 });
 
+test('only loopback connection tests allow a longer reasoning phase and still require an answer', async t => {
+  const { create } = await fixture(t);
+  const requests = [];
+  const config = create({ fetchImpl: async (url, init) => {
+    const budget = JSON.parse(init.body).max_tokens;
+    requests.push(budget);
+    if (url.startsWith(cloud.baseUrl)) return success();
+    return success(budget >= 207 ? 'OK' : '');
+  } });
+  for (const origin of ['http://127.0.0.1', 'https://localhost', 'http://[::1]']) {
+    const draft = { ...local, baseUrl: origin + ':11434/v1' };
+    assert.deepEqual(await config.test({ draft }), { ok: true });
+  }
+  await config.test({ draft: cloud });
+  assert.deepEqual(requests, [512, 512, 512, 64]);
+  const emptyReply = create({ fetchImpl: async () => success('') });
+  await assert.rejects(emptyReply.test({ draft: local }), /内容为空/);
+});
+
 test('saved credentials stay opaque, survive restart and never follow a changed API address', async t => {
   const { dataDir, calls, create } = await fixture(t);
   let config = create();

@@ -132,6 +132,38 @@ async function listEntries(archive, signal, {
   return entries;
 }
 
+// Some older EPUBs were repacked with another file before mimetype. Inspect the
+// reading order without extracting files. The caller owns the open descriptor.
+export async function hasEpubPackage(fd) {
+  try {
+    const archive = await yauzl.fromFdPromise(fd, { autoClose: false, strictFileNames: true });
+    const entries = await listEntries(archive);
+    const read = (name, limit = maxMetadata) => {
+      const entry = entries.get(name);
+      if (!entry || entry.compressedSize > limit) throw new Error('EPUB 元数据缺失或过大。');
+      return readEntry(archive, entry, limit);
+    };
+    if (!(await read('mimetype', 64)).equals(Buffer.from(mime))) return false;
+    const container = parseXml(await read('META-INF/container.xml')).documentElement;
+    if (container.localName !== 'container') return false;
+    const [root] = children(children(container, 'rootfiles')[0], 'rootfile');
+    const opf = resolveUrl(root?.getAttribute('full-path'));
+    const book = parseXml(await read(entryLocation(opf))).documentElement;
+    if (book.localName !== 'package') return false;
+    const items = new Map(children(children(book, 'manifest')[0], 'item')
+      .map(item => [item.getAttribute('id'), item.getAttribute('href')]));
+    const refs = children(children(book, 'spine')[0], 'itemref');
+    return refs.length > 0 && refs.every(ref => {
+      const id = ref.getAttribute('idref');
+      if (!id || !items.has(id)) return false;
+      const name = entryLocation(resolveUrl(items.get(id), opf));
+      return entries.get(name)?.uncompressedSize > 0;
+    });
+  } catch {
+    return false;
+  }
+}
+
 async function checkEpubProtection(entries, read, protectionError = protectedBook) {
   if (entries.has('META-INF/rights.xml') || entries.has('META-INF/signatures.xml')) throw new Error(protectionError);
   const fonts = new Set();

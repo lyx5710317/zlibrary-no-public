@@ -14,6 +14,9 @@ test('publication paths reject runtime data, credentials, books, archives and tr
 });
 
 test('Android publication includes sources and the pinned wrapper but excludes builds and local settings', async () => {
+  const notice = 'android/app/src/main/assets/licenses/onyxsdk-device.txt';
+  assert.equal(assertReleasePath(notice), notice);
+  assert.throws(() => assertReleasePath('android/app/src/main/assets/licenses/other.txt'));
   for (const file of ['android/local.properties', 'android/debug.keystore', 'android/app/build/result.json',
     'android/.gradle/cache.json', 'android/app/src/main/assets/other.jar', 'scripts/other.ps1']) {
     assert.throws(() => assertReleasePath(file));

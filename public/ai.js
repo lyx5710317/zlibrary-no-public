@@ -33,7 +33,8 @@ async function request(action = '', input) {
     headers: { 'Content-Type': 'application/json', 'X-Local-Client': '1' },
     body: JSON.stringify(input),
   };
-  const signal = AbortSignal.timeout(input === undefined ? 12_000 : 75_000);
+  // Leave time for the server to report a cold local model's two-minute timeout.
+  const signal = AbortSignal.timeout(action === '/test' ? 135_000 : input === undefined ? 12_000 : 75_000);
   const response = await fetch('/api/ai' + action, { ...options, signal });
   const data = await response.json().catch(() => null);
   if (!response.ok || !data) throw new Error(data?.error || '无法读取 AI 服务，请稍后重试。');

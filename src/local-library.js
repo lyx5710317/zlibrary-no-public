@@ -5,6 +5,7 @@ import path from 'node:path';
 import { atomicJson, bookCoverUrl, safeFilename } from './utils.js';
 import { coverVersion, createCoverCache } from './cover-cache.js';
 import { matchesFb2Signature } from './convert-fb2.js';
+import { hasEpubPackage } from './epub-layout.js';
 import { catalog, originOf, queryLibrary, syncLabel } from './library-query.js';
 import { decodedText, libraryMetadata } from './library-metadata.js';
 
@@ -131,7 +132,10 @@ async function inspectFile(file, format, demo) {
     if (!info.isFile() || info.size === 0) return { availability: 'invalid' };
     const header = Buffer.alloc(8192);
     const { bytesRead } = await handle.read(header, 0, header.length, 0);
-    if (!matchesFormat(header.subarray(0, bytesRead), format)) return { availability: 'invalid' };
+    if (!matchesFormat(header.subarray(0, bytesRead), format)) {
+      const epubZip = format === 'EPUB' && bytesRead >= 30 && header.readUInt32LE(0) === 0x04034b50;
+      if (!epubZip || !await hasEpubPackage(handle.fd)) return { availability: 'invalid' };
+    }
     return { availability: 'available', file: canonical, filename: path.basename(file), format, bytes: info.size,
       mtime: info.mtimeMs, ctime: info.ctimeMs };
   } catch (error) {

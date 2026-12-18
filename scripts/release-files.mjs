@@ -28,6 +28,7 @@ export function assertReleasePath(relative) {
   if (!normalized || path.isAbsolute(relative) || /^[a-z]:/i.test(relative) || parts.some(part => !part || part === '.' || part === '..')) throw new Error('Unsafe release path');
   if (parts.some(part => blockedNames.has(part.toLowerCase()) || /^\.env(?:\.|$)/i.test(part) || /storage[-_]?state/i.test(part))) throw new Error('Sensitive path is not allowed');
   if (androidBuildFiles.has(normalized) || androidSource.test(normalized) || normalized === 'scripts/check-android-compat.ps1') return normalized;
+  if (normalized === 'android/app/src/main/assets/licenses/onyxsdk-device.txt') return normalized;
   if (normalized.startsWith('android/')) throw new Error('Unexpected Android file');
   if (normalized !== 'LICENSE' && normalized !== '.gitignore' && normalized !== '.gitattributes' && !bundledFontPaths.has(normalized)
       && !allowedExtensions.has(path.extname(normalized).toLowerCase())) throw new Error('Unexpected file type');

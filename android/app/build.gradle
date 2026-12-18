@@ -12,8 +12,8 @@ android {
         applicationId 'org.zlibraryno.mobile'
         minSdk 29
         targetSdk 35
-        versionCode 13
-        versionName '0.3.3'
+        versionCode 14
+        versionName '0.3.4'
     }
     buildFeatures { compose true; buildConfig true }
     buildTypes {
@@ -65,7 +65,7 @@ preBuild.dependsOn siteAssets
 
 dependencies {
     // Only EpdController is used. Do not import the SDK's legacy support stack.
-    implementation('com.onyx.android.sdk:onyxsdk-device:1.1.11@aar') { transitive = false }
+    implementation('com.onyx.android.sdk:onyxsdk-device:1.3.7@aar') { transitive = false }
     jsCompiler 'com.google.javascript:closure-compiler:v20240317'
     implementation platform('androidx.compose:compose-bom:2025.04.01')
     implementation 'androidx.activity:activity-compose:1.10.1'
