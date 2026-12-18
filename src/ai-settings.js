@@ -184,20 +184,39 @@ export function createAiSettings({ dataDir, demo, credentials, fetchImpl = fetch
     return present(await read(), available);
   }
 
+  function resolveSettings(input, current) {
+    if (input === null || typeof input !== 'object' || Array.isArray(input)) throw new Error('AI 配置无效。');
+    const baseUrl = input.baseUrl === undefined ? current.baseUrl : normalizeBaseUrl(input.baseUrl);
+    const model = input.model === undefined ? current.model : modelName(input.model);
+    const key = input.apiKey === undefined ? '' : apiKey(input.apiKey);
+    const clear = input.clearApiKey === true;
+    if ((input.clearApiKey !== undefined && typeof input.clearApiKey !== 'boolean') || (clear && key)) {
+      throw new Error('请选择清除现有 API Key 或保存新的 API Key。');
+    }
+    if (Boolean(baseUrl) !== Boolean(model) || (key && !baseUrl)) throw new Error('请同时填写 API 地址和模型名称。');
+    const sealedKey = !clear && current.baseUrl === baseUrl ? current.sealedKey : undefined;
+    return { baseUrl, model, key, sealedKey };
+  }
+
+  async function storedKey(data) {
+    let key = '';
+    if (data.sealedKey) {
+      try {
+        key = apiKey(await credentials.open(data.sealedKey));
+        if (!key) throw new Error();
+      } catch {
+        throw new Error('无法读取已保存的 API Key，请在「AI配置」中重新填写。');
+      }
+    }
+    return key;
+  }
+
   async function save(input = {}) {
     requireAvailable();
-    if (input === null || typeof input !== 'object' || Array.isArray(input)) throw new Error('AI 配置无效。');
     const task = writes.then(async () => {
       const current = await read();
-      const baseUrl = input.baseUrl === undefined ? current.baseUrl : normalizeBaseUrl(input.baseUrl);
-      const model = input.model === undefined ? current.model : modelName(input.model);
-      const key = input.apiKey === undefined ? '' : apiKey(input.apiKey);
-      const clear = input.clearApiKey === true;
-      if ((input.clearApiKey !== undefined && typeof input.clearApiKey !== 'boolean') || (clear && key)) {
-        throw new Error('请选择清除现有 API Key 或保存新的 API Key。');
-      }
-      if (Boolean(baseUrl) !== Boolean(model) || (key && !baseUrl)) throw new Error('请同时填写 API 地址和模型名称。');
-      let sealedKey = !clear && current.baseUrl === baseUrl ? current.sealedKey : undefined;
+      const { baseUrl, model, key, sealedKey: retained } = resolveSettings(input, current);
+      let sealedKey = retained;
       if (key) {
         try {
           sealedKey = await credentials.seal(key);
@@ -265,16 +284,7 @@ export function createAiSettings({ dataDir, demo, credentials, fetchImpl = fetch
     const data = await read();
     if (!data.baseUrl || !data.model) throw new Error('请先在「AI配置」中配置 API 地址和模型。');
     if (expectedId !== undefined && expectedId !== data.id) throw new Error('AI 配置已变化，请使用新配置重新试转。');
-    let key = '';
-    if (data.sealedKey) {
-      try {
-        key = apiKey(await credentials.open(data.sealedKey));
-        if (!key) throw new Error();
-      } catch {
-        throw new Error('无法读取已保存的 API Key，请在「AI配置」中重新填写。');
-      }
-    }
-    return buildFormatter(data, key, fetchImpl);
+    return buildFormatter(data, await storedKey(data), fetchImpl);
   }
 
   async function formatter(profileId) {
@@ -282,9 +292,13 @@ export function createAiSettings({ dataDir, demo, credentials, fetchImpl = fetch
     return savedFormatter(profileId);
   }
 
-  async function test({ signal } = {}) {
+  async function test({ signal, draft } = {}) {
+    requireAvailable();
     signal?.throwIfAborted();
-    const service = await savedFormatter();
+    await writes;
+    const data = resolveSettings(draft === undefined ? {} : draft, await read());
+    if (!data.baseUrl || !data.model) throw new Error('请填写 API 地址和模型名称。');
+    const service = buildFormatter(data, data.key || await storedKey(data), fetchImpl);
     await service.complete({ messages: [{ role: 'user', content: '连接测试。请回复 OK。' }], signal, maxTokens: 64 });
     return { ok: true };
   }

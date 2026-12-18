@@ -74,16 +74,10 @@ internal fun cloudBlock(model: LibraryModel): String? {
 }
 
 @Composable
-fun TransferPage(model: LibraryModel, rows: List<Entry>, progress: Progress?, download: (Book) -> Unit) {
+fun TransferPage(model: LibraryModel, rows: List<Entry>, progress: Progress?, download: (Book) -> Unit,
+                 requestNotifications: () -> Unit) {
     val current = model.preparing
     val context = LocalContext.current
-    var retry by remember { mutableStateOf<Book?>(null) }
-    retry?.let { book ->
-        AlertDialog(onDismissRequest = { retry = null }, title = { Text("通过网页重试？") },
-            text = { Text("《${book.title.take(80)}》上次未取得文件。再次请求可能占用下载额度，请确认后继续。") },
-            confirmButton = { TextButton({ retry = null; model.download(book, true) }) { Text("网页重试") } },
-            dismissButton = { TextButton({ retry = null }) { Text("取消") } })
-    }
     val jobs = rows.filter { it.book.url.isNotBlank() && it.book.id != current?.id }
     val cloudRetries = jobs.filter(Entry::canRetryCloud)
     val networkPaused = cloudRetries.count { it.status == Status.NETWORK_PAUSED }
@@ -107,7 +101,7 @@ fun TransferPage(model: LibraryModel, rows: List<Entry>, progress: Progress?, do
             ).joinToString(" · ")
             Notice(if (networkPaused > 0 && cloudActive == 0) "网盘下载已暂停" else "网盘下载", summary) {
                 if (cloudRetries.isNotEmpty()) FilledTonalButton(
-                    onClick = { model.cloud.retryDownloads(cloudRetries.asReversed(), model::message) },
+                    onClick = { requestNotifications(); model.cloud.retryDownloads(cloudRetries.asReversed(), model::message) },
                     enabled = !model.cloud.busy && blocked == null
                 ) { Text("继续未完成的下载") }
             }
@@ -163,8 +157,8 @@ fun TransferPage(model: LibraryModel, rows: List<Entry>, progress: Progress?, do
                     when (row.status) {
                         Status.RUNNING, Status.WAITING -> TextButton(onClick = { model.app.cancel(book.id) }) { Text("取消") }
                         else -> {
-                            val viaPage = row.error.contains("HTTP 513") && !book.sample && !book.cloud
-                            FilledTonalButton(onClick = { if (viaPage) retry = book else download(book) },
+                            val viaPage = row.needsRetryConfirmation()
+                            FilledTonalButton(onClick = { download(book) },
                                 enabled = if (book.cloud) !model.cloud.busy && blocked == null else current == null) {
                                 Text(if (viaPage) "网页重试" else if (book.cloud &&
                                     (row.status == Status.PAUSED || row.status == Status.NETWORK_PAUSED)) "继续" else "重试")

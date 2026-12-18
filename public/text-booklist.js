@@ -1,0 +1,161 @@
+// Keep input revisions, selected editions and preview state local to the text importer.
+export function installTextBooklist({
+  current, commit, showQueue, refresh, api, task, setDisabled, notice, toast, filters, escapeHtml,
+  editionKey, isKnownEdition, checkKnownEditions, editionMetadata, localEditionBadge, statuses,
+}) {
+  const $ = selector => document.querySelector(selector);
+  const $$ = selector => document.querySelectorAll(selector);
+  const choices = new Map();
+  let matchingId = null, preview = false, textStale = false, textRevision = 0, matchSignature = '';
+
+  function syncControls() {
+    const running = !!current()?.running;
+    setDisabled('#download-matches', textStale || preview || !choices.size || running);
+    for (const selector of ['#match-list', '#parse-list']) setDisabled(selector, running);
+  }
+
+  function invalidateMatches() {
+    textRevision++;
+    $('#text-changed').hidden = !(preview || matchingId || current());
+    textStale = true;
+    preview = false;
+    choices.clear();
+    $('#text-results').hidden = true;
+    matchingRowSignatures.clear();
+    matchSignature = '';
+    $('#match-results').replaceChildren();
+    $('#download-matches').disabled = true;
+  }
+  function replaceBooklistText(contents) {
+    $('#booklist-text').value = contents;
+    invalidateMatches();
+  }
+  $('#booklist-text').addEventListener('input', invalidateMatches);
+  $('#list-filters').addEventListener('input', invalidateMatches);
+  $('#booklist-file').onchange = async event => {
+    const file = event.target.files[0]; if (!file) return;
+    event.target.value = '';
+    if (file.size > 1024 * 1024) return toast('书单不能超过 1 MB', true);
+    invalidateMatches();
+    const revision = textRevision;
+    try {
+      const contents = await file.text();
+      if (revision !== textRevision) return;
+      replaceBooklistText(contents);
+      toast('已读取书单，点击预览或匹配候选版本');
+    } catch (e) { toast(e.message, true); }
+  };
+  $('#parse-list').onclick = () => task($('#parse-list'), async () => {
+    invalidateMatches();
+    const revision = textRevision;
+    const data = await api('booklist/parse', { text: $('#booklist-text').value });
+    if (revision !== textRevision) return;
+    $('#text-changed').hidden = true;
+    preview = true;
+    notice('#match-message', `已识别 ${data.entries.length} 本（已去重）。点击「匹配候选版本」开始查找。`);
+    $('#match-meta').textContent = `已导入 ${data.entries.length} 本，等待匹配`;
+    $('#text-results').hidden = false;
+    $('#match-results').innerHTML = data.entries.map((entry, i) => `<div class="match-row"><span class="row-number">${String(i + 1).padStart(2, '0')}</span><div class="row-body"><h3>${escapeHtml(entry.title || entry.isbn)}</h3><p>${escapeHtml([entry.author, entry.isbn].filter(Boolean).join(' · '))}</p></div><span class="status-pill">待匹配</span></div>`).join('');
+  });
+  $('#match-list').onclick = () => task($('#match-list'), async () => {
+    invalidateMatches();
+    const revision = textRevision;
+    const result = await api('booklist/match', { text: $('#booklist-text').value, filters: filters('#list-filters') });
+    if (revision !== textRevision) return void refresh();
+    textStale = false;
+    $('#text-changed').hidden = true;
+    preview = false;
+    commit(result);
+    renderMatching(result);
+    await refresh();
+  });
+  $('#stop-match').onclick = () => task($('#stop-match'), async () => { const result = await api('booklist/stop', {}); toast(result.message); });
+
+  const matchingRowSignatures = new Map();
+  function matchingBooks() {
+    return [...new Map([...choices.values()].flatMap(versions => [...versions])).values()];
+  }
+  function updateMatchingSummary(job) {
+    const counts = job.entries.reduce((accumulator, entry) => {
+      if (entry.candidates.length > 1) accumulator.ambiguous++;
+      if (entry.status === 'missing') accumulator.missing++;
+      if (entry.candidates.some(isKnownEdition)) accumulator.local++;
+      return accumulator;
+    }, { ambiguous: 0, missing: 0, local: 0 });
+    const selected = matchingBooks().length;
+    const status = job.running ? '正在匹配' : job.cancelled ? '匹配已停止' : job.error ? '已保留部分结果' : '本轮匹配结束';
+    $('#match-meta').textContent = [status, `${job.done} / ${job.entries.length} 本`, counts.ambiguous && `${counts.ambiguous} 条有多个候选`, counts.missing && `${counts.missing} 条未匹配`, counts.local && `${counts.local} 条有本地版本`, `已确认 ${selected} 个版本`].filter(Boolean).join(' · ');
+    const submit = $('#download-matches');
+    setDisabled('#download-matches', !selected || job.running);
+    submit.textContent = selected ? `下载所选（${selected}）` : '下载所选版本';
+  }
+
+  function renderMatching(job) {
+    if ($('#view-booklist').hidden) return;
+    $('#stop-match').hidden = !job?.running;
+    syncControls();
+    if (preview) return;
+    $('#text-results').hidden = !job || textStale;
+    if (!job || textStale) return;
+    const container = $('#match-results');
+    if (job.id !== matchingId) {
+      choices.clear(); matchingId = job.id;
+      matchingRowSignatures.clear(); matchSignature = '';
+      container.replaceChildren();
+    }
+    updateMatchingSummary(job);
+    notice('#match-message', job.error ? `${job.error}。可以确认已找到的版本。` : job.cancelled ? '已停止后续匹配，可以确认已找到的版本。' : '', !!job.error);
+    const signature = JSON.stringify(job);
+    if (signature === matchSignature) return;
+    matchSignature = signature;
+    job.entries.forEach((entry, index) => {
+      const rowSignature = JSON.stringify([entry, entry.status === 'pending' && job.running]);
+      if (matchingRowSignatures.get(entry.id) === rowSignature) return;
+      matchingRowSignatures.set(entry.id, rowSignature);
+      const label = entry.candidates.length > 1 ? `${entry.candidates.length} 个候选 · 可多选`
+        : entry.status === 'missing' ? '未匹配'
+        : entry.status === 'pending' && !job.running ? '本轮未匹配'
+        : statuses[entry.status];
+      const selected = choices.get(String(entry.id));
+      const options = entry.candidates.map((book, candidate) => `<label class="edition-option"><input type="checkbox" data-match-id="${escapeHtml(entry.id)}" data-match-index="${candidate}" ${selected?.has(editionKey(book)) ? 'checked' : ''}><span><strong>${escapeHtml(book.title)}</strong><small>${escapeHtml([book.author, editionMetadata(book)].filter(Boolean).join(' · '))}</small></span>${localEditionBadge(book)}</label>`).join('');
+      const row = `<div class="match-row match-review-row"><div class="match-entry"><div class="row-body"><h3>${escapeHtml(entry.title || entry.isbn)}</h3><p>${escapeHtml(entry.error || [entry.author, entry.isbn].filter(Boolean).join(' · '))}</p></div><span class="status-pill status-${escapeHtml(entry.status)}">${escapeHtml(label)}</span></div>${options ? `<fieldset class="edition-options"><legend>选择 ${escapeHtml(entry.title || entry.isbn)} 的版本</legend>${options}</fieldset>` : ''}</div>`;
+      const previous = container.children[index];
+      if (previous) previous.outerHTML = row;
+      else container.insertAdjacentHTML('beforeend', row);
+    });
+    void checkKnownEditions(job.entries.flatMap(entry => entry.candidates));
+  }
+  $('#match-results').onchange = event => {
+    const id = event.target.dataset.matchId;
+    const job = current();
+    if (id === undefined || !job || job.id !== matchingId) return;
+    const book = job.entries.find(entry => String(entry.id) === id)?.candidates[Number(event.target.dataset.matchIndex)];
+    if (!book) return;
+    const selected = choices.get(id) || new Map();
+    if (event.target.checked) selected.set(editionKey(book), book); else selected.delete(editionKey(book));
+    if (selected.size) choices.set(id, selected); else choices.delete(id);
+    updateMatchingSummary(job);
+  };
+  $('#download-matches').onclick = () => task($('#download-matches'), async () => {
+    const job = current();
+    const books = matchingBooks();
+    if (textStale || preview || !job || job.id !== matchingId || job.running || !books.length) return;
+    const revision = textRevision;
+    const { added, skipped, reused = 0 } = await api('booklist/match-download', { matchId: job.id, books: books.map(book => ({ url: book.url })) });
+    toast(`已加入 ${added} 本${reused ? ` · 已复用 ${reused} 本本地书籍` : ''}${skipped > reused ? ` · ${skipped - reused} 本已有任务或记录` : ''}`);
+    if (revision !== textRevision || current()?.id !== job.id) return;
+    choices.clear();
+    $('#match-results [data-match-id]').forEach(input => { input.checked = false; });
+    updateMatchingSummary(job);
+    await refresh();
+    showQueue();
+  });
+
+  return {
+    syncControls, replaceBooklistText, renderMatching,
+    updateKnown() {
+      const job = current();
+      if (!textStale && !preview && job && job.id === matchingId) updateMatchingSummary(job);
+    },
+  };
+}

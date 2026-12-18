@@ -118,12 +118,19 @@ preferenceForm.addEventListener('submit', async event => {
     syncPreference();
   }
 });
-function syncControls() {
-  const changed = baseUrl.value.trim() !== saved?.baseUrl || model.value.trim() !== saved?.model
+function hasDraft() {
+  return baseUrl.value.trim() !== saved?.baseUrl || model.value.trim() !== saved?.model
     || Boolean(apiKey.value) || clearApiKey.checked;
+}
+
+function syncControls() {
   controls.disabled = busy || saved?.available !== true;
   apiKey.disabled = clearApiKey.checked;
-  test.disabled = busy || saved?.configured !== true || changed;
+  test.disabled = busy || !saved?.available || !baseUrl.value.trim() || !model.value.trim();
+  const changedService = baseUrl.value.trim() !== saved?.baseUrl;
+  keyHelp.textContent = saved?.hasApiKey && !changedService
+    ? '密钥已加密保存在本机。使用同一服务时，留空可保留已有密钥。'
+    : '如需密钥，请填写 API Key。更换服务地址不会沿用原密钥。';
 }
 
 function renderSettings(settings) {
@@ -134,9 +141,6 @@ function renderSettings(settings) {
   apiKey.value = '';
   clearApiKey.checked = false;
   clearOption.hidden = !saved.hasApiKey;
-  keyHelp.textContent = saved.hasApiKey
-    ? '密钥已加密保存在本机。使用同一服务时，留空可保留已有密钥。'
-    : '如果服务需要密钥，请填写 API Key。密钥会加密保存在本机。';
   syncControls();
 }
 
@@ -165,17 +169,24 @@ document.addEventListener('zlib:ai-settings-change', ({ detail: { section } }) =
 });
 document.addEventListener('zlib:jupiter-model-change', () => void refreshPreference());
 
-form.addEventListener('input', syncControls);
+form.addEventListener('input', event => {
+  if (event.target === baseUrl) apiKey.value = '';
+  showNotice('');
+  syncControls();
+});
 form.addEventListener('change', syncControls);
-form.addEventListener('submit', event => {
-  event.preventDefault();
-  if (!saved?.available) return;
-  const input = {
+function draftSettings() {
+  return {
     baseUrl: baseUrl.value.trim(),
     model: model.value.trim(),
     apiKey: clearApiKey.checked ? '' : apiKey.value.trim(),
     clearApiKey: clearApiKey.checked,
   };
+}
+form.addEventListener('submit', event => {
+  event.preventDefault();
+  if (!saved?.available) return;
+  const input = draftSettings();
   void run('正在保存 API 配置…', async () => {
     renderSettings(await request('/settings', input));
     void refreshPreference();
@@ -184,9 +195,12 @@ form.addEventListener('submit', event => {
 });
 
 test.addEventListener('click', () => {
+  if (test.disabled || !form.reportValidity()) return;
+  const draft = draftSettings();
+  const changed = hasDraft();
   void run('正在测试 API 连接…', async () => {
-    const response = await request('/test', {});
+    const response = await request('/test', { draft });
     if (response.ok !== true) throw new Error('API 连接测试失败。');
-    showNotice('API 连接成功。');
+    showNotice(changed ? '测试通过。当前配置尚未保存。' : 'API 连接成功。');
   });
 });

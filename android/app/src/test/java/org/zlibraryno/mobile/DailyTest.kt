@@ -6,6 +6,16 @@ import org.junit.Test
 import java.io.File
 
 class DailyTest {
+    @Test fun searchErrorsTakePrecedenceOverCachedEmptyOrIncompleteResults() {
+        val empty = SearchResult(emptyList(), null, null, false)
+        val partial = empty.copy(incomplete = true)
+        assertEquals(SearchNotice.EMPTY, searchNotice(false, null, empty))
+        assertEquals(SearchNotice.INCOMPLETE, searchNotice(false, null, partial))
+        assertEquals(SearchNotice.ERROR, searchNotice(false, Problem("failed"), partial))
+        assertEquals(SearchNotice.ERROR, searchNotice(false, Problem("failed"), empty))
+        assertEquals(SearchNotice.NONE, searchNotice(true, null, partial))
+    }
+
     @Test fun keywordsRetainWordBoundariesAndIsbnIsNormalized() {
         assertEquals("Lewis Carroll", searchTerm("  Lewis 　Carroll\n"))
         assertEquals("9780141439518", searchTerm("ISBN-13: 978-0-14-143951-8"))
@@ -51,7 +61,13 @@ class DailyTest {
     }
 
     @Test fun manualWebRetryIsOnlySuggestedForTheFirst513() {
-        val blocked = Problem("未收到文件（HTTP 513）", true)
+        val blocked = quotaFileProblem()
+        val book = Book("1", "test", "", "EPUB", "https://example.org/book/1")
+        val row = Entry(book, Status.FAILED, error = "任意本地化文字", httpStatus = blocked.httpStatus)
+        assertTrue(row.needsRetryConfirmation())
+        assertFalse(row.copy(httpStatus = null, error = "HTTP 513").needsRetryConfirmation())
+        assertFalse(row.copy(status = Status.SAVED).needsRetryConfirmation())
+        assertFalse(row.copy(book = book.copy(url = "$SAMPLE_SITE/book/1")).needsRetryConfirmation())
         assertTrue(downloadFailure(blocked, false).contains("HTTP 513"))
         assertFalse(downloadFailure(blocked, true).contains("HTTP 513"))
         assertTrue(downloadFailure(java.net.SocketException(), false).contains("连接中断"))

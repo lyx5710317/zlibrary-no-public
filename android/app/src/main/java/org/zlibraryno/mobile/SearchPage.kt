@@ -40,6 +40,17 @@ private fun FilterMenu(selected: String, values: Map<String, String>, choose: (S
     }
 }
 
+internal enum class SearchNotice { NONE, ERROR, INCOMPLETE, EMPTY }
+
+internal fun searchNotice(searching: Boolean, problem: Problem?, result: SearchResult?) = when {
+    searching -> SearchNotice.NONE
+    problem != null -> SearchNotice.ERROR
+    result == null -> SearchNotice.NONE
+    result.incomplete -> SearchNotice.INCOMPLETE
+    result.books.isEmpty() -> SearchNotice.EMPTY
+    else -> SearchNotice.NONE
+}
+
 @Composable
 fun SearchPage(model: LibraryModel, rows: List<Entry>, download: (Book) -> Unit) {
     val focus = LocalFocusManager.current
@@ -112,20 +123,22 @@ fun SearchPage(model: LibraryModel, rows: List<Entry>, download: (Book) -> Unit)
                 if (model.searching) LoadingLine("正在搜索…")
             }
             val problem = model.problem
-            if (problem != null) item {
-                Notice("搜索遇到问题", problem.hint) {
+            val status = searchNotice(model.searching, problem, result)
+            if (status == SearchNotice.ERROR && problem != null) item {
+                val hint = if (result?.books?.isNotEmpty() == true) problem.hint + "。下方为上次搜索结果。" else problem.hint
+                Notice("搜索遇到问题", hint) {
                     TextButton(onClick = model::retrySearch) { Text("重试") }
                     if (problem.account != null) TextButton(onClick = { model.settings = true; model.openLogin() }) {
                         Text(if (problem.account == SIGN_IN) "重新登录" else "去验证")
                     } else TextButton(onClick = { model.settings = true }) { Text("检查账号") }
                 }
             }
-            if (result?.incomplete == true) item {
+            if (status == SearchNotice.INCOMPLETE) item {
                 Notice("结果尚未载入完整", "已保留当前版本和筛选条件。") {
                     TextButton(onClick = model::retrySearch) { Text("重新加载") }
                 }
             }
-            if (result?.books?.isEmpty() == true && !model.searching) item {
+            if (status == SearchNotice.EMPTY) item {
                 if (request.page > 1) {
                     Notice("第 ${request.page} 页没有更多结果", "已保留原搜索条件，可返回上一页继续浏览。") {
                         TextButton(onClick = model::retrySearch) { Text("重新加载本页") }

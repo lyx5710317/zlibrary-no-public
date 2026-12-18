@@ -543,7 +543,7 @@ export async function startLibrary({
           case '/api/calibreno-handoff/send': return json(res, 200, await calibreNoHandoff.send(input));
           case '/api/ai/settings': return json(res, 200, await aiSettings.save(input));
           case '/api/ai/preference': return json(res, 200, await conversions.savePdfAiPreference(input));
-          case '/api/ai/test': return json(res, 200, await aiSettings.test({ signal: aiRequest.signal }));
+          case '/api/ai/test': return json(res, 200, await aiSettings.test({ signal: aiRequest.signal, draft: input.draft }));
           case '/api/mcp/settings': return json(res, 200, await mcp.save(input));
           case '/api/mcp/activity/clear': return json(res, 200, mcp.clearActivity());
           case '/api/mcp/test': return json(res, 200, await mcp.test(aiRequest.signal));
@@ -678,7 +678,7 @@ export async function startLibrary({
             return json(res, 200, await addBooks(input.books.map(b => validateBook(b, settings.site))));
           }
           case '/api/queue/action': {
-            if (!['pause', 'resume', 'clear', 'clear-selected', 'cancel', 'retry', 'batch-pause', 'batch-resume', 'batch-cancel', 'batch-delete', 'batch-delete-selected'].includes(input.action)) throw new Error('无效的队列操作');
+            if (!['pause', 'resume', 'clear', 'clear-selected', 'cancel', 'retry', 'batch-pause', 'batch-resume', 'batch-cancel', 'batch-delete', 'batch-delete-selected', 'batch-cancel-delete'].includes(input.action)) throw new Error('无效的队列操作');
             await queue.action(input.action, input.id, input.ids); return json(res, 200, queue.snapshot());
           }
           case '/api/shutdown': {

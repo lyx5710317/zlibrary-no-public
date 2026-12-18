@@ -108,12 +108,15 @@ fun LibraryScreen(model: LibraryModel) {
         relink = null
         picker.launch(davFormats.map(::mime).toTypedArray())
     }
-    val download: (Book) -> Unit = { book ->
-        if (Build.VERSION.SDK_INT >= 33 && !book.sample &&
+    val requestNotifications: () -> Unit = {
+        if (Build.VERSION.SDK_INT >= 33 &&
             !model.app.prefs.getBoolean("askedNotifications", false)) {
             model.app.prefs.edit { putBoolean("askedNotifications", true) }
             permission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
+    }
+    val download: (Book) -> Unit = { book ->
+        if (!book.sample) requestNotifications()
         model.download(book)
     }
     LaunchedEffect(model) {
@@ -135,17 +138,27 @@ fun LibraryScreen(model: LibraryModel) {
         }
     }
     model.readingBook?.let {
-        TextReader(model, it)
+        Box(Modifier.fillMaxSize()) {
+            TextReader(model, it)
+            SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
+        }
         return
     }
-    BackHandler(cloud.settings || model.login || model.settings || model.page != Page.SEARCH || model.query != null) {
+    model.retryBook?.let { book ->
+        AlertDialog(onDismissRequest = { model.retryBook = null }, title = { Text("通过网页重试？") },
+            text = { Text("《${book.title.take(80)}》上次未取得文件。再次请求可能占用下载额度，请确认后继续。") },
+            confirmButton = { TextButton({ model.retryBook = null; model.download(book, confirmedRetry = true) }) { Text("网页重试") } },
+            dismissButton = { TextButton({ model.retryBook = null }) { Text("取消") } })
+    }
+    val viewingSearch = model.page == Page.SEARCH && model.query != null
+    BackHandler(cloud.settings || model.login || model.settings || model.page != model.homePage || viewingSearch) {
         when {
             cloud.settings -> cloud.settings = false
             model.login -> model.login = false
             model.settings -> model.settings = false
-            model.page != Page.SEARCH -> model.page = Page.SEARCH
-            (model.query?.page ?: 1) > 1 -> model.previousPage()
-            else -> model.resetSearch()
+            viewingSearch && (model.query?.page ?: 1) > 1 -> model.previousPage()
+            viewingSearch -> model.resetSearch()
+            else -> model.page = model.homePage
         }
     }
     Scaffold(
@@ -216,8 +229,8 @@ fun LibraryScreen(model: LibraryModel) {
                 model.login -> LoginPage(model)
                 model.settings -> SettingsPage(model)
                 model.page == Page.SEARCH -> SearchPage(model, rows, download)
-                model.page == Page.TRANSFERS -> TransferPage(model, rows, progress, download)
-                else -> ShelfPage(model, rows, importFile)
+                model.page == Page.TRANSFERS -> TransferPage(model, rows, progress, download, requestNotifications)
+                else -> ShelfPage(model, rows, importFile, requestNotifications)
             }
         }
     }

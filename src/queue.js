@@ -66,6 +66,7 @@ export class DownloadQueue {
     const metadata = await loadQueueState(this.file + '.state.json');
     this.jobs = loaded.value;
     this.paused = true;
+    this.manualPause = metadata.value.manualPause === true;
     this.recovery = loaded.recovery || metadata.recovery || metadata.value.recovery || null;
     if (loaded.recovery && metadata.recovery) {
       this.recovery = { ...loaded.recovery, archives: [...loaded.recovery.archives, ...metadata.recovery.archives], message: loaded.recovery.message + '队列状态文件也已恢复。' };
@@ -78,13 +79,13 @@ export class DownloadQueue {
       if (this.autoPause) this.autoPause = { ...this.autoPause, manual: true };
       this.lastError = this.recovery.message;
       // Commit the hold first: a crash during repair must not enable quota auto-resume.
-      await atomicJson(this.file + '.state.json', { version: 1, autoPause: this.autoPause, recovery: this.recovery }, { backup: !metadata.recovery });
+      await atomicJson(this.file + '.state.json', { version: 1, manualPause: this.manualPause, autoPause: this.autoPause, recovery: this.recovery }, { backup: !metadata.recovery });
       // Exact corrupt originals have already been archived; don't overwrite good .bak files.
       await atomicJson(this.file, this.jobs, { backup: !loaded.recovery });
       // Establish a usable backup immediately if no intact previous generation exists.
       if (loaded.recovery && loaded.recovery.source !== 'backup') await atomicJson(this.file + '.bak', this.jobs);
       if (metadata.recovery && metadata.recovery.source !== 'backup') {
-        await atomicJson(this.file + '.state.json.bak', { version: 1, autoPause: this.autoPause, recovery: this.recovery });
+        await atomicJson(this.file + '.state.json.bak', { version: 1, manualPause: this.manualPause, autoPause: this.autoPause, recovery: this.recovery });
       }
     }
     await this.migrateLegacyBooklistFiles();
@@ -159,7 +160,7 @@ export class DownloadQueue {
   save() {
     this.onChange();
     const snapshot = structuredClone(this.jobs);
-    const metadata = { version: 1, autoPause: structuredClone(this.autoPause), recovery: structuredClone(this.recovery) };
+    const metadata = { version: 1, manualPause: this.manualPause, autoPause: structuredClone(this.autoPause), recovery: structuredClone(this.recovery) };
     const promise = this.saves.then(async () => {
       await atomicJson(this.file, snapshot, { backup: true });
       await atomicJson(this.file + '.state.json', metadata, { backup: true });
@@ -310,8 +311,8 @@ export class DownloadQueue {
       const selected = new Set(ids);
       this.jobs = this.jobs.filter(job => job.sources?.length || !selected.has(job.id) || ['queued', 'running'].includes(job.status));
     }
-    else if (['batch-pause', 'batch-resume', 'batch-cancel', 'batch-delete', 'batch-delete-selected'].includes(action)) {
-      const batchIds = action === 'batch-delete-selected' ? ids : [id];
+    else if (['batch-pause', 'batch-resume', 'batch-cancel', 'batch-delete', 'batch-delete-selected', 'batch-cancel-delete'].includes(action)) {
+      const batchIds = ['batch-delete-selected', 'batch-cancel-delete'].includes(action) ? ids : [id];
       if (!Array.isArray(batchIds) || !batchIds.length || batchIds.length > 1000 || batchIds.some(value => typeof value !== 'string')) throw new Error('请选择要操作的书单记录');
       const selected = new Set(batchIds);
       const matched = this.jobs.filter(job => job.sources?.some(source => selected.has(source.id)));
@@ -337,6 +338,9 @@ export class DownloadQueue {
           job.progress = null;
         }
       } else {
+        if (action !== 'batch-cancel-delete' && matched.some(job => ['queued', 'running'].includes(job.status))) {
+          throw new Error('书单还有未完成的下载。请先取消任务，或确认取消并移除。');
+        }
         const removeJobs = new Set();
         const waitFor = [];
         const removal = Promise.withResolvers();
@@ -476,6 +480,7 @@ export class DownloadQueue {
     if (!Number.isInteger(quota?.used) || !Number.isInteger(quota?.limit) || quota.limit <= 0 || quota.used < quota.limit) throw new Error('未确认每日额度已满，保持原队列状态');
     if (!this.jobs.some(job => job.status === 'queued' && runnable(job))) throw new Error('没有可自动继续的待下载任务，单独暂停的书单需手动解除');
     this.controlVersion++;
+    this.manualPause = false;
     this.autoPause = { kind: 'quota', message: downloadLimitError().message, quota: { used: quota.used, limit: quota.limit }, detectedAt: new Date().toISOString() };
     this.lastError = this.autoPause.message;
     await this.save();
@@ -502,7 +507,7 @@ export class DownloadQueue {
       }
     }
   }
-  snapshot() { return { jobs: this.jobs, paused: this.paused, busy: this.busy, concurrency: this.concurrency, error: this.lastError, recovery: recoverySummary(this.recovery), autoPause: this.autoPause, quotaRecovery: this.quotaRecovery?.snapshot(), summary: summarizeJobs(this.jobs), batches: summarizeBatches(this.jobs) }; }
+  snapshot() { return { jobs: this.jobs, paused: this.paused, manualPause: this.manualPause, busy: this.busy, concurrency: this.concurrency, error: this.lastError, recovery: recoverySummary(this.recovery), autoPause: this.autoPause, quotaRecovery: this.quotaRecovery?.snapshot(), summary: summarizeJobs(this.jobs), batches: summarizeBatches(this.jobs) }; }
   async close() {
     this.closing = true;
     this.paused = true;

@@ -13,7 +13,7 @@ import java.io.File
 import java.io.IOException
 
 data class Ticket(val book: Book, val link: String, val userAgent: String, val viaPage: Boolean = false,
-                  val cloud: CloudItem? = null, val davScope: String = "")
+                  val cloud: CloudItem? = null, val davScope: String = "", val confirmedRetry: Boolean = false)
 data class Progress(val id: String, val bytes: Long = 0, val total: Long = -1)
 
 const val ACTION_TRANSFERS = "org.zlibraryno.mobile.SHOW_DOWNLOADS"
@@ -79,10 +79,15 @@ internal fun canReconnectFile(error: IOException, sent: Boolean): Boolean {
     return chain.any { it is java.io.EOFException || it is java.net.SocketException || it is java.net.SocketTimeoutException }
 }
 
+internal fun quotaFileProblem() = Problem("站点未返回文件（HTTP 513）。请先检查额度，再选择网页重试。", true, httpStatus = 513)
+
+internal fun Entry.needsRetryConfirmation() = status == Status.FAILED && httpStatus == 513 &&
+    !book.sample && !book.cloud
+
 internal fun downloadFailure(e: Exception, webRetry: Boolean): String {
     val reason = e.message.orEmpty()
     return when {
-        e is Problem && "HTTP 513" in e.hint && webRetry ->
+        e is Problem && e.httpStatus == 513 && webRetry ->
             "网页重试仍未取得文件，请先检查账号和额度，稍后再试"
         e is Problem -> e.hint
         e is IOException && "ENOSPC" in reason -> "存储空间不足，请清理后重试"
@@ -109,7 +114,7 @@ internal fun inspectDownload(response: okhttp3.Response): okhttp3.HttpUrl? {
         401 -> throw Problem("登录已失效，请重新登录后重试", true, SIGN_IN)
         403, 517 -> throw Problem("请在登录页完成网站验证后重试", true, VERIFY)
         429 -> throw Problem("站点限制请求，请稍后手动重试", true)
-        513 -> throw Problem("站点未返回文件（HTTP 513）。请先检查额度，再选择网页重试。", true)
+        513 -> throw quotaFileProblem()
         200 -> Unit
         else -> throw Problem("下载失败（HTTP ${response.code}）")
     }
@@ -235,7 +240,7 @@ class TransferService : Service() {
                     interrupted != null -> interrupted
                     cancelled -> ""
                     book.cloud && e is javax.net.ssl.SSLException -> "证书验证失败，请检查 NAS 证书指纹"
-                    else -> downloadFailure(e, ticket.viaPage)
+                    else -> downloadFailure(e, ticket.confirmedRetry)
                 }
                 if (e is Problem && e.hold) app.hold("队列已暂停，请检查账号和网络后手动重试")
                 val status = when {
@@ -243,7 +248,8 @@ class TransferService : Service() {
                     cancelled -> Status.CANCELLED
                     else -> Status.FAILED
                 }
-                app.dao.put(row.copy(status = status, error = message))
+                app.dao.put(row.copy(status = status, error = message,
+                    httpStatus = (e as? Problem)?.httpStatus))
             }
         } finally {
             app.activeCall = null

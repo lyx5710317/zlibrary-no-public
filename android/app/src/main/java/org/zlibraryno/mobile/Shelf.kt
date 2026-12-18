@@ -157,7 +157,7 @@ private fun ContinueReading(model: LibraryModel, row: Entry) {
 }
 
 @Composable
-fun ShelfPage(model: LibraryModel, records: List<Entry>, importFile: () -> Unit) {
+fun ShelfPage(model: LibraryModel, records: List<Entry>, importFile: () -> Unit, requestNotifications: () -> Unit) {
     val saved = remember(records) { records.filter { it.status == Status.SAVED } }
     val cloud = model.cloud
     val remote = cloud.visible
@@ -239,6 +239,7 @@ fun ShelfPage(model: LibraryModel, records: List<Entry>, importFile: () -> Unit)
                 android.text.format.Formatter.formatFileSize(context, picked.sumOf { it.bytes })
             Text("已选 " + picked.size + " 本" + bytes, Modifier.weight(1f), fontSize = 13.sp)
             Button({
+                requestNotifications()
                 cloud.enqueueSelected(picked, model::message)
                 choosing = false
             }, enabled = picked.isNotEmpty() && !cloud.busy) { Text("下载所选") }

@@ -334,12 +334,12 @@ function trustedRenderer(event) {
 }
 
 function installDirectoryActions() {
-  const canUseAppMenu = event => process.platform === 'win32' && trustedRenderer(event) && !importing && !quitting;
+  const canUseAppMenu = event => process.platform === 'win32' && trustedRenderer(event) && !quitting;
   ipcMain.handle('desktop-library:menu-items', event => canUseAppMenu(event)
     ? fileCommands().map(item => item.type === 'separator' ? null : { id: item.id, label: item.label, disabled: item.enabled === false })
     : []);
   ipcMain.handle('desktop-library:run-menu-item', (event, id) => {
-    if (!canUseAppMenu(event) || typeof id !== 'string') return;
+    if (importing || !canUseAppMenu(event) || typeof id !== 'string') return;
     const command = fileCommands().find(item => item.id === id);
     if (command && command.enabled !== false) command.click?.();
   });

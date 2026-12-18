@@ -135,7 +135,8 @@ test('adding a book during batch deletion waits for cleanup and creates a surviv
     await queue.add([book()], { source: { id: 'old-list', title: '相同的书单目录' } });
     await started.promise;
     const oldId = queue.jobs[0].id;
-    const removing = queue.action('batch-delete', 'old-list');
+    await assert.rejects(queue.action('batch-delete', 'old-list'), /未完成/);
+    const removing = queue.action('batch-cancel-delete', null, ['old-list']);
     const adding = queue.add([book()], { source: { id: 'new-list', title: '相同的书单目录' }, includeJobs: true });
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(attempts, 1);
@@ -280,7 +281,9 @@ test('removing the last active list cancels a shared job whose other list was ca
   }
   await queue.action('batch-cancel', 'first');
   assert.equal(queue.jobs[0].status, 'queued');
-  await queue.action('batch-delete', 'second');
+  await assert.rejects(queue.action('batch-delete-selected', null, ['second']), /未完成/);
+  assert.equal(queue.jobs[0].sources.length, 2);
+  await queue.action('batch-cancel-delete', null, ['second']);
   assert.equal(queue.jobs[0].status, 'cancelled');
   await assert.rejects(queue.action('retry', queue.jobs[0].id), /书单/);
   assert.equal(queue.snapshot().summary.queued, 0);
@@ -537,6 +540,30 @@ test('pause aborts active concurrent downloads and resume continues them', async
   await queue.action('resume'); await waitForIdle(queue);
   assert.deepEqual(queue.jobs.map(job => job.status), ['completed', 'completed', 'completed']);
 });
+test('manual pause survives restart, additions and retries until explicitly resumed', async t => {
+  const first = await setup(t, async () => { throw new Error('failed'); });
+  await first.add([book()]);
+  await waitForIdle(first);
+  await first.action('pause');
+  await first.add([book(2)]);
+  await first.close();
+  const calls = [];
+  const reopened = await setup(t, async item => {
+    calls.push(item.title);
+    return { filename: item.title + '.epub', bytes: 1 };
+  }, { file: first.file, directory: first.directory });
+  assert.equal(reopened.snapshot().manualPause, true);
+  await reopened.add([book(3)]);
+  await reopened.action('retry', reopened.jobs[0].id);
+  await waitForIdle(reopened);
+  assert.deepEqual(calls, []);
+  assert.equal(reopened.paused, true);
+  await reopened.action('resume');
+  await waitForIdle(reopened);
+  assert.equal(calls.length, 3);
+  assert.equal(JSON.parse(await readFile(first.file + '.state.json')).manualPause, false);
+});
+
 test('restart recovers running jobs but waits for explicit resume', async t => {
   const queue = await setup(t, async () => ({ filename: 'x', bytes: 1 }));
   await writeFile(queue.file, JSON.stringify([{ id: 'test', book: book(), status: 'running', attempts: 1 }]));

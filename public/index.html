@@ -120,6 +120,7 @@
       </div>
       <div id="website-import">
       <form id="website-booklist-form" class="panel"><h2>读取网站书单</h2><div class="booklist-url-row"><input id="website-booklist-url" type="url" required placeholder="粘贴可访问的 Z-Library 书单链接" aria-label="Z-Library 书单链接"><button class="button primary" id="import-website-booklist" type="submit" disabled>读取书单</button><button class="button" id="stop-website-booklist" type="button" hidden>停止读取</button></div><p class="list-hint">读取完成或停止后，确认要加入队列的书籍。书单中的版本会保留。</p></form>
+      <p id="website-changed" role="status" class="list-hint" hidden>链接已更改，请重新读取书单。</p>
       <div id="website-results" hidden>
       <div class="results-top"><div><h2 id="website-booklist-title">确认书单中的书籍</h2><span id="website-booklist-meta" role="status">等待书单链接</span></div><div class="result-actions"><label class="check-label"><input type="checkbox" id="website-booklist-select-all">全选书单</label><button class="button" id="pause-website-downloads" hidden>暂停本书单</button><button class="button" id="resume-website-downloads" hidden>继续本书单</button><button class="text-button" id="cancel-website-downloads" hidden>取消本书单</button><button class="button primary" id="download-website-selected" disabled>下载所选</button><button class="button" id="download-website-all" disabled>下载全部</button></div></div>
       <div id="website-download-gate" class="download-gate" hidden><span>总队列已暂停：登录验证不会自动开始下载。请到下载管理顶部开启总队列。</span><button class="button" id="go-download-controls">前往下载总控 →</button></div>
@@ -135,8 +136,9 @@
         <div class="filters" id="list-filters"></div>
         <div class="panel-actions"><button class="button" id="parse-list">预览书单</button><button class="button primary" id="match-list">匹配候选版本 →</button><button class="button" id="stop-match" hidden>停止匹配</button></div>
       </div>
+      <p id="text-changed" role="status" class="list-hint" hidden>书单或筛选已更改，请重新匹配候选版本。</p>
       <div id="text-results" hidden><div class="results-top"><div><h2>确认匹配版本</h2><span id="match-meta" role="status">候选版本可以多选</span></div><button class="button primary" id="download-matches" disabled>下载所选版本</button></div>
-      <div id="match-message" class="notice" role="status" hidden></div><div id="match-results" class="match-results"><div class="empty-inline">还没有导入书单</div></div>
+      <div id="match-message" class="notice" role="status" hidden></div><div id="match-results" class="match-results"></div>
       </div></div>
     </section>
     <section id="view-queue" class="view" aria-labelledby="queue-heading" hidden>
@@ -168,7 +170,7 @@
         </section>
         <aside class="download-recent" aria-labelledby="queue-recent-title">
           <h2 id="queue-recent-title">最近完成</h2>
-          <div id="queue-recent"><p class="panel completion-empty">暂无已结束的书单</p></div>
+          <div id="queue-recent"></div>
         </aside>
       </div>
       <label class="queue-filter">任务状态
@@ -177,8 +179,8 @@
           <option value="completed">已完成</option><option value="failed">失败</option><option value="cancelled">已取消</option>
         </select>
       </label>
-      <div id="batch-toolbar" class="results-top"><div><h2>书单下载记录</h2><span>每个书单可独立暂停、继续、取消和查看详情</span></div><div class="result-actions"><label class="check-label"><input type="checkbox" id="select-all-batches">全选书单记录</label><button class="button" id="delete-selected-batches" disabled>清除所选记录 <span id="batch-selected-count">0</span></button></div></div>
-      <div id="booklist-queue-list" class="booklist-queue-list"><div class="empty-inline">还没有书单下载记录</div></div>
+      <div id="batch-toolbar" class="results-top"><div><h2>书单下载记录</h2><span>每个书单可独立暂停、继续、取消和查看详情</span></div><div class="result-actions"><label class="check-label"><input type="checkbox" id="select-all-batches">全选书单记录</label><button class="button" id="delete-selected-batches" disabled><span id="batch-delete-label">清除所选记录</span> <span id="batch-selected-count">0</span></button></div></div>
+      <div id="booklist-queue-list" class="booklist-queue-list"></div>
       <div id="single-toolbar" class="results-top"><div><h2>单本任务</h2><span id="queue-meta">文件保存在已配置的下载目录</span></div><div class="result-actions"><button class="button" id="clear-selected-queue" disabled>清除所选记录 <span id="queue-selected-count">0</span></button><button class="text-button" id="clear-queue">清除已结束记录</button></div></div>
       <div class="notice" id="queue-error" hidden></div><div id="queue-list" class="queue-list"></div>
     </section>
@@ -370,7 +372,7 @@
                     <label id="ai-clear-key" class="ai-clear-key" hidden><input name="clearApiKey" type="checkbox"> 保存时清除已有密钥</label>
                   </div>
                 </div>
-                <p class="setting-description">测试连接使用示例文字。选用 API 重排时，书页文字会发送到所填服务。</p>
+                <p class="setting-description">可先用示例文字测试，测试不会保存配置。使用 API 重排时，书页文字会发送到所填服务。</p>
                 <div class="settings-actions setting-form-actions">
                   <button class="button primary" type="submit">保存 API 配置</button>
                   <button class="button" id="ai-api-test" type="button" disabled>测试连接</button>

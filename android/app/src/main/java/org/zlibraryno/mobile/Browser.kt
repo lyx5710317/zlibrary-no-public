@@ -11,7 +11,8 @@ import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import kotlinx.coroutines.selects.select
 
-open class Problem(val hint: String, val hold: Boolean = false, val account: String? = null) : Exception(hint)
+open class Problem(val hint: String, val hold: Boolean = false, val account: String? = null,
+                   val httpStatus: Int? = null) : Exception(hint)
 
 internal const val WEB_UNAVAILABLE = "系统网页组件不可用，请启用或更新 Android System WebView 后重试。本地书库仍可使用。"
 internal const val WEB_INTERRUPTED = "网页进程已退出，请重新打开页面或手动重试。"
@@ -87,7 +88,7 @@ open class SiteClient(private val app: LibraryApp, val site: String, private val
             429 -> error(Problem("站点限制请求，请稍后手动重试", true))
             401 -> error(Problem("登录已失效，请重新登录", true, SIGN_IN))
             403, 517 -> error(Problem("请打开登录页完成网站验证", true, VERIFY))
-            513 -> error(Problem("网站未提供文件（513），请先检查账号和下载额度", true))
+            513 -> error(quotaFileProblem())
             in 500..599 -> error(Problem("站点暂时不可用，请稍后重试"))
             else -> error(Problem("网页访问失败（HTTP ${response.statusCode}）"))
         }

@@ -31,6 +31,28 @@ async function fixture(t) {
   return { dataDir, calls, create: overrides => createAiSettings({ ...settings, ...overrides }) };
 }
 
+test('testing a draft never saves it or sends the old key to another endpoint', async t => {
+  const { create, calls, dataDir } = await fixture(t);
+  const config = create();
+  await config.test({ draft: { ...local, apiKey: 'draft-only' } });
+  assert.equal(calls[0].init.headers.authorization, 'Bearer draft-only');
+  assert.equal(await config.profile(), null);
+  await config.save({ ...cloud, apiKey: 'existing' });
+  const file = path.join(dataDir, 'ai-settings.json');
+  const saved = await readFile(file, 'utf8');
+  await config.test({ draft: { ...cloud, model: 'try-first' } });
+  assert.equal(calls[1].init.headers.authorization, 'Bearer existing');
+  assert.equal(JSON.parse(calls[1].init.body).model, 'try-first');
+  await config.test({ draft: local });
+  assert.equal(calls[2].init.headers.authorization, undefined);
+  await config.test({ draft: { ...cloud, clearApiKey: true } });
+  assert.equal(calls[3].init.headers.authorization, undefined);
+  await assert.rejects(config.test({ draft: { ...cloud, baseUrl: 'http://outside.example' } }), /HTTPS/);
+  const denied = create({ fetchImpl: async () => new Response(null, { status: 401 }) });
+  await assert.rejects(denied.test({ draft: { ...local, apiKey: 'wrong' } }), /拒绝访问/);
+  assert.equal(await readFile(file, 'utf8'), saved);
+});
+
 test('saved credentials stay opaque, survive restart and never follow a changed API address', async t => {
   const { dataDir, calls, create } = await fixture(t);
   let config = create();

@@ -18,7 +18,8 @@ export function parseQueueJobs(text) {
 }
 export function parseQueueState(text) {
   const state = JSON.parse(text);
-  if (!object(state) || state.autoPause != null && !object(state.autoPause)
+  if (!object(state) || (state.manualPause !== undefined && typeof state.manualPause !== 'boolean')
+    || state.autoPause != null && !object(state.autoPause)
     || state.recovery != null && (!object(state.recovery) || typeof state.recovery.message !== 'string'
       || !Array.isArray(state.recovery.archives) || !state.recovery.archives.every(file => typeof file === 'string'))) throw invalidFormat();
   return state;

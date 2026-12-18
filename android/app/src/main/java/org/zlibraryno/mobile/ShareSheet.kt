@@ -102,7 +102,7 @@ internal fun ShareSheet(sharing: BookSharing, row: Entry, relink: () -> Unit) {
                 return@Column
             }
             Muted("${file.format} · ${Formatter.formatFileSize(context, file.bytes)}")
-            val location = if (row.book.url.isBlank()) "导入时所选位置" else "Download/ZlibraryNo"
+            val location = if (row.isAppDownload()) "Download/ZlibraryNo" else "所选文件"
             Text("$location / ${file.name}", color = palette.onSurfaceVariant, fontSize = 13.sp,
                 maxLines = 3, overflow = TextOverflow.Ellipsis)
             if (last != null && !sharing.sending) RecordStatus(last, sharing)

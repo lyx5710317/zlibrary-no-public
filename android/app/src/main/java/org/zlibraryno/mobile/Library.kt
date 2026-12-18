@@ -41,7 +41,8 @@ data class Entry(
     val error: String = "",
     val fingerprint: String? = null,
     val opened: Long? = null,
-    val cloudRequest: String? = null
+    val cloudRequest: String? = null,
+    val httpStatus: Int? = null
 )
 
 @Dao
@@ -94,7 +95,7 @@ interface LibraryDao {
     suspend fun cancelWaiting(id: String)
 }
 
-@Database(entities = [Entry::class], version = 3, exportSchema = false)
+@Database(entities = [Entry::class], version = 4, exportSchema = false)
 abstract class LibraryDb : RoomDatabase() {
     abstract fun books(): LibraryDao
 }
@@ -129,6 +130,14 @@ class LibraryApp : Application() {
             }, object : androidx.room.migration.Migration(2, 3) {
                 override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
                     db.execSQL("ALTER TABLE books ADD COLUMN cloudRequest TEXT")
+                }
+            }, object : androidx.room.migration.Migration(3, 4) {
+                override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                    db.execSQL("ALTER TABLE books ADD COLUMN httpStatus INTEGER")
+                    // Normalize legacy 513 hints once. New retries use the status field only.
+                    db.execSQL("""UPDATE books SET httpStatus=513 WHERE status='FAILED' AND
+                        (error LIKE '%HTTP 513%' OR error LIKE '网站未提供文件（513）%'
+                        OR error LIKE '网页重试仍未取得文件%')""")
                 }
             }).build()
     }

@@ -1,12 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
-const appSource = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
-const pureSource = appSource.split('// End queue presentation helpers.')[0];
-const { queueControlState, queueResumeState, batchStatus, batchResumeLabel, queuedJobMessage } = await import('data:text/javascript,' + encodeURIComponent(pureSource + '\nexport { queueControlState, queueResumeState, batchStatus, batchResumeLabel, queuedJobMessage };'));
+import { queueControlState, queueResumeState, batchStatus, batchResumeLabel, queuedJobMessage } from '../public/queue-view.js';
 
 const queued = (state = 'active') => ({ status: 'queued', sources: [{ id: 'list', state }], message: '书单已暂停' });
 const batch = { state: 'active', queued: 1, running: 0, failed: 0 };
+
+test('an empty manual hold can be released before adding the next book', () => {
+  const queue = { jobs: [], paused: true, manualPause: true };
+  assert.equal(queueResumeState(queue).disabled, false);
+  assert.match(queueControlState(queue).description, /手动暂停/);
+});
 
 test('recovered history explains its manual hold ahead of quota automation messages', () => {
   const queue = { jobs: [queued()], paused: true, recovery: { message: '已恢复记录，损坏尾部未恢复，请核对后手动继续。' }, autoPause: { kind: 'quota', manual: true } };

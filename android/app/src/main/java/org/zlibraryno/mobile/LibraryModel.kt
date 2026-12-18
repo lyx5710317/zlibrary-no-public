@@ -30,7 +30,9 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
     internal val paper get() = app.paper
     internal var volumePages by mutableStateOf(app.prefs.getBoolean("volumePages", false))
         private set
-    var page by mutableStateOf(if (paper) Page.SHELF else Page.SEARCH)
+    internal val homePage get() = if (paper) Page.SHELF else Page.SEARCH
+    var page by mutableStateOf(homePage)
+    internal var retryBook by mutableStateOf<Book?>(null)
     var settings by mutableStateOf(false)
     var login by mutableStateOf(false)
     var account by mutableStateOf(UNCONFIRMED)
@@ -273,7 +275,7 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
 
     fun retrySearch() { query?.let { search(it, samples) } }
 
-    fun download(book: Book, viaPage: Boolean = false) {
+    fun download(book: Book, confirmedRetry: Boolean = false) {
         if (book.cloud) {
             cloud.enqueue(book, ::message)
             return
@@ -285,15 +287,20 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
             preparing = book
             val row = Entry(book)
             var registered = false
-            val webRetry = !book.sample && (viaPage || app.site != SAMPLE_SITE)
+            val useBrowser = !book.sample && (confirmedRetry || app.site != SAMPLE_SITE)
             try {
                 app.ready.await()
-                if (app.dao.get(book.id)?.status in listOf(Status.WAITING, Status.RUNNING, Status.SAVED)) return@launch
+                val existing = app.dao.get(book.id)
+                if (existing?.status in listOf(Status.WAITING, Status.RUNNING, Status.SAVED)) return@launch
+                if (!confirmedRetry && existing?.needsRetryConfirmation() == true) {
+                    retryBook = book
+                    return@launch
+                }
                 withContext(NonCancellable) {
                     app.dao.put(row)
                     registered = true
                 }
-                val ticket = reader.prepare(book).copy(viaPage = webRetry)
+                val ticket = reader.prepare(book).copy(viaPage = useBrowser, confirmedRetry = confirmedRetry)
                 withContext(NonCancellable) {
                     if (app.enqueue(ticket, row)) message("已加入下载")
                     else message("下载已暂停，请到下载页查看")
@@ -305,8 +312,8 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
                 val failure = e as? Problem ?: Problem("获取文件失败，请稍后重试")
                 if (failure.hold) app.hold("队列已暂停，请检查账号和网络后手动重试")
                 failure.account?.let { session?.cancel(); account = it }
-                val hint = downloadFailure(failure, webRetry)
-                if (registered) app.dao.put(row.copy(status = Status.FAILED, error = hint))
+                val hint = downloadFailure(failure, confirmedRetry)
+                if (registered) app.dao.put(row.copy(status = Status.FAILED, error = hint, httpStatus = failure.httpStatus))
                 message(hint)
             } finally {
                 preparing = null
