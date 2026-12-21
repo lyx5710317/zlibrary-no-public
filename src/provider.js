@@ -3,6 +3,7 @@ import { extractBookDetailsDom } from './book-details.js';
 import { adjacentSearchPages, readStableSearch, sameSearchPath, searchPageUrl } from './search-page.js';
 import { chromium } from 'playwright-core';
 import { mkdir, writeFile, stat, unlink } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import path from 'node:path';
 import { buildSearchUrl, validateBookUrl } from './utils.js';
 import { demoBooks } from './demo.js';
@@ -65,6 +66,7 @@ async function navigateToBookDetail(page, navigate) {
 
 export class LibraryProvider {
   sessionProbePage = null;
+  sessionProbeFailed = false;
 
   constructor({ getSettings, dataDir, demo, headless = false, siteTrust }) {
     Object.assign(this, { getSettings, dataDir, demo, headless, siteTrust });
@@ -186,6 +188,7 @@ export class LibraryProvider {
       const background = !this.headless && !interactive && (forceBackground || this.backgroundMode());
       this.context = await chromium.launchPersistentContext(path.join(this.dataDir, selected.profile), { executablePath: selected.executablePath, headless: this.headless, args: background ? ['--start-minimized', '--window-position=-32000,-32000', '--window-size=1280,900', '--no-first-run', '--no-default-browser-check'] : [], acceptDownloads: true, downloadsPath: path.join(this.dataDir, 'transfers'), viewport: { width: 1280, height: 900 }, locale: 'zh-CN', ...(this.siteTrust && { serviceWorkers: 'block' }), ...(forceBackground ? { timeout: 10000 } : {}) });
       this.browserName = selected.name;
+      this.sessionProbeFailed = false;
       this.visible = !background && !this.headless;
       this.sessionMessage = background ? `${selected.name} 正在后台运行；搜索、书单读取和下载不会主动弹出窗口。` : '浏览器已打开；请在独立窗口中登录，搜索和下载将共用此会话。';
       const context = this.context;
@@ -209,7 +212,13 @@ export class LibraryProvider {
     } finally { this.launching = null; }
   }
 
-  async login() {
+  login() {
+    // The toolbar, sidebar and settings share one in-flight login.
+    this.loginRequest ??= this.openLogin().finally(() => { this.loginRequest = null; });
+    return this.loginRequest;
+  }
+
+  async openLogin() {
     if (this.demo) return { message: '演示模式不需要登录' };
     const context = await this.browser(true);
     const site = this.getSettings().site;
@@ -223,10 +232,11 @@ export class LibraryProvider {
     } catch (error) {
       const blocked = this.siteNavigation?.wasBlocked(page);
       await closePage(page);
-      if (blocked) throw new Error('已拦截登录页面跳转。请在「账号与站点」核对目标地址。');
+      if (blocked) throw new Error('已拦截登录页面跳转。请在「账号」核对目标地址。');
       throw error;
     }
     this.loginPage = page;
+    this.sessionProbeFailed = false;
     await this.showWindow(page);
     await page.bringToFront();
     this.visible = true;
@@ -243,8 +253,9 @@ export class LibraryProvider {
   sessionStatus() { return { open: !!this.context, browser: this.browserName, message: this.sessionMessage }; }
 
   async restoreSession(signal) {
-    if (this.demo || signal?.aborted || this.context || this.launching) return;
+    if (this.demo || signal?.aborted || this.launching || this.active || this.sessionPage()) return;
     const { site, browser } = this.getSettings();
+    const initialContext = this.context;
     let page;
     const abort = () => { void closePage(page); };
     try {
@@ -253,20 +264,43 @@ export class LibraryProvider {
         if (error.code !== 'ENOENT') throw error;
         return null;
       });
-      if (!saved?.isDirectory() || signal?.aborted || this.context || this.launching) return;
+      if (!saved?.isDirectory() || signal?.aborted || this.context !== initialContext || this.launching || this.sessionPage()) return;
       const context = await this.browser(false, true);
       if (signal?.aborted || context !== this.context || this.getSettings().site !== site) return;
       page = await this.operationPage(context, true);
       signal?.addEventListener('abort', abort, { once: true });
       if (signal?.aborted) return;
-      const response = await page.goto(site, { waitUntil: 'domcontentloaded', timeout: 12000 });
-      if (signal?.aborted || context !== this.context || new URL(page.url()).origin !== site) return;
-      const status = await this.accountPageStatus(page, site);
-      if (signal?.aborted || context !== this.context) return;
-      if (!response?.ok() && !['login-required', 'verification', 'denied'].includes(status)) return;
+      // goto() can describe an intermediate 503 even when the site has already
+      // replaced it with a signed-in homepage. Only re-read the page, never replay a request.
+      const response = await page.goto(site, { waitUntil: 'domcontentloaded', timeout: 12000 }).catch(error => {
+        if (!/net::ERR_ABORTED|interrupted by another navigation/i.test(error.message)) throw error;
+      });
+      const initialStatus = response?.status?.() ?? (response?.ok() ? 200 : 503);
+      const deadline = performance.now() + 3500;
+      let status;
+      for (let attempt = 0; attempt < 9; attempt++) {
+        if (signal?.aborted || context !== this.context || this.getSettings().site !== site || page.isClosed()) return;
+        if (this.siteNavigation?.wasBlocked(page)) throw new Error('站点跳转已拦截');
+        try {
+          status = await this.accountPageStatus(page, site, initialStatus);
+        } catch (error) {
+          if (error.name !== 'TimeoutError' && !/execution context was destroyed|cannot find context|navigation/i.test(error.message)) throw error;
+          status = 'no-page';
+        }
+        if (status === 'logged-in' || status === 'denied' ||
+            (initialStatus !== 503 && !['no-page', 'unconfirmed'].includes(status))) break;
+        if (performance.now() >= deadline || attempt === 8) break;
+        await delay(400, undefined, { signal });
+      }
+      if (signal?.aborted || context !== this.context || this.getSettings().site !== site) return;
+      if (status === 'unreachable' || status === 'no-page' || new URL(page.url()).origin !== site) {
+        throw new Error('无法核验登录页面');
+      }
+      this.sessionProbeFailed = false;
       this.sessionProbePage = page;
     } catch {
       if (!signal?.aborted) {
+        this.sessionProbeFailed = true;
         this.sessionMessage = '暂时无法核验已保存的登录会话，可打开专用浏览器重新检查。';
         return 'unreachable';
       }
@@ -276,21 +310,27 @@ export class LibraryProvider {
     }
   }
 
+  sessionPage() {
+    if (!this.context) return;
+    const site = this.getSettings().site;
+    const pages = [this.recoveryPage, this.sessionProbePage, ...this.context.pages()];
+    return pages.find(candidate => candidate && !candidate.isClosed() && new URL(candidate.url()).origin === site);
+  }
+
   async diagnoseSession() {
     if (this.active || this.launching) return 'busy';
     if (!this.context) return 'not-open';
-    const site = this.getSettings().site;
-    const pages = [this.recoveryPage, this.sessionProbePage, ...this.context.pages()];
-    const page = pages.find(candidate => candidate && !candidate.isClosed() && new URL(candidate.url()).origin === site);
-    if (!page) return 'no-page';
-    return this.accountPageStatus(page, site);
+    const page = this.sessionPage();
+    if (!page) return this.sessionProbeFailed ? 'unreachable' : 'no-page';
+    return this.accountPageStatus(page, this.getSettings().site);
   }
 
-  async accountPageStatus(page, site) {
+  async accountPageStatus(page, site, initialStatus) {
     const snapshot = await page.locator('body').evaluate((body) => ({
       title: document.title,
       text: (body.innerText || '').slice(0, 20000),
       url: document.URL,
+      httpStatus: performance.getEntriesByType('navigation')[0]?.responseStatus,
       loginForm: Boolean(body.querySelector('form[action*="login"] input[type="password"], form[action*="signin"] input[type="password"]')),
       signOut: [...body.querySelectorAll('a[href], form[action]')].some(element => {
         try {
@@ -305,6 +345,10 @@ export class LibraryProvider {
     if (problem?.code === 'SITE_VERIFICATION_REQUIRED') return 'verification';
     if (problem?.code === 'SITE_ACCESS_DENIED') return 'denied';
     if (problem?.code === 'LOGIN_REQUIRED' || snapshot.loginForm || /\/(?:signin|auth)(?:\/|$)/i.test(current.pathname)) return 'login-required';
+    const httpStatus = snapshot.httpStatus || initialStatus;
+    if (httpStatus === 401) return 'login-required';
+    if (httpStatus === 403) return 'denied';
+    if (httpStatus >= 400) return 'unreachable';
     return snapshot.signOut ? 'logged-in' : 'unconfirmed';
   }
 

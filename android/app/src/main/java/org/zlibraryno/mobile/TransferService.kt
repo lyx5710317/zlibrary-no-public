@@ -26,14 +26,15 @@ internal fun LibraryApp.openDownloads(): PendingIntent = PendingIntent.getActivi
 
 suspend fun LibraryApp.enqueue(ticket: Ticket, row: Entry): Boolean {
     val key = ticket.book.id
-    if (dao.get(key)?.status != Status.WAITING) return false
+    val waiting = dao.get(key) ?: return false
+    if (waiting.status != Status.WAITING || waiting.added != row.added) return false
     pending[key] = ticket
     try {
         startForegroundService(Intent(this, TransferService::class.java))
         return true
     } catch (e: Exception) {
         pending.remove(key)
-        dao.put(row.copy(status = Status.FAILED, error = "请在应用前台重试下载"))
+        dao.finishUnpublished(key, row.added, Status.FAILED, "请在应用前台重试下载")
         return false
     }
 }
@@ -72,6 +73,18 @@ private suspend fun LibraryApp.pauseCloudBatch(active: Ticket, loss: DavLinkLost
     davNetwork.remindWhenConnected(loss, ids)
 }
 
+// Only pause the waiting tickets the user saw. The active file may already be
+// publishing to MediaStore and must be allowed to finish.
+internal suspend fun LibraryApp.pauseQueuedCloud(ids: List<String>): Int {
+    val tickets = ids.mapNotNull { id -> pending[id]?.takeIf { it.cloud != null }?.let { id to it } }.toMap()
+    if (tickets.isEmpty()) return 0
+    val count = db.withTransaction {
+        tickets.keys.chunked(500).sumOf { dao.pauseCloudWaiting(it) }
+    }
+    tickets.forEach { (id, ticket) -> if (pending[id] === ticket) pending.remove(id) }
+    return count
+}
+
 internal fun canReconnectFile(error: IOException, sent: Boolean): Boolean {
     if (sent || error is javax.net.ssl.SSLPeerUnverifiedException) return false
     val chain = generateSequence<Throwable>(error) { it.cause }.take(6).toList()
@@ -98,7 +111,8 @@ internal fun downloadFailure(e: Exception, webRetry: Boolean): String {
             "连接中断，文件未保存。请在网络稳定后重新下载"
         e is javax.net.ssl.SSLPeerUnverifiedException -> "下载服务器身份验证失败，请检查网络和站点"
         e is javax.net.ssl.SSLException -> "下载服务器安全连接失败，请检查网络和设备时间"
-        e is IOException -> "文件传输失败（" + e.javaClass.simpleName + "），请检查网络和存储空间"
+        e is SecurityException -> "无法保存文件，请检查下载目录和系统权限"
+        e is IOException -> "文件传输未完成，请检查网络连接和剩余存储空间"
         else -> "保存失败，请检查存储空间和权限"
     }
 }
@@ -111,9 +125,9 @@ internal fun inspectDownload(response: okhttp3.Response): okhttp3.HttpUrl? {
             if (originOf(next.toString()) == null) throw Problem("下载链接不安全")
             return next
         }
-        401 -> throw Problem("登录已失效，请重新登录后重试", true, SIGN_IN)
-        403, 517 -> throw Problem("请在登录页完成网站验证后重试", true, VERIFY)
-        429 -> throw Problem("站点限制请求，请稍后手动重试", true)
+        401 -> throw Problem("登录已失效，请重新登录后重试", true, SIGN_IN, response.code)
+        403, 517 -> throw Problem("请在登录页完成网站验证后重试", true, VERIFY, response.code)
+        429 -> throw Problem("站点限制请求，请稍后手动重试", true, httpStatus = response.code)
         513 -> throw quotaFileProblem()
         200 -> Unit
         else -> throw Problem("下载失败（HTTP ${response.code}）")
@@ -158,7 +172,15 @@ class TransferService : Service() {
                         val (id, ticket) = app.pending.entries.first()
                         app.pending.remove(id)
                         app.progress.value = Progress(id)
-                        val transfer = launch(start = CoroutineStart.LAZY) { runTicket(ticket) }
+                        val transfer = launch(start = CoroutineStart.LAZY) {
+                            try {
+                                runTicket(ticket)
+                            } catch (e: android.database.SQLException) {
+                                // Leave the pending publication for startup recovery if Room is unavailable.
+                                android.widget.Toast.makeText(app, "无法更新下载记录，请检查存储空间后重启应用",
+                                    android.widget.Toast.LENGTH_LONG).show()
+                            }
+                        }
                         app.activeTransfer = transfer
                         transfer.start()
                         try { transfer.join() }
@@ -229,7 +251,9 @@ class TransferService : Service() {
             android.widget.Toast.makeText(app, "文件已保存，书库记录未更新。请检查存储空间后重启应用。", android.widget.Toast.LENGTH_LONG).show()
         } catch (e: Exception) {
             withContext(NonCancellable) {
-                if (app.dao.get(book.id)?.status == Status.SAVED) return@withContext
+                val current = app.dao.get(book.id) ?: return@withContext
+                if (current.added != row.added || current.status !in listOf(Status.WAITING, Status.RUNNING))
+                    return@withContext
                 val interrupted = if (book.cloud) stopped else null
                 if (e is DavLinkLost && interrupted == null && app.activeTransfer?.isCancelled != true) {
                     app.pauseCloudBatch(ticket, e)
@@ -248,8 +272,7 @@ class TransferService : Service() {
                     cancelled -> Status.CANCELLED
                     else -> Status.FAILED
                 }
-                app.dao.put(row.copy(status = status, error = message,
-                    httpStatus = (e as? Problem)?.httpStatus))
+                app.dao.finishUnpublished(book.id, row.added, status, message, (e as? Problem)?.httpStatus)
             }
         } finally {
             app.activeCall = null

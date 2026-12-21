@@ -62,6 +62,8 @@ internal class CloudLibrary(private val app: LibraryApp, private val scope: Coro
         private set
     var updated by mutableLongStateOf(0L)
         private set
+    var syncStats by mutableStateOf("")
+        private set
     private var action: Job? = null
     private val starting = mutableSetOf<String>()
     private val prefs = app.getSharedPreferences("webdav", 0)
@@ -146,7 +148,7 @@ internal class CloudLibrary(private val app: LibraryApp, private val scope: Coro
             fraction = -1f
             val message = (if (result.reused) "网盘已有相同文件 · " else "上传完成 · ") + result.name
             try {
-                refreshCatalog(config)
+                refreshCatalog(config, full = true)
                 message
             } catch (e: CancellationException) {
                 throw e
@@ -199,7 +201,7 @@ internal class CloudLibrary(private val app: LibraryApp, private val scope: Coro
             saved = config
             if (reset) {
                 if (old != null) app.davNetwork.clearReminder()
-                items = emptyList(); updated = 0; selection = null
+                items = emptyList(); updated = 0; selection = null; syncStats = ""
             }
             else if (!config.covers) {
                 items = items.map { it.copy(coverHash = "", book = it.book.copy(cover = "")) }
@@ -207,7 +209,7 @@ internal class CloudLibrary(private val app: LibraryApp, private val scope: Coro
             }
         }
         done()
-        refreshCatalog(config)
+        refreshCatalog(config, full = true)
     }
 
     fun disconnect() = work("正在断开…") {
@@ -223,34 +225,40 @@ internal class CloudLibrary(private val app: LibraryApp, private val scope: Coro
             selection = null
             items = emptyList()
             updated = 0
+            syncStats = ""
             visible = false
         }
         "已断开连接，本地书籍已保留"
     }
 
-    fun refresh() {
+    fun refresh(full: Boolean = false) {
         val config = saved ?: return
-        work("正在读取书目…") { refreshCatalog(config) }
+        work("正在读取书目…") { refreshCatalog(config, full) }
     }
 
-    private suspend fun refreshCatalog(config: DavConfig): String {
+    private suspend fun refreshCatalog(config: DavConfig, full: Boolean): String {
         checkConnection(config)
-        note = "正在读取书目…"
-        val next = withContext(Dispatchers.IO) {
-            val client = DavClient(config, password(config))
-            CloudCatalog(config, root).refresh(client) { i, total ->
-                if (i % 5 == 0) note = "同步书目与封面  $i / $total"
+        note = if (full) "正在完整核对书目…" else "正在读取书目…"
+        val previous = items
+        val (next, summary, stats) = withContext(Dispatchers.IO) {
+            val start = android.os.SystemClock.elapsedRealtime()
+            val client = MeasuredCatalog(DavClient(config, password(config)))
+            var last = 0L
+            val result = CloudCatalog(config, root).refresh(client, full) { i, total ->
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - last >= app.progressInterval(250)) {
+                    note = "同步书目与封面  $i / $total"
+                    last = now
+                }
             }
+            Triple(result, catalogChanges(previous, result).summary(),
+                client.summary(android.os.SystemClock.elapsedRealtime() - start, full))
         }
         items = next
+        syncStats = stats
         updated = System.currentTimeMillis()
         prefs.edit().putLong("updated", updated).apply()
-        val covered = items.count { it.book.cover.isNotBlank() }
-        return when {
-            !config.covers || items.isEmpty() -> "已更新 " + items.size + " 本 · 原书按需下载"
-            covered == 0 -> "已更新 " + items.size + " 本 · 未发现封面，请在电脑端开启封面同步并重新同步书籍"
-            else -> "已更新 " + items.size + " 本 · " + covered + " 本有封面"
-        }
+        return summary
     }
 
     fun enqueueSelected(selected: List<CloudItem>, message: (String) -> Unit) =

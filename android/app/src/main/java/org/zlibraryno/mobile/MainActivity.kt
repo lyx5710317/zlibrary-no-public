@@ -1,6 +1,7 @@
 package org.zlibraryno.mobile
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import androidx.activity.viewModels
 import android.os.Build
@@ -8,9 +9,11 @@ import android.os.Bundle
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -24,6 +27,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
@@ -41,17 +45,22 @@ class MainActivity : ComponentActivity() {
     private val model by viewModels<LibraryModel>()
     internal var turnPage: ((Boolean) -> Unit)? = null
 
-    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        if (turnPage != null && pageDirection(keyCode, model.volumePages) != null) return true
-        return super.onKeyDown(keyCode, event)
-    }
+    internal var paperReader = false
 
-    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
-        val turn = turnPage ?: return super.onKeyUp(keyCode, event)
-        val forward = pageDirection(keyCode, model.volumePages) ?: return super.onKeyUp(keyCode, event)
-        // Leaf can consume the first DOWN after a touch when it changes focus.
-        // Turn once on release, including after a long press, unless cancelled.
-        if (!event.isCanceled) turn(forward)
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean =
+        handleReaderKey(event) || super.onKeyDown(keyCode, event)
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean =
+        handleReaderKey(event) || super.onKeyUp(keyCode, event)
+
+    internal fun handleReaderKey(event: KeyEvent): Boolean {
+        val turn = turnPage ?: return false
+        if (event.action != KeyEvent.ACTION_DOWN && event.action != KeyEvent.ACTION_UP ||
+            !event.hasNoModifiers() || model.readingBook == null) return false
+        val forward = model.inkControls.direction(event.keyCode, paperReader) ?: return false
+        // Intercept before a focused toolbar button can consume a hardware key.
+        // Leaf can omit the first DOWN after a touch. Only turn on a non-cancelled release.
+        if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) turn(forward)
         return true
     }
 
@@ -65,9 +74,28 @@ class MainActivity : ComponentActivity() {
         model.restoreAccount()
     }
 
+    override fun onStop() {
+        if (!isChangingConfigurations) model.saveBrowsingState()
+        super.onStop()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        model.readingBook?.let {
+            outState.putString("readerId", it.entry.book.id)
+            outState.putString("readerDigest", it.entry.bookDigest)
+            outState.putBoolean("fromShelf", it.fromShelf)
+        }
+        super.onSaveInstanceState(outState)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null && intent.action == ACTION_TRANSFERS) model.visitDownloads()
+        else if (savedInstanceState != null && model.readingBook == null) {
+            val id = savedInstanceState.getString("readerId")
+            val digest = savedInstanceState.getString("readerDigest")
+            if (id != null && digest != null) model.resumeReader(id, digest, savedInstanceState.getBoolean("fromShelf"))
+        }
         enableEdgeToEdge()
         setContent {
             val colors = if (model.paper) paperColors() else if (isSystemInDarkTheme()) darkColorScheme(
@@ -93,9 +121,27 @@ class MainActivity : ComponentActivity() {
 val panelShape = RoundedCornerShape(18.dp)
 val palette @Composable get() = MaterialTheme.colorScheme
 
+// Some reader firmware omits DocumentsUI, and a managed profile can block it.
+internal fun ActivityResultLauncher<Array<String>>.openDocuments(types: Array<String>, model: LibraryModel): Boolean {
+    try {
+        launch(types)
+        return true
+    } catch (_: ActivityNotFoundException) {
+        model.message("系统文件选择器不可用，请启用后重试")
+    } catch (_: SecurityException) {
+        model.message("系统限制了文件选择，请检查设备设置")
+    }
+    return false
+}
+
 @Composable
 fun LibraryScreen(model: LibraryModel) {
-    val rows by model.rows.collectAsState(emptyList())
+    val loaded by model.rows.collectAsState(initial = null)
+    val rows = loaded.orEmpty()
+    LaunchedEffect(model) {
+        withFrameNanos { }
+        model.afterFirstFrame()
+    }
     val progress by model.app.progress.collectAsState()
     val snack = remember { SnackbarHostState() }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
@@ -104,9 +150,10 @@ fun LibraryScreen(model: LibraryModel) {
         if (uri != null) model.import(uri, relink)
         relink = null
     }
-    val importFile = {
-        relink = null
-        picker.launch(davFormats.map(::mime).toTypedArray())
+    fun chooseFile(original: Book? = null) {
+        val types = original?.let { arrayOf(mime(it.format)) } ?: davFormats.map(::mime).toTypedArray()
+        relink = original?.id
+        if (!picker.openDocuments(types, model)) relink = null
     }
     val requestNotifications: () -> Unit = {
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -138,7 +185,8 @@ fun LibraryScreen(model: LibraryModel) {
         }
     }
     model.readingBook?.let {
-        Box(Modifier.fillMaxSize()) {
+        val activity = LocalActivity.current as? MainActivity
+        Box(Modifier.fillMaxSize().onPreviewKeyEvent { activity?.handleReaderKey(it.nativeKeyEvent) == true }) {
             TextReader(model, it)
             SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
         }
@@ -166,10 +214,10 @@ fun LibraryScreen(model: LibraryModel) {
         snackbarHost = { SnackbarHost(snack) },
         bottomBar = {
             if (!model.settings && !cloud.settings) {
-                Column {
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                     HorizontalDivider(thickness = .5.dp, color = palette.outlineVariant)
                     NavigationBar(containerColor = palette.surface, tonalElevation = 0.dp,
-                        modifier = Modifier.windowInsetsPadding(NavigationBarDefaults.windowInsets)
+                        modifier = Modifier.widthIn(max = 840.dp).windowInsetsPadding(NavigationBarDefaults.windowInsets)
                             .height(if (LocalDensity.current.fontScale > 1.3f) 80.dp else 66.dp),
                         windowInsets = WindowInsets(0)) {
                         Page.entries.forEach { tab ->
@@ -190,7 +238,9 @@ fun LibraryScreen(model: LibraryModel) {
             }
         }
     ) { insets ->
-        Column(Modifier.padding(insets).fillMaxSize().imePadding()) {
+        Column(Modifier.padding(insets).fillMaxSize().wrapContentWidth(Alignment.CenterHorizontally)
+            .widthIn(max = if (model.page == Page.SHELF && !model.settings && !cloud.settings) 880.dp else 760.dp)
+            .fillMaxWidth().imePadding()) {
             if (model.settings || cloud.settings) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically) {
@@ -229,8 +279,9 @@ fun LibraryScreen(model: LibraryModel) {
                 model.login -> LoginPage(model)
                 model.settings -> SettingsPage(model)
                 model.page == Page.SEARCH -> SearchPage(model, rows, download)
+                loaded == null -> LoadingLine("正在读取本机记录…")
                 model.page == Page.TRANSFERS -> TransferPage(model, rows, progress, download, requestNotifications)
-                else -> ShelfPage(model, rows, importFile, requestNotifications)
+                else -> ShelfPage(model, rows, { chooseFile() }, requestNotifications)
             }
         }
     }
@@ -241,15 +292,13 @@ fun LibraryScreen(model: LibraryModel) {
     sharing.row?.let { entry ->
         ShareSheet(sharing, entry) {
             sharing.dismiss()
-            relink = entry.book.id
-            picker.launch(arrayOf(mime(entry.book.format)))
+            chooseFile(entry.book)
         }
     }
     model.selected?.let { book ->
         BookSheet(model, book, rows, download) {
-            relink = book.id
             model.selected = null
-            picker.launch(arrayOf(mime(book.format)))
+            chooseFile(book)
         }
     }
 }

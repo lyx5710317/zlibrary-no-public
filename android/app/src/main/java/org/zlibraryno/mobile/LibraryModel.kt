@@ -5,13 +5,15 @@ import android.net.Uri
 import android.webkit.CookieManager
 import android.webkit.WebStorage
 import androidx.core.content.edit
-import androidx.core.net.toUri
 import androidx.compose.runtime.*
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.receiveAsFlow
 import okhttp3.Request
 
@@ -22,16 +24,24 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
     private val reader = SiteReader(app)
     private val notices = Channel<String>(Channel.BUFFERED)
     val messages = notices.receiveAsFlow()
-    val rows = app.dao.all()
+    // Opening Room must not block the first frame.
+    val rows = flow { emitAll(app.dao.all()) }.flowOn(Dispatchers.IO)
     internal val sharing = BookSharing(app, viewModelScope)
     internal val cloud = CloudLibrary(app, viewModelScope)
     internal val reading = ReadingHistory(app)
+    internal val readerPreferences = ReaderPreferences(app)
     internal var readingBook by mutableStateOf<ReadingSession?>(null)
+    private var resumeJob: Job? = null
     internal val paper get() = app.paper
-    internal var volumePages by mutableStateOf(app.prefs.getBoolean("volumePages", false))
+    internal var inkControls by mutableStateOf(InkControls(
+        volume = app.prefs.getBoolean("volumePages", false),
+        arrows = app.prefs.getBoolean("arrowPages", false),
+        reverse = app.prefs.getBoolean("reversePages", false),
+        interval = app.prefs.getInt("clearPages", 0).takeIf { it in clearIntervals } ?: 0
+    ))
         private set
     internal val homePage get() = if (paper) Page.SHELF else Page.SEARCH
-    var page by mutableStateOf(homePage)
+    var page by mutableStateOf(Page.entries.find { it.name == app.prefs.getString("lastTab", null) } ?: homePage)
     internal var retryBook by mutableStateOf<Book?>(null)
     var settings by mutableStateOf(false)
     var login by mutableStateOf(false)
@@ -49,11 +59,22 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
         private set
     var searchList by mutableStateOf(LazyListState())
         private set
-    val shelfList = LazyListState()
-    val downloadsList = LazyListState()
-    private data class SavedPage(val request: Search, val result: SearchResult, val list: LazyListState)
+    private val remoteScope = app.prefs.getString("remoteScope", null)
+    private val sameShelf = remoteScope == null || cloud.saved?.scope() == remoteScope
+    private fun savedList(key: String) = LazyListState(
+        app.prefs.getInt(key + "Row", 0).coerceIn(0, 1000000),
+        app.prefs.getInt(key + "Offset", 0).coerceIn(0, 16384))
+    val shelfList = if (sameShelf) savedList("shelf") else LazyListState()
+    private var shelfAnchor = if (sameShelf) app.prefs.getString("shelfAnchor", null) else null
+    val downloadsList = savedList("downloads")
+    internal var downloadFilter by mutableStateOf(DownloadFilter.entries.find {
+        it.name == app.prefs.getString("downloadFilter", null)
+    } ?: DownloadFilter.ALL)
+        private set
+    private data class SavedPage(val request: Search, val result: SearchResult, val list: LazyListState,
+                                 val time: Long, val restored: Boolean)
     private val previousPages = linkedMapOf<Int, SavedPage>()
-    var shelfQuery by mutableStateOf("")
+    var shelfQuery by mutableStateOf(if (sameShelf) app.prefs.getString("shelfQuery", "").orEmpty() else "")
         private set
     var shelfFilter by mutableStateOf(ShelfFilter(
         app.prefs.getString("shelfFormat", "").orEmpty().takeIf { it in davFormats }.orEmpty(),
@@ -68,6 +89,11 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
         private set
     var query by mutableStateOf<Search?>(null)
     var samples by mutableStateOf(false)
+    // Main.immediate can restore a cached search inline, before any fields below init exist.
+    internal var hiddenSamples by mutableStateOf(app.prefs.getStringSet("hiddenSamples", null).orEmpty().toSet())
+        private set
+    var deleting by mutableStateOf(false)
+        private set
     var result by mutableStateOf<SearchResult?>(null)
     var problem by mutableStateOf<Problem?>(null)
     var searching by mutableStateOf(false)
@@ -80,19 +106,85 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
     private var check: Job? = null
     private var session: Job? = null
     private var checkedAt = 0L
+    private var firstFrame = false
+    private var restoringSearch = true
+    private var resultTime = 0L
+    var cachedResults by mutableStateOf(false)
+        private set
 
     init {
+        cloud.visible = sameShelf && remoteScope != null
         if (app.prefs.getString("shelfView", null) == "TABLE") {
             app.prefs.edit { putString("shelfView", shelfView.name) }
         }
         viewModelScope.launch {
             app.ready.await()
             registry = app.registry.current
+            val verified = site.takeIf { registry?.check(it) == SiteState.VERIFIED }
+            val cached = if (restoringSearch) app.searchCache.read(verified) else null
+            if (restoringSearch && cached != null && input.isEmpty() && query == null &&
+                cached.request.format == format && cached.request.language == language &&
+                (cached.site == SAMPLE_SITE || cached.site == site && registry?.check(site) == SiteState.VERIFIED)) {
+                samples = cached.site == SAMPLE_SITE
+                if (!samples) input = cached.request.text
+                query = cached.request
+                result = cached.result.withoutSamples(hiddenSamples)
+                resultTime = cached.time
+                cachedResults = true
+                searchList = LazyListState(cached.index, cached.offset)
+                if (samples && result?.books.isNullOrEmpty()) resetSearch()
+            }
+            restoringSearch = false
             restoreAccount()
         }
     }
 
+    fun afterFirstFrame() {
+        firstFrame = true
+        restoreAccount()
+    }
+
+    fun saveBrowsingState() {
+        val key = shelfList.firstKey() ?: shelfAnchor
+        app.prefs.edit {
+            putString("lastTab", page.name)
+            putString("remoteScope", if (cloud.visible) cloud.saved?.scope() else null)
+            putString("shelfQuery", shelfQuery.take(200))
+            putString("shelfAnchor", key)
+            putInt("shelfRow", shelfList.firstVisibleItemIndex)
+            putInt("shelfOffset", shelfList.firstVisibleItemScrollOffset)
+            putInt("downloadsRow", downloadsList.firstVisibleItemIndex)
+            putString("downloadFilter", downloadFilter.name)
+            putInt("downloadsOffset", downloadsList.firstVisibleItemScrollOffset)
+        }
+        if (!restoringSearch) {
+            val request = query
+            val pageResult = result
+            val saved = if (request != null && pageResult != null && pageResult.books.isNotEmpty())
+                SavedSearch(if (samples) SAMPLE_SITE else site, request, pageResult, resultTime,
+                    searchList.firstVisibleItemIndex, searchList.firstVisibleItemScrollOffset)
+                else null
+            app.searchCache.replace(saved)
+        }
+    }
+
+    private fun LazyListState.firstKey() =
+        layoutInfo.visibleItemsInfo.firstOrNull { it.index == firstVisibleItemIndex }?.key as? String
+
+    internal fun restoreShelfAnchor(entries: List<Entry>) {
+        val key = shelfAnchor ?: return
+        shelfAnchor = null
+        val index = entries.indexOfFirst { it.book.id == key }
+        if (index >= 0) shelfList.requestScrollToItem(index / shelfView.columns, shelfList.firstVisibleItemScrollOffset)
+    }
+
+    internal fun resetShelfPosition() {
+        shelfAnchor = null
+        shelfList.requestScrollToItem(0)
+    }
+
     fun restoreAccount(force: Boolean = false) {
+        if (!firstFrame && !force) return
         val target = site
         if (login || account == "正在清除会话…" || registry?.check(target) != SiteState.VERIFIED || session?.isActive == true) return
         val now = android.os.SystemClock.elapsedRealtime()
@@ -128,7 +220,40 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
         login = true
     }
 
+    internal fun resumeReader(id: String, digest: String, fromShelf: Boolean) {
+        resumeJob?.cancel()
+        val tab = page
+        resumeJob = viewModelScope.launch {
+            val row = withContext(Dispatchers.IO) { app.dao.get(id) } ?: return@launch
+            if (row.status == Status.SAVED && row.bookDigest == digest && row.uri != null &&
+                row.book.format in listOf("EPUB", "TXT") && page == tab && !settings &&
+                !cloud.settings && selected == null && readingBook == null) {
+                readingBook = ReadingSession(row, fromShelf)
+            }
+        }
+    }
+
+    internal fun filterDownloads(filter: DownloadFilter) {
+        downloadFilter = filter
+        downloadsList.requestScrollToItem(0)
+    }
+
+    internal fun pauseWaiting(ids: List<String>) {
+        app.scope.launch {
+            try {
+                val count = app.pauseQueuedCloud(ids)
+                message(if (count > 0) "已暂停 $count 本等待中的网盘下载" else "等待中的任务已变化")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                message("未能暂停队列，请刷新下载页后重试")
+            }
+        }
+    }
+
     fun visitDownloads() {
+        filterDownloads(DownloadFilter.ALL)
+        resumeJob?.cancel()
         readingBook = null
         cloud.settings = false
         cloud.selection = null
@@ -142,13 +267,13 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
 
     fun searchShelf(text: String) {
         if (shelfQuery == text) return
-        shelfQuery = text
-        shelfList.requestScrollToItem(0)
+        shelfQuery = text.take(200)
+        resetShelfPosition()
     }
 
     fun filterShelf(filter: ShelfFilter, order: ShelfOrder = shelfOrder) {
         if (filter == shelfFilter && order == shelfOrder) return
-        shelfList.requestScrollToItem(0)
+        resetShelfPosition()
         shelfFilter = filter
         shelfOrder = order
         app.prefs.edit {
@@ -171,8 +296,8 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
 
     fun showShelf(view: ShelfView, entries: List<Entry>) {
         if (shelfView == view) return
-        val firstRow = shelfList.firstVisibleItemIndex
-        val firstId = shelfList.layoutInfo.visibleItemsInfo.firstOrNull { it.index == firstRow }?.key as? String
+        val firstId = shelfList.firstKey()
+        shelfAnchor = null
         shelfList.requestScrollToItem(view.rowFor(entries, firstId))
         shelfView = view
         app.prefs.edit { putString("shelfView", view.name) }
@@ -182,21 +307,31 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
         app.setDisplay(mode)
         if (!app.prefs.contains("shelfView")) {
             shelfView = if (paper) ShelfView.LIST else ShelfView.COVERS
-            shelfList.requestScrollToItem(0)
+            resetShelfPosition()
         }
     }
 
-    internal fun changeVolumePages(enabled: Boolean) {
-        volumePages = enabled
-        app.prefs.edit { putBoolean("volumePages", enabled) }
+    internal fun changeInkControls(options: InkControls) {
+        inkControls = options
+        app.prefs.edit {
+            putBoolean("volumePages", options.volume)
+            putBoolean("arrowPages", options.arrows)
+            putBoolean("reversePages", options.reverse)
+            putInt("clearPages", options.interval)
+        }
     }
 
     fun clearHistory() {
+        resetSearch()
+        input = ""
         recent = emptyList()
         app.prefs.edit { remove("recent") }
     }
 
     fun resetSearch() {
+        restoringSearch = false
+        cachedResults = false
+        app.searchCache.replace(null)
         lookup?.cancel()
         searching = false
         samples = false
@@ -221,6 +356,8 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
         problem = null
         query = cached.request
         result = cached.result
+        resultTime = cached.time
+        cachedResults = cached.restored
         searchList = cached.list
     }
 
@@ -238,10 +375,11 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
             lookup?.cancel()
             if (request.page != current.page) {
                 if (request.page > current.page && previous != null) {
-                    previousPages[current.page] = SavedPage(current, previous, searchList)
+                    previousPages[current.page] = SavedPage(current, previous, searchList, resultTime, cachedResults)
                     if (previousPages.size > 4) previousPages.remove(previousPages.keys.first())
                 }
                 result = null
+                cachedResults = false
                 searchList = LazyListState()
             }
         }
@@ -260,7 +398,9 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
                 val earlier = previousPages[request.page - 1]?.result?.books
                 if (found.books.isNotEmpty() && earlier?.map { it.id } == found.books.map { it.id })
                     throw Problem("站点重复返回了上一页的书籍，请返回或稍后重试")
-                result = found
+                result = found.withoutSamples(hiddenSamples)
+                resultTime = System.currentTimeMillis()
+                cachedResults = false
                 if (!sample) network = "连接正常"
             } catch (e: CancellationException) {
                 throw e
@@ -276,6 +416,7 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
     fun retrySearch() { query?.let { search(it, samples) } }
 
     fun download(book: Book, confirmedRetry: Boolean = false) {
+        if (deleting) return message("正在处理书库，请稍后再试")
         if (book.cloud) {
             cloud.enqueue(book, ::message)
             return
@@ -310,10 +451,10 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
                 throw e
             } catch (e: Exception) {
                 val failure = e as? Problem ?: Problem("获取文件失败，请稍后重试")
+                val hint = downloadFailure(failure, confirmedRetry)
+                if (registered) app.dao.finishUnpublished(book.id, row.added, Status.FAILED, hint, failure.httpStatus)
                 if (failure.hold) app.hold("队列已暂停，请检查账号和网络后手动重试")
                 failure.account?.let { session?.cancel(); account = it }
-                val hint = downloadFailure(failure, confirmedRetry)
-                if (registered) app.dao.put(row.copy(status = Status.FAILED, error = hint, httpStatus = failure.httpStatus))
                 message(hint)
             } finally {
                 preparing = null
@@ -324,7 +465,7 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
     fun stopPreparing() { preparation?.cancel() }
 
     fun import(uri: Uri, replace: String? = null) {
-        if (importing) return
+        if (importing || deleting) return
         viewModelScope.launch {
             importing = true
             try {
@@ -452,34 +593,55 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
         app.scope.launch { app.dao.markOpened(row.book.id, System.currentTimeMillis()) }
     }
 
-    var deleting by mutableStateOf(false)
-        private set
+    internal val canManageBooks get() = !deleting && !importing && !cloud.busy
 
-    fun deleteLocal(row: Entry) {
-        if (deleting || importing || cloud.busy) return
+    private fun saveHiddenSamples(ids: Set<String>) {
+        hiddenSamples = ids
+        app.prefs.edit { putStringSet("hiddenSamples", ids) }
+        if (samples) resetSearch()
+    }
+
+    internal fun restoreSamples() {
+        if (deleting) return
+        saveHiddenSamples(emptySet())
+        message("已恢复搜索页的离线样书，可重新下载")
+    }
+
+    internal fun manageBooks(request: BookRemoval, documents: Set<String>) {
+        if (!canManageBooks || !request.canProceed) return
         deleting = true
         viewModelScope.launch {
             try {
-                withContext(Dispatchers.IO) { app.deleteDownload(row) }
-                message("已删除本机文件，云端书籍不受影响")
+                if (!request.deleteFiles) {
+                    val count = app.removeFromShelf(request.targets)
+                    val skipped = request.targets.size - count
+                    message("已移出 $count 本，保留原文件" + if (skipped == 0) "" else "，另有 $skipped 本记录已变化，已跳过")
+                } else {
+                    val result = withContext(Dispatchers.IO) {
+                        request.deleteSelected(documents) { app.deleteBookFile(it, documents) }
+                    }
+                    val hidden = request.removedSamples(result.success)
+                    if (hidden.isNotEmpty()) saveHiddenSamples(hiddenSamples + hidden)
+                    message(result.summary(request, hidden.size))
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                message("无法删除，请检查文件是否已更改或移走。书库记录已保留")
+                message("未能完成书库操作，请检查文件和权限")
             } finally { deleting = false }
         }
     }
 
-    fun remove(id: String) {
+    fun removeTask(row: Entry) {
         viewModelScope.launch {
-            val entry = app.dao.get(id) ?: return@launch
-            app.dao.remove(id)
-            if (entry.status == Status.SAVED) {
-                entry.uri?.let { app.releaseBookAccess(it.toUri()) }
-                withContext(Dispatchers.IO) { app.dropCover(entry.book) }
+            try {
+                val count = app.dao.removeTask(row.book.id, row.added, row.status)
+                message(if (count == 1) "已移除下载记录" else "任务已变化，未移除")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                message("移除下载记录失败，请重试")
             }
-            message("已移除记录，文件保留在原位置")
         }
     }
-
 }

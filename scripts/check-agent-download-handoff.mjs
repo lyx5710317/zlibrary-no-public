@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { defaultSite } from '../src/site-trust.js';
 import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, realpath, readdir, rm, writeFile } from 'node:fs/promises';
@@ -24,7 +25,8 @@ const preferences = path.join(fixture, 'preferences.json');
 const configurationEnv = { ...process.env, ZLIB_CALIBRENO_HANDOFF_PREFERENCES_PATH: preferences,
   HTTP_PROXY: 'http://127.0.0.1:1', HTTPS_PROXY: 'http://127.0.0.1:1', NO_PROXY: '127.0.0.1,localhost' };
 delete configurationEnv.ZLIB_CALIBRENO_HANDOFF_DIR;
-const fixtureOrigin = 'https://fixture.example';
+// Exercise the real registry check. Browser traffic is intercepted below.
+const fixtureOrigin = defaultSite;
 const content = 'Fixture only. Traditional edition page one.\n測試正文。\n';
 const title = '海窗觀測筆記';
 let app, page, bridge;

@@ -51,22 +51,33 @@ export function syncLabel(status, file) {
     && file.mtime === status.mtime && file.ctime === status.ctime ? 'synced' : 'changed';
 }
 
-export async function queryLibrary({ ordered }, filters, inspect, statuses) {
+export async function queryLibrary({ ordered }, filters, inspect, statuses, signal) {
+  signal?.throwIfAborted();
   const { query, format, source, version, language, availability, sort, direction, syncStatus } = filters;
   const needle = fold(query);
   const rows = ordered.filter(({ entry, text, language: label }) => {
+    // A sync receipt can only resolve to synced/changed. Exclude unrelated states
+    // before touching the filesystem, especially for shelves on network volumes.
+    if (syncStatus) {
+      const state = statuses.get(entry.id);
+      if (state && typeof state === 'object') {
+        if (syncStatus !== 'synced' && syncStatus !== 'changed') return false;
+      } else if (syncLabel(state) !== syncStatus) return false;
+    }
     if (filters.bookId) return entry.id === filters.bookId;
     const converted = !!(entry.derivedFrom || entry.localConversionJobId);
     return (!format || entry.format === format) && text.includes(needle) && (!source || originOf(entry) === source)
       && (!version || (version === 'converted') === converted) && (!language || label === language);
   }).map(({ entry, language: label }) => ({ entry, label }));
-  if (availability || sort === 'bytes' || syncStatus) {
+  if (availability || sort === 'bytes' || syncStatus === 'synced' || syncStatus === 'changed') {
     for (let start = 0; start < rows.length; start += 16) {
+      signal?.throwIfAborted();
       await Promise.all(rows.slice(start, start + 16).map(async row => {
         if (availability || sort === 'bytes' || typeof statuses.get(row.entry.id) === 'object') row.file = await inspect(row.entry);
       }));
     }
   }
+  signal?.throwIfAborted();
   const matching = rows.filter(row => (!availability || (row.file.availability === 'available') === (availability === 'available'))
     && (!syncStatus || syncLabel(statuses.get(row.entry.id), row.file) === syncStatus));
   const value = ({ entry, file }) => {

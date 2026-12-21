@@ -235,6 +235,7 @@ try {
     let theme = 'light';
     let loginRequests = 0;
     let sessionChecks = 0;
+    let sessionRetries = 0;
     await page.route('**/api/state', async route => {
       if (!serviceOnline) return route.abort('connectionrefused');
       const response = await route.fetch();
@@ -248,6 +249,12 @@ try {
     // Losing the event stream exercises the app's existing fast state polling without shutting down the server.
     await page.route('**/api/events?*', route => route.abort('connectionrefused'));
     await page.route('**/api/browser/session', route => {
+      if (route.request().method() === 'POST') {
+        assert.equal(accountStatus, 'unreachable');
+        sessionRetries++;
+        accountStatus = 'logged-in';
+        return route.fulfill({ json: { status: accountStatus } });
+      }
       assert.equal(route.request().method(), 'GET');
       sessionChecks++;
       return route.fulfill({ json: { status: accountStatus } });
@@ -313,6 +320,15 @@ try {
     await expectStatus('正常运行', 'ok');
     const [normalRed, normalGreen] = await dotColor();
     assert.ok(normalGreen > normalRed, 'Confirmed running dot must be green');
+
+    accountStatus = 'unreachable';
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expectStatus('连接检查失败', 'attention');
+    assert.equal(sessionRetries, 0);
+    await recheck.click();
+    await expectStatus('正常运行', 'ok');
+    assert.equal(sessionRetries, 1);
+    assert.equal(loginRequests, 1);
 
     accountStatus = 'verification';
     await recheck.click();

@@ -109,7 +109,7 @@ try {
       await app.evaluate(({ dialog }, filename) => {
         dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [filename] });
       }, source);
-      await page.locator('#open-conversions').click();
+      await page.locator('.nav[data-view="conversion"]').click();
       await page.locator('#conversion-choose-local').click();
     } else {
       await page.locator(`[data-library-id="${book.id}"] [data-library-action="details"]`).click();
@@ -131,7 +131,7 @@ try {
       assert.match(result.error, /固定版式|固定排版/);
       assert.equal(result.resultLibraryId, undefined);
       assert.equal(JSON.parse(await readFile(library, 'utf8')).entries.length, 3);
-      await form.getByRole('button', { name: '关闭', exact: true }).click();
+      await form.getByRole('button', { name: '返回', exact: true }).click();
       continue;
     }
     assert.equal(result?.status, 'completed', result?.error);
@@ -144,7 +144,7 @@ try {
       await copyFile(derived.file, path.join(evidenceDir, 'epub-print-sample.pdf'));
     }
     completed.push(result);
-    await form.getByRole('button', { name: '关闭', exact: true }).click();
+    await form.getByRole('button', { name: '返回', exact: true }).click();
     console.log(`PASS: ${local ? 'native picker' : 'library'} EPUB printed offline, ${pageCount} A4 pages with selectable CJK text and embedded illustration`);
   }
   assert.deepEqual(await readFile(file), bytes);

@@ -3,6 +3,7 @@ package org.zlibraryno.mobile
 import android.content.ContentValues
 import android.content.Intent
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import androidx.core.net.toUri
@@ -10,6 +11,8 @@ import androidx.room.withTransaction
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
 import java.security.MessageDigest
 import java.util.zip.ZipFile
 import kotlinx.coroutines.*
@@ -29,12 +32,33 @@ fun fileName(book: Book): String {
     return name.dropLastWhile { it.isHighSurrogate() }.ifBlank { "电子书" } + "." + book.format.lowercase()
 }
 
+private fun ByteArray.hasUtf16Bom() = size >= 2 &&
+    ((this[0] == 0xff.toByte() && this[1] == 0xfe.toByte()) ||
+        (this[0] == 0xfe.toByte() && this[1] == 0xff.toByte()))
+
+// UTF-16 consumes the BOM and selects its byte order. Legacy Chinese encodings
+// are a TXT fallback only, never an alternative decoder for XML or XHTML.
+internal fun ByteArray.decodeBookText(plainText: Boolean = false): String {
+    if (hasUtf16Bom()) return Charsets.UTF_16.newDecoder().decode(ByteBuffer.wrap(this)).toString()
+    return try {
+        decodeToString(throwOnInvalidSequence = true).removePrefix("\uFEFF")
+    } catch (e: CharacterCodingException) {
+        if (!plainText) throw e
+        toString(charset("GB18030"))
+    }
+}
+
 fun validateFile(file: File, format: String) {
     if (file.length() == 0L) throw Problem("文件为空")
-    val prefix = file.inputStream().use { input ->
-        val data = ByteArray(8192)
-        val count = input.read(data)
-        data.decodeToString(0, count.coerceAtLeast(0))
+    val data = ByteArray(minOf(file.length(), 8192L).toInt())
+    file.inputStream().use { java.io.DataInputStream(it).readFully(data) }
+    val utf16 = format == "TXT" && data.hasUtf16Bom()
+    // A bounded probe can end in the middle of a character. Decode strictly
+    // only when the reader has the complete file.
+    val prefix = when {
+        utf16 -> data.toString(Charsets.UTF_16)
+        format == "TXT" -> data.decodeToString().removePrefix("\uFEFF")
+        else -> data.decodeToString()
     }
     val valid = when (format) {
         "EPUB" -> runCatching {
@@ -59,7 +83,8 @@ fun validateFile(file: File, format: String) {
             it.readFully(tail)
             tail.decodeToString().contains("%%EOF")
         }
-        "TXT" -> '\u0000' !in prefix && !prefix.startsWith("%PDF-") && !prefix.startsWith("PK\u0003\u0004") &&
+        "TXT" -> prefix.isNotEmpty() && (!utf16 || file.length() % 2L == 0L) &&
+            '\u0000' !in prefix && !prefix.startsWith("%PDF-") && !prefix.startsWith("PK\u0003\u0004") &&
             !Regex("""(?i)<(!doctype\s+html|html\b|head\b|body\b|form\b|script\b)""").containsMatchIn(prefix)
         "FB2" -> Regex("""<(?:\w+:)?FictionBook(?:\s|>)""").containsMatchIn(prefix)
         "MOBI", "AZW3" -> java.io.RandomAccessFile(file, "r").use {
@@ -136,41 +161,115 @@ suspend fun LibraryApp.publish(row: Entry, source: File, verifiedHash: String? =
     }
 }
 
-internal fun Entry.isAppDownload(): Boolean = status == Status.SAVED && fingerprint != null &&
-    uri?.matches(Regex("content://media/external/downloads/[1-9][0-9]*")) == true
+private val downloadUri = Regex("content://media/(external|external_primary)/downloads/[1-9][0-9]*")
+// The same Downloads file may be exposed by a different provider in Recents.
+private val localDocument = Regex("""content://com\.android\.(externalstorage|providers\.(downloads|media))\.documents/document/[^/?#]+""")
 
-internal suspend fun LibraryApp.deleteDownload(row: Entry) {
-    require(row.isAppDownload())
-    val uri = requireNotNull(row.uri).toUri()
-    val filter = "relative_path=? AND owner_package_name=? AND is_pending=0"
-    val args = arrayOf("Download/ZlibraryNo/", packageName)
-    contentResolver.query(uri, arrayOf("_id"), filter, args, null).use { check(it?.moveToFirst() == true) }
-    val digest = MessageDigest.getInstance("SHA-256")
-    requireNotNull(contentResolver.openInputStream(uri)).use { stream ->
-        val buffer = ByteArray(65536)
-        while (true) {
-            currentCoroutineContext().ensureActive()
-            val n = stream.read(buffer)
-            if (n < 0) break
-            digest.update(buffer, 0, n)
-        }
+internal fun Entry.isAppDownload() = status == Status.SAVED && fingerprint != null && book.url.isNotBlank() &&
+    uri?.matches(downloadUri) == true
+
+internal fun Entry.isLocalDocument() = status == Status.SAVED && fingerprint != null &&
+    uri?.matches(localDocument) == true
+
+private fun LibraryApp.verifyDownload(uri: Uri) {
+    val columns = arrayOf("relative_path", "owner_package_name", "is_pending")
+    val cursor = checkNotNull(contentResolver.query(uri, columns, null, null, null))
+    cursor.use {
+        check(it.count == 1 && it.moveToFirst() && it.getString(0)?.trimEnd('/') == "Download/ZlibraryNo" &&
+            it.getString(1) == packageName && it.getInt(2) == 0)
     }
-    check(encodeHash(digest) == row.fingerprint)
-    db.withTransaction {
-        val current = dao.get(row.book.id)
-        check(current?.uri == row.uri && current?.fingerprint == row.fingerprint && current?.status == Status.SAVED)
-        check(contentResolver.delete(uri, filter, args) == 1)
-        dao.remove(row.book.id)
-    }
-    runCatching { dropCover(row.book) }
 }
 
-fun LibraryApp.releaseBookAccess(uri: Uri) {
+private fun LibraryApp.verifyDocument(uri: Uri) {
+    check(DocumentsContract.isDocumentUri(this, uri))
+    val columns = arrayOf(DocumentsContract.Document.COLUMN_FLAGS, DocumentsContract.Document.COLUMN_MIME_TYPE)
+    val cursor = checkNotNull(contentResolver.query(uri, columns, null, null, null))
+    cursor.use {
+        check(it.count == 1 && it.moveToFirst() &&
+            it.getInt(0) and DocumentsContract.Document.FLAG_SUPPORTS_DELETE != 0 &&
+            it.getString(1) != DocumentsContract.Document.MIME_TYPE_DIR)
+    }
+}
+
+// Authorization is per action. An import never grants persistent write access.
+internal suspend fun LibraryApp.deleteBookFile(row: Entry, confirmedDocuments: Set<String>) {
+    require(row.canDeleteFile(confirmedDocuments))
+    val location = requireNotNull(row.uri)
+    val uri = location.toUri()
+    val download = row.isAppDownload()
+    if (download) verifyDownload(uri) else verifyDocument(uri)
+    val actual = checkNotNull(contentResolver.openInputStream(uri)).use { fingerprint(it) }
+    check(actual == row.fingerprint)
+    currentCoroutineContext().ensureActive()
+    withContext(NonCancellable) {
+        db.withTransaction {
+            val current = dao.get(row.book.id)
+            check(current != null && row.matchesSaved(current) && dao.uriReferences(location) == 1)
+            check(dao.removeSaved(listOf(row.book.id)) == 1)
+            // If the provider refuses, Room rolls back this book only.
+            if (download) {
+                val filter = "relative_path IN (?,?) AND owner_package_name=? AND is_pending=0"
+                val args = arrayOf("Download/ZlibraryNo/", "Download/ZlibraryNo", packageName)
+                check(contentResolver.delete(uri, filter, args) == 1)
+            } else {
+                check(DocumentsContract.deleteDocument(contentResolver, uri))
+            }
+        }
+        if (!download) releaseUnusedAccess(setOf(location))
+        runCatching { dropCover(row.book) }
+    }
+}
+
+// Serialize the last-reference check with imports. A late cleanup must never
+// revoke access acquired by a book which has just been re-imported.
+private suspend fun LibraryApp.releaseUnusedAccess(locations: Set<String>) = withContext(NonCancellable) {
+    locations.chunked(400).forEach { chunk ->
+        runCatching {
+            db.withTransaction {
+                val retained = dao.retainedUris(chunk).toSet()
+                chunk.filterNot { it in retained }.forEach { releaseBookAccess(it.toUri()) }
+            }
+        }
+    }
+}
+
+private fun LibraryApp.releaseBookAccess(uri: Uri) {
     runCatching { contentResolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+}
+
+// Match the exact saved record the user confirmed. A relink or a new download must survive.
+internal fun Entry.matchesSaved(current: Entry) = status == Status.SAVED && current.status == Status.SAVED &&
+    book.id == current.book.id && added == current.added && downloaded == current.downloaded &&
+    uri == current.uri && fingerprint == current.fingerprint
+
+internal fun unchangedSelection(expected: Map<String, Entry>, current: List<Entry>): List<Entry> =
+    current.filter { expected[it.book.id]?.matchesSaved(it) == true }
+
+internal suspend fun LibraryApp.removeFromShelf(selection: List<Entry>): Int = withContext(Dispatchers.IO) {
+    val expected = selection.associateBy { it.book.id }
+    val (removed, release) = db.withTransaction {
+        // Stay under the bind parameter limit on older Android versions.
+        val rows = expected.keys.chunked(400).flatMap { ids ->
+            val matched = unchangedSelection(expected, dao.savedById(ids))
+            if (matched.isNotEmpty()) check(dao.removeSaved(matched.map { it.book.id }) == matched.size)
+            matched
+        }
+        val uris = rows.filterNot { it.isAppDownload() }.mapNotNull { it.uri }.toSet()
+        rows to uris
+    }
+    releaseUnusedAccess(release)
+    removed.forEach { runCatching { dropCover(it.book) } }
+    removed.size
+}
+
+internal fun Entry.currentForRelink(current: Entry?): Entry {
+    if (current == null || !matchesSaved(current)) throw Problem("原记录已变化，请重新选择")
+    return current
 }
 
 suspend fun LibraryApp.importFile(uri: Uri, replace: String? = null): String = withContext(Dispatchers.IO) {
     ready.await()
+    val old = if (replace != null) dao.get(replace) ?: throw Problem("原记录已移除") else null
     val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
         if (it.moveToFirst()) it.getString(0) else null
     } ?: throw Problem("无法读取文件名")
@@ -188,28 +287,38 @@ suspend fun LibraryApp.importFile(uri: Uri, replace: String? = null): String = w
         validateFile(temp, format)
         val hash = encodeHash(digest)
         val id = "local-$hash"
-        val old = if (replace != null) dao.get(replace) ?: throw Problem("原记录已移除") else null
         if (old != null) {
             if (old.status != Status.SAVED || old.book.format != format) throw Problem("请重新选择同格式的原文件")
             val expected = old.fingerprint ?: old.book.id.takeIf { it.startsWith("local-") }?.removePrefix("local-")
             if (expected != null && expected != hash) throw Problem("与原文件内容不同，请改用「导入文件」")
             if (expected == null && name != fileName(old.book)) throw Problem("旧记录缺少校验信息，请选取原文件名")
         }
-        val existing = dao.match(hash, id, uri.toString())
-        if (existing != null && existing.book.id != old?.book?.id) {
-            return@withContext "书库中已有这本书，请在详情中重新关联"
-        }
+        val location = uri.toString()
+        val duplicate = "书库中已有这本书，请在详情中重新关联"
+        if (dao.match(hash, id, location, replace) != null) return@withContext duplicate
         val base = old?.book ?: Book(id, name.substringBeforeLast('.'), "", format, "")
         val book = describe(base, temp)
-        val replacing = old ?: Entry(book, status = Status.SAVED)
-        contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        try {
-            dao.put(replacing.copy(book = book, uri = uri.toString(), fingerprint = hash))
-        } catch (e: Exception) {
-            if (old?.uri != uri.toString()) releaseBookAccess(uri)
-            throw e
+        currentCoroutineContext().ensureActive()
+        var acquired = false
+        val imported = withContext(NonCancellable) {
+            try {
+                db.withTransaction {
+                    val latest = old?.currentForRelink(dao.get(old.book.id))
+                    if (dao.match(hash, id, location, replace) != null) return@withTransaction false
+                    val hadAccess = contentResolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission }
+                    contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    acquired = !hadAccess
+                    val row = latest ?: Entry(book, status = Status.SAVED)
+                    dao.put(row.copy(book = book, uri = location, fingerprint = hash))
+                    true
+                }
+            } catch (e: Exception) {
+                if (acquired) releaseUnusedAccess(setOf(location))
+                throw e
+            }
         }
-        old?.uri?.takeIf { it != uri.toString() }?.let { releaseBookAccess(it.toUri()) }
+        if (!imported) return@withContext duplicate
+        old?.uri?.takeIf { it != location }?.let { releaseUnusedAccess(setOf(it)) }
         if (old == null) "已加入书库" else "文件已重新关联"
     } finally {
         temp.delete()

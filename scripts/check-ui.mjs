@@ -108,7 +108,7 @@ try {
   await unavailable.scrollIntoViewIfNeeded();
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await unavailable.click({ button: 'right' });
-  assert.deepEqual(await page.getByRole('menuitem').allTextContents(), ['查看详情']);
+  assert.deepEqual(await page.getByRole('menuitem').allTextContents(), ['查看详情', '移出书库']);
   await page.keyboard.press('Escape');
   const secondBook = page.locator('.library-row').nth(1);
   const menuTrigger = secondBook.locator('.book-menu-trigger');
@@ -159,7 +159,7 @@ try {
     return route.fulfill({ json: { available: true, jobs: conversionJobs } });
   });
   const conversion = page.locator('#conversion-dialog');
-  const conversionClose = conversion.getByRole('button', { name: '关闭' });
+  const conversionClose = conversion.getByRole('button', { name: '返回' });
   await page.locator('.library-row').first().locator('[data-library-action="details"]').click();
   await page.locator('#library-book-dialog [data-library-action="convert"]').click();
   assert.equal(await conversion.locator('#conversion-format').textContent(), 'EPUB → TXT');
@@ -208,7 +208,7 @@ try {
   await page.locator('#library-book-dialog').getByRole('button', { name: '转换…' }).click();
   assert.equal(await conversion.locator('#conversion-format').textContent(), 'EPUB → TXT');
   await conversionClose.click();
-  await page.locator('#library-book-dialog').getByRole('button', { name: '关闭' }).click();
+  assert.equal(await page.locator('#library-book-dialog').isVisible(), false);
   await page.locator('[data-library-layout="cover"]').click();
   assert.equal(await page.locator('.library-cover-tile .library-cover-open').first().getAttribute('title'), longTitle);
   await page.reload();
@@ -283,12 +283,27 @@ try {
   }
   await page.locator('.nav[data-view="queue"]').click();
   await secondBatch.locator('[data-batch-select]').check();
+  const queueSaved = Promise.withResolvers();
+  const releaseResponse = Promise.withResolvers();
+  await page.route('**/api/queue/action', async route => {
+    const response = await route.fetch();
+    queueSaved.resolve(response.status());
+    await releaseResponse.promise;
+    await route.fulfill({ response });
+  }, { times: 1 });
   await page.locator('#delete-selected-batches').click();
+  try {
+    assert.equal(await queueSaved.promise, 200);
+    assert.equal(await page.locator('#settings-form button[type="submit"]').isDisabled(), true);
+    assert.equal(await page.locator('#download-settings-form button[type="submit"]').isDisabled(), true);
+  } finally { releaseResponse.resolve(); }
+  await page.locator('#settings-form button[type="submit"]:enabled').waitFor({ state: 'attached' });
   await page.waitForFunction(() => document.querySelectorAll('.batch-record').length === 2);
   await page.screenshot({ path: 'test-results/queue-desktop.png', fullPage: true });
   await page.locator('.nav[data-view="settings"]').click();
   await page.waitForSelector('#view-settings:not([hidden])');
-  assert.deepEqual(await page.locator('#view-settings .settings-section-title').allTextContents(), ['账号与站点', '下载', '传书', '外观', '同步', '诊断与本地数据']);
+  assert.deepEqual(await page.locator('#view-settings .settings-section-title').allTextContents(), ['账号', '下载', '传书', '外观', '同步', '诊断']);
+  assert.deepEqual(await page.locator('[data-ai-settings="preference"], #ai-preference-title').allTextContents(), ['PDF处理方式', 'PDF处理方式']);
   assert.equal(await page.locator('#quota-recovery-options').evaluate(element => element.open), false);
   const priorSettings = await (await context.request.get(`${origin}/api/state`)).json();
   await page.locator('[data-settings="download-settings-title"]').click();
@@ -297,13 +312,17 @@ try {
   await page.locator('#site-check').click();
   await page.waitForFunction(() => document.querySelector('#site-check-result').dataset.status === 'demo');
   await page.locator('#site-registry-refresh').click();
-  await page.getByText('已检查站点名单', { exact: true }).waitFor();
+  await page.getByText(/^已检查站点名单 · v\d+$/).waitFor();
   const advancedBrowser = page.getByText('高级浏览器设置', { exact: true });
   assert.equal(await advancedBrowser.evaluate(summary => summary.parentElement.open), false);
   await advancedBrowser.click();
   await page.locator('#browser-mode').selectOption('visible');
-  await page.locator('#settings-form button[type="submit"]').click();
-  await page.getByText('账号与站点设置已保存', { exact: true }).waitFor();
+  const [accountResult] = await Promise.all([
+    page.waitForResponse(response => response.url() === origin + '/api/settings' && response.request().method() === 'POST'),
+    page.locator('#settings-form button[type="submit"]').click(),
+  ]);
+  assert.ok(accountResult.ok(), accountResult.ok() ? undefined : await accountResult.text());
+  await page.getByText('账号设置已保存', { exact: true }).waitFor();
   const accountSaved = await (await context.request.get(`${origin}/api/state`)).json();
   assert.equal(accountSaved.settings.browserMode, 'visible');
   assert.equal(accountSaved.settings.downloadConcurrency, priorSettings.settings.downloadConcurrency);

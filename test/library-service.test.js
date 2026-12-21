@@ -9,6 +9,19 @@ import { startLibrary } from '../src/server.js';
 import { defaultSite } from '../src/site-trust.js';
 import { siteTrustFixture } from './fixtures/site-trust.js';
 
+test('overlapping login buttons share one open and can retry after a browser failure', async t => {
+  const provider = new LibraryProvider({ demo: true });
+  const opening = Promise.withResolvers();
+  const stub = t.mock.method(provider, 'openLogin', () => opening.promise);
+  const one = provider.login();
+  assert.equal(provider.login(), one);
+  assert.equal(stub.mock.callCount(), 1);
+  opening.reject(new Error('browser failed'));
+  await assert.rejects(one, /browser failed/);
+  stub.mock.restore();
+  assert.ok((await provider.login()).message);
+});
+
 async function fixture(t) {
   const root = await mkdtemp(path.join(tmpdir(), 'zlib-library-service-'));
   t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));

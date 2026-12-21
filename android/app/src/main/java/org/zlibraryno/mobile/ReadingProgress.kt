@@ -32,9 +32,16 @@ internal val Entry.bookDigest: String? get() = fingerprint?.let { input ->
 
 internal data class ReadingSession(val entry: Entry, val fromShelf: Boolean = false)
 
-internal fun Entry.resumeInTextReader(usedTextReader: Boolean?, point: ReadingPoint?): Boolean =
-    book.format in listOf("TXT", "EPUB") && bookDigest != null &&
-        (usedTextReader ?: (point?.block != null))
+internal val Entry.canReadText get() = book.format in listOf("TXT", "EPUB") && bookDigest != null
+
+internal fun Entry.resumeInTextReader(usedTextReader: Boolean?, point: ReadingPoint?, paper: Boolean = false): Boolean =
+    canReadText && (usedTextReader ?: (point?.block != null ||
+        (point == null && opened == null && (paper || book.format == "TXT"))))
+
+internal fun LibraryModel.preferText(row: Entry): Boolean {
+    val digest = row.bookDigest ?: return false
+    return row.resumeInTextReader(reading.lastReader(digest), reading.load(digest), paper)
+}
 
 internal class ReadingHistory(context: Context) {
     private val prefs = context.getSharedPreferences("reading", Context.MODE_PRIVATE)

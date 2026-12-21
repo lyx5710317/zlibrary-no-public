@@ -2,7 +2,7 @@ import { bindBookMenus, icon, moreButton } from './ui-controls.js';
 import { conversionOutputFormat, openConversion, supportsBookExport } from './conversion.js';
 import { sendToCalibreNo, supportsCalibreNoHandoff } from './calibreno-handoff.js';
 import { uploadToWebdav } from './webdav.js';
-import { clearSelection, installLibraryTools, libraryFilters, renderChoices, updateLanguages } from './library-tools.js';
+import { removeBook, cancelSelectionRequest, clearSelection, installLibraryTools, libraryFilters, renderChoices, updateLanguages } from './library-tools.js';
 
 const libraryView = document.querySelector('#view-library');
 const searchForm = document.querySelector('#local-library-search');
@@ -33,7 +33,7 @@ const libraryDates = new Intl.DateTimeFormat('zh-CN', {
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, mark => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 })[mark]);
-let request, updateTimer, page = 1, pageCount = 1, requestedPage = 1;
+let request, updateTimer, refreshPending = false, page = 1, pageCount = 1, requestedPage = 1;
 let criteria = { query: '', format: '' };
 let items = [], layout = 'cover', savedLayout, layoutRevision = 0, layoutWrites = Promise.resolve();
 let detailBook, detailTrigger;
@@ -107,6 +107,7 @@ function bookActions(item) {
   } else if (item.canRelink && bridge?.relinkLibraryFile) {
     actions.push({ action: 'relink', label: '重新关联', icon: 'folder', compact: true });
   }
+  actions.push({ action: 'remove', label: '移出书库', icon: 'trash' });
   return actions;
 }
 
@@ -248,6 +249,9 @@ function renderDetails(item) {
 }
 
 async function loadLibrary(target = requestedPage, feedback = '') {
+  clearTimeout(updateTimer);
+  updateTimer = undefined;
+  refreshPending = false;
   request?.abort();
   const current = new AbortController();
   request = current;
@@ -281,6 +285,7 @@ async function loadLibrary(target = requestedPage, feedback = '') {
       previous.disabled = page <= 1;
       next.disabled = page >= pageCount;
       request = null;
+      if (refreshPending && !libraryView.hidden) void loadLibrary();
     }
   }
 }
@@ -324,6 +329,10 @@ async function handleBookAction(event) {
 
 async function runBookAction(action, book, button, insideDialog = false) {
   const id = book.id;
+  if (action === 'remove') {
+    if (bookDialog.open) bookDialog.close();
+    return removeBook(book);
+  }
   if (action === 'webdav') {
     const target = insideDialog ? bookNotice : status;
     button.disabled = true;
@@ -424,14 +433,20 @@ new MutationObserver(() => {
   if (!libraryView.hidden) void loadLibrary();
   else {
     if (bookDialog.open) bookDialog.close();
+    cancelSelectionRequest();
+    clearTimeout(updateTimer);
+    updateTimer = undefined;
     request?.abort();
   }
 }).observe(libraryView, { attributes: true, attributeFilter: ['hidden'] });
 
 window.addEventListener('library:update', () => {
   if (libraryView.hidden) return;
-  clearTimeout(updateTimer);
+  // Background updates must not repeatedly abort a slow shelf query.
+  if (request) { refreshPending = true; return; }
+  if (updateTimer) return;
   updateTimer = setTimeout(() => {
+    updateTimer = undefined;
     if (!libraryView.hidden) void loadLibrary();
   }, 150);
 });

@@ -5,7 +5,7 @@ import { atomicJson, downloadConcurrency, safeFilename } from './utils.js';
 import { summarizeJobs, summarizeBatches } from './booklist.js';
 import { findExistingDownload } from './existing-download.js';
 import { booklistFolder } from './download-name.js';
-import { downloadFailureStage, downloadHttpStatus, isRetryableDownloadHttpError } from './download-errors.js';
+import { userFacingError, downloadFailureStage, downloadHttpStatus, isRetryableDownloadHttpError } from './download-errors.js';
 import { isDownloadLimit, downloadLimitError } from './download-limit.js';
 import { loadQueueFile, loadQueueState, recoverySummary } from './queue-storage.js';
 
@@ -414,7 +414,7 @@ export class DownloadQueue {
             const delays = downloadHttpStatus(error) === 522 ? this.originRetryDelays : this.retryDelays;
             if (controller.signal.aborted || !isRetryableDownloadError(error) || retry >= delays.length) throw error;
             const delay = delays[retry];
-            job.message = `${error.message} ${Math.ceil(delay / 1000)} 秒后自动重试（${retry + 1}/${delays.length}）…`;
+            job.message = `${userFacingError(error)} ${Math.ceil(delay / 1000)} 秒后自动重试（${retry + 1}/${delays.length}）…`;
             job.progress = null;
             await this.save();
             await waitForRetry(delay, controller.signal);
@@ -435,7 +435,7 @@ export class DownloadQueue {
         } else if (controller.signal.aborted && job.status === 'queued') {
           job.message = '已暂停，等待继续'; job.progress = null;
         } else if (job.status !== 'cancelled') {
-          job.status = 'failed'; job.message = e.message;
+          job.status = 'failed'; job.message = userFacingError(e);
           job.failureStage = downloadFailureStage(e);
           job.finishedAt = new Date().toISOString();
         }

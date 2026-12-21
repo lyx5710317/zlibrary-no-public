@@ -287,7 +287,7 @@ try {
         await app.evaluate(({ dialog }, filename) => {
           dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [filename] });
         }, spec.filename);
-        await page.locator('#open-conversions').click();
+        await page.locator('.nav[data-view="conversion"]').click();
         await page.locator('#conversion-choose-local').click();
       }
       const form = page.locator('#conversion-dialog');
@@ -322,7 +322,7 @@ try {
         await verify(derived.file, worker, spec.label);
         completed.push(result);
       }
-      await form.getByRole('button', { name: '关闭', exact: true }).click();
+      await form.getByRole('button', { name: '返回', exact: true }).click();
     }
     await app.close();
     app = undefined;

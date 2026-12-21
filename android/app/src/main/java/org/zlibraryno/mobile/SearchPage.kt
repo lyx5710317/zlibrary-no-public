@@ -107,8 +107,9 @@ fun SearchPage(model: LibraryModel, rows: List<Entry>, download: (Book) -> Unit)
                     }
                 }
             }
-            item {
-                SamplePanel(preview = { focus.clearFocus(); model.selected = it }) {
+            val visible = sampleBooks.filterNot { it.id in model.hiddenSamples }
+            if (visible.isNotEmpty()) item {
+                SamplePanel(model, visible, rows, preview = { focus.clearFocus(); model.selected = it }) {
                     focus.clearFocus()
                     model.search(Search("离线样书", model.format, model.language), true)
                 }
@@ -116,8 +117,11 @@ fun SearchPage(model: LibraryModel, rows: List<Entry>, download: (Book) -> Unit)
         } else {
             item {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (model.samples) "离线样书 · 古文节选" else "搜索结果 · 第 ${request.page} 页",
+                    Text(if (model.samples) "离线样书 · 古文节选"
+                        else if (model.cachedResults) "上次结果 · 第 ${request.page} 页" else "搜索结果 · 第 ${request.page} 页",
                         modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                    if (model.cachedResults && !model.samples)
+                        TextButton(model::retrySearch, enabled = !model.searching) { Text("刷新") }
                     TextButton(onClick = model::resetSearch) { Text("收起") }
                 }
                 if (model.searching) LoadingLine("正在搜索…")
@@ -162,7 +166,7 @@ fun SearchPage(model: LibraryModel, rows: List<Entry>, download: (Book) -> Unit)
                         onDetail = { model.selected = book }, onAction = {
                             when (entry?.status) {
                                 Status.SAVED -> model.selected = book
-                                Status.RUNNING, Status.WAITING -> model.page = Page.TRANSFERS
+                                Status.RUNNING, Status.WAITING -> model.visitDownloads()
                                 else -> download(book)
                             }
                         })
@@ -181,13 +185,14 @@ fun SearchPage(model: LibraryModel, rows: List<Entry>, download: (Book) -> Unit)
 }
 
 @Composable
-private fun SamplePanel(preview: (Book) -> Unit, open: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = open).heightIn(min = 48.dp),
+private fun SamplePanel(model: LibraryModel, books: List<Book>, rows: List<Entry>, preview: (Book) -> Unit, open: () -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Text("离线样书", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-        Text("查看全部", fontSize = 13.sp, color = palette.primary, modifier = Modifier.padding(end = 8.dp))
+        Text("离线样书", Modifier.weight(1f).clickable(onClick = open), fontWeight = FontWeight.SemiBold)
+        TextButton(onClick = open) { Text("查看全部", fontSize = 13.sp) }
+        SampleDeleteButton(model, books, rows) {}
     }
-    sampleBooks.forEach { book ->
+    books.forEach { book ->
         Row(Modifier.fillMaxWidth().clickable { preview(book) }.padding(vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Cover(book, Modifier.width(46.dp).aspectRatio(5f / 7f))

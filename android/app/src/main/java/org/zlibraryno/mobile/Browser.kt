@@ -202,6 +202,37 @@ internal suspend fun webDownload(app: LibraryApp, ticket: Ticket, site: String):
 
 data class SearchResult(val books: List<Book>, val next: String?, val previous: String?, val incomplete: Boolean)
 
+// A 503 landing document may replace itself. Ignore observations from a previous
+// document, and give the site a bounded window to finish its own navigation.
+internal class SessionProbe {
+    var generation = 0
+        private set
+    private var loaded = false
+    private var unavailable = false
+    private var samples = 0
+
+    fun started() {
+        generation++
+        loaded = false
+        unavailable = false
+        samples = 0
+    }
+
+    fun finished() { loaded = true }
+    fun temporaryFailure() { unavailable = true }
+
+    fun observe(document: Int, label: String): String? {
+        if (document != generation) return null
+        if (unavailable) {
+            if (++samples < 7) return null
+            return if (label == VERIFY || label == SIGN_IN) label else "站点暂时不可用，请稍后重试"
+        }
+        if (!loaded) return null
+        samples++
+        return label.takeIf { it == SIGNED_IN || it == VERIFY || (it == SIGN_IN && samples >= 3) || samples >= 10 }
+    }
+}
+
 class SiteReader(private val app: LibraryApp) {
     private fun source(file: String) = app.assets.open(file).bufferedReader().use { it.readText() }
     private val adapter by lazy { source("adapter.js") }
@@ -209,13 +240,21 @@ class SiteReader(private val app: LibraryApp) {
     // Use the existing WebView cookie store. Never persist a guessed signed-in flag.
     suspend fun restore(site: String): String {
         if (!app.permitted(site) || site == SAMPLE_SITE) return UNCONFIRMED
-        val loaded = CompletableDeferred<Unit>()
+        val probe = SessionProbe()
         var failure: Problem? = null
-        val client = object : SiteClient(app, site, {
-            failure = it
-            loaded.complete(Unit)
-        }) {
-            override fun onPageFinished(view: WebView, url: String) { loaded.complete(Unit) }
+        val client = object : SiteClient(app, site, { failure = it }) {
+            override fun onPageStarted(view: WebView, url: String, icon: android.graphics.Bitmap?) {
+                probe.started()
+                super.onPageStarted(view, url, icon)
+            }
+            override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+                if (request.isForMainFrame && response.statusCode == 503 && originOf(request.url.toString()) == site)
+                    probe.temporaryFailure()
+                else super.onReceivedHttpError(view, request, response)
+            }
+            override fun onPageFinished(view: WebView, url: String) {
+                if (url == view.url && originOf(url) == site) probe.finished()
+            }
         }
         val view = browser(app, client)
         try {
@@ -225,17 +264,16 @@ class SiteReader(private val app: LibraryApp) {
             return withTimeoutOrNull(15_000) {
                 view.settings.blockNetworkImage = true
                 view.loadUrl(site)
-                var samples = 0
                 repeat(22) {
                     delay(if (it < 3) 350 else 700)
                     if (!app.permitted(site)) return@withTimeoutOrNull UNCONFIRMED
                     failure?.let { return@withTimeoutOrNull it.account ?: it.hint }
+                    val document = probe.generation
                     val label = accountStatus(view, site)
-                    if (loaded.isCompleted) samples++
-                    if (label == SIGNED_IN || label == VERIFY || (label == SIGN_IN && samples >= 3) || samples >= 10)
-                        return@withTimeoutOrNull label
+                    failure?.let { return@withTimeoutOrNull it.account ?: it.hint }
+                    probe.observe(document, label)?.let { return@withTimeoutOrNull it }
                 }
-                if (samples == 0) "登录检查超时，请检查网络或打开登录页" else UNCONFIRMED
+                "登录检查超时，请检查网络或打开登录页"
             } ?: "登录检查超时，请检查网络或打开登录页"
         } finally {
             client.release(view)

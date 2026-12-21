@@ -19,7 +19,6 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.launch
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 internal fun Book.sourceLabel() = when {
@@ -29,14 +28,19 @@ internal fun Book.sourceLabel() = when {
 }
 
 @Composable
-private fun CloudStatus(cloud: CloudLibrary) {
-    val summary = cloud.note.ifBlank { cloud.updated.takeIf { it > 0 }?.let { "更新于 " + timeText(it) }.orEmpty() }
+private fun CloudStatus(cloud: CloudLibrary, compact: Boolean = false) {
+    val stamp = cloud.updated.takeIf { !cloud.busy && it > 0 }?.let {
+        (if (cloud.issue && cloud.items.isNotEmpty()) "显示缓存 · " else "") + "上次同步 " +
+            if (compact) timeText(it).drop(5) else timeText(it)
+    }
+    val summary = listOfNotNull(cloud.note.takeIf { it.isNotBlank() }, stamp).joinToString(" · ")
     if (summary.isNotBlank()) Text(summary, fontSize = 12.sp, lineHeight = 17.sp,
+        maxLines = if (compact && !cloud.issue) 1 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis,
         color = if (cloud.issue) palette.error else palette.onSurfaceVariant)
 }
 
 @Composable
-internal fun CloudTabs(model: LibraryModel, count: Int) {
+internal fun CloudTabs(model: LibraryModel, count: Int, localActions: @Composable () -> Unit) {
     val cloud = model.cloud
     Column(Modifier.padding(horizontal = 14.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -48,7 +52,7 @@ internal fun CloudTabs(model: LibraryModel, count: Int) {
                     if (!active) {
                         cloud.visible = remote
                         model.searchShelf("")
-                        model.shelfList.requestScrollToItem(0)
+                        model.resetShelfPosition()
                     }
                 }.padding(end = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(label + if (number > 0) " $number" else "", Modifier.padding(vertical = 9.dp),
@@ -58,6 +62,7 @@ internal fun CloudTabs(model: LibraryModel, count: Int) {
                 }
             }
             Spacer(Modifier.weight(1f))
+            if (!cloud.visible) localActions()
             if (cloud.visible && cloud.saved != null) {
                 IconButton(onClick = { if (cloud.busy) cloud.cancel() else cloud.refresh() }) {
                     if (cloud.busy) Icon(Icons.Default.Close, "停止刷新")
@@ -68,7 +73,7 @@ internal fun CloudTabs(model: LibraryModel, count: Int) {
         }
         if (cloud.visible) {
             if (cloud.busy) LoadingLine()
-            CloudStatus(cloud)
+            CloudStatus(cloud, compact = true)
         }
     }
 }
@@ -116,7 +121,15 @@ internal fun CloudSettings(model: LibraryModel) {
             toggle("同步封面", form.covers) { form = form.copy(covers = it) }
             Muted(if (form.covers) "刷新只同步书目和封面，原书按需下载。" else "刷新只同步书目，原书按需下载。")
             Muted("在书籍详情手动上传书籍或进度时才需要写入权限。")
-            if (!edited) CloudStatus(cloud)
+            if (!edited) {
+                CloudStatus(cloud)
+                if (cloud.syncStats.isNotEmpty() && !cloud.busy) Muted("上次成功同步 · " + cloud.syncStats)
+                if (saved?.covers == true && cloud.items.isNotEmpty()) {
+                    val covered = remember(cloud.items) { cloud.items.count { it.coverHash.isNotBlank() } }
+                    Muted(if (covered == 0) "未发现封面，请在电脑端开启封面同步并重新同步书籍。"
+                        else "云端共 " + cloud.items.size + " 本，其中 $covered 本有封面。")
+                }
+            }
             if (cloud.busy) LoadingLine()
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton({ edited = false; cloud.connect(candidate, password, false) {} }, enabled = !cloud.busy) { Text("测试连接") }
@@ -128,12 +141,16 @@ internal fun CloudSettings(model: LibraryModel) {
                         model.settings = false
                         model.page = Page.SHELF
                         model.searchShelf("")
+                        model.resetShelfPosition()
                         cloud.visible = true
                     }
                 }, enabled = !cloud.busy) { Text("保存并同步") }
             }
         }
-        if (saved != null) TextButton({ forget = true }, enabled = !cloud.busy) { Text("断开 WebDAV", color = palette.error) }
+        if (saved != null) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton({ cloud.refresh(full = true) }, enabled = !cloud.busy && !edited && candidate == saved && password.isEmpty()) { Text("完整核对书目") }
+            TextButton({ forget = true }, enabled = !cloud.busy) { Text("断开 WebDAV", color = palette.error) }
+        }
     }
     if (forget) AlertDialog({ forget = false }, title = { Text("断开 WebDAV？") },
         text = { Text("清除本机的同步设置、应用密码和书目缓存。已下载的书与网盘文件都会保留。") },
@@ -152,7 +169,6 @@ internal fun CloudDetail(model: LibraryModel, item: CloudItem, rows: List<Entry>
     }
     val local = rows.find { it.status == Status.SAVED && (it.book.id == book.id || item.localHash != null && it.fingerprint == item.localHash) }
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val dismiss = { model.cloud.selection = null }
     ModalBottomSheet(onDismissRequest = dismiss, containerColor = palette.surface,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
@@ -173,13 +189,7 @@ internal fun CloudDetail(model: LibraryModel, item: CloudItem, rows: List<Entry>
             when {
                 local != null -> {
                     Text("已下载到本机", color = palette.primary)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button({ scope.launch { openBook(context, local, model); dismiss() } }) { Text("打开阅读") }
-                        OutlinedButton({ dismiss(); model.sharing.show(local) }) { Text("传书") }
-                        TextButton({ dismiss(); model.selected = local.book }) { Text("本机详情") }
-                        DeleteDownload(model, local, dismiss)
-                    }
-                    ReadingActions(model, local, dismiss)
+                    SavedBookActions(model, local, dismiss)
                 }
                 job?.status == Status.RUNNING || job?.status == Status.WAITING -> {
                     val p = progress?.takeIf { it.id == book.id && it.total > 0 }

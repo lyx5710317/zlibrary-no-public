@@ -19,9 +19,15 @@ import javax.xml.parsers.DocumentBuilderFactory
 
 internal val davFormats = formats + listOf("FB2", "MOBI", "AZW3", "DJVU")
 internal val davHash = Regex("[a-f0-9]{64}")
-private val strongTag = Regex("\"[\\x21\\x23-\\x7e]{1,256}\"")
+internal val strongTag = Regex("\"[\\x21\\x23-\\x7e]{1,256}\"")
 internal const val maxDavBytes = 2L * 1024 * 1024 * 1024
-internal fun ByteArray.hex() = joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
+internal fun ByteArray.hex() = buildString(size * 2) {
+    val digits = "0123456789abcdef"
+    for (byte in this@hex) {
+        append(digits[(byte.toInt() and 255) ushr 4])
+        append(digits[byte.toInt() and 15])
+    }
+}
 internal fun ByteArray.sha() = MessageDigest.getInstance("SHA-256").digest(this).hex()
 internal fun localDigest(hex: String): String {
     require(davHash.matches(hex))
@@ -51,7 +57,8 @@ internal data class DavConfig(val server: String = "", val folder: String = "/",
         }.build()
     }
 
-    fun scope() = listOf(server, folder, user, pin, managed).joinToString("\u0000").toByteArray().sha()
+    private val scopeId by lazy { listOf(server, folder, user, pin, managed).joinToString("\u0000").toByteArray().sha() }
+    fun scope() = scopeId
     val books get() = if (managed) "Books" else ""
     val assets get() = if (managed) "" else ".zlibraryno/"
 
@@ -101,6 +108,9 @@ private fun Element.elements(name: String): List<Element> = buildList {
     }
 }
 
+private val unsafeHref = Regex("""[\\?#]|(?:^|/)(?:\.|%2e){1,2}(?:/|$)""", RegexOption.IGNORE_CASE)
+private val successfulProperty = Regex("""HTTP/\S+\s+2\d\d\b.*""")
+
 internal fun davListing(xml: String, base: HttpUrl): List<DavFile> {
     if (xml.contains("<!DOCTYPE", true) || xml.contains("<!ENTITY", true) || xml.count { it == '<' } > 100000)
         throw Problem("无效或过大的 WebDAV 目录")
@@ -114,14 +124,14 @@ internal fun davListing(xml: String, base: HttpUrl): List<DavFile> {
     var found = false
     for (response in root.elements("response")) {
         val href = response.elements("href").firstOrNull()?.textContent?.trim() ?: continue
-        if (Regex("""[\\?#]|(?:^|/)(?:\.|%2e){1,2}(?:/|$)""", RegexOption.IGNORE_CASE).containsMatchIn(href)) continue
+        if (unsafeHref.containsMatchIn(href)) continue
         val target = base.resolve(href) ?: continue
         if (target.scheme != base.scheme || target.host != base.host || target.port != base.port ||
             target.username.isNotBlank() || target.password.isNotBlank()) continue
         val path = target.pathSegments.dropLastWhile { it.isEmpty() }
         if (path.take(prefix.size) != prefix || path.size !in prefix.size..prefix.size + 1) continue
         val props = response.elements("propstat").filter {
-            it.elements("status").firstOrNull()?.textContent?.trim()?.matches(Regex("""HTTP/\S+\s+2\d\d\b.*""")) == true
+            it.elements("status").firstOrNull()?.textContent?.trim()?.matches(successfulProperty) == true
         }.flatMap { it.elements("prop") }
         fun property(key: String) = props.firstNotNullOfOrNull { it.elements(key).firstOrNull() }
         val type = property("resourcetype") ?: continue

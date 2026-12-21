@@ -50,6 +50,11 @@ fun SettingsPage(model: LibraryModel) {
             OutlinedButton(onClick = { model.cloud.settings = true }) { Text("WebDAV 设置") }
         }
         DisplaySettings(model)
+        if (model.hiddenSamples.isNotEmpty()) {
+            Notice("离线样书", "恢复搜索页中的样书入口。已删除的文件需要重新下载。") {
+                OutlinedButton(model::restoreSamples, enabled = !model.deleting) { Text("恢复离线样书") }
+            }
+        }
         Column(Modifier.fillMaxWidth().background(palette.surface, panelShape).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("站点地址", fontWeight = FontWeight.Bold)
@@ -71,7 +76,7 @@ fun SettingsPage(model: LibraryModel) {
             if (model.registryNotice.isNotEmpty()) {
                 Text(model.registryNotice, color = if (model.registryNotice.startsWith("已")) palette.primary else palette.error)
             }
-            TextButton(onClick = { registryPicker.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) },
+            TextButton(onClick = { registryPicker.openDocuments(arrayOf("application/json", "text/plain", "application/octet-stream"), model) },
                 enabled = !model.checking) { Text("从文件导入签名名单") }
             Muted("在线更新不可用时可导入发布方的 JSON 文件。签名、版本或有效期校验失败会保留本机名单。")
         }

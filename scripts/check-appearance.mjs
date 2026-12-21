@@ -20,7 +20,7 @@ const removedCopy = [
   'MAKE YOURSELF AT HOME',
   '你的书房，你来设置。',
 ];
-const accentFill = [62, 99, 221];
+const accentFill = [112, 169, 201];
 const tempRoot = await realpath(tmpdir());
 const fixture = await mkdtemp(path.join(tempRoot, 'zlib-appearance-smoke-'));
 assert.equal(path.dirname(fixture), tempRoot);
@@ -151,7 +151,7 @@ async function checkAccentInteractions(page, theme) {
   const selected = await colors(page, 'nav .nav.active');
   const unselected = await colors(page, 'nav [data-view="settings"]');
   assert.deepEqual(await colors(page, 'nav .nav.active .ui-icon').then(paint => paint.text),
-    theme === 'light' ? [58, 91, 199] : [158, 177, 255], `${theme} selected navigation icon`);
+    theme === 'light' ? [52, 107, 137] : [146, 198, 225], `${theme} selected navigation icon`);
   assert.notDeepEqual(selected.background, unselected.background, `${theme} navigation selection background`);
   assertContrast(selected, `${theme} selected navigation`);
   assertContrast(await colors(page, '#toggle-filters'), `${theme} secondary action`);
@@ -215,7 +215,7 @@ try {
   await openView(page, 'settings');
   assert.match(await page.locator('nav [data-view="settings"]').textContent(), /设置\s*$/);
   assert.doesNotMatch(await page.locator('nav [data-view="settings"]').textContent(), /站点设置/);
-  for (const name of ['设置', '账号与站点', '下载', '传书', '外观', '同步', '诊断与本地数据']) {
+  for (const name of ['设置', '账号', '下载', '传书', '外观', '同步', '诊断']) {
     if (name !== '设置') await page.locator('[data-settings]').filter({ hasText: new RegExp('^' + name + '$') }).click();
     await page.getByRole('heading', { name, exact: true }).waitFor();
   }

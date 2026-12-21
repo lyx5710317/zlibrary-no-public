@@ -1675,7 +1675,12 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
     return closeTask;
   }
 
-  return { availability, snapshot, pdfAiPreference, savePdfAiPreference, job, listMcpJobs, selectLocalFile, selectExportDirectory, openableExportDirectory, syncExports, start, startBatch, startCorpus, corpusPdfs, cancel,
+  function usesBooks(ids) {
+    return jobs?.some(job => pending(job) && (ids.has(job.sourceLibraryId) || job.corpusSources?.some(source =>
+      ids.has(source.libraryId) || (source.pdfJobId && ids.has(jobs.find(parent => parent.id === source.pdfJobId)?.sourceLibraryId)))));
+  }
+
+  return { usesBooks, availability, snapshot, pdfAiPreference, savePdfAiPreference, job, listMcpJobs, selectLocalFile, selectExportDirectory, openableExportDirectory, syncExports, start, startBatch, startCorpus, corpusPdfs, cancel,
     previewResult, sourceForJupiterPreview, previewImage, pdfWorkspace, pdfPage, pdfPageImage, rerunPdfPage, rerunPdfBatch, resumePdf, relinkPdfSource,
     enhancePdfWithApi, pdfAgentPage, applyPdfAgentJoins,
     close, isWorking: () => Boolean(worker) };

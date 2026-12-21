@@ -1,3 +1,4 @@
+import { hashFile } from './library-file.js';
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { copyFile, lstat, open, readFile, realpath } from 'node:fs/promises';
@@ -319,19 +320,52 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
     });
   }
 
-  const inspect = entry => inspectFile(entry.file, entry.format, demo);
+  // Only listing may reuse a validated header. Opening, conversion and removal
+  // always inspect the actual file again, even when the catalog is unchanged.
+  const headers = new WeakMap();
+  async function inspect(entry) {
+    const previous = headers.get(entry);
+    if (previous) {
+      try {
+        const stat = await lstat(entry.file);
+        if (stat.isFile() && stat.size === previous.bytes && stat.mtimeMs === previous.mtime
+            && stat.ctimeMs === previous.ctime && await realpath(entry.file) === previous.file) return previous;
+      } catch { /* Recheck below to distinguish inaccessible and missing files. */ }
+      headers.delete(entry);
+    }
+    const file = await inspectFile(entry.file, entry.format, demo);
+    if (file.availability === 'available') headers.set(entry, file);
+    return file;
+  }
   // Downloaded Kindle books may predate metadata indexing but still have an EXTH cover.
   const canReadCover = entry => entry.syncedCover || ['EPUB', 'AZW3', 'MOBI'].includes(entry.format)
     || entry.hasImage || (entry.format === 'PDF' && !!pdfWorkerPath);
-  async function list(filters = {}, statuses = new Map(), selection = false) {
+  async function list(filters = {}, statuses = new Map(), selection = false, signal) {
     await sync();
     const { query: rawQuery, format: rawFormat, page: rawPage } = filters;
     const query = normalized(rawQuery, 300);
     const format = bookFormat(rawFormat);
     const page = Math.max(1, Number.isSafeInteger(Number(rawPage)) ? Number(rawPage) : 1);
     const index = lookup;
-    const matching = await queryLibrary(index, { ...filters, format, query }, inspect, statuses);
-    if (selection) return { items: matching.map(({ entry: { id, format, title } }) => ({ id, format, title })) };
+    const matching = await queryLibrary(index, { ...filters, format, query }, inspect, statuses, signal);
+    let downloads;
+    const eligible = (entry, file) => {
+      if (file.availability !== 'available') return false;
+      if (originOf(entry) === 'download') downloads ??= downloadHistory();
+      return canTrash(entry, downloads, file.file);
+    };
+    if (selection) {
+      const items = matching.map(({ entry }) => ({ id: entry.id, format: entry.format, title: entry.title }));
+      if (items.length <= 50) {
+        for (let start = 0; start < items.length; start += 16) {
+          signal?.throwIfAborted();
+          await Promise.all(matching.slice(start, start + 16).map(async ({ entry, file }, i) => {
+            items[start + i].canTrash = eligible(entry, file || await inspect(entry));
+          }));
+        }
+      }
+      return { items };
+    }
     const pages = Math.max(1, Math.ceil(matching.length / pageSize));
     const current = Math.min(page, pages);
     const items = await Promise.all(matching.slice((current - 1) * pageSize, current * pageSize).map(async ({ entry, file: verified, label }) => {
@@ -343,7 +377,7 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
       const editions = index.related(entry, filters.bookId ? Infinity : 13);
       const moreEditions = !filters.bookId && editions.length > 12;
       if (moreEditions) editions.pop();
-      return { id, title, author, format, year, language, languageLabel: language && label, filename, availability: file.availability, canRelink: !!format,
+      return { id, title, author, format, year, language, languageLabel: language && label, filename, availability: file.availability, canRelink: !!format, canTrash: eligible(entry, file),
         ...libraryDates(entry), source: originOf(entry), mode: entry.mode, isbn: entry.isbn, publisher: entry.publisher,
         openedAt: entry.openedAt, bytes: file.bytes, syncStatus: syncLabel(statuses.get(id), file),
         moreEditions, editions: editions.map(({ id, title, format, year, publisher, filename }) => ({ id, title, format, year, publisher, filename })),
@@ -447,6 +481,36 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
     return file.availability === 'available' ? { entry, file } : null;
   }
 
+  function downloadHistory() {
+    return new Map(getJobs().filter(job => job.status === 'completed').map(job => [job.id, job]));
+  }
+
+  function canTrash(entry, downloads, file) {
+    if (demo || readOnly || entry.mode === 'link') return false;
+    if (entry.source === 'local') return entry.mode === 'copy' && !!entry.digest && pathKey(entry.file) === pathKey(file);
+    if (originOf(entry) !== 'download') return false;
+    // Old re-linked downloads may lack a link marker. Require a matching saved path.
+    return entry.jobs.some(id => {
+      const job = downloads.get(id);
+      if (!job) return false;
+      try { return pathKey(filePath(job)) === pathKey(file); } catch { return false; }
+    });
+  }
+
+  async function resolveTrashable(id, verify = true) {
+    const result = await resolveEntry(id);
+    if (!result) return null;
+    const downloads = originOf(result.entry) === 'download' ? downloadHistory() : null;
+    const { entry, file } = result;
+    if (!canTrash(entry, downloads, file.file)) return null;
+    if (verify && entry.source === 'local') {
+      try {
+        if (await hashFile(file.file, file.bytes, new AbortController().signal) !== entry.digest) return null;
+      } catch { return null; }
+    }
+    return file;
+  }
+
   async function resolve(id) {
     return (await resolveEntry(id))?.file || null;
   }
@@ -535,7 +599,7 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
     await change(async () => {
       const entry = lookup.byId.get(id);
       if (!entry || entry.source !== 'webdav' || entry.digest !== digest) return;
-      const file = await inspect(entry);
+      const file = await inspectFile(entry.file, entry.format, demo);
       if (file.availability !== 'available') throw new Error('书籍已移动。');
       const next = { ...entry };
       for (const [key, value] of Object.entries(sharedFields(metadata))) {
@@ -581,14 +645,33 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
     });
   }
 
+  async function removeRecords(selected) {
+    // Keep job IDs so startup reconciliation cannot resurrect removed downloads or conversions.
+    if (selected.size) await save(entries.flatMap(entry => !selected.has(entry.id) ? [entry]
+      : entry.jobs.length || jobIdForConversion(entry) ? [{ ...entry, file: null, removedAt: new Date().toISOString() }] : []));
+    return { removed: selected.size };
+  }
+
   function remove(ids) {
     return change(async () => {
       if (!Array.isArray(ids) || !ids.length || !ids.every(validId)) throw new Error('请选择要移出的书籍。');
-      const selected = new Set(ids.filter(id => lookup.byId.has(id)));
-      // Retain job IDs so startup reconciliation cannot resurrect removed downloads or conversions.
-      if (selected.size) await save(entries.flatMap(entry => !selected.has(entry.id) ? [entry]
-        : entry.jobs.length || jobIdForConversion(entry) ? [{ ...entry, file: null, removedAt: new Date().toISOString() }] : []));
-      return { removed: selected.size };
+      return removeRecords(new Set(ids.filter(id => lookup.byId.has(id))));
+    });
+  }
+
+  async function trash(id, expected, move) {
+    // Hash outside the write queue. Serialize only the final identity check, OS move and index change.
+    const verified = await resolveTrashable(id);
+    const same = file => file && ['file', 'mtime', 'ctime', 'bytes'].every(key => file[key] === expected[key]);
+    if (!same(verified)) return false;
+    return change(async () => {
+      const entry = lookup.byId.get(id);
+      if (!entry) return false;
+      const current = await inspectFile(entry.file, entry.format, demo);
+      if (!same(current) || !canTrash(entry, originOf(entry) === 'download' ? downloadHistory() : null, current.file)) return false;
+      if (!await move(current.file)) return false;
+      await removeRecords(new Set([id]));
+      return true;
     });
   }
 
@@ -597,7 +680,7 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
     await serialized;
     const entry = lookup.byId.get(id);
     if (!entry) return null;
-    const file = canReadCover(entry) ? await inspect(entry) : null;
+    const file = canReadCover(entry) ? await inspectFile(entry.file, entry.format, demo) : null;
     const embedded = file?.availability === 'available' ? file : null;
     const source = bookCoverUrl(entry.coverSource);
     const version = coverVersion(embedded, source);
@@ -629,7 +712,7 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
       }
       const next = entries.slice();
       next[index] = { ...entries[index], file: validated.file, filename: validated.filename };
-      if (next[index].source === 'local') next[index].mode = 'link';
+      next[index].mode = 'link';
       delete next[index].webdavDigest;
       delete next[index].syncedCover;
       delete next[index].digest;
@@ -658,7 +741,7 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
       id: entry.id, filename: entry.filename, source: originOf(entry), converted: !!jobIdForConversion(entry),
     }));
   }
-  return { sync, list, bookDetails, known, findExisting, resolve, cover, idForJob, relink, conversionSource, conversionWorkKey,
+  return { sync, list, bookDetails, known, findExisting, resolve, resolveTrashable, trash, cover, idForJob, relink, conversionSource, conversionWorkKey,
     addDerived, derivedIdForJob, webdavCandidates, addWebdav, sharedMetadata, mergeWebdav, register, markOpened, remove, syncCandidates,
     indexedFiles: () => entries.filter(entry => !entry.removedAt && nativePath(entry.file)).map(entry => entry.file) };
 }

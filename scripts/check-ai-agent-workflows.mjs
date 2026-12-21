@@ -233,7 +233,7 @@ try {
   assert.notEqual(updated.resultLibraryId, baseline.resultLibraryId);
   assert.ok(Number.isSafeInteger(updated.pdfTimings.packageMs));
   assert.match((await request(`/api/conversions/pdf/${baseline.id}/1`)).text, /First line continues on the next line/u);
-  await page.locator('#conversion-dialog').getByRole('button', { name: '关闭', exact: true }).click();
+  await page.locator('#conversion-dialog').getByRole('button', { name: '返回', exact: true }).click();
 
   await openPdf();
   assert.equal(await page.locator('#conversion-ai-provider').inputValue(), 'api');
@@ -249,13 +249,13 @@ try {
   await page.locator(`[data-conversion-job="${preview.id}"]`).getByRole('button', { name: '查看试转' }).click();
   assert.equal((await startFromUi('conversion-preview-full')).aiModel, modelName);
   assert.equal(called.length, 4);
-  await page.locator('#conversion-dialog').getByRole('button', { name: '关闭', exact: true }).click();
+  await page.locator('#conversion-dialog').getByRole('button', { name: '返回', exact: true }).click();
   await request('/api/ai/preference', { source: 'api' });
   validProviderResponse = false;
   await openPdf();
   assert.deepEqual((await startFromUi('conversion-start')).aiSummary, { checked: 0, fallback: 1 });
   validProviderResponse = true;
-  await page.locator('#conversion-dialog').getByRole('button', { name: '关闭', exact: true }).click();
+  await page.locator('#conversion-dialog').getByRole('button', { name: '返回', exact: true }).click();
   const apiCallsBeforeMcp = called.length;
 
   await page.locator('.nav[data-view="ai"]').click();

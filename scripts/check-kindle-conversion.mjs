@@ -205,7 +205,7 @@ try {
     const result = (await snapshot()).jobs.find(item => item.id === job.id);
     assert.equal(result?.status, ok ? 'completed' : 'failed', result?.error);
     if (!ok) assert.equal(result?.resultLibraryId, undefined);
-    await form.getByRole('button', { name: '关闭', exact: true }).click();
+    await form.getByRole('button', { name: '返回', exact: true }).click();
     return result;
   }
 
@@ -216,7 +216,7 @@ try {
         return { canceled: !filename, filePaths: filename ? [filename] : [] };
       };
     }, file);
-    await page.locator('#open-conversions').click();
+    await page.locator('.nav[data-view="conversion"]').click();
     await page.locator('#conversion-choose-local').click();
     const filters = await app.evaluate(() => globalThis.kindlePickerExtensions);
     assert.ok(filters?.includes('mobi') && filters.includes('azw3'), 'Native dialog should accept both Kindle extensions');
@@ -257,7 +257,7 @@ try {
   await pick(brokenFile);
   const dialog = page.locator('#conversion-dialog');
   await dialog.locator('#conversion-notice').filter({ hasText: '无法读取所选文件' }).waitFor();
-  await dialog.getByRole('button', { name: '关闭', exact: true }).click();
+  await dialog.getByRole('button', { name: '返回', exact: true }).click();
   assert.deepEqual((await snapshot()).jobs, jobsBeforeInvalidSelection);
   assert.deepEqual(await libraryEntries(), beforeFailure);
   for (const [file, bytes] of originals) assert.deepEqual(await readFile(file), bytes);

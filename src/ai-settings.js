@@ -262,19 +262,19 @@ export function createAiSettings({ dataDir, demo, credentials, fetchImpl = fetch
           if (saved.source === 'local') await atomicJson(preferenceFile, { version: 1, source: 'rules' }).catch(() => {});
         }
       } catch (error) {
-        if (error.code && error.code !== 'ENOENT') throw new Error('无法读取已保存的 PDF 默认处理方式。');
+        if (error.code && error.code !== 'ENOENT') throw new Error('无法读取已保存的 PDF处理方式。');
       }
       return preference = 'rules';
     });
   }
 
   async function savePreference(input) {
-    if (demo) throw new Error('请在真实模式中设置 PDF 默认处理方式。');
-    if (!pdfSources.has(input?.source)) throw new Error('请选择有效的 PDF 默认处理方式。');
+    if (demo) throw new Error('请在真实模式中设置 PDF处理方式。');
+    if (!pdfSources.has(input?.source)) throw new Error('请选择有效的 PDF处理方式。');
     const { source } = input;
     await withPreference(async () => {
       try { await atomicJson(preferenceFile, { version: 1, source }); }
-      catch { throw new Error('无法保存 PDF 默认处理方式，请检查数据目录权限。'); }
+      catch { throw new Error('无法保存 PDF处理方式，请检查数据目录权限。'); }
       preference = source;
     });
   }

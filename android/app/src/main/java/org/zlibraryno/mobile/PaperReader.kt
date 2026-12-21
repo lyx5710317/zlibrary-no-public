@@ -4,20 +4,17 @@ import android.util.Log
 import android.view.View
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.*
@@ -29,14 +26,14 @@ import com.onyx.android.sdk.api.device.epd.UpdateMode
 
 // Measure a bounded section. Its page boundaries are identical in both directions
 // and a jump to a saved location never requires laying out the preceding book.
-private const val sectionSize = 64
+internal const val sectionSize = 64
 
-internal class PaperSection(blocks: List<String>, val first: Int) {
-    val end = minOf(first + sectionSize, blocks.size)
+internal class PaperSection(private val blocks: List<String>, val first: Int, joins: List<String>? = null,
+                            val end: Int = minOf(first + sectionSize, blocks.size)) {
     private val starts = IntArray(end - first)
     val content = buildString {
         for (i in first until end) {
-            if (i != first) append('\n')
+            if (i != first) append(joins?.get(i) ?: "\n")
             starts[i - first] = length
             append(blocks[i])
         }
@@ -44,13 +41,14 @@ internal class PaperSection(blocks: List<String>, val first: Int) {
 
     fun position(block: Int, offset: Int): Int {
         val i = block - first
-        val last = if (i == starts.lastIndex) content.lastIndex else starts[i + 1] - 2
+        val last = starts[i] + blocks[block].lastIndex
         return minOf(starts[i] + offset, last)
     }
 
     fun anchor(start: Int, count: Int): ReadingPoint {
         val i = starts.indexOfLast { it <= start }
-        return paperPoint(first + i, count).copy(offset = start - starts[i])
+        val offset = minOf(start - starts[i], blocks[first + i].lastIndex)
+        return paperPoint(first + i, count).copy(offset = offset)
     }
 }
 
@@ -79,117 +77,221 @@ internal fun pageStarts(lines: Int, height: Int, top: (Int) -> Float, bottom: (I
 }
 
 private class MeasuredSection(val section: PaperSection, val layout: TextLayoutResult,
-                              height: Int, val count: Int) {
-    val pages = pageStarts(layout.lineCount, height, layout::getLineTop, layout::getLineBottom, section.end < count)
+                              height: Int, val count: Int, gap: Float) {
+    val extra = FloatArray(layout.lineCount).also { y ->
+        for (i in 1 until y.size) {
+            val start = layout.getLineStart(i)
+            y[i] = y[i - 1] + if (start > 0 && section.content[start - 1] == '\n') gap else 0f
+        }
+    }
+    fun top(line: Int) = layout.getLineTop(line) + extra[line]
+    fun bottom(line: Int) = layout.getLineBottom(line) + extra[line]
+    val pages = pageStarts(layout.lineCount, height, ::top, ::bottom, section.end < count)
 
-    fun pointAt(page: Int): ReadingPoint =
-        if (page == pages.lastIndex && section.end == count) paperPoint(count - 1, count, finished = true)
-        else section.anchor(layout.getLineStart(pages[page]), count)
+    fun pointAt(page: Int, columns: Int): ReadingPoint =
+        section.anchor(layout.getLineStart(pages[page]), count).let {
+            if (page + columns >= pages.size && section.end == count) it.copy(percent = 100) else it
+        }
+}
+
+internal class ClearCadence {
+    private var previous = 0
+    private var count = 0
+
+    fun reset() { count = 0 }
+    fun turned(interval: Int): Boolean {
+        if (previous != interval) reset()
+        previous = interval
+        if (interval <= 0 || interval !in clearIntervals) return false
+        if (++count < interval) return false
+        reset()
+        return true
+    }
 }
 
 // Restrict the vendor override to the reader's view, never change a system-wide
 // refresh mode. Older firmware can lack some or all of these operations.
-private class PaperRefresh(private val view: View) {
+internal class PaperRefresh(private val view: View) {
+    private val cadence = ClearCadence()
+    private val automatic = Runnable {
+        if (view.isShown && view.hasWindowFocus()) refresh()
+    }
     private val previous = runCatching { EpdController.getViewDefaultUpdateMode(view) }.getOrNull()
     private val applied = runCatching {
         val regal = runCatching { EpdController.supportRegal() }.getOrDefault(false)
-        val mode = if (regal && EpdController.setViewDefaultUpdateMode(view, UpdateMode.REGAL)) "REGAL"
-            else if (EpdController.setViewDefaultUpdateMode(view, UpdateMode.GU)) "GU" else "default"
+        fun apply(mode: UpdateMode) = runCatching { EpdController.setViewDefaultUpdateMode(view, mode) }.getOrDefault(false)
+        val mode = if (regal && apply(UpdateMode.REGAL)) "REGAL" else if (apply(UpdateMode.GU)) "GU" else "default"
         Log.d("PaperReader", "View refresh mode: $mode")
         mode != "default"
     }.getOrDefault(false)
 
-    fun clear() {
+    private fun refresh() {
         runCatching { EpdController.refreshScreen(view, UpdateMode.GC) }
             .onFailure { view.invalidate() }
     }
 
-    fun restore() {
-        if (applied) runCatching {
-            if (previous == null || !EpdController.setViewDefaultUpdateMode(view, previous))
-                EpdController.resetViewUpdateMode(view)
+    fun clear() {
+        view.removeCallbacks(automatic)
+        cadence.reset()
+        refresh()
+    }
+
+    fun turned(interval: Int) {
+        if (cadence.turned(interval)) {
+            view.removeCallbacks(automatic)
+            view.postOnAnimationDelayed(automatic, 80)
         }
     }
-}
 
-@Composable
-private fun RowScope.PageButton(label: String, enabled: Boolean, click: () -> Unit) {
-    Box(Modifier.weight(1f).heightIn(min = 52.dp)
-        .clickable(remember { MutableInteractionSource() }, indication = null, enabled = enabled,
-            role = Role.Button, onClick = click), contentAlignment = Alignment.Center) {
-        Text(label, color = if (enabled) Color.Black else Color.Gray)
+    fun restore() {
+        view.removeCallbacks(automatic)
+        if (!applied) return
+        val restored = previous != null && runCatching {
+            EpdController.setViewDefaultUpdateMode(view, previous)
+        }.getOrDefault(false)
+        if (!restored) runCatching { EpdController.resetViewUpdateMode(view) }
     }
 }
 
 @Composable
-internal fun PaperReader(blocks: List<String>, point: ReadingPoint?, dialog: Boolean, onyx: Boolean,
-                         modifier: Modifier, save: (ReadingPoint) -> Unit) {
+internal fun rememberRefresh(onyx: Boolean): PaperRefresh? {
     val view = LocalView.current
-    val activity = LocalActivity.current as? MainActivity
     var refresh by remember { mutableStateOf<PaperRefresh?>(null) }
     DisposableEffect(view, onyx) {
         val controller = if (onyx) runCatching { PaperRefresh(view) }.getOrNull() else null
         refresh = controller
         onDispose { controller?.restore() }
     }
-    val measurer = rememberTextMeasurer(cacheSize = 2)
-    val style = remember { TextStyle(color = Color.Black, fontSize = 19.sp, lineHeight = 32.sp) }
-    val block = point.index(blocks.size)
-    val first = block / sectionSize * sectionSize
-    val section = remember(blocks, first) { PaperSection(blocks, first) }
-    BoxWithConstraints(modifier.fillMaxWidth()) {
-        val padding = 18.dp
-        val footer = 54.dp
-        val inset = with(LocalDensity.current) { padding.roundToPx() * 2 }
-        val width = (constraints.maxWidth - inset).coerceAtLeast(1)
-        val height = (constraints.maxHeight - with(LocalDensity.current) { footer.roundToPx() } - inset).coerceAtLeast(1)
-        fun layoutOf(part: PaperSection) =
-            measurer.measure(part.content, style, constraints = Constraints(maxWidth = width))
-        val layout = layoutOf(section)
-        val measured = remember(section, layout, height) { MeasuredSection(section, layout, height, blocks.size) }
+    return refresh
+}
+
+@Composable
+internal fun Modifier.readerInput(dialog: Boolean, turn: (Boolean) -> Unit, toggle: () -> Unit): Modifier {
+    val activity = LocalActivity.current as? MainActivity
+    val paper = LocalPaper.current
+    val latestTurn by rememberUpdatedState(turn)
+    val latestToggle by rememberUpdatedState(toggle)
+    DisposableEffect(activity, dialog, paper) {
+        activity?.paperReader = paper && !dialog
+        activity?.turnPage = if (dialog) null else { forward -> latestTurn(forward) }
+        onDispose {
+            activity?.turnPage = null
+            activity?.paperReader = false
+        }
+    }
+    if (dialog) return this
+    return pointerInput(Unit) {
+        detectTapGestures { tap ->
+            when {
+                tap.x < size.width * .3f -> latestTurn(false)
+                tap.x > size.width * .7f -> latestTurn(true)
+                else -> latestToggle()
+            }
+        }
+    }.semantics { onClick("显示或隐藏阅读工具") { latestToggle(); true } }
+}
+
+internal fun ReaderStyle.textStyle(color: androidx.compose.ui.graphics.Color) =
+    TextStyle(color = color, fontSize = size.sp, lineHeight = (size + leading).sp)
+
+@Composable
+internal fun annotatedSection(document: ReaderDocument, section: PaperSection, hit: ReaderHit?): AnnotatedString {
+    val bg = palette.primary
+    val fg = palette.onPrimary
+    return remember(section, hit, bg, fg) {
+        buildAnnotatedString {
+            append(section.content)
+            if (hit != null) {
+                val start = document.absolute(hit.point) - document.absolute(document.point(section.first))
+                val end = minOf(length, start + hit.length)
+                if (end > maxOf(0, start)) addStyle(SpanStyle(color = fg, background = bg), maxOf(0, start), end)
+            }
+        }
+    }
+}
+
+internal fun pageColumns(wide: Boolean, width: Float, height: Float, margin: Int, font: Float): Int =
+    if (wide && width >= 840 && width > height && width - margin * 2 - 32 >= 32 * font) 2 else 1
+
+internal data class Spread(val section: Int, val page: Int) {
+    fun move(forward: Boolean, columns: Int, total: Int, pages: (Int) -> Int): Spread? {
+        val next = page + if (forward) columns else -columns
+        if (next in 0 until pages(section)) return copy(page = next)
+        val adjacent = section + if (forward) 1 else -1
+        if (adjacent !in 0 until total) return null
+        return Spread(adjacent, if (forward) 0 else (pages(adjacent) - 1) / columns * columns)
+    }
+}
+
+@Composable
+internal fun PaperReader(document: ReaderDocument, point: ReadingPoint?, dialog: Boolean, style: ReaderStyle,
+                         hit: ReaderHit?, toggle: () -> Unit, save: (ReadingPoint) -> Unit) {
+    val blocks = document.blocks
+    val measurer = rememberTextMeasurer(cacheSize = 3)
+    val textStyle = style.textStyle(palette.onSurface)
+    val position = document.locate(point)
+    val block = requireNotNull(position.block)
+    val index = document.section(block)
+    val section = remember(document, index) { document.sectionAt(index) }
+    val annotated = annotatedSection(document, section, hit)
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val density = LocalDensity.current
+        val font = with(density) { style.size.sp.toDp().value }
+        val columns = pageColumns(style.widePages, maxWidth.value, maxHeight.value, style.margin, font)
+        val gutter = if (columns == 2) 32.dp else 0.dp
+        val padding = maxOf(style.margin.dp, (maxWidth - 740.dp * columns - gutter) / 2)
+        val gap = with(density) { style.gap.dp.toPx() }
+        val vertical = minOf(14.dp, maxHeight / 12)
+        val center = with(density) { gutter.roundToPx() }
+        val width = ((constraints.maxWidth - with(density) { padding.roundToPx() * 2 } - center) / columns).coerceAtLeast(1)
+        val height = (constraints.maxHeight - with(density) { vertical.roundToPx() * 2 }).coerceAtLeast(1)
+        fun measure(part: PaperSection, text: AnnotatedString): MeasuredSection {
+            val layout = measurer.measure(text, textStyle, constraints = Constraints(maxWidth = width))
+            return MeasuredSection(part, layout, height, blocks.size, gap)
+        }
+        val measured = remember(section, annotated, textStyle, width, height, gap, measurer) { measure(section, annotated) }
+        val layout = measured.layout
         val pages = measured.pages
-        val offset = if (point?.percent == 100) section.content.lastIndex
-            else section.position(block, point?.offset ?: 0)
-        val line = layout.getLineForOffset(offset)
-        val page = pages.indexOfLast { it <= line }
+        val line = layout.getLineForOffset(section.position(block, position.offset))
+        val page = pages.indexOfLast { it <= line } / columns * columns
         val start = layout.getLineStart(pages[page])
-        val limit = pages.getOrNull(page + 1) ?: layout.lineCount
-        val end = layout.getLineEnd(limit - 1)
-        val top = layout.getLineTop(pages[page])
-        val bottom = layout.getLineBottom(limit - 1)
-        val canBack = page > 0 || first > 0
-        val canNext = page < pages.lastIndex || section.end < blocks.size
-        fun turn(forward: Boolean) {
-            if (dialog || !(if (forward) canNext else canBack)) return
-            val next = if (forward) page + 1 else page - 1
-            val target = if (next in pages.indices) measured.pointAt(next) else {
-                val part = PaperSection(blocks, if (forward) section.end else first - sectionSize)
-                val neighbor = MeasuredSection(part, layoutOf(part), height, blocks.size)
-                neighbor.pointAt(if (forward) 0 else neighbor.pages.lastIndex)
-            }
-            save(target)
+        val end = layout.getLineEnd((pages.getOrNull(page + columns) ?: layout.lineCount) - 1)
+        // Multiple hardware releases can arrive before the next composition on a slow panel.
+        // Keep advancing from the last requested spread until the new layout is committed.
+        var cursor = Spread(index, page)
+        var active = measured
+        fun partAt(i: Int): MeasuredSection {
+            if (i == index) return measured
+            if (active.section.first == document.sections[i]) return active
+            val part = document.sectionAt(i)
+            return measure(part, AnnotatedString(part.content)).also { active = it }
         }
-        // Install the closure from the latest committed layout, including after
-        // touch turns, a change of section or a manual progress jump.
-        SideEffect {
-            activity?.turnPage = if (dialog) null else { forward -> turn(forward) }
-        }
-        DisposableEffect(activity) {
-            onDispose { activity?.turnPage = null }
-        }
-        // Draw exactly the measured lines without re-wrapping or a scrolling phase.
-        Canvas(Modifier.fillMaxSize().padding(bottom = footer).padding(padding)
+        val input = Modifier.readerInput(dialog, turn = turn@{ forward ->
+            val next = cursor.move(forward, columns, document.sections.size) { partAt(it).pages.size } ?: return@turn
+            cursor = next
+            save(partAt(next.section).pointAt(next.page, columns))
+        }, toggle = toggle)
+        val divider = palette.outlineVariant
+        Canvas(Modifier.fillMaxSize().then(input).padding(padding, vertical)
             .semantics { text = AnnotatedString(section.content.substring(start, end)) }) {
-            clipRect(bottom = minOf(size.height, bottom - top)) {
-                drawText(layout, topLeft = Offset(0f, -top))
-            }
-        }
-        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(footer)) {
-            HorizontalDivider()
-            Row(Modifier.fillMaxSize()) {
-                PageButton("上一屏", canBack) { turn(false) }
-                refresh?.let { PageButton("清屏", true, it::clear) }
-                PageButton("下一屏", canNext) { turn(true) }
+            if (columns == 2) drawLine(divider, Offset(size.width / 2, 0f), Offset(size.width / 2, size.height))
+            repeat(columns) { column ->
+                val p = page + column
+                if (p >= pages.size) return@repeat
+                val top = measured.top(pages[p])
+                val limit = pages.getOrNull(p + 1) ?: layout.lineCount
+                translate(left = column * (width + center).toFloat()) {
+                    var i = pages[p]
+                    while (i < limit) {
+                        var last = i
+                        while (last + 1 < limit && measured.extra[last + 1] == measured.extra[i]) last++
+                        clipRect(top = measured.top(i) - top, right = width.toFloat(),
+                            bottom = minOf(size.height, measured.bottom(last) - top)) {
+                            drawText(layout, topLeft = Offset(0f, measured.extra[i] - top))
+                        }
+                        i = last + 1
+                    }
+                }
             }
         }
     }

@@ -1,5 +1,7 @@
 package org.zlibraryno.mobile
 
+import android.view.KeyEvent
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
@@ -32,6 +34,51 @@ internal fun paperDevice(vararg names: String) = names.any {
 
 internal val LocalPaper = staticCompositionLocalOf { false }
 
+internal val clearIntervals = listOf(0, 5, 10, 20)
+
+internal data class InkControls(val volume: Boolean = false, val arrows: Boolean = false,
+                                val reverse: Boolean = false, val interval: Int = 0) {
+    fun direction(code: Int, paper: Boolean): Boolean? {
+        val normal = pageDirection(code, paper && volume) ?: if (paper && arrows) when (code) {
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_UP -> false
+            KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_DOWN -> true
+            else -> null
+        } else null
+        return normal?.let { if (paper && reverse) !it else it }
+    }
+}
+
+@Composable
+internal fun InkSettings(model: LibraryModel) {
+    val controls = model.inkControls
+    @Composable fun option(label: String, checked: Boolean, change: (Boolean) -> InkControls) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, role = Role.Switch,
+            onValueChange = { model.changeInkControls(change(it)) }), verticalAlignment = Alignment.CenterVertically) {
+            Text(label, Modifier.weight(1f))
+            Switch(checked, null)
+        }
+    }
+    option("用音量键翻页", controls.volume) { controls.copy(volume = it) }
+    option("用方向键翻页", controls.arrows) { controls.copy(arrows = it) }
+    option("反转实体翻页键", controls.reverse) { controls.copy(reverse = it) }
+    if (model.app.inkDevice) {
+        Text("分页清屏频率", fontWeight = FontWeight.SemiBold)
+        Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            for (step in clearIntervals) {
+                val active = controls.interval == step
+                Box(Modifier.weight(1f).heightIn(min = 48.dp)
+                    .background(if (active) palette.primary else palette.surfaceContainer, RoundedCornerShape(8.dp))
+                    .selectable(active, role = Role.RadioButton) { model.changeInkControls(controls.copy(interval = step)) },
+                    contentAlignment = Alignment.Center) {
+                    Text(if (step == 0) "手动" else "每 $step 屏", fontSize = 13.sp,
+                        color = if (active) palette.onPrimary else palette.onSurface)
+                }
+            }
+        }
+        Muted("清屏可能短暂闪烁。仅在本机墨水屏分页阅读时自动清屏。")
+    }
+}
+
 internal fun paperColors() = lightColorScheme(
     primary = Color.Black, onPrimary = Color.White, primaryContainer = Color.Black,
     onPrimaryContainer = Color.White, secondary = Color.Black, onSecondary = Color.White,
@@ -62,12 +109,8 @@ internal fun DisplaySettings(model: LibraryModel) {
             }
         }
         if (model.paper) {
-            Muted("启动时进入书库。纯文字阅读支持屏幕按钮和翻页键。")
-            Row(Modifier.fillMaxWidth().toggleable(model.volumePages, role = Role.Switch,
-                onValueChange = model::changeVolumePages), verticalAlignment = Alignment.CenterVertically) {
-                Text("用音量键翻页", Modifier.weight(1f))
-                Switch(model.volumePages, null)
-            }
+            Muted("以下按键设置只在墨水屏阅读正文时生效。")
+            InkSettings(model)
         } else if (model.app.displayMode == DisplayMode.AUTO) {
             Muted("自动识别 BOOX，其他设备跟随系统明暗主题。")
         }

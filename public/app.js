@@ -74,6 +74,7 @@ function setDisabled(selector, disabled) {
 }
 function syncControls() {
   textBooklist.syncControls();
+  syncSettingsButtons();
   setDisabled('#delete-selected-batches', !state.batchSelected.size);
   setDisabled('#clear-selected-queue', !state.queueSelected.size);
   if (state.app) { setDisabled('#pause-queue', state.app.queue.paused && !queueStatusCount(state.app.queue, 'running') && !(state.app.queue.autoPause?.kind === 'quota' && !state.app.queue.autoPause.manual && state.app.queue.quotaRecovery?.enabled)); setDisabled('#resume-queue', queueResumeState(state.app.queue).disabled); }
@@ -89,7 +90,13 @@ function notifyAiSettings() {
   document.dispatchEvent(new CustomEvent('zlib:ai-settings-change', { detail: { section: active?.dataset.aiSettings ?? null } }));
 }
 
+let conversionOrigin = 'library';
+document.addEventListener('zlib:show-conversion', () => view('conversion'));
+document.addEventListener('zlib:exit-conversion', () => view(conversionOrigin));
+
 function view(name) {
+  const previous = $('.nav.active')?.dataset.view;
+  if (name === 'conversion' && previous !== name) conversionOrigin = previous || 'library';
   const aiWasVisible = !aiSettingsView.hidden;
   const searchWasVisible = !$('#view-search').hidden;
   if (searchWasVisible && name !== 'search') saveSearchTabView();
@@ -102,6 +109,9 @@ function view(name) {
     if (current) el.setAttribute('aria-current', 'page');
     else el.removeAttribute('aria-current');
   });
+  if (previous !== name && (name === 'conversion' || previous === 'conversion')) {
+    document.dispatchEvent(new Event(name === 'conversion' ? 'zlib:conversion-enter' : 'zlib:conversion-leave'));
+  }
   if (name === 'queue' && state.app) renderQueue(state.app.queue);
   if (name === 'search' && !searchWasVisible) window.scrollTo(0, activeSearchTab().scrollY);
   if (name === 'booklist' && state.app) {
@@ -932,7 +942,7 @@ const sessionLabels = {
   'not-open': { label: '待检查账号', tone: 'neutral', detail: '请先打开专用浏览器，完成登录后返回这里。' },
   busy: { label: '待检查账号', tone: 'neutral', detail: '专用浏览器正在处理任务，稍后会重新检查。' },
   unconfirmed: { label: '待检查账号', tone: 'neutral', detail: '在专用浏览器中登录后返回应用，可在账号设置中检查登录状态。' },
-  'site-unverified': { label: '站点待核验', tone: 'attention', detail: '请在账号与站点核对当前地址。' },
+  'site-unverified': { label: '站点待核验', tone: 'attention', detail: '请在「账号」核对当前地址。' },
   demo: { label: '演示模式', tone: 'neutral', detail: '演示模式可直接体验界面。' },
   disconnected: { label: '服务连接异常', tone: 'error', detail: '无法连接本地服务，请重新打开应用。' },
 };
@@ -954,7 +964,7 @@ function renderSidebarStatus() {
   const needsLogin = action === 'login' || key === 'not-open' || key === 'unconfirmed' || key === 'unreachable';
   loginButton.hidden = !needsLogin;
   if (!pendingButtons.has(loginButton)) loginButton.textContent = key === 'verification' ? '前往验证' : '登录账号';
-  sidebarStatus.title = detail + ' 查看账号与站点';
+  sidebarStatus.title = detail + ' 查看账号';
   const accountLabel = key === 'logged-in' ? '已登录' : label;
   const accountText = `账号状态 · ${accountLabel}`;
   if (settingsAccountStatus.textContent !== accountText) settingsAccountStatus.textContent = accountText;
@@ -986,7 +996,7 @@ function checkAccount({ force = false, manual = false } = {}) {
     renderSidebarStatus();
   }
   const promise = api('browser/session', undefined, AbortSignal.timeout(5000))
-    .then(result => manual && result.status === 'not-open' && revision === sessionRevision
+    .then(result => manual && ['not-open', 'no-page', 'unreachable'].includes(result.status) && revision === sessionRevision
       ? api('browser/session', {}, AbortSignal.timeout(30000)) : result)
     .then(({ status }) => {
       if (revision !== sessionRevision) return;
@@ -1508,12 +1518,28 @@ function updateBatchSelection() {
   $('#select-all-batches').indeterminate = !!selected.size && selected.size < batches.length;
 }
 
+// The queue can broadcast its new state before both journal files are durable.
+// Keep settings submissions out of that window, including across page changes.
+let pendingQueueWrites = 0;
+function syncSettingsButtons() {
+  for (const selector of ['#settings-form', '#download-settings-form']) {
+    setDisabled(selector + ' button[type="submit"]', pendingQueueWrites > 0);
+  }
+}
+
+async function saveQueueAction(input) {
+  pendingQueueWrites++;
+  syncSettingsButtons();
+  try { await api('queue/action', input); }
+  finally { pendingQueueWrites--; syncSettingsButtons(); }
+}
+
 async function removeBatches(ids) {
   const selected = new Set(ids);
   const pending = state.app.queue.jobs.filter(job => ['queued', 'running'].includes(job.status)
     && job.sources?.some(source => selected.has(source.id))).length;
   if (pending && !confirm('移除 ' + ids.length + ' 个书单，其中有 ' + pending + ' 本未完成。没有其他有效来源的任务将取消，已下载文件会保留。确认继续？')) return;
-  await api('queue/action', { action: pending ? 'batch-cancel-delete' : 'batch-delete-selected', ids });
+  await saveQueueAction({ action: pending ? 'batch-cancel-delete' : 'batch-delete-selected', ids });
   for (const id of ids) state.batchSelected.delete(id);
   await refresh();
   toast('已移除 ' + ids.length + ' 条书单记录，已下载文件仍保留');
@@ -1677,7 +1703,7 @@ async function queueAction(action, id) {
     if (!await window.desktopLibrary?.revealDownloadedFile(id)) throw new Error('无法找到此下载文件，请检查文件是否已移动。');
     return;
   }
-  await api('queue/action', { action, id });
+  await saveQueueAction({ action, id });
   await refresh();
 }
 async function runQueueJobAction(button) {
@@ -1752,7 +1778,7 @@ $('#resume-queue').onclick = () => {
 };
 $('#clear-selected-queue').onclick = () => task($('#clear-selected-queue'), async () => {
   const ids = [...state.queueSelected];
-  await api('queue/action', { action: 'clear-selected', ids });
+  await saveQueueAction({ action: 'clear-selected', ids });
   for (const id of ids) state.queueSelected.delete(id);
   await refresh();
   toast(`已清理 ${ids.length} 条所选单本记录，本地文件仍保留`);
@@ -1764,6 +1790,7 @@ function bindSettingsForm(selector, readValues, applySaved, message) {
   form.onsubmit = event => {
     event.preventDefault();
     void task(button, async () => {
+      if (pendingQueueWrites) throw new Error('正在保存下载记录，请稍后重试。');
       const { settings } = await api('settings', readValues());
       invalidateSessionStatus();
       applySaved(settings);
@@ -1777,9 +1804,28 @@ function bindSettingsForm(selector, readValues, applySaved, message) {
 const siteInput = $('#site-url');
 const siteCheck = $('#site-check');
 const siteRegistryRefresh = $('#site-registry-refresh');
+const siteProbe = $('#site-probe');
+const siteChoice = $('#site-choice');
+let lastSiteCheck;
 let siteCheckRevision = 0;
 
 function showSiteCheck(result) {
+  lastSiteCheck = result;
+  siteProbe.hidden = result?.status !== 'verified';
+  $('#site-network').textContent = result?.network || '';
+  $('#site-version').textContent = result?.version && result.status !== 'demo'
+    ? '名单 v' + result.version + ' · 到期日 ' + result.expiresAt : '';
+  const choices = result?.alternatives || [];
+  $('#site-alternatives').hidden = !choices.length || result.status === 'verified';
+  siteChoice.replaceChildren(new Option('选择地址…', ''), ...choices.map(url => new Option(url, url)));
+  const review = $('#site-review');
+  review.hidden = result?.status !== 'unknown';
+  review.removeAttribute('href');
+  if (!review.hidden) {
+    const query = new URLSearchParams({ title: '申请核验站点 ' + result.origin,
+      body: '站点首页 ' + result.origin + '\n\n请补充官方公告链接。此内容将公开，请勿填写账号、密码或私人链接。' });
+    review.href = 'https://github.com/lyx5710317/zlibrary-no-public/issues/new?' + query;
+  }
   const status = $('#site-check-result');
   status.dataset.status = result?.status || '';
   const normalizedOrigin = result?.status === 'suspicious' ? result.origin : '';
@@ -1794,32 +1840,47 @@ siteInput.oninput = () => {
   siteCheckRevision++;
   showSiteCheck();
 };
-for (const [button, route] of [[siteCheck, 'site/check'], [siteRegistryRefresh, 'site/refresh']]) {
+siteChoice.onchange = () => {
+  if (!siteChoice.value) return;
+  siteInput.value = siteChoice.value;
+  siteInput.oninput();
+  siteCheck.click();
+};
+for (const [button, route] of [[siteCheck, 'site/check'], [siteRegistryRefresh, 'site/refresh'], [siteProbe, 'site/probe']]) {
   button.onclick = () => task(button, async () => {
     const revision = ++siteCheckRevision;
-    const response = await api(route, { site: siteInput.value });
+    let response;
+    try {
+      response = await api(route, { site: siteInput.value });
+    } catch (error) {
+      if (revision === siteCheckRevision) $('#site-network').textContent = error.message;
+      throw error;
+    }
     if (revision === siteCheckRevision) showSiteCheck(response.result || response);
     if (response.active) {
       invalidateSessionStatus();
       await refresh();
-      toast('已检查站点名单');
+      toast('已检查站点名单 · v' + response.active.version);
     }
   });
 }
 
 bindSettingsForm('#settings-form', () => ({
   site: siteInput.value,
+  autoUpdateSites: $('#site-auto').checked,
   browser: $('#browser-choice').value,
   browserMode: $('#browser-mode').value,
   restoreSessionOnStart: $('#restore-session-on-start').value === 'on',
 }), settings => {
   siteInput.value = settings.site;
+  $('#site-auto').checked = !!settings.autoUpdateSites;
+  showSiteCheck();
   siteCheckRevision++;
   $('#browser-choice').value = settings.browser;
   $('#browser-mode').value = settings.browserMode;
   $('#restore-session-on-start').value = settings.restoreSessionOnStart ? 'on' : 'off';
   resetAllSearchResults();
-}, '账号与站点设置已保存');
+}, '账号设置已保存');
 
 bindSettingsForm('#download-settings-form', () => ({
   downloadDirectory: $('#download-directory-input').value,
@@ -1942,7 +2003,13 @@ async function readState() {
       if (closedAfterLogin) { sessionStatus = 'saved'; renderSidebarStatus(); }
     }
     if (first) { $('#site-url').value = data.settings.site; $('#browser-choice').value = data.settings.browser || 'chrome'; $('#browser-mode').value = data.settings.browserMode || 'background'; $('#restore-session-on-start').value = data.settings.restoreSessionOnStart ? 'on' : 'off'; $('#download-directory-input').value = data.settings.downloadDirectory || data.directory; $('#download-concurrency').value = data.settings.downloadConcurrency || 2; }
-    if (siteInput.value === data.settings.site) showSiteCheck(data.siteTrust);
+    if (first) $('#site-auto').checked = !!data.settings.autoUpdateSites;
+    if (siteInput.value === data.settings.site && (!lastSiteCheck || lastSiteCheck.origin !== data.siteTrust?.origin ||
+        lastSiteCheck.version !== data.siteTrust?.version || lastSiteCheck.status !== data.siteTrust?.status)) showSiteCheck(data.siteTrust);
+    else if (lastSiteCheck && data.siteTrust?.version && (lastSiteCheck.version !== data.siteTrust.version ||
+        (data.siteTrust.status === 'expired' && lastSiteCheck.status !== 'expired'))) {
+      siteCheck.click();
+    }
     if (first) { $('#quota-auto-resume').value = data.settings.quotaAutoResume ? 'on' : 'off'; $('#quota-check-minutes').value = data.settings.quotaCheckMinutes || 30; }
     $('#download-directory').textContent = data.directory;
     if (first && !linkStale && data.websiteBooklist) $('#website-booklist-url').value = data.websiteBooklist.url;
@@ -2000,8 +2067,13 @@ events.addEventListener('webdav', event => {
 });
 events.addEventListener('mcp-activity', () => window.dispatchEvent(new Event('mcp:activity')));
 events.addEventListener('booklist', event => { if (state.app) acceptWebsiteBooklist(JSON.parse(event.data)); });
+let returnTimer;
 function checkOnReturn() {
-  void refresh().then(() => checkAccount({ force: true }));
+  // Windows can emit both visibilitychange and focus for the same activation.
+  clearTimeout(returnTimer);
+  returnTimer = setTimeout(() => {
+    if (!document.hidden) void refresh(false).then(() => checkAccount({ force: true }));
+  }, 100);
 }
 window.addEventListener('focus', checkOnReturn);
 events.addEventListener('account-session', checkOnReturn);

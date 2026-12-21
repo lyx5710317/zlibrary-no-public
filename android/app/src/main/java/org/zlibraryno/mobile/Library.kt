@@ -59,8 +59,9 @@ interface LibraryDao {
     @Upsert suspend fun put(entry: Entry)
     @Upsert suspend fun putAll(entries: List<Entry>)
 
-    @Query("SELECT * FROM books WHERE status='SAVED' AND (fingerprint=:hash OR id=:legacy OR uri=:uri) LIMIT 1")
-    suspend fun match(hash: String, legacy: String, uri: String): Entry?
+    @Query("SELECT * FROM books WHERE status='SAVED' AND (:exclude IS NULL OR id!=:exclude) " +
+        "AND (fingerprint=:hash OR id=:legacy OR uri=:uri) LIMIT 1")
+    suspend fun match(hash: String, legacy: String, uri: String, exclude: String? = null): Entry?
 
     @Query("UPDATE books SET opened=:time WHERE id=:id AND status='SAVED'")
     suspend fun markOpened(id: String, time: Long)
@@ -72,8 +73,20 @@ interface LibraryDao {
         "WHERE id=:id AND uri=:uri AND status='SAVED' AND fingerprint IS NULL")
     suspend fun index(id: String, uri: String, hash: String, title: String, author: String, cover: String)
 
-    @Query("DELETE FROM books WHERE id=:id AND status NOT IN ('RUNNING','WAITING')")
-    suspend fun remove(id: String)
+    @Query("DELETE FROM books WHERE id=:id AND added=:added AND status=:status AND status NOT IN ('RUNNING','WAITING','SAVED')")
+    suspend fun removeTask(id: String, added: Long, status: Status): Int
+
+    @Query("SELECT COUNT(*) FROM books WHERE uri=:uri")
+    suspend fun uriReferences(uri: String): Int
+
+    @Query("SELECT * FROM books WHERE status='SAVED' AND id IN (:ids)")
+    suspend fun savedById(ids: List<String>): List<Entry>
+
+    @Query("DELETE FROM books WHERE status='SAVED' AND id IN (:ids)")
+    suspend fun removeSaved(ids: List<String>): Int
+
+    @Query("SELECT DISTINCT uri FROM books WHERE uri IS NOT NULL AND uri IN (:uris)")
+    suspend fun retainedUris(uris: List<String>): List<String>
 
     @Query("SELECT * FROM books WHERE status IN ('WAITING','RUNNING')")
     suspend fun unfinished(): List<Entry>
@@ -85,6 +98,10 @@ interface LibraryDao {
         "AND id LIKE 'dav-%' AND status IN ('WAITING','RUNNING')")
     suspend fun pauseNetwork(ids: List<String>, reason: String)
 
+    @Query("UPDATE books SET status='PAUSED', error='' WHERE id IN (:ids) " +
+        "AND id LIKE 'dav-%' AND status='WAITING'")
+    suspend fun pauseCloudWaiting(ids: List<String>): Int
+
     @Query("SELECT id FROM books WHERE status='NETWORK_PAUSED'")
     fun networkPausedIds(): Flow<List<String>>
 
@@ -93,6 +110,11 @@ interface LibraryDao {
 
     @Query("UPDATE books SET status='CANCELLED', error='' WHERE id=:id AND status='WAITING'")
     suspend fun cancelWaiting(id: String)
+
+    // A delayed failure must never recreate a removed row or overwrite a retry.
+    @Query("UPDATE books SET status=:next, error=:message, httpStatus=:code, uri=NULL, fingerprint=NULL " +
+        "WHERE id=:id AND added=:added AND status IN ('WAITING','RUNNING')")
+    suspend fun finishUnpublished(id: String, added: Long, next: Status, message: String, code: Int? = null): Int
 }
 
 @Database(entities = [Entry::class], version = 4, exportSchema = false)
@@ -114,9 +136,12 @@ class LibraryApp : Application() {
         prefs.edit { putString("displayMode", mode.name) }
     }
     internal fun progressInterval(normal: Long) = if (paper) 1500L else normal
-    val client = OkHttpClient.Builder()
-        .followRedirects(false).followSslRedirects(false)
-        .connectTimeout(15, TimeUnit.SECONDS).readTimeout(45, TimeUnit.SECONDS).build()
+    val client by lazy {
+        OkHttpClient.Builder()
+            .followRedirects(false).followSslRedirects(false)
+            .connectTimeout(15, TimeUnit.SECONDS).readTimeout(45, TimeUnit.SECONDS).build()
+    }
+    internal val searchCache by lazy { SearchCache(this) }
     // A dropped connection must not spend another download request automatically.
     val fileClient by lazy { client.newBuilder().retryOnConnectionFailure(false).build() }
     val registry by lazy { SiteRegistry(this) }

@@ -20,7 +20,8 @@ data class CloudItem(val name: String, val bytes: Long, val etag: String, val di
 
 private val manifestName = Regex("""(\d{13})-(m?c?d?j?)-([a-f0-9]{64})\.json""")
 private const val maxBooks = 3000
-private fun String.clean() = replace(Regex("""[\p{Cc}\p{Cf}]"""), " ").trim().take(500)
+private val controlCharacters = Regex("""[\p{Cc}\p{Cf}]""")
+private fun String.clean() = replace(controlCharacters, " ").trim().take(500)
 
 internal fun cloudItem(config: DavConfig, dir: File, info: JSONObject): CloudItem {
     val name = info.getString("name")
@@ -57,9 +58,99 @@ private fun atomic(file: File, data: ByteArray) {
     } finally { tmp.delete() }
 }
 
+internal data class CatalogChanges(val added: Int, val changed: Int, val removed: Int) {
+    fun summary() = listOfNotNull(
+        if (added > 0) "新增 $added" else null,
+        if (changed > 0) "更新 $changed" else null,
+        if (removed > 0) "移出 $removed" else null
+    ).joinToString(" · ").ifEmpty { "书目无变化" }
+}
+
+internal fun catalogChanges(previous: List<CloudItem>, next: List<CloudItem>): CatalogChanges {
+    val old = previous.associateByTo(hashMapOf()) { it.name }
+    var added = 0
+    var changed = 0
+    for (item in next) {
+        val before = old.remove(item.name)
+        if (before == null) added++ else if (before != item) changed++
+    }
+    return CatalogChanges(added, changed, old.size)
+}
+
+// A collection ETag is a hint. Some servers leave it unchanged after a child is added.
+// Bound staleness by the last actual PROPFIND, never by the most recent cache hit.
+private const val checkInterval = 24 * 60 * 60 * 1000L
+private const val maxSnapshots = 8
+private const val maxListingBytes = 4L * 1024 * 1024
+
+private class ManifestListings(private val file: File, full: Boolean, private val now: Long) {
+    private val previous = if (full || file.length() !in 65..maxListingBytes) null else runCatching {
+        // Verify the exact bytes on disk, independent of JSON object key order.
+        file.inputStream().use { input ->
+            val checksum = ByteArray(64)
+            require(input.read(checksum) == checksum.size)
+            val bytes = input.readBytes()
+            require(bytes.sha() == checksum.decodeToString())
+            JSONObject(bytes.decodeToString())
+        }
+    }.getOrNull()
+    private val next = JSONObject()
+    private var dirty = false
+
+    suspend fun names(dir: DavFile, fetch: suspend () -> List<DavFile>): List<String> {
+        val strong = strongTag.matches(dir.etag)
+        val row = previous?.optJSONObject(dir.name)
+        if (strong && row != null && row.optString("tag") == dir.etag &&
+            now - row.optLong("checked") in 0 until checkInterval) {
+            val entries = row.optJSONArray("names")
+            if (entries != null && entries.length() in 1..maxSnapshots) {
+                val names = List(entries.length()) { entries.optString(it) }
+                if (names.all(manifestName::matches)) {
+                    next.put(dir.name, row)
+                    return names
+                }
+            }
+        }
+        val names = fetch().filter { !it.folder && manifestName.matches(it.name) }.map { it.name }.sortedDescending()
+        if (strong && names.size in 1..maxSnapshots) {
+            next.put(dir.name, JSONObject().put("tag", dir.etag).put("checked", now).put("names", JSONArray(names)))
+            dirty = true
+        }
+        return names
+    }
+
+    fun save() {
+        if (next.length() == 0) {
+            file.delete()
+        } else if (dirty || previous?.length() != next.length()) {
+            val bytes = next.toString().toByteArray()
+            if (bytes.size + 64 > maxListingBytes) file.delete() else atomic(file, bytes.sha().toByteArray() + bytes)
+        }
+    }
+}
+
+// Collect only request counts. Never keep the remote paths, credentials or book names.
+internal class MeasuredCatalog(private val source: DavCatalogSource) : DavCatalogSource {
+    var directories = 0
+        private set
+    var assets = 0
+        private set
+    override suspend fun list(relative: String, children: Boolean): List<DavFile> {
+        directories++
+        return source.list(relative, children)
+    }
+    override suspend fun asset(relative: String, hash: String, limit: Int): ByteArray {
+        assets++
+        return source.asset(relative, hash, limit)
+    }
+    fun summary(elapsed: Long, full: Boolean): String =
+        (if (full) "完整核对" else "普通刷新") + " $elapsed 毫秒 · 目录 $directories 次 · 书目与封面 $assets 次"
+}
+
 internal class CloudCatalog(private val config: DavConfig, root: File) {
     private val cache = File(root, config.scope())
     private val index = File(cache, "index.json")
+    private val listings = File(cache, "manifest-listings.cache")
 
     fun read(): List<CloudItem> {
         if (!index.exists()) return emptyList()
@@ -68,7 +159,8 @@ internal class CloudCatalog(private val config: DavConfig, root: File) {
         return List(list.length()) { cloudItem(config, cache, list.getJSONObject(it)) }
     }
 
-    suspend fun refresh(client: DavCatalogSource, report: (Int, Int) -> Unit): List<CloudItem> {
+    suspend fun refresh(client: DavCatalogSource, full: Boolean = false, now: Long = System.currentTimeMillis(),
+                        report: (Int, Int) -> Unit): List<CloudItem> {
         val books = client.bookListing(config)
         if (books.size > maxBooks) throw Problem("书籍超过 3000 本，请按目录拆分后同步")
         val byName = books.associateBy { it.name }
@@ -77,6 +169,7 @@ internal class CloudCatalog(private val config: DavConfig, root: File) {
             client.list(manifests).filter { it.folder && davHash.matches(it.name) }
         } catch (e: DavMissing) { emptyList() }
         if (directories.size > maxBooks) throw Problem("清单数量过多，请按目录拆分后同步")
+        val hints = ManifestListings(listings, full, now)
         val kept = mutableSetOf<String>()
         var cacheBytes = 0L
         suspend fun cached(path: String, hash: String, limit: Int, ext: String): ByteArray {
@@ -105,20 +198,20 @@ internal class CloudCatalog(private val config: DavConfig, root: File) {
             currentCoroutineContext().ensureActive()
             report(i, total)
             val folder = "$manifests/" + dir.name
-            val snapshots = (try { client.list(folder) } catch (_: DavMissing) { emptyList() })
-                .filter { !it.folder && manifestName.matches(it.name) }
-                .sortedByDescending { it.name }
+            val snapshots = hints.names(dir) {
+                try { client.list(folder) } catch (_: DavMissing) { emptyList() }
+            }
             // Snapshots are immutable. A later export-only update need not contain earlier artwork.
             val pending = mutableSetOf('m')
             if (config.covers) pending.add('c')
             var identified = false
             var requests = 0
             for (entry in snapshots) {
-                val (time, flags, hash) = manifestName.matchEntire(entry.name)!!.destructured
+                val (time, flags, hash) = manifestName.matchEntire(entry)!!.destructured
                 if (identified && flags.none { it in pending }) continue
                 if (++requests > 32) break
                 val raw = try {
-                    cached("$folder/" + entry.name, hash, 16384, "json")
+                    cached("$folder/$entry", hash, 16384, "json")
                 } catch (_: DavMissing) {
                     // A snapshot can disappear between PROPFIND and GET. Try an older one.
                     continue
@@ -176,8 +269,12 @@ internal class CloudCatalog(private val config: DavConfig, root: File) {
             cloudItem(config, cache, info)
         }
         currentCoroutineContext().ensureActive()
-        atomic(index, JSONArray().apply { result.forEach { put(it.json()) } }.toString().toByteArray())
-        cache.listFiles()?.filter { it != index && it.name !in kept }?.forEach { it.delete() }
+        val bytes = JSONArray().apply { result.forEach { put(it.json()) } }.toString().toByteArray()
+        if (bytes.size > maxListingBytes || index.length() != bytes.size.toLong() ||
+            !index.readBytes().contentEquals(bytes)) atomic(index, bytes)
+        // Cache hints are optional. A full disk must not discard a successfully saved catalogue.
+        try { hints.save() } catch (_: java.io.IOException) { listings.delete() }
+        cache.listFiles()?.filter { it != index && it != listings && it.name !in kept }?.forEach { it.delete() }
         return result
     }
 

@@ -31,7 +31,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.Collator
 import java.util.Locale
 
@@ -72,11 +74,15 @@ data class ShelfFilter(val format: String = "", val source: ShelfSource = ShelfS
 data class ShelfOrder(val column: ShelfColumn = ShelfColumn.ADDED, val descending: Boolean = true) {
     fun select(next: ShelfColumn) = ShelfOrder(next, if (column == next) !descending else next == ShelfColumn.ADDED)
 
-    fun arrange(saved: List<Entry>, query: String): List<Entry> {
+    fun matching(saved: List<Entry>, query: String): List<Entry> {
         val key = query.trim()
-        val filtered = if (key.isEmpty()) saved else saved.filter { row ->
+        return if (key.isEmpty()) saved else saved.filter { row ->
             with(row.book) { title.contains(key, true) || author.contains(key, true) || format.contains(key, true) }
         }
+    }
+
+    fun arrange(saved: List<Entry>, query: String): List<Entry> {
+        val filtered = matching(saved, query)
         val collator = Collator.getInstance(Locale.CHINA)
         val order = when (column) {
             ShelfColumn.TITLE -> Comparator<Entry> { a, b -> collator.compare(a.book.title, b.book.title) }
@@ -87,6 +93,51 @@ data class ShelfOrder(val column: ShelfColumn = ShelfColumn.ADDED, val descendin
         val primary = if (descending) order.reversed() else order
         return filtered.sortedWith(primary.thenComparing { a, b -> collator.compare(a.book.title, b.book.title) }
             .thenBy { it.book.id })
+    }
+}
+
+internal class ShelfIndex(private val records: List<Entry>, private val cloud: List<CloudItem>?,
+                          private val order: ShelfOrder) {
+    class Result(val index: ShelfIndex, val query: String, val filter: ShelfFilter, val entries: List<Entry>,
+                 val available: Set<String>, val latest: Entry?)
+
+    val catalog by lazy { cloud.orEmpty().associateBy { it.book.id } }
+    private val badges = mutableMapOf<String, String>()
+    fun badge(entry: Entry) = badges[entry.book.id]
+
+    // Build once per source/order on a worker. Search only filters the already sorted rows.
+    private val sorted by lazy {
+        val saved = records.filter { it.status == Status.SAVED }
+        val shelf = if (cloud == null) saved else {
+            val savedByHash = saved.mapNotNull { row -> row.reservedHash()?.let { it to row } }.toMap()
+            val activeByHash = records.filter { it.status == Status.RUNNING || it.status == Status.WAITING }
+                .mapNotNull { row -> row.reservedHash()?.let { it to row } }.toMap()
+            val byId = records.associateBy { it.book.id }
+            catalog.values.map { item ->
+                val job = byId[item.book.id]
+                val copy = job?.takeIf { it.status == Status.SAVED } ?: savedByHash[item.localHash]
+                val status = copy?.status ?: activeByHash[item.localHash]?.status ?: job?.status
+                val badge = when (status) {
+                    Status.SAVED -> "已下载"
+                    Status.WAITING -> "排队中"
+                    Status.RUNNING -> "下载中"
+                    Status.PAUSED, Status.NETWORK_PAUSED -> "已暂停"
+                    Status.FAILED -> "下载失败"
+                    else -> null
+                }
+                if (badge != null) badges[item.book.id] = badge
+                val book = if (item.book.cover.isBlank() && copy != null) item.book.copy(cover = copy.book.cover) else item.book
+                Entry(book, added = item.date, uri = copy?.uri, opened = copy?.opened, status = status ?: Status.WAITING)
+            }
+        }
+        order.arrange(shelf, "")
+    }
+
+    fun prepare(query: String, filter: ShelfFilter): Result {
+        val entries = filter.applyTo(order.matching(sorted, query))
+        val available = if (cloud == null) entries.mapTo(linkedSetOf()) { it.book.id }
+            else availableBooks(entries.mapNotNull { catalog[it.book.id] }, records).mapTo(linkedSetOf()) { it.book.id }
+        return Result(this, query, filter, entries, available, recentBook(records, cloud != null, query, filter))
     }
 }
 
@@ -130,7 +181,7 @@ private fun ContinueReading(model: LibraryModel, row: Entry) {
     val digest = row.bookDigest
     val point = digest?.let(model.reading::load)
     val previous = digest?.let(model.reading::lastReader)
-    val builtIn = row.resumeInTextReader(previous, point)
+    val builtIn = model.preferText(row)
     val caption = when {
         builtIn -> point?.summary ?: "纯文字阅读"
         previous == null -> point?.summary ?: "最近打开"
@@ -158,42 +209,38 @@ private fun ContinueReading(model: LibraryModel, row: Entry) {
 
 @Composable
 fun ShelfPage(model: LibraryModel, records: List<Entry>, importFile: () -> Unit, requestNotifications: () -> Unit) {
-    val saved = remember(records) { records.filter { it.status == Status.SAVED } }
     val cloud = model.cloud
     val remote = cloud.visible
-    val catalog = remember(cloud.items) { cloud.items.associateBy { it.book.id } }
-    val local = remember(saved) { saved.mapNotNull { row -> row.fingerprint?.let { it to row } }.toMap() }
-    val stored = remember(saved) { saved.associateBy { it.book.id } }
-    val shelf = remember(saved, remote, catalog) {
-        if (!remote) saved else catalog.values.map { item ->
-            val copy = stored[item.book.id] ?: local[item.localHash]
-            val book = if (item.book.cover.isBlank() && copy != null) item.book.copy(cover = copy.book.cover) else item.book
-            Entry(book, added = item.date, uri = copy?.uri, opened = copy?.opened,
-                status = if (copy == null) Status.WAITING else Status.SAVED)
-        }
-    }
+    val items = if (remote) cloud.items else null
+    val count = remember(records) { records.count { it.status == Status.SAVED } }
+    val hasBooks = if (remote) !items.isNullOrEmpty() else count > 0
     val view = model.shelfView
     val order = model.shelfOrder
     val filter = if (remote) model.shelfFilter.copy(source = ShelfSource.ALL) else model.shelfFilter
-    val entries = remember(shelf, model.shelfQuery, order, filter) {
-        filter.applyTo(order.arrange(shelf, model.shelfQuery))
+    val query = model.shelfQuery
+    val index = remember(records, items, order) { ShelfIndex(records, items, order) }
+    var prepared by remember(remote, cloud.saved) { mutableStateOf<ShelfIndex.Result?>(null) }
+    LaunchedEffect(index, query, filter) {
+        prepared = withContext(Dispatchers.Default) { index.prepare(query, filter) }
     }
-    val latest = remember(saved, remote, model.shelfQuery, filter) {
-        recentBook(saved, remote, model.shelfQuery, filter)
-    }
+    val result = prepared
+    val ready = result != null && result.index === index && result.query == query && result.filter == filter
+    val entries = result?.entries.orEmpty()
+    val latest = result?.latest
     var filtersOpen by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val available = remember(entries, catalog, records, remote) {
-        if (!remote) emptyMap() else availableBooks(entries.mapNotNull { catalog[it.book.id] }, records).associateBy { it.book.id }
+    val available = if (ready) result?.available.orEmpty() else emptySet()
+    var choosing by remember(remote, items, hasBooks) { mutableStateOf(false) }
+    var selected by remember(remote, items, query, filter) { mutableStateOf(emptySet<String>()) }
+    val chosen = remember(selected, available) { selected.intersect(available) }
+    val picked = remember(chosen, index) {
+        if (remote) chosen.mapNotNull { index.catalog[it] } else emptyList()
     }
-    var choosing by remember(remote, catalog) { mutableStateOf(false) }
-    var selected by remember(remote, catalog, model.shelfQuery, filter) { mutableStateOf(emptySet<String>()) }
-    val picked = selected.mapNotNull { available[it] }
     androidx.activity.compose.BackHandler(choosing) { choosing = false }
     fun longPress(entry: Entry): (() -> Unit)? =
-        if (!remote || entry.book.id !in available || choosing) null else ({
+        if (entry.book.id !in available || choosing) null else ({
             focus.clearFocus()
             choosing = true
             selected = setOf(entry.book.id)
@@ -201,22 +248,24 @@ fun ShelfPage(model: LibraryModel, records: List<Entry>, importFile: () -> Unit,
     val details: (Entry) -> Unit = { row ->
         focus.clearFocus()
         val id = row.book.id
-        if (choosing) {
-            if (id in available) selected = if (id in selected) selected - id else selected + id
-        } else if (remote) cloud.selection = catalog[id] else model.selected = row.book
+        if (ready) {
+            if (choosing) {
+                if (id in available) selected = if (id in chosen) chosen - id else chosen + id
+            } else if (remote) cloud.selection = index.catalog[id] else model.selected = row.book
+        }
     }
     MainBar(model, switcher = {
         ShelfSwitcher(view) { focus.clearFocus(); model.showShelf(it, entries) }
     }) { compact ->
         Spacer(Modifier.weight(1f))
-        if (remote && catalog.isNotEmpty()) TextButton({
+        if (remote && hasBooks) TextButton({
             focus.clearFocus()
             choosing = !choosing
             selected = emptySet()
         }) { Text(if (choosing) "取消" else "多选") }
         else
         Row(Modifier.widthIn(min = 48.dp).heightIn(min = 48.dp)
-            .clickable(enabled = !model.importing, role = Role.Button, onClick = importFile)
+            .clickable(enabled = !model.importing && !model.deleting && !choosing, role = Role.Button, onClick = importFile)
             .padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center) {
             if (model.importing && model.paper) Text("导入中", fontSize = 12.sp)
@@ -228,24 +277,40 @@ fun ShelfPage(model: LibraryModel, records: List<Entry>, importFile: () -> Unit,
             }
         }
     }
-    CloudTabs(model, saved.size)
+    CloudTabs(model, count) {
+        if (hasBooks) TextButton({
+            focus.clearFocus()
+            choosing = !choosing
+            selected = emptySet()
+        }) { Text(if (choosing) "取消" else "多选") }
+    }
     if (choosing) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            val all = available.isNotEmpty() && picked.size == available.size
-            TextButton({ selected = if (all) emptySet() else available.keys }, enabled = available.isNotEmpty()) {
+        val largeText = !remote && LocalDensity.current.fontScale > 1.25f
+        FlowRow(Modifier.fillMaxWidth().padding(horizontal = 10.dp), horizontalArrangement = Arrangement.SpaceBetween,
+            maxItemsInEachRow = if (largeText) 2 else 4) {
+            val all = available.isNotEmpty() && chosen.size == available.size
+            TextButton({ selected = if (all) emptySet() else available }, enabled = available.isNotEmpty()) {
                 Text(if (all) "取消全选" else "全选")
             }
-            val bytes = if (picked.any { it.bytes < 0 }) "" else " · " +
+            val bytes = if (picked.isEmpty() || picked.any { it.bytes < 0 }) "" else " · " +
                 android.text.format.Formatter.formatFileSize(context, picked.sumOf { it.bytes })
-            Text("已选 " + picked.size + " 本" + bytes, Modifier.weight(1f), fontSize = 13.sp)
-            Button({
+            Box(Modifier.heightIn(min = 48.dp).widthIn(min = 56.dp).weight(1f),
+                contentAlignment = if (largeText) Alignment.CenterEnd else Alignment.CenterStart) {
+                Text("已选 " + chosen.size + " 本" + bytes, fontSize = 13.sp)
+            }
+            if (remote) Button({
                 requestNotifications()
                 cloud.enqueueSelected(picked, model::message)
                 choosing = false
             }, enabled = picked.isNotEmpty() && !cloud.busy) { Text("下载所选") }
+            else {
+                val selectedBooks = remember(entries, chosen) { entries.filter { it.book.id in chosen } }
+                RemovalButtons(model, selectedBooks, compact = true) { choosing = false }
+            }
         }
     }
-    if (shelf.isNotEmpty()) {
+    if (model.deleting) LoadingLine("正在处理书库…")
+    if (hasBooks) {
         ShelfSearch(model.shelfQuery, model::searchShelf, entries.size,
             filter != ShelfFilter() || order != ShelfOrder()) {
             focus.clearFocus()
@@ -258,17 +323,18 @@ fun ShelfPage(model: LibraryModel, records: List<Entry>, importFile: () -> Unit,
             filtersOpen = false
         }
     }
+    if (!ready && entries.isEmpty()) return
     if (entries.isEmpty()) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-            if (remote && shelf.isEmpty() && cloud.busy) {
+            if (remote && !hasBooks && cloud.busy) {
                 return@Column
-            } else if (remote && shelf.isEmpty()) {
+            } else if (remote && !hasBooks) {
                 Notice(if (cloud.saved == null) "连接桌面书库" else "暂无云端书籍",
                     if (cloud.saved == null) "同步书目与封面，选好书再下载。已下载的书可在本机离线阅读。"
                     else "在桌面端上传书籍后，点右上角刷新。") {
                     FilledTonalButton({ cloud.settings = true }) { Text("WebDAV 设置") }
                 }
-            } else if (saved.isEmpty() && !remote) {
+            } else if (!hasBooks && !remote) {
                 Notice("书库里还没有书", "下载的书会自动加入，也可以从本机导入电子书。") {
                     FilledTonalButton(onClick = importFile, enabled = !model.importing) { Text("选择本地文件") }
                 }
@@ -285,6 +351,7 @@ fun ShelfPage(model: LibraryModel, records: List<Entry>, importFile: () -> Unit,
         return
     }
 
+    LaunchedEffect(result) { if (ready) model.restoreShelfAnchor(entries) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         // Match the jacket size across both views, with room for metadata on three-column cards.
         val coverWidth = ((maxWidth - 22.dp) / 4 - 10.dp).coerceIn(40.dp, 135.dp)
@@ -299,14 +366,17 @@ fun ShelfPage(model: LibraryModel, records: List<Entry>, importFile: () -> Unit,
             verticalArrangement = Arrangement.spacedBy(if (view == ShelfView.LIST) 0.dp else 10.dp)) {
             items(rows, key = { entries[it * view.columns].book.id }, contentType = { view }) { row ->
                 // Keep the first book's key and row index when changing shelf layouts.
-                if (row == 0 && latest != null) ContinueReading(model, latest)
+                if (row == 0 && latest != null && !choosing) ContinueReading(model, latest)
                 val start = row * view.columns
                 if (view == ShelfView.LIST) {
                     val entry = entries[start]
-                    ListBook(entry, remote, longPress(entry), choosing, entry.book.id in available,
-                        entry.book.id in selected, { details(entry) }) {
+                    ListBook(entry, remote, result?.index?.badge(entry), longPress(entry), choosing, entry.book.id in available,
+                        entry.book.id in chosen, { details(entry) }) {
                         focus.clearFocus()
-                        if (remote) details(entry) else scope.launch { openBook(context, entry, model) }
+                        if (!ready) return@ListBook
+                        if (remote) details(entry)
+                        else if (model.preferText(entry)) model.readingBook = ReadingSession(entry, fromShelf = true)
+                        else scope.launch { openBook(context, entry, model) }
                     }
                 } else {
                     Column {
@@ -320,9 +390,12 @@ fun ShelfPage(model: LibraryModel, records: List<Entry>, importFile: () -> Unit,
                                     else -> Box(cell) {
                                         if (view == ShelfView.COVERS) CoverBook(entry.book, Modifier.fillMaxWidth(), coverWidth, longPress(entry)) { details(entry) }
                                         else GridBook(entry.book, Modifier.fillMaxWidth(), coverWidth, longPress(entry)) { details(entry) }
-                                        if (choosing && entry.book.id in available) Checkbox(entry.book.id in selected, null,
-                                            Modifier.align(Alignment.TopStart).background(palette.surface, RoundedCornerShape(5.dp)))
-                                        if (remote && entry.uri != null) Text("已下载", Modifier.align(Alignment.TopEnd)
+                                        val corner = if (view == ShelfView.COVERS) Alignment.BottomStart else Alignment.TopStart
+                                        if (choosing && entry.book.id in available) Checkbox(entry.book.id in chosen, null,
+                                            Modifier.align(corner).background(palette.surface, RoundedCornerShape(5.dp)))
+                                        val badge = result?.index?.badge(entry)
+                                        if (badge != null && (!choosing || entry.book.id !in available)) Text(badge, Modifier.align(
+                                            if (view == ShelfView.COVERS) Alignment.BottomEnd else Alignment.TopEnd)
                                             .background(palette.primary, RoundedCornerShape(5.dp)).padding(3.dp, 1.dp),
                                             color = palette.onPrimary, fontSize = 10.sp, maxLines = 1)
                                     }
@@ -377,7 +450,7 @@ private fun GridBook(book: Book, modifier: Modifier, width: Dp, hold: (() -> Uni
 }
 
 @Composable
-private fun ListBook(entry: Entry, remote: Boolean, hold: (() -> Unit)?, choosing: Boolean,
+private fun ListBook(entry: Entry, remote: Boolean, badge: String?, hold: (() -> Unit)?, choosing: Boolean,
                      available: Boolean, checked: Boolean, detail: () -> Unit, open: () -> Unit) {
     val book = entry.book
     Row(Modifier.fillMaxWidth().combinedClickable(onLongClick = hold, onClick = detail)
@@ -390,7 +463,7 @@ private fun ListBook(entry: Entry, remote: Boolean, hold: (() -> Unit)?, choosin
                 color = palette.onSurfaceVariant, fontSize = 12.sp, lineHeight = 17.sp,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             val date = (entry.downloaded ?: entry.added).takeIf { it > 0 }?.let { timeText(it).take(10) }
-            val source = if (remote) (if (entry.uri == null) "仅云端" else "已下载") else book.sourceLabel()
+            val source = if (remote) badge ?: "仅云端" else book.sourceLabel()
             Text(listOfNotNull(source, date).joinToString(" · "), fontSize = 12.sp, lineHeight = 17.sp, color = palette.onSurfaceVariant)
         }
         if (choosing) Checkbox(checked && available, null, enabled = available)

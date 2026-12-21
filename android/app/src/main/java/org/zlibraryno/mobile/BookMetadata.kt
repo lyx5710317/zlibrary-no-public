@@ -31,9 +31,9 @@ internal fun ZipFile.part(path: String, limit: Int): ByteArray? {
     }
 }
 
-internal fun ZipFile.xml(path: String): Document {
-    val text = requireNotNull(part(path, 1024 * 1024)).decodeToString(throwOnInvalidSequence = true)
-        .removePrefix("\uFEFF")
+internal fun ZipFile.xml(path: String): Document = parseBookXml(requireNotNull(part(path, 1024 * 1024)).decodeBookText())
+
+internal fun parseBookXml(text: String): Document {
     require(!text.contains("<!DOCTYPE", true) && !text.contains("<!ENTITY", true))
     val factory = DocumentBuilderFactory.newInstance().apply {
         isNamespaceAware = true
@@ -101,16 +101,16 @@ private fun pdfCover(file: File): Bitmap? {
 internal fun encodeHash(digest: MessageDigest): String =
     Base64.getUrlEncoder().encodeToString(digest.digest())
 
-internal suspend fun fingerprint(file: File): String {
+internal suspend fun fingerprint(file: File): String = file.inputStream().use { fingerprint(it) }
+
+internal suspend fun fingerprint(input: java.io.InputStream): String {
     val digest = MessageDigest.getInstance("SHA-256")
-    file.inputStream().use { input ->
-        val buf = ByteArray(65536)
-        while (true) {
-            currentCoroutineContext().ensureActive()
-            val n = input.read(buf)
-            if (n < 0) break
-            digest.update(buf, 0, n)
-        }
+    val buf = ByteArray(65536)
+    while (true) {
+        currentCoroutineContext().ensureActive()
+        val n = input.read(buf)
+        if (n < 0) break
+        digest.update(buf, 0, n)
     }
     return encodeHash(digest)
 }

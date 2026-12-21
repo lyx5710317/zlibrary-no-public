@@ -16,7 +16,8 @@ const date = /^\d{4}-\d{2}-\d{2}$/;
 function normalizeOrigin(value) {
   if (typeof value !== 'string' || !/^https:\/\/[^\s\\/?#]+\/?$/i.test(value.trim())) throw new Error('请输入完整的 HTTPS 网站根地址');
   const origin = siteUrl(value.trim());
-  if (new URL(origin).hostname.endsWith('.')) throw new Error('请输入完整的 HTTPS 网站根地址');
+  if (/[\x00-\x1f%＠@]/.test(value.trim()) || new URL(origin).hostname.split('.').some(label =>
+    !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))) throw new Error('请输入完整的 HTTPS 网站根地址');
   return origin;
 }
 
@@ -53,7 +54,7 @@ async function readUpdate(response) {
 }
 
 export async function createSiteTrust({ dataDir, demo = false, fetchRegistry = fetch, now = Date.now,
-  publicKey = registryVerificationKey, bootstrap,
+  publicKey = registryVerificationKey, bootstrap, fetchSite = fetch,
 } = {}) {
   const file = path.join(dataDir, 'site-registry.json');
   let registry = signedRegistry(bootstrap ?? await readFile(bundled, 'utf8'), publicKey);
@@ -64,7 +65,7 @@ export async function createSiteTrust({ dataDir, demo = false, fetchRegistry = f
     } catch { /* Keep the bundled signature-checked registry if the cache cannot be read. */ }
   }
 
-  function inspect(value) {
+  function classify(value) {
     let origin;
     try { origin = normalizeOrigin(value); }
     catch { return { status: 'invalid', message: '请输入完整的 HTTPS 网站根地址。' }; }
@@ -77,13 +78,48 @@ export async function createSiteTrust({ dataDir, demo = false, fetchRegistry = f
     if (new URL(origin).hostname.split('.').some(label => label.startsWith('xn--'))) {
       return { origin, status: 'suspicious', message: '域名包含国际化字符，可能与常用地址相似。此地址尚未核验。' };
     }
-    return { origin, status: 'unknown', message: '此地址尚未核验。核验后才能启用。' };
+    const host = new URL(origin).hostname;
+    if ([...registry.entries.keys()].some(key => host.includes(new URL(key).hostname + '.'))) {
+      return { origin, status: 'suspicious', message: '高风险 · 可信域名后还有其他域名，已阻止使用。' };
+    }
+    return { origin, status: 'unknown', message: '待核验 · 名单未收录，暂不可用。请更新名单或选择下方地址。' };
+  }
+
+  function inspect(value) {
+    const valid = !demo && now() < Date.parse(registry.expiresAt);
+    return { ...classify(value), version: registry.version, expiresAt: registry.expiresAt,
+      alternatives: valid ? [...registry.entries.values()].filter(s => s.status === 'verified').map(s => s.origin) : [] };
+  }
+
+  async function probe(value) {
+    const origin = requireVerified(value);
+    if (demo) return inspect(value);
+    let network;
+    try {
+      const response = await fetchSite(origin, { method: 'HEAD', redirect: 'manual', credentials: 'omit',
+        signal: AbortSignal.timeout(5000) });
+      const code = response.status;
+      if (code >= 300 && code < 400) {
+        let same = false;
+        try {
+          const location = response.headers.get('location');
+          const target = location && new URL(location, origin);
+          same = target && target.origin === origin && !target.username && !target.password;
+        } catch { /* Do not follow malformed destinations. */ }
+        network = same ? 'HTTPS 正常 · 站内跳转' : '异常跳转 · 目标不明或跨站，已停止检测。';
+      } else network = response.ok ? 'HTTPS 连接正常' : 'HTTPS 已连接，站点返回 HTTP ' + code;
+    } catch (error) {
+      network = /CERT|TLS|SSL|SELF_SIGNED/.test(error.cause?.code || error.code || '')
+        ? '证书或安全连接校验失败，请勿登录。' : '连接失败，请检查网络或稍后重试。';
+    }
+    const result = inspect(value);
+    return result.status === 'verified' ? { ...result, network } : result;
   }
 
   function requireVerified(value) {
-    const result = inspect(value);
+    const result = classify(value);
     if (!['verified', 'demo'].includes(result.status)) {
-      throw Object.assign(new Error(result.message + ' 请在「账号与站点」检查地址。'), { code: 'SITE_NOT_VERIFIED' });
+      throw Object.assign(new Error(result.message + ' 请在「账号」检查地址。'), { code: 'SITE_NOT_VERIFIED' });
     }
     return result.origin;
   }
@@ -105,5 +141,5 @@ export async function createSiteTrust({ dataDir, demo = false, fetchRegistry = f
     })().finally(() => { updating = undefined; });
     return updating;
   }
-  return { inspect, requireVerified, refresh };
+  return { inspect, requireVerified, refresh, probe };
 }

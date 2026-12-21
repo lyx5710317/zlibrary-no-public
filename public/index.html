@@ -12,6 +12,7 @@
       <button class="nav" data-view="booklist"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#upload"></use></svg>书单导入</button>
       <button class="nav" data-view="queue"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#download"></use></svg>下载管理<b id="queue-count" hidden>0</b></button>
       <button class="nav" data-view="library"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#library"></use></svg>我的书库</button>
+      <button class="nav" data-view="conversion"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#replace"></use></svg>转换</button>
       <button class="nav" data-view="ai"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#bot"></use></svg>AI 配置</button>
       <button class="nav" data-view="settings"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#settings"></use></svg>设置</button>
     </nav>
@@ -190,7 +191,7 @@
         <div class="library-heading-actions">
           <button type="button" class="button small" id="library-import" hidden>＋ 导入</button>
           <button type="button" class="button small" id="library-select" aria-pressed="false">多选</button>
-          <button type="button" class="button small" id="open-conversions"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#replace"></use></svg>转换与导出</button>
+          <button type="button" class="button small" id="open-conversions"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#replace"></use></svg>转换任务</button>
           <button type="button" class="button small" id="calibreno-handoff-history" data-calibreno-history hidden>发送记录</button>
           <div class="library-display" role="group" aria-label="书库显示方式">
             <button type="button" data-library-layout="cover" aria-pressed="true" aria-controls="local-library-results"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#bookopen"></use></svg>封面</button>
@@ -267,7 +268,7 @@
           <label><input type="checkbox" value="markdown" checked> Markdown</label>
           <label><input type="checkbox" value="jsonl" checked> JSONL</label>
         </div>
-        <label id="library-trash-wrap"><input type="checkbox" id="library-trash"> 同时将磁盘文件移入回收站（包括关联原件）</label>
+        <label id="library-trash-wrap"><input type="checkbox" id="library-trash"> 同时将本机下载文件或导入副本移入回收站</label>
         <div class="library-tool-row"><button class="button" type="button" id="library-action-back">取消</button><button class="button primary" type="button" id="library-action-go">确定</button></div>
       </dialog>
       <p id="local-library-notice" class="notice" role="status" hidden></p>
@@ -286,18 +287,295 @@
         <form method="dialog"><button type="submit" class="button small">关闭</button></form>
       </dialog></div>
     </section>
+    <section id="view-conversion" class="view settings-view" hidden>
+      <div class="section-heading workflow-heading settings-heading"><h1>转换</h1></div>
+      <div id="conversion-dialog" class="settings-shell">
+        <div class="settings-navigation section-switch" role="group" aria-label="转换分类">
+          <button type="button" data-conversion-tab="convert" aria-pressed="false"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#replace"></use></svg>格式转换</button>
+          <button type="button" data-conversion-tab="export" aria-pressed="false"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#file"></use></svg>文档导出</button>
+          <button type="button" data-conversion-tab="corpus" id="conversion-open-corpus" aria-pressed="false"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#layers"></use></svg>语料导出</button>
+          <button type="button" data-conversion-tab="jobs" aria-pressed="false"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#list"></use></svg>任务记录</button>
+        </div>
+        <div class="settings-content conversion-dialog">
+          <div class="conversion-heading">
+            <h2 class="settings-section-title" id="conversion-title">格式转换</h2>
+            <button type="button" class="button small" id="conversion-close">返回</button>
+          </div>
+          <div id="conversion-input">
+            <p id="conversion-hint"></p>
+            <div class="conversion-heading-actions">
+              <button type="button" class="button small" id="conversion-choose-library">从书库选择</button>
+              <button type="button" class="button small" id="conversion-choose-local" hidden>选择本地文件…</button>
+            </div>
+            <form id="conversion-picker" hidden>
+              <div class="conversion-heading-actions">
+                <input type="search" maxlength="300" placeholder="书名或作者" aria-label="查找书库书籍">
+                <button class="button small">查找</button>
+                <button type="button" class="button small" id="conversion-picker-close">收起</button>
+              </div>
+              <div id="conversion-books" aria-live="polite"></div>
+              <div class="conversion-heading-actions" id="conversion-pages">
+                <button type="button" class="button small" id="conversion-prev">上一页</button>
+                <span></span>
+                <button type="button" class="button small" id="conversion-next">下一页</button>
+              </div>
+            </form>
+          </div>
+    <form id="conversion-form" hidden>
+      <div class="conversion-source">
+        <strong id="conversion-book"></strong>
+        <p id="conversion-format"></p>
+        <div id="conversion-export-options" hidden>
+          <fieldset class="conversion-export-formats" id="conversion-export-formats">
+            <legend>导出格式</legend>
+            <label class="conversion-force-ocr"><input type="checkbox" value="markdown" checked> Markdown（知识库）</label>
+            <label class="conversion-force-ocr"><input type="checkbox" value="jsonl" checked> JSONL（正文语料）</label>
+          </fieldset>
+          <label class="conversion-force-ocr conversion-markdown-layout" id="conversion-markdown-layout-label" hidden>Markdown 文件
+            <select id="conversion-markdown-layout">
+              <option value="single">单文件</option>
+              <option value="chapters">按章拆分</option>
+            </select>
+          </label>
+          <div class="conversion-export-destination">
+            <button type="button" class="button small" id="conversion-export-directory" aria-describedby="conversion-export-destination">选择保存目录…</button>
+            <span id="conversion-export-destination" role="status">请选择保存目录</span>
+          </div>
+        </div>
+        <label class="conversion-force-ocr" id="conversion-epub-options" hidden>转换成
+          <select id="conversion-epub-output">
+            <option value="txt">TXT 正文</option>
+            <option value="pdf" disabled>PDF（离线排版）</option>
+            <option value="azw3" disabled>AZW3（Kindle）</option>
+            <option value="horizontal">EPUB 横排</option>
+            <option value="vertical-rtl">EPUB 右起竖排</option>
+          </select>
+        </label>
+        <div id="conversion-pdf-options" hidden>
+          <label class="conversion-pdf-source">处理方式
+            <select id="conversion-ai-provider" aria-describedby="conversion-pdf-ai-help" disabled>
+              <option value="rules">本地规则</option>
+              <option value="model">本地小模型</option>
+              <option value="api">自定义 API</option>
+            </select>
+          </label>
+          <div class="conversion-pdf-source-status">
+            <p id="conversion-pdf-ai-help" role="status" hidden></p>
+            <button type="button" class="text-button" id="conversion-pdf-model-settings" hidden>查看模型设置</button>
+          </div>
+            <div class="conversion-pdf-fields">
+              <label>原件排版
+                <select id="conversion-pdf-layout">
+                  <option value="horizontal">横排</option>
+                  <option value="vertical-rtl">右起竖排</option>
+                </select>
+              </label>
+              <label>原文语言
+                <select id="conversion-pdf-language">
+                  <option value="auto">自动</option>
+                  <option value="zh-Hant">繁体中文</option>
+                  <option value="ja">日文</option>
+                </select>
+              </label>
+            </div>
+          <details class="advanced-fields" id="conversion-pdf-advanced"><summary>高级设置</summary>
+            <label class="conversion-force-ocr"><input type="checkbox" id="conversion-force-ocr"> 所有页面使用 OCR</label>
+          </details>
+        </div>
+      </div>
+      <div class="conversion-submit-actions">
+        <button type="submit" class="button primary" id="conversion-start" disabled>开始转换</button>
+      </div>
+    </form>
+    <p id="conversion-availability" class="notice" role="status" hidden></p>
+    <p id="conversion-notice" class="notice" role="status" hidden></p>
+    <form id="conversion-corpus-form" class="conversion-corpus" aria-labelledby="conversion-corpus-title" hidden>
+      <header class="conversion-preview-header">
+        <h3 id="conversion-corpus-title">批量生成 JSONL</h3>
+        <button type="button" class="button small" id="conversion-corpus-back">返回任务</button>
+      </header>
+      <fieldset class="conversion-corpus-controls">
+        <legend>选择来源</legend>
+        <div class="conversion-corpus-search" role="search" aria-label="查找语料来源">
+          <label>来源
+            <select id="conversion-corpus-source-kind">
+              <option value="library">书库电子书</option>
+              <option value="pdf">已处理的 PDF</option>
+            </select>
+          </label>
+          <label id="conversion-corpus-format-label">格式
+            <select id="conversion-corpus-format">
+              <option value="">全部</option><option value="EPUB">EPUB</option><option value="TXT">TXT</option><option value="FB2">FB2</option>
+            </select>
+          </label>
+          <label class="conversion-corpus-query"><span id="conversion-corpus-query-label">书名或作者</span>
+            <input type="search" id="conversion-corpus-query" maxlength="300" autocomplete="off">
+          </label>
+          <button type="button" class="button" id="conversion-corpus-search">查找</button>
+        </div>
+        <div class="conversion-corpus-lists">
+          <div>
+            <p id="conversion-corpus-source-status" role="status" hidden></p>
+            <ul class="conversion-corpus-source-list" id="conversion-corpus-sources" aria-label="可导出的来源"></ul>
+            <div class="conversion-corpus-navigation" id="conversion-corpus-navigation" hidden>
+              <button type="button" class="button small" id="conversion-corpus-previous" disabled>上一页</button>
+              <span id="conversion-corpus-page" aria-live="polite"></span>
+              <button type="button" class="button small" id="conversion-corpus-next" disabled>下一页</button>
+            </div>
+          </div>
+          <div class="conversion-corpus-selection">
+            <p id="conversion-corpus-count" role="status">已选 0 / 20 本</p>
+            <ul id="conversion-corpus-selected" aria-label="已选来源" hidden></ul>
+          </div>
+        </div>
+      </fieldset>
+      <fieldset class="conversion-corpus-controls conversion-corpus-options">
+        <legend>JSONL 导出选项</legend>
+        <label class="conversion-force-ocr"><input type="checkbox" id="conversion-corpus-exclude-review"> 排除待复核片段</label>
+        <label class="conversion-force-ocr"><input type="checkbox" id="conversion-corpus-deduplicate" checked> 去除相同正文</label>
+        <label>按作品划分
+          <select id="conversion-corpus-validation">
+            <option value="0">不划分（单个 JSONL）</option>
+            <option value="10">验证集目标 10%</option>
+            <option value="20">验证集目标 20%</option>
+          </select>
+        </label>
+      </fieldset>
+      <footer class="conversion-corpus-footer">
+        <div class="conversion-export-destination">
+          <button type="button" class="button small" id="conversion-corpus-directory" aria-describedby="conversion-corpus-destination">选择保存目录…</button>
+          <span id="conversion-corpus-destination" role="status">请选择保存目录</span>
+        </div>
+        <div class="conversion-corpus-submit-actions">
+          <p id="conversion-corpus-submit-help">每批选择 2 至 20 本。</p>
+          <button type="submit" class="button primary" id="conversion-corpus-submit" aria-describedby="conversion-corpus-submit-help" disabled>开始导出</button>
+        </div>
+      </footer>
+    </form>
+    <section id="conversion-preview" aria-labelledby="conversion-preview-title" hidden>
+      <header class="conversion-preview-header">
+        <div>
+          <button type="button" class="button small" id="conversion-preview-back">返回任务</button>
+          <h3 id="conversion-preview-title">试转结果</h3>
+        </div>
+        <div>
+          <button type="button" class="button primary" id="conversion-preview-full" disabled>转全书</button>
+          <button type="button" class="button primary" id="conversion-pdf-workspace-resume" hidden disabled>继续转换全书</button>
+          <button type="button" class="button" id="conversion-pdf-workspace-rebuild" hidden disabled>生成新版 EPUB</button>
+          <button type="button" class="button" id="conversion-pdf-workspace-export-toggle" aria-expanded="false" aria-controls="conversion-pdf-workspace-export-form" hidden>导出 Markdown / JSONL</button>
+          <button type="button" class="button small" id="conversion-pdf-workspace-cancel" hidden>取消重跑</button>
+          <button type="button" class="button small" id="conversion-pdf-workspace-batch-cancel" hidden>取消本批</button>
+        </div>
+      </header>
+      <p id="conversion-preview-status" class="notice" role="status" hidden></p>
+      <p id="conversion-preview-ai" class="notice" hidden></p>
+      <form id="conversion-pdf-workspace-export-form" class="conversion-pdf-workspace-export" hidden>
+        <fieldset class="conversion-export-formats" id="conversion-pdf-workspace-export-formats">
+          <legend>导出格式</legend>
+          <label class="conversion-force-ocr"><input type="checkbox" value="markdown" checked> Markdown（知识库）</label>
+          <label class="conversion-force-ocr"><input type="checkbox" value="jsonl" checked> JSONL（正文语料）</label>
+        </fieldset>
+        <div>
+          <label class="conversion-force-ocr"><input type="checkbox" id="conversion-pdf-workspace-merge" aria-describedby="conversion-pdf-workspace-merge-help"> 跨页合段</label>
+          <p id="conversion-pdf-workspace-merge-help" class="conversion-export-help">导出时尝试合并明显接续的相邻页段落，并记录涉及的原始页码。</p>
+        </div>
+        <div class="conversion-export-destination">
+          <button type="button" class="button small" id="conversion-pdf-workspace-directory" aria-describedby="conversion-pdf-workspace-destination">选择保存目录…</button>
+          <span id="conversion-pdf-workspace-destination" role="status">请选择保存目录</span>
+        </div>
+        <button type="submit" class="button primary" id="conversion-pdf-workspace-export" disabled>开始导出</button>
+      </form>
+      <div id="conversion-preview-content" hidden>
+        <div class="conversion-preview-page-bar">
+          <button type="button" class="button small" id="conversion-pdf-workspace-previous" hidden>上一页</button>
+          <label>PDF 页码 <select id="conversion-preview-page"></select></label>
+          <button type="button" class="button small" id="conversion-pdf-workspace-next" hidden>下一页</button>
+          <p id="conversion-preview-method"></p>
+        </div>
+        <div class="conversion-workspace-status">
+          <button type="button" class="button small" id="conversion-pdf-workspace-reselect" hidden>重新选择原 PDF…</button>
+          <p id="conversion-pdf-workspace-progress" role="status"></p>
+          <p id="conversion-pdf-workspace-batch-status" role="status" hidden></p>
+        </div>
+        <p id="conversion-preview-warning" class="notice" role="status" hidden></p>
+        <div class="conversion-preview-columns" id="conversion-preview-columns">
+          <figure class="conversion-preview-card">
+            <figcaption>原页图像</figcaption>
+            <button type="button" class="button small" id="conversion-preview-zoom" aria-controls="conversion-preview-image-viewport" hidden>放大原页</button>
+            <div id="conversion-preview-image-viewport" role="region" aria-label="原页图像滚动区域" tabindex="-1" hidden>
+              <img id="conversion-preview-image" alt="">
+            </div>
+            <p id="conversion-preview-no-image" hidden>此页的原页图像不可用。</p>
+          </figure>
+          <section class="conversion-preview-card" aria-labelledby="conversion-preview-text-title">
+            <h4 id="conversion-preview-text-title">提取文字</h4>
+            <pre id="conversion-preview-text" aria-labelledby="conversion-preview-text-title" tabindex="0"></pre>
+            <details id="conversion-pdf-workspace-raw" hidden>
+              <summary>查看原始识别文字</summary>
+              <pre id="conversion-pdf-workspace-raw-text" aria-label="原始识别文字" tabindex="0"></pre>
+            </details>
+            <details id="conversion-preview-low" hidden>
+              <summary>识别置信度较低的文字</summary>
+              <ul id="conversion-preview-low-lines"></ul>
+            </details>
+            <section id="conversion-jupiter-preview" class="conversion-jupiter-preview" aria-labelledby="conversion-jupiter-title" hidden>
+              <h5 id="conversion-jupiter-title">脚注与尾注</h5>
+              <p id="conversion-jupiter-status" role="status"></p>
+              <div class="settings-actions" id="conversion-jupiter-actions">
+                <button id="conversion-jupiter-start" type="button" class="button small" disabled>识别本页脚注与尾注</button>
+                <button id="conversion-jupiter-cancel" type="button" class="button small" hidden>取消识别</button>
+                <button id="conversion-jupiter-settings" type="button" class="text-button" hidden>查看模型设置</button>
+              </div>
+              <ol id="conversion-jupiter-notes" class="conversion-jupiter-notes" hidden></ol>
+            </section>
+          </section>
+        </div>
+        <details id="conversion-pdf-workspace-controls" class="conversion-disclosure" hidden>
+          <summary>重跑与整理</summary>
+          <div class="conversion-pdf-fields">
+            <label>阅读方向
+              <select id="conversion-pdf-workspace-layout"><option value="horizontal">横排</option><option value="vertical-rtl">右起竖排</option></select>
+            </label>
+            <label>原文语言
+              <select id="conversion-pdf-workspace-language"><option value="auto">自动</option><option value="zh-Hant">繁体中文</option><option value="ja">日文</option></select>
+            </label>
+            <label>识别方式
+              <select id="conversion-pdf-workspace-ocr"><option value="auto">自动</option><option value="force">强制 OCR</option></select>
+            </label>
+            <button type="button" class="button" id="conversion-pdf-workspace-rerun" disabled>重跑本页</button>
+          </div>
+          <form id="conversion-pdf-workspace-batch" class="conversion-pdf-batch">
+            <label for="conversion-pdf-workspace-batch-pages">指定页码</label>
+            <input type="text" id="conversion-pdf-workspace-batch-pages" maxlength="200" placeholder="2, 5-8"
+              aria-describedby="conversion-pdf-workspace-batch-help" autocomplete="off" spellcheck="false">
+            <p id="conversion-pdf-workspace-batch-help">按 PDF 文件页码填写，每次最多 20 页。</p>
+            <div class="conversion-submit-actions">
+              <button type="button" class="button small" id="conversion-pdf-workspace-batch-review" disabled>填入待复核页</button>
+              <button type="button" class="button small" id="conversion-pdf-workspace-batch-failed" hidden>填入失败页</button>
+              <button type="submit" class="button" id="conversion-pdf-workspace-batch-submit" disabled>重跑指定页</button>
+              <button type="button" class="button" id="conversion-pdf-workspace-enhance" hidden disabled>用 API 整理指定页</button>
+            </div>
+            <p id="conversion-pdf-workspace-enhance-help" class="conversion-export-help" hidden></p>
+          </form>
+        </details>
+      </div>
+    </section>
+    <ul id="conversion-jobs" class="conversion-jobs" aria-label="转换任务列表" aria-live="polite"></ul>
+        </div>
+      </div>
+    </section>
     <section id="view-ai" class="view settings-view" hidden>
       <div class="section-heading workflow-heading settings-heading"><h1>AI 配置</h1></div>
       <div class="settings-shell">
         <div class="settings-navigation section-switch" role="group" aria-label="AI 配置分类">
-          <button type="button" data-ai-settings="preference" aria-controls="ai-preference-pane" aria-pressed="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#sliders"></use></svg>PDF 默认处理方式</button>
+          <button type="button" data-ai-settings="preference" aria-controls="ai-preference-pane" aria-pressed="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#sliders"></use></svg>PDF处理方式</button>
           <button type="button" data-ai-settings="model" aria-controls="ai-model-pane" aria-pressed="false"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#bot"></use></svg>本地语义模型</button>
           <button type="button" data-ai-settings="api" aria-controls="ai-api-pane" aria-pressed="false"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#globe"></use></svg>自定义 API</button>
           <button type="button" data-ai-settings="mcp" aria-controls="ai-mcp-pane" aria-pressed="false"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#layers"></use></svg>MCP 连接</button>
         </div>
         <div class="settings-content">
           <section id="ai-preference-pane" class="settings-group" aria-labelledby="ai-preference-title">
-            <h2 id="ai-preference-title" class="settings-section-title">PDF 默认处理方式</h2>
+            <h2 id="ai-preference-title" class="settings-section-title">PDF处理方式</h2>
             <form id="ai-preference-form" class="panel settings-panel">
               <div class="setting-row">
                 <div class="setting-copy">
@@ -485,16 +763,16 @@
       <div class="section-heading workflow-heading settings-heading"><h1>设置</h1></div>
       <div class="settings-shell">
         <div class="settings-navigation section-switch" role="group" aria-label="设置分类">
-          <button type="button" data-settings="site-settings-title" aria-controls="group-site-settings-title" aria-pressed="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#globe"></use></svg>账号与站点</button>
+          <button type="button" data-settings="site-settings-title" aria-controls="group-site-settings-title" aria-pressed="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#globe"></use></svg>账号</button>
           <button type="button" data-settings="download-settings-title" aria-controls="group-download-settings-title" aria-pressed="false"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#download"></use></svg>下载</button>
           <button type="button" data-settings="transfer-settings-title" aria-controls="transfer-settings" aria-pressed="false"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#send"></use></svg>传书</button>
           <button type="button" data-settings="appearance-title" aria-controls="group-appearance-title" aria-pressed="false"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#image"></use></svg>外观</button>
           <button type="button" data-settings="sync-title" aria-controls="group-sync-title" aria-pressed="false"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#refresh"></use></svg>同步</button>
-          <button type="button" data-settings="diagnostics-title" aria-controls="group-diagnostics-title" aria-pressed="false"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#bug"></use></svg>诊断与本地数据</button>
+          <button type="button" data-settings="diagnostics-title" aria-controls="group-diagnostics-title" aria-pressed="false"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#bug"></use></svg>诊断</button>
         </div>
         <div class="settings-content">
           <section class="settings-group" id="group-site-settings-title" aria-labelledby="site-settings-title">
-            <h2 id="site-settings-title" class="settings-section-title">账号与站点</h2>
+            <h2 id="site-settings-title" class="settings-section-title">账号</h2>
             <form id="settings-form" class="panel settings-panel">
               <div class="setting-row">
                 <div class="setting-copy">
@@ -516,16 +794,26 @@
                 </div>
               </div>
               <div class="setting-row">
-                <div class="setting-copy"><label class="setting-title" for="site-url">站点地址</label></div>
+                <div class="setting-copy">
+                  <label class="setting-title" for="site-url">站点地址</label>
+                  <p class="setting-description">离线核对完整域名，仅允许使用已核验地址。</p>
+                  <label class="setting-description site-auto-label"><input id="site-auto" type="checkbox"> 自动更新名单</label>
+                  <p class="setting-description">开启后，启动时及每运行 24 小时从 GitHub 检查更新。</p>
+                </div>
                 <div class="setting-control site-address-controls">
                   <input id="site-url" class="setting-monospace" type="url" required placeholder="https://域名/" aria-describedby="site-check-result" spellcheck="false">
                   <div class="settings-actions">
                     <button class="button small" id="site-check" type="button">检测站点</button>
                     <button class="button small" id="site-registry-refresh" type="button">更新名单</button>
+                    <button class="button small" id="site-probe" type="button" hidden>检查连接</button>
                   </div>
                   <div class="site-check-feedback">
                     <p class="setting-description" id="site-check-result" role="status"></p>
+                    <p class="setting-description" id="site-network" role="status"></p>
+                    <span class="setting-description" id="site-version"></span>
                     <a id="site-check-source" class="text-button" target="_blank" rel="noopener noreferrer" hidden>核验来源 ↗</a>
+                    <a id="site-review" class="text-button" target="_blank" rel="noopener noreferrer" hidden>在 GitHub 申请核验 ↗</a>
+                    <label id="site-alternatives" hidden>已核验地址<select id="site-choice" aria-label="选择已核验地址"></select></label>
                   </div>
                 </div>
               </div>
@@ -554,7 +842,7 @@
                   </div>
                 </div>
               </details>
-              <div class="settings-actions setting-form-actions"><button class="button primary" type="submit">保存账号与站点设置</button></div>
+              <div class="settings-actions setting-form-actions"><button class="button primary" type="submit">保存账号设置</button></div>
             </form>
           </section>
           <section class="settings-group" id="group-download-settings-title" hidden aria-labelledby="download-settings-title">
@@ -901,7 +1189,7 @@
             </div>
           </section>
           <section class="settings-group" id="group-diagnostics-title" hidden aria-labelledby="diagnostics-title">
-            <h2 id="diagnostics-title" class="settings-section-title">诊断与本地数据</h2>
+            <h2 id="diagnostics-title" class="settings-section-title">诊断</h2>
             <div id="app-version-panel" class="panel settings-panel" hidden>
               <div class="setting-row">
                 <div class="setting-copy">
@@ -951,262 +1239,6 @@
     </section>
     <footer class="page-footer"><span>@ZlibraryNo</span></footer>
   </main><div id="toast" role="status" aria-live="polite" hidden></div>
-  <dialog id="conversion-dialog" class="panel conversion-dialog" aria-labelledby="conversion-title">
-    <div class="conversion-heading">
-      <h2 id="conversion-title">转换与导出</h2>
-      <div class="conversion-heading-actions">
-        <button type="button" class="button small" id="conversion-open-corpus" hidden>批量语料导出</button>
-        <button type="button" class="button small" id="conversion-choose-local" hidden>选择本地文件…</button>
-        <form method="dialog"><button type="submit" class="button small">关闭</button></form>
-      </div>
-    </div>
-    <form id="conversion-form" hidden>
-      <div class="conversion-source">
-        <strong id="conversion-book"></strong>
-        <p id="conversion-format"></p>
-        <label class="conversion-force-ocr" id="conversion-operation-label" hidden>操作
-          <select id="conversion-operation">
-            <option value="convert">转换格式</option>
-            <option value="export">导出文档</option>
-          </select>
-        </label>
-        <div id="conversion-export-options" hidden>
-          <fieldset class="conversion-export-formats" id="conversion-export-formats">
-            <legend>导出格式</legend>
-            <label class="conversion-force-ocr"><input type="checkbox" value="markdown" checked> Markdown（知识库）</label>
-            <label class="conversion-force-ocr"><input type="checkbox" value="jsonl" checked> JSONL（正文语料）</label>
-          </fieldset>
-          <label class="conversion-force-ocr conversion-markdown-layout" id="conversion-markdown-layout-label" hidden>Markdown 文件
-            <select id="conversion-markdown-layout">
-              <option value="single">单文件</option>
-              <option value="chapters">按章拆分</option>
-            </select>
-          </label>
-          <div class="conversion-export-destination">
-            <button type="button" class="button small" id="conversion-export-directory" aria-describedby="conversion-export-destination">选择保存目录…</button>
-            <span id="conversion-export-destination" role="status">请选择保存目录</span>
-          </div>
-        </div>
-        <label class="conversion-force-ocr" id="conversion-epub-options" hidden>转换成
-          <select id="conversion-epub-output">
-            <option value="txt">TXT 正文</option>
-            <option value="pdf" disabled>PDF（离线排版）</option>
-            <option value="azw3" disabled>AZW3（Kindle）</option>
-            <option value="horizontal">EPUB 横排</option>
-            <option value="vertical-rtl">EPUB 右起竖排</option>
-          </select>
-        </label>
-        <div id="conversion-pdf-options" hidden>
-          <label class="conversion-pdf-source">处理方式
-            <select id="conversion-ai-provider" aria-describedby="conversion-pdf-ai-help" disabled>
-              <option value="rules">本地规则</option>
-              <option value="model">本地小模型</option>
-              <option value="api">自定义 API</option>
-            </select>
-          </label>
-          <div class="conversion-pdf-source-status">
-            <p id="conversion-pdf-ai-help" role="status" hidden></p>
-            <button type="button" class="text-button" id="conversion-pdf-model-settings" hidden>查看模型设置</button>
-          </div>
-          <details class="advanced-fields" id="conversion-pdf-advanced"><summary>高级设置</summary>
-            <div class="conversion-pdf-fields">
-              <label>原件排版
-                <select id="conversion-pdf-layout">
-                  <option value="horizontal">横排</option>
-                  <option value="vertical-rtl">右起竖排</option>
-                </select>
-              </label>
-              <label>原文语言
-                <select id="conversion-pdf-language">
-                  <option value="auto">自动</option>
-                  <option value="zh-Hant">繁体中文</option>
-                  <option value="ja">日文</option>
-                </select>
-              </label>
-            </div>
-            <label class="conversion-force-ocr"><input type="checkbox" id="conversion-force-ocr"> 所有页面使用 OCR</label>
-          </details>
-        </div>
-      </div>
-      <div class="conversion-submit-actions">
-        <button type="submit" class="button primary" id="conversion-start" disabled>开始转换</button>
-      </div>
-    </form>
-    <p id="conversion-availability" class="notice" role="status" hidden></p>
-    <p id="conversion-notice" class="notice" role="status" hidden></p>
-    <form id="conversion-corpus-form" class="conversion-corpus" aria-labelledby="conversion-corpus-title" hidden>
-      <header class="conversion-preview-header">
-        <h3 id="conversion-corpus-title">批量语料导出</h3>
-        <button type="button" class="button small" id="conversion-corpus-back">返回任务</button>
-      </header>
-      <fieldset class="conversion-corpus-controls">
-        <legend>选择来源</legend>
-        <div class="conversion-corpus-search" role="search" aria-label="查找语料来源">
-          <label>来源
-            <select id="conversion-corpus-source-kind">
-              <option value="library">书库电子书</option>
-              <option value="pdf">已处理的 PDF</option>
-            </select>
-          </label>
-          <label id="conversion-corpus-format-label">格式
-            <select id="conversion-corpus-format">
-              <option value="">全部</option><option value="EPUB">EPUB</option><option value="TXT">TXT</option><option value="FB2">FB2</option>
-            </select>
-          </label>
-          <label class="conversion-corpus-query"><span id="conversion-corpus-query-label">书名或作者</span>
-            <input type="search" id="conversion-corpus-query" maxlength="300" autocomplete="off">
-          </label>
-          <button type="button" class="button" id="conversion-corpus-search">查找</button>
-        </div>
-        <div class="conversion-corpus-lists">
-          <div>
-            <p id="conversion-corpus-source-status" role="status" hidden></p>
-            <ul class="conversion-corpus-source-list" id="conversion-corpus-sources" aria-label="可导出的来源"></ul>
-            <div class="conversion-corpus-navigation" id="conversion-corpus-navigation" hidden>
-              <button type="button" class="button small" id="conversion-corpus-previous" disabled>上一页</button>
-              <span id="conversion-corpus-page" aria-live="polite"></span>
-              <button type="button" class="button small" id="conversion-corpus-next" disabled>下一页</button>
-            </div>
-          </div>
-          <div class="conversion-corpus-selection">
-            <p id="conversion-corpus-count" role="status">已选 0 / 20 本</p>
-            <ul id="conversion-corpus-selected" aria-label="已选来源" hidden></ul>
-          </div>
-        </div>
-      </fieldset>
-      <fieldset class="conversion-corpus-controls conversion-corpus-options">
-        <legend>JSONL 导出选项</legend>
-        <label class="conversion-force-ocr"><input type="checkbox" id="conversion-corpus-exclude-review"> 排除待复核片段</label>
-        <label class="conversion-force-ocr"><input type="checkbox" id="conversion-corpus-deduplicate" checked> 去除相同正文</label>
-        <label>按作品划分
-          <select id="conversion-corpus-validation">
-            <option value="0">不划分（单个 JSONL）</option>
-            <option value="10">验证集目标 10%</option>
-            <option value="20">验证集目标 20%</option>
-          </select>
-        </label>
-      </fieldset>
-      <footer class="conversion-corpus-footer">
-        <div class="conversion-export-destination">
-          <button type="button" class="button small" id="conversion-corpus-directory" aria-describedby="conversion-corpus-destination">选择保存目录…</button>
-          <span id="conversion-corpus-destination" role="status">请选择保存目录</span>
-        </div>
-        <div class="conversion-corpus-submit-actions">
-          <p id="conversion-corpus-submit-help">每批选择 2 至 20 本。</p>
-          <button type="submit" class="button primary" id="conversion-corpus-submit" aria-describedby="conversion-corpus-submit-help" disabled>开始导出</button>
-        </div>
-      </footer>
-    </form>
-    <section id="conversion-preview" aria-labelledby="conversion-preview-title" hidden>
-      <header class="conversion-preview-header">
-        <div>
-          <button type="button" class="button small" id="conversion-preview-back">返回任务</button>
-          <h3 id="conversion-preview-title">试转结果</h3>
-        </div>
-        <div>
-          <button type="button" class="button primary" id="conversion-preview-full" disabled>转全书</button>
-          <button type="button" class="button primary" id="conversion-pdf-workspace-resume" hidden disabled>继续转换全书</button>
-          <button type="button" class="button" id="conversion-pdf-workspace-rebuild" hidden disabled>生成新版 EPUB</button>
-          <button type="button" class="button" id="conversion-pdf-workspace-export-toggle" aria-expanded="false" aria-controls="conversion-pdf-workspace-export-form" hidden>导出 Markdown / JSONL</button>
-          <button type="button" class="button small" id="conversion-pdf-workspace-cancel" hidden>取消重跑</button>
-          <button type="button" class="button small" id="conversion-pdf-workspace-batch-cancel" hidden>取消本批</button>
-        </div>
-      </header>
-      <p id="conversion-preview-status" class="notice" role="status" hidden></p>
-      <p id="conversion-preview-ai" class="notice" hidden></p>
-      <form id="conversion-pdf-workspace-export-form" class="conversion-pdf-workspace-export" hidden>
-        <fieldset class="conversion-export-formats" id="conversion-pdf-workspace-export-formats">
-          <legend>导出格式</legend>
-          <label class="conversion-force-ocr"><input type="checkbox" value="markdown" checked> Markdown（知识库）</label>
-          <label class="conversion-force-ocr"><input type="checkbox" value="jsonl" checked> JSONL（正文语料）</label>
-        </fieldset>
-        <div>
-          <label class="conversion-force-ocr"><input type="checkbox" id="conversion-pdf-workspace-merge" aria-describedby="conversion-pdf-workspace-merge-help"> 跨页合段</label>
-          <p id="conversion-pdf-workspace-merge-help" class="conversion-export-help">导出时尝试合并明显接续的相邻页段落，并记录涉及的原始页码。</p>
-        </div>
-        <div class="conversion-export-destination">
-          <button type="button" class="button small" id="conversion-pdf-workspace-directory" aria-describedby="conversion-pdf-workspace-destination">选择保存目录…</button>
-          <span id="conversion-pdf-workspace-destination" role="status">请选择保存目录</span>
-        </div>
-        <button type="submit" class="button primary" id="conversion-pdf-workspace-export" disabled>开始导出</button>
-      </form>
-      <div id="conversion-preview-content" hidden>
-        <div class="conversion-preview-page-bar">
-          <button type="button" class="button small" id="conversion-pdf-workspace-previous" hidden>上一页</button>
-          <label>PDF 页码 <select id="conversion-preview-page"></select></label>
-          <button type="button" class="button small" id="conversion-pdf-workspace-next" hidden>下一页</button>
-          <p id="conversion-preview-method"></p>
-        </div>
-        <div class="conversion-workspace-status">
-          <button type="button" class="button small" id="conversion-pdf-workspace-reselect" hidden>重新选择原 PDF…</button>
-          <p id="conversion-pdf-workspace-progress" role="status"></p>
-          <p id="conversion-pdf-workspace-batch-status" role="status" hidden></p>
-        </div>
-        <p id="conversion-preview-warning" class="notice" role="status" hidden></p>
-        <div class="conversion-preview-columns" id="conversion-preview-columns">
-          <figure class="conversion-preview-card">
-            <figcaption>原页图像</figcaption>
-            <button type="button" class="button small" id="conversion-preview-zoom" aria-controls="conversion-preview-image-viewport" hidden>放大原页</button>
-            <div id="conversion-preview-image-viewport" role="region" aria-label="原页图像滚动区域" tabindex="-1" hidden>
-              <img id="conversion-preview-image" alt="">
-            </div>
-            <p id="conversion-preview-no-image" hidden>此页的原页图像不可用。</p>
-          </figure>
-          <section class="conversion-preview-card" aria-labelledby="conversion-preview-text-title">
-            <h4 id="conversion-preview-text-title">提取文字</h4>
-            <pre id="conversion-preview-text" aria-labelledby="conversion-preview-text-title" tabindex="0"></pre>
-            <details id="conversion-pdf-workspace-raw" hidden>
-              <summary>查看原始识别文字</summary>
-              <pre id="conversion-pdf-workspace-raw-text" aria-label="原始识别文字" tabindex="0"></pre>
-            </details>
-            <details id="conversion-preview-low" hidden>
-              <summary>识别置信度较低的文字</summary>
-              <ul id="conversion-preview-low-lines"></ul>
-            </details>
-            <section id="conversion-jupiter-preview" class="conversion-jupiter-preview" aria-labelledby="conversion-jupiter-title" hidden>
-              <h5 id="conversion-jupiter-title">脚注与尾注</h5>
-              <p id="conversion-jupiter-status" role="status"></p>
-              <div class="settings-actions" id="conversion-jupiter-actions">
-                <button id="conversion-jupiter-start" type="button" class="button small" disabled>识别本页脚注与尾注</button>
-                <button id="conversion-jupiter-cancel" type="button" class="button small" hidden>取消识别</button>
-                <button id="conversion-jupiter-settings" type="button" class="text-button" hidden>查看模型设置</button>
-              </div>
-              <ol id="conversion-jupiter-notes" class="conversion-jupiter-notes" hidden></ol>
-            </section>
-          </section>
-        </div>
-        <details id="conversion-pdf-workspace-controls" class="conversion-disclosure" hidden>
-          <summary>重跑与整理</summary>
-          <div class="conversion-pdf-fields">
-            <label>阅读方向
-              <select id="conversion-pdf-workspace-layout"><option value="horizontal">横排</option><option value="vertical-rtl">右起竖排</option></select>
-            </label>
-            <label>原文语言
-              <select id="conversion-pdf-workspace-language"><option value="auto">自动</option><option value="zh-Hant">繁体中文</option><option value="ja">日文</option></select>
-            </label>
-            <label>识别方式
-              <select id="conversion-pdf-workspace-ocr"><option value="auto">自动</option><option value="force">强制 OCR</option></select>
-            </label>
-            <button type="button" class="button" id="conversion-pdf-workspace-rerun" disabled>重跑本页</button>
-          </div>
-          <form id="conversion-pdf-workspace-batch" class="conversion-pdf-batch">
-            <label for="conversion-pdf-workspace-batch-pages">指定页码</label>
-            <input type="text" id="conversion-pdf-workspace-batch-pages" maxlength="200" placeholder="2, 5-8"
-              aria-describedby="conversion-pdf-workspace-batch-help" autocomplete="off" spellcheck="false">
-            <p id="conversion-pdf-workspace-batch-help">按 PDF 文件页码填写，每次最多 20 页。</p>
-            <div class="conversion-submit-actions">
-              <button type="button" class="button small" id="conversion-pdf-workspace-batch-review" disabled>填入待复核页</button>
-              <button type="button" class="button small" id="conversion-pdf-workspace-batch-failed" hidden>填入失败页</button>
-              <button type="submit" class="button" id="conversion-pdf-workspace-batch-submit" disabled>重跑指定页</button>
-              <button type="button" class="button" id="conversion-pdf-workspace-enhance" hidden disabled>用 API 整理指定页</button>
-            </div>
-            <p id="conversion-pdf-workspace-enhance-help" class="conversion-export-help" hidden></p>
-          </form>
-        </details>
-      </div>
-    </section>
-    <ul id="conversion-jobs" class="conversion-jobs" aria-label="转换任务列表" aria-live="polite"></ul>
-  </dialog>
   <dialog id="transfer-dialog" class="panel transfer-dialog" aria-labelledby="transfer-title">
     <form id="transfer-form">
       <h2 id="transfer-title">发送到阅读器</h2>

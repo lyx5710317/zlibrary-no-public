@@ -33,14 +33,15 @@ test('checks exact HTTPS origins offline and replaces the registry only after si
   } };
   const trust = await createSiteTrust(options);
   assert.equal(trust.requireVerified('HTTPS://CATALOG.EXAMPLE/'), site);
-  for (const value of ['https://catalog.example.other.example', 'https://books.catalog.example']) {
-    assert.equal(trust.inspect(value).status, 'unknown');
-  }
+  assert.equal(trust.inspect('https://catalog.example.other.example').status, 'suspicious');
+  assert.equal(trust.inspect('https://books.catalog.example').status, 'unknown');
   for (const value of ['http://catalog.example', 'https://catalog.example@other.example', 'https://catalog.example./', 'https://catalog.example/?login=1']) {
     assert.equal(trust.inspect(value).status, 'invalid');
   }
   assert.equal(trust.inspect('https://cаtalog.example').status, 'suspicious');
   assert.equal(calls, 0);
+  assert.deepEqual(trust.inspect(unsigned).alternatives, [site]);
+  assert.equal(trust.inspect(site).version, 1);
 
   served = fixture.registry({ version: 2, entries: [[site, 'revoked'], [next, 'verified']] });
   await Promise.all([trust.refresh(), trust.refresh()]);
@@ -61,7 +62,51 @@ test('checks exact HTTPS origins offline and replaces the registry only after si
   assert.equal(trust.inspect(site).status, 'revoked');
   const expired = await createSiteTrust({ ...options, now: () => Date.parse('2027-03-01') });
   assert.equal(expired.inspect(next).status, 'expired');
+  assert.deepEqual(expired.inspect(next).alternatives, []);
   assert.throws(() => expired.requireVerified(next), /更新名单/);
+});
+
+test('connection checks contact only signed origins, omit credentials and stop on redirects', async t => {
+  const site = 'https://catalog.example';
+  let calls = 0;
+  const trust = await createSiteTrust({ ...siteTrustFixture(site), dataDir: await dataDirectory(t),
+    fetchSite: async (url, options) => {
+      calls++;
+      assert.equal(url, site);
+      assert.equal(options.credentials, 'omit');
+      assert.equal(options.method, 'HEAD');
+      assert.equal(options.redirect, 'manual');
+      if (calls === 1) return Response.redirect('https://other.example/');
+      if (calls === 2) return new Response(null, { status: 200 });
+      throw Object.assign(new Error(), { code: 'CERT_HAS_EXPIRED' });
+    } });
+  await assert.rejects(trust.probe('https://other.example'), { code: 'SITE_NOT_VERIFIED' });
+  assert.equal(calls, 0);
+  assert.match((await trust.probe(site)).network, /异常跳转/);
+  assert.match((await trust.probe(site)).network, /正常/);
+  assert.match((await trust.probe(site)).network, /证书/);
+});
+
+test('opted-in startup checks revocation before restoring the saved session', async t => {
+  const dataDir = await dataDirectory(t);
+  const fixture = siteTrustFixture(defaultSite);
+  let calls = 0;
+  const fetchRegistry = async () => {
+    calls++;
+    return new Response(fixture.registry({ version: 2, entries: [[defaultSite, 'revoked']] }));
+  };
+  const restore = t.mock.method(LibraryProvider.prototype, 'restoreSession', async () => {});
+  await writeFile(path.join(dataDir, 'settings.json'), JSON.stringify({
+    site: defaultSite, restoreSessionOnStart: true, autoUpdateSites: true,
+  }));
+  const service = await startLibrary({ dataDir, port: 0, defaultDirectory: path.join(dataDir, 'books'),
+    siteTrustOptions: { ...fixture, fetchRegistry } });
+  try {
+    const state = await fetch(service.origin + '/api/state').then(r => r.json());
+    assert.equal(state.siteTrust.status, 'revoked');
+    assert.equal(calls, 1);
+    assert.equal(restore.mock.callCount(), 0);
+  } finally { await service.close(); }
 });
 
 test('an unverified saved URL cannot restore or open a browser and a rejected change keeps the current site', async t => {

@@ -1,5 +1,16 @@
 package org.zlibraryno.mobile
 
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -42,23 +53,85 @@ internal fun UploadDialog(cloud: CloudLibrary, entry: Entry) {
 }
 
 @Composable
-internal fun ReadingActions(model: LibraryModel, entry: Entry, dismiss: () -> Unit) {
-    val digest = entry.bookDigest ?: return
-    var point by remember(digest) { mutableStateOf(model.reading.load(digest)) }
-    var dialog by remember { mutableStateOf(false) }
-    Column {
-        if (point != null) Muted("阅读进度　" + point!!.summary)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (entry.book.format in listOf("TXT", "EPUB")) {
-                OutlinedButton({
-                    dismiss()
-                    model.readingBook = ReadingSession(entry)
-                }, Modifier.weight(1f)) { Text(if (point == null) "纯文字阅读" else "继续读文字") }
-            }
-            OutlinedButton({ dialog = true }, Modifier.weight(1f)) { Text("阅读进度") }
+internal fun SavedBookActions(model: LibraryModel, entry: Entry, dismiss: () -> Unit,
+                              relink: (() -> Unit)? = null) {
+    val digest = entry.bookDigest
+    val point = digest?.let(model.reading::load)
+    val builtIn = model.preferText(entry)
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var more by remember(entry.book.id) { mutableStateOf(false) }
+    var progress by remember(entry.book.id) { mutableStateOf(false) }
+    fun readText() {
+        dismiss()
+        model.readingBook = ReadingSession(entry, fromShelf = model.page == Page.SHELF)
+    }
+    fun external(choose: Boolean) {
+        scope.launch {
+            openBook(context, entry, model, choose)
+            dismiss()
         }
     }
-    if (dialog) ReadingDialog(model, digest, { dialog = false }) { point = it }
+    val padding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Button({ if (builtIn) readText() else external(false) }, Modifier.weight(1f), contentPadding = padding) {
+            Text(when {
+                entry.opened != null || point != null -> "继续阅读"
+                builtIn -> "纯文字阅读"
+                else -> "打开阅读"
+            })
+        }
+        OutlinedButton({ dismiss(); model.sharing.show(entry) }, Modifier.weight(1f), contentPadding = padding) { Text("传书") }
+    }
+    if (digest != null) {
+        Row(Modifier.fillMaxWidth().clickable { progress = true }.heightIn(min = 48.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            if (LocalDensity.current.fontScale > 1.4f) {
+                Column(Modifier.weight(1f)) {
+                    Text("阅读进度", fontSize = 14.sp)
+                    Text(point?.summary ?: "设置进度", fontSize = 14.sp, color = palette.primary,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            } else {
+                Text("阅读进度", fontSize = 14.sp)
+                Text(point?.summary ?: "设置进度", Modifier.weight(1f).padding(start = 10.dp),
+                    textAlign = TextAlign.End, color = palette.primary, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    fontSize = 14.sp)
+            }
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = palette.onSurfaceVariant)
+        }
+        if (progress) ReadingDialog(model, digest, { progress = false }) { }
+    }
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        if (relink == null) TextButton({ dismiss(); model.selected = entry.book }) { Text("本机详情") }
+        else if (model.cloud.saved != null) TextButton({ dismiss(); model.cloud.requestUpload(entry) },
+            enabled = !model.cloud.busy) { Text("上传到 WebDAV") }
+        else if (!builtIn && entry.canReadText) TextButton({ readText() }) { Text("纯文字阅读") }
+        TextButton({ more = !more }) {
+            Text(if (more) "收起操作" else "更多操作")
+            Icon(if (more) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, null)
+        }
+    }
+    if (more) {
+        HorizontalDivider()
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!builtIn && entry.canReadText && (model.cloud.saved != null || relink == null))
+                TextButton({ readText() }) { Text("纯文字阅读") }
+            TextButton({ external(true) }) { Text("换阅读器") }
+            if (relink != null) TextButton(relink, enabled = !model.importing) { Text("重新关联文件") }
+            if (model.cloud.saved == null) TextButton({ dismiss(); model.cloud.settings = true }) { Text("连接 WebDAV 书库") }
+        }
+        if (entry.book.format == "EPUB") Muted("外部阅读器首次导入时，请按提示选择保存目录。")
+        Muted("来源　" + entry.book.sourceLabel())
+        entry.opened?.let { Muted("最近打开　" + timeText(it)) }
+        Muted("添加时间　" + timeText(entry.added))
+        entry.downloaded?.let { Muted("下载时间　" + timeText(it)) }
+        model.sharing.last(entry.book)?.let { RecordStatus(it, model.sharing) }
+    }
+    HorizontalDivider()
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        RemovalButtons(model, listOf(entry), dismiss = dismiss)
+    }
 }
 
 @Composable

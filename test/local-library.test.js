@@ -75,7 +75,10 @@ test('backfills, deduplicates one physical path and keeps the saved index after 
   assert.equal(await library.sync(), false);
   jobs.length = 0;
   const restarted = await createLocalLibrary(options);
-  assert.deepEqual((await restarted.list()).items[0], list.items[0]);
+  assert.equal(list.items[0].canTrash, true);
+  assert.deepEqual((await restarted.list()).items[0], { ...list.items[0], canTrash: false });
+  assert.equal((await restarted.list({}, new Map(), true)).items[0].canTrash, false);
+  assert.equal(await restarted.resolveTrashable(id), null);
   assert.equal((await restarted.resolve(id)).file, await realpath(file));
   assert.deepEqual(await restarted.known([{ url: rootUrl + '/book/456/changed-name?query=other', format: 'PDF' }]), [
     { url: rootUrl + '/book/456/changed-name?query=other', format: 'PDF' },
@@ -141,6 +144,11 @@ test('a moved book remains visible and accepts a format-verified relink that sur
   jobs.push(completed(file, '5'));
   const library = await createLocalLibrary(options);
   const id = (await library.list()).items[0].id;
+  assert.equal((await library.resolveTrashable(id)).file, await realpath(file));
+  await writeFile(file, '<html>bad</html>');
+  assert.equal((await library.list()).items[0].availability, 'invalid');
+  await writeFile(file, pdf);
+  assert.equal((await library.list()).items[0].availability, 'available');
   await rename(file, moved);
   assert.equal((await library.list()).items[0].availability, 'missing');
   assert.equal(await library.resolve(id), null);
@@ -149,6 +157,7 @@ test('a moved book remains visible and accepts a format-verified relink that sur
   assert.equal(await library.relink(id, moved), true);
   const restarted = await createLocalLibrary(options);
   assert.equal((await restarted.list()).items[0].filename, 'moved.pdf');
+  assert.equal(await restarted.resolveTrashable(id), null);
   assert.equal((await restarted.resolve(id)).file, await realpath(moved));
   assert.equal((await restarted.findExisting([jobs[0].book])).get(jobs[0].book.url).file, await realpath(moved));
 });

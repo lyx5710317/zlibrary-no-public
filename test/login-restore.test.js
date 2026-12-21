@@ -24,6 +24,73 @@ function authenticPage() {
   };
 }
 
+async function landingFixture(t, inspect) {
+  const dataDir = await tempDirectory(t);
+  const executable = path.join(dataDir, 'test-browser.exe');
+  const previous = process.env.BROWSER_PATH;
+  await writeFile(executable, '');
+  await mkdir(path.join(dataDir, 'browser-profile-custom'));
+  process.env.BROWSER_PATH = executable;
+  t.after(() => {
+    if (previous === undefined) delete process.env.BROWSER_PATH;
+    else process.env.BROWSER_PATH = previous;
+  });
+  const provider = new LibraryProvider({ getSettings: () => ({ site, browser: 'chrome' }), dataDir });
+  const pages = [];
+  const context = { pages: () => pages.filter(page => !page.isClosed()) };
+  t.mock.method(provider, 'browser', async () => provider.context = context);
+  t.mock.method(provider, 'operationPage', async () => {
+    const page = authenticPage();
+    let closed = false;
+    page.isClosed = () => closed;
+    page.close = async () => { closed = true; };
+    page.goto = t.mock.fn(async () => ({ status: () => 503, ok: () => false }));
+    page.locator = () => ({ evaluate: inspect });
+    pages.push(page);
+    return page;
+  });
+  return { provider, pages };
+}
+
+test('a replaced 503 document is checked again without replaying the navigation', async t => {
+  let count = 0;
+  const { provider, pages } = await landingFixture(t, async () => {
+    if (++count === 1) return { url: site, httpStatus: 503, title: 'Just a moment' };
+    if (count === 2) throw Object.assign(new Error('body not ready'), { name: 'TimeoutError' });
+    return { url: site, httpStatus: 200, signOut: true };
+  });
+  await provider.restoreSession();
+  assert.equal(await provider.diagnoseSession(), 'logged-in');
+  assert.equal(provider.sessionProbePage, pages[0]);
+  assert.equal(pages[0].goto.mock.callCount(), 1);
+});
+
+test('a persistent 503 does not authenticate, and a manual recheck can reuse the browser', async t => {
+  let status = 503;
+  const { provider, pages } = await landingFixture(t, async () => ({ url: site, httpStatus: status, signOut: true }));
+  assert.equal(await provider.restoreSession(), 'unreachable');
+  assert.equal(await provider.diagnoseSession(), 'unreachable');
+  assert.equal(pages[0].isClosed(), true);
+  status = 200;
+  await provider.restoreSession();
+  assert.equal(await provider.diagnoseSession(), 'logged-in');
+  assert.equal(pages.length, 2);
+  assert.ok(pages.every(page => page.goto.mock.callCount() === 1));
+});
+
+test('a cancelled landing check never retains a page or retries a navigation', async t => {
+  const controller = new AbortController();
+  const { provider, pages } = await landingFixture(t, async () => {
+    controller.abort();
+    return { url: site, httpStatus: 503 };
+  });
+  await provider.restoreSession(controller.signal);
+  assert.equal(provider.sessionProbePage, null);
+  assert.equal(pages[0].isClosed(), true);
+  assert.equal(pages[0].goto.mock.callCount(), 1);
+  assert.equal(await provider.diagnoseSession(), 'no-page');
+});
+
 test('startup session verification reuses an existing dedicated profile in the background', async t => {
   const dataDir = await tempDirectory(t);
   const executable = path.join(dataDir, 'test-browser.exe');

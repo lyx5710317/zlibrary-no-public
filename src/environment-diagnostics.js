@@ -15,6 +15,7 @@ const stageLabels = { search: '搜索', starting: '下载启动', transferring: 
 const sessionChecks = {
   'not-open': ['unknown', 'SESSION_NOT_OPEN', '尚未打开专用浏览器。', '打开登录浏览器，完成登录后重新检查。'],
   'no-page': ['unknown', 'SESSION_NO_PAGE', '专用浏览器没有当前站点页面。', '打开登录浏览器并切到当前站点。'],
+  unreachable: ['unknown', 'SESSION_UNREACHABLE', '暂时无法连接站点，登录状态尚未确认。', '检查网络后重新检查登录状态。'],
   'logged-in': ['ok', 'SESSION_LOGGED_IN', '当前站点页面显示已登录。'],
   'login-required': ['issue', 'SESSION_LOGIN_REQUIRED', '页面要求登录。', '在专用浏览器中登录后重新检查。'],
   verification: ['issue', 'SESSION_VERIFICATION_REQUIRED', '页面要求完成验证。', '在专用浏览器中完成网站验证。'],
@@ -129,7 +130,7 @@ export async function checkEnvironment({
   const checks = await Promise.all([
     browserCheck(settings.browser, findBrowser),
     demo ? skip('site') : !siteVerified
-      ? result('site', 'skipped', 'SITE_NOT_VERIFIED', '当前站点尚未核验。', '在「账号与站点」检测地址。')
+      ? result('site', 'skipped', 'SITE_NOT_VERIFIED', '当前站点尚未核验。', '在「账号」检测地址。')
       : occupied()
       ? result('site', 'unknown', 'SITE_PROBE_BUSY', '当前有任务在运行，暂缓站点检查。', '任务结束后重新检查。')
       : siteCheck(settings.site, checkSite),

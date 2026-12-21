@@ -136,6 +136,7 @@ try {
     const response = await page.request.post(api('conversions/start'), {
       data: { selectionId, format: 'EPUB', requestId: randomUUID(), pages }, headers: { 'x-local-client': '1' },
     });
+    await conversionDialog.locator('[data-conversion-tab="jobs"]').click();
     return readConversionResult(response, 'EPUB', expected);
   }
 
@@ -145,7 +146,11 @@ try {
       await conversionDialog.getByLabel('所有页面使用 OCR').check();
     }
     const result = await waitForConversion(conversionDialog.getByRole('button', { name: '开始转换' }), target, expected);
-    await conversionDialog.getByRole('button', { name: '关闭' }).click();
+    if (!result.sourceLibraryId) {
+      await conversionDialog.locator('[data-conversion-tab="convert"]').click();
+      assert.equal(await page.isVisible('#conversion-form'), false);
+    }
+    await conversionDialog.locator('#conversion-close').click();
     return result;
   }
 
@@ -159,7 +164,7 @@ try {
     await application.evaluate(({ dialog }, filePath) => {
       dialog.showOpenDialog = async () => ({ canceled: !filePath, filePaths: filePath ? [filePath] : [] });
     }, file);
-    await page.locator('#open-conversions').click();
+    await page.locator('.nav[data-view="conversion"]').click();
     await conversionDialog.locator('#conversion-choose-local').click();
   }
 
@@ -201,7 +206,7 @@ try {
 
   const beforeCancel = (await snapshot()).jobs;
   await chooseLocalFile(null);
-  await conversionDialog.getByRole('button', { name: '关闭' }).click();
+  await conversionDialog.getByRole('button', { name: '返回' }).click();
   assert.deepEqual((await snapshot()).jobs, beforeCancel);
 
   await chooseLocalFile(externalTxt);
@@ -264,7 +269,7 @@ try {
   const entriesAfterFull = await libraryEntries();
   assert.equal(entriesAfterFull.length, entriesBeforePreview.length + 1);
   assert.ok(entriesAfterFull.some(entry => entry.id === previewFull.resultLibraryId));
-  await conversionDialog.getByRole('button', { name: '关闭' }).click();
+  await conversionDialog.getByRole('button', { name: '返回' }).click();
   const previewFullText = await convert(previewFull.resultLibraryId, 'TXT');
   const fullText = await readBook(previewFullText.resultLibraryId);
   assert.match(fullText, /Text layer in the original PDF/);
@@ -277,7 +282,7 @@ try {
   assert.equal(invalid.resultLibraryId, undefined);
   assert.equal((await page.request.get(api('conversions/previews/' + invalid.id))).status(), 404);
   assert.deepEqual(await libraryEntries(), entriesBeforeRangeError);
-  await conversionDialog.getByRole('button', { name: '关闭' }).click();
+  await conversionDialog.getByRole('button', { name: '返回' }).click();
 
   const batchFile = path.join(externalDir, '多页重跑 测试.pdf');
   const batchSource = examplePdf(scan, { includeBatchPages: true });

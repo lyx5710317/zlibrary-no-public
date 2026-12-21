@@ -497,23 +497,24 @@ function installDirectoryActions() {
     if (!canSelectConversionFile(event) || !Array.isArray(ids) || !ids.length || ids.length > 50
         || !ids.every(id => libraryRequest(event, id)) || new Set(ids).size !== ids.length) return null;
     const current = service;
-    const files = await Promise.all(ids.map(id => current.resolveLibraryFile(id)));
-    if (files.some(file => !file)) throw new Error('有文件已移动或无法读取，请先检查。');
+    const files = await Promise.all(ids.map(id => current.resolveTrashableLibraryFile(id)));
+    if (files.some(file => !file)) throw new Error('部分文件正在使用、无法读取或不是本机副本，未移入回收站。');
     const answer = await dialog.showMessageBox(mainWindow, {
       type: 'warning', message: '同时将 ' + ids.length + ' 本书的磁盘文件移入回收站？',
-      detail: '包含关联原文件时，原位置的文件也会移走。云端副本保留。\n\n' + files.map(item => item.file).join('\n'),
+      detail: '仅移走下列本机下载文件或导入副本。保留云端副本和下载记录。\n\n' + files.map(item => item.file).join('\n'),
       buttons: ['取消', '移入回收站'], defaultId: 0, cancelId: 0,
     });
     if (answer.response !== 1 || current !== service || !canSelectConversionFile(event)) return null;
     const removed = [];
     for (const [i, id] of ids.entries()) {
-      const book = await current.resolveLibraryFile(id);
       if (current !== service || !canSelectConversionFile(event)) break;
-      if (!book || ['file', 'mtime', 'ctime', 'bytes'].some(key => book[key] !== files[i][key])) continue;
-      try { await shell.trashItem(book.file); removed.push(id); }
-      catch { /* Keep the library entry for files the OS could not move. */ }
+      const moved = await current.trashLibraryBook(id, files[i], async file => {
+        if (current !== service || !canSelectConversionFile(event)) return false;
+        try { await shell.trashItem(file); return true; }
+        catch { return false; }
+      });
+      if (moved) removed.push(id);
     }
-    if (removed.length) await current.removeLibraryBooks(removed);
     return { removed };
   });
   ipcMain.handle('desktop-library:choose-conversion-file', async event => {
@@ -648,7 +649,7 @@ function fileCommands() {
 
 function installMenu() {
   if (process.platform === 'win32') {
-    Menu.setHighlightColors({ light: { background: '#edf2fe', foreground: '#3a5bc7' }, dark: { background: '#182449', foreground: '#9eb1ff' } });
+    Menu.setHighlightColors({ light: { background: '#eaf4f9', foreground: '#346b89' }, dark: { background: '#1b3544', foreground: '#92c6e1' } });
   }
   const template = [
     { label: '文件', submenu: fileCommands() },

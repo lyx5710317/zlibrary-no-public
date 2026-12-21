@@ -1,9 +1,7 @@
 import path from 'node:path';
-import { createHash } from 'node:crypto';
-import { constants, createWriteStream } from 'node:fs';
-import { copyFile, link, lstat, mkdir, mkdtemp, open, opendir, realpath, rmdir, unlink } from 'node:fs/promises';
-import { pipeline } from 'node:stream/promises';
-import { Transform } from 'node:stream';
+import { constants } from 'node:fs';
+import { copyFile, link, lstat, mkdir, mkdtemp, opendir, realpath, rmdir, unlink } from 'node:fs/promises';
+import { hashFile } from './library-file.js';
 import { fileFormat, inspectLibraryImport } from './local-library.js';
 import { libraryMetadata } from './library-metadata.js';
 
@@ -33,38 +31,6 @@ async function scan(roots, signal, skipped, progress) {
     }
   }
   return [...files];
-}
-
-async function hashFile(file, size, signal, staged) {
-  signal.throwIfAborted();
-  const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW || 0));
-  try {
-    const before = await handle.stat();
-    if (!before.isFile() || before.size !== size) throw new Error();
-    const hash = createHash('sha256');
-    let count = 0;
-    signal.throwIfAborted();
-    const reader = handle.createReadStream({ autoClose: false });
-    if (staged) {
-      const track = new Transform({
-        transform(chunk, _encoding, done) {
-          hash.update(chunk);
-          count += chunk.length;
-          done(null, chunk);
-        },
-      });
-      await pipeline(reader, track, createWriteStream(staged, { flags: 'wx', mode: 0o600, flush: true }), { signal });
-    } else {
-      for await (const chunk of reader) {
-        signal.throwIfAborted();
-        hash.update(chunk);
-        count += chunk.length;
-      }
-    }
-    const after = await handle.stat();
-    if (count !== size || before.ctimeMs !== after.ctimeMs || before.mtimeMs !== after.mtimeMs) throw new Error();
-    return hash.digest('hex');
-  } finally { await handle.close(); }
 }
 
 async function publish(temp, folder, filename, digest, size, signal) {
@@ -180,7 +146,8 @@ async function importFiles({ roots, mode, library, directory, signal, progress }
           if (!book) throw new Error();
         }
         const metadata = await libraryMetadata({ ...book, filename });
-        records.push({ book, metadata, digest, source: 'local', mode });
+        // An identical file already in the destination belongs to the user.
+        records.push({ book, metadata, digest, source: 'local', mode: created ? 'copy' : 'link' });
         index.add(source.bytes, digest);
       } catch (error) {
         if (created) await unlink(created).catch(() => {});

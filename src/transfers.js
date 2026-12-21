@@ -34,6 +34,7 @@ export function createTransfers({ dataDir, demo, library, getBrowser, credential
   const storage = path.join(dataDir, 'transfers.json');
   const controller = new AbortController();
   const active = new Set();
+  const sending = new Map();
   let state;
   let writes = Promise.resolve();
   let closeTask;
@@ -137,6 +138,7 @@ export function createTransfers({ dataDir, demo, library, getBrowser, credential
       if (!target && !demo) throw new Error('请先在传书设置中配置此目标');
       return await work(target || { id: type });
     } finally {
+      sending.delete(type);
       active.delete(type);
     }
   }
@@ -164,6 +166,7 @@ export function createTransfers({ dataDir, demo, library, getBrowser, credential
     const type = targetType(input.target);
     return withTarget(type, async target => {
       const { libraryId, file } = await book(input);
+      sending.set(type, libraryId);
       if (!demo && !targets[type].formats.includes(file.format)) throw new Error(`当前传书方式不支持 ${file.format} 文件`);
       const hash = createHash('sha256');
       try {
@@ -233,5 +236,5 @@ export function createTransfers({ dataDir, demo, library, getBrowser, credential
     return { record: present(confirmed), message: confirmed.message };
   }
 
-  return { snapshot, save, test, preview, send, close, booxPage, confirmImport };
+  return { usesBooks: ids => [...sending.values()].some(id => ids.has(id)), snapshot, save, test, preview, send, close, booxPage, confirmImport };
 }

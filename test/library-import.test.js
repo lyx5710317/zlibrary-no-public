@@ -1,3 +1,4 @@
+import { catalog, queryLibrary } from '../src/library-query.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, readdir, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
@@ -32,6 +33,61 @@ async function fixture(t) {
     start: async () => service = await startLibrary({ dataDir, defaultDirectory: books, allowExports: true }) };
 }
 
+test('sync filters skip unrelated disk reads and honour cancellation between batches', async () => {
+  const index = catalog(Array.from({ length: 65 }, (_, id) => ({ id, jobs: [], title: String(id) })));
+  const statuses = new Map(index.ordered.map(({ entry }) => [entry.id, { local: String(entry.id), bytes: 1 }]));
+  statuses.set(0, 'failed');
+  statuses.set(1, 'pending');
+  statuses.delete(2);
+  for (const [id, syncStatus] of ['failed', 'pending', 'unknown'].entries()) {
+    const rows = await queryLibrary(index, { syncStatus }, () => assert.fail(), statuses);
+    assert.deepEqual(rows.map(row => row.entry.id), [id]);
+  }
+  const controller = new AbortController();
+  let calls = 0;
+  await assert.rejects(queryLibrary(index, { syncStatus: 'changed' }, () => {
+    calls++;
+    controller.abort();
+    return { availability: 'missing' };
+  }, statuses, controller.signal), { name: 'AbortError' });
+  assert.equal(calls, 16);
+});
+
+test('copy mode never grants trash access to a pre-existing original in the destination', async t => {
+  const { file, folder, library, importer, books } = await fixture(t);
+  const original = path.join(books, '本地导入', 'original.txt');
+  await mkdir(path.dirname(original), { recursive: true });
+  await writeFile(original, 'user text');
+  await file('original.txt', 'user text');
+  assert.equal((await importer.start([folder], 'copy')).added, 1);
+  const [entry] = (await library.list()).items;
+  assert.equal(entry.mode, 'link');
+  assert.equal(entry.canTrash, false);
+  assert.equal(await library.resolveTrashable(entry.id), null);
+  assert.equal(await readFile(original, 'utf8'), 'user text');
+});
+
+test('trash rechecks contents and only forgets files successfully moved by the OS', async t => {
+  const { file, folder, library, importer } = await fixture(t);
+  await file('one.txt', 'old text');
+  await file('two.txt', 'other text');
+  await importer.start([folder], 'copy');
+  const [a, b] = (await library.list()).items;
+  const original = await library.resolve(a.id);
+  await writeFile(original.file, 'x'.repeat(original.bytes));
+  assert.equal(await library.resolveTrashable(a.id), null);
+  assert.equal(await library.trash(a.id, await library.resolve(a.id), () => assert.fail()), false);
+  const copy = await library.resolve(b.id);
+  assert.equal(await library.trash(b.id, { ...copy, ctime: -1 }, () => assert.fail()), false);
+  assert.equal(await library.trash(b.id, copy, () => false), false);
+  assert.equal((await library.list()).total, 2);
+  assert.equal(await library.trash(b.id, copy, async target => {
+    await rename(target, target + '.trashed');
+    return true;
+  }), true);
+  assert.deepEqual((await library.list()).items.map(item => item.id), [a.id]);
+});
+
 test('recursive copy skips duplicate content and invalid books, protects filename conflicts, retains metadata and survives restart', async t => {
   const { file, folder, library, importer, books, options } = await fixture(t);
   const text = '书名：书信集\n作者：甲\n出版社：甲社\n出版年份：2020\n语言：zh\nISBN: 9780306406157\n正文';
@@ -56,6 +112,8 @@ test('recursive copy skips duplicate content and invalid books, protects filenam
     assert.equal(book.author, '甲');
     assert.equal(book.editions.length, 2);
     assert.equal(book.mode, 'copy');
+    assert.equal(book.canTrash, true);
+    assert.equal((await library.resolveTrashable(book.id)).file, (await library.resolve(book.id)).file);
     assert.equal(book.downloadedAt, null);
     assert.ok(book.addedAt);
     assert.equal(book.file, undefined);
@@ -90,6 +148,8 @@ test('link, filter, sort, mark as opened, remove and re-import without altering 
   assert.equal(items[2].year, '2010');
   assert.equal(items[0].source, 'download');
   assert.equal(items[2].mode, 'link');
+  assert.equal(items[2].canTrash, false);
+  assert.equal(await library.resolveTrashable(items[2].id), null);
   assert.equal((await library.list({ sort: 'bytes' })).items[0].id, items[2].id);
   assert.equal((await library.list({ language: '日语' })).total, 1);
   assert.equal((await library.list({ syncStatus: 'synced' }, new Map([[items[1].id, 'synced']]))).total, 1);

@@ -140,7 +140,7 @@ export function createCalibreNoHandoff({ dataDir, demo, directory, preferencesPa
   const available = !demo && (absolutePath(preferencesPath) || override !== null);
   const index = path.join(dataDir, 'calibreno-handoffs.json');
   const controller = new AbortController();
-  let active;
+  let active, sendingId;
 
   async function history() {
     const saved = await readJson(index, 16 * 1024 * 1024);
@@ -280,6 +280,7 @@ export function createCalibreNoHandoff({ dataDir, demo, directory, preferencesPa
     const selected = await getDirectory();
     if (!selected) throw new Error('请先选择待整理文件夹。');
     const libraryId = await sourceId(input);
+    sendingId = libraryId;
     const source = libraryId ? await library.conversionSource(libraryId) : null;
     if (!source) throw new Error('找不到可交接的书籍，请先完成下载或重新关联文件。');
     if (!formats.includes(source.format)) throw new Error('CalibreNo 收件箱不支持此书籍格式。');
@@ -348,7 +349,7 @@ export function createCalibreNoHandoff({ dataDir, demo, directory, preferencesPa
     }
     active = publish(input);
     try { return { item: await active }; }
-    finally { active = undefined; }
+    finally { active = sendingId = undefined; }
   }
 
   async function close() {
@@ -356,5 +357,5 @@ export function createCalibreNoHandoff({ dataDir, demo, directory, preferencesPa
     await active?.catch(() => {});
   }
 
-  return { send, snapshot, listPage, get, close, getDirectory, setDirectory };
+  return { usesBooks: ids => ids.has(sendingId), send, snapshot, listPage, get, close, getDirectory, setDirectory };
 }

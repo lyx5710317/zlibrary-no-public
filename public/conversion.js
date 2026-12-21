@@ -10,8 +10,13 @@ const form = dialog.querySelector('#conversion-form');
 const startButton = form.querySelector('#conversion-start');
 const bookName = form.querySelector('#conversion-book');
 const bookFormat = form.querySelector('#conversion-format');
-const operationLabel = form.querySelector('#conversion-operation-label');
-const operation = form.querySelector('#conversion-operation');
+const host = document.querySelector('#view-conversion');
+const tabs = [...dialog.querySelectorAll('[data-conversion-tab]')];
+const picker = dialog.querySelector('#conversion-picker');
+const chooseLibrary = dialog.querySelector('#conversion-choose-library');
+const pickerQuery = picker.querySelector('input');
+const rows = picker.querySelector('#conversion-books');
+const pages = picker.querySelector('#conversion-pages');
 const exportOptions = form.querySelector('#conversion-export-options');
 const exportFormats = form.querySelector('#conversion-export-formats');
 const exportInputs = [...exportFormats.querySelectorAll('input[type="checkbox"]')];
@@ -109,10 +114,6 @@ const batchPageLimit = 20;
 const retiredPdfModelMessage = '此任务使用的离线分段方式已停用。请重新打开原 PDF，用本地规则或自定义 API 新建任务。';
 const dates = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' });
 let current;
-
-if (chooseExportDirectory) {
-  dialog.querySelector('#conversion-title').textContent = openButton.textContent = '转换与导出';
-}
 
 export function conversionOutputFormat(format) {
   return outputs.get(format);
@@ -225,7 +226,7 @@ function clearJupiterPreview(preview) {
 }
 
 function activeJupiterPreview(state) {
-  return dialog.open && current?.preview?.jupiter === state;
+  return !host.hidden && current?.preview?.jupiter === state;
 }
 
 function renderJupiterNotes(result) {
@@ -725,15 +726,27 @@ function replaceJobs(view, jobs) {
 
 function render(view) {
   const preview = view.preview;
-  form.hidden = !view.book || view.submitted || Boolean(preview || view.corpus);
+  const section = view.corpus ? 'corpus' : preview ? 'jobs' : view.section;
+  const editing = section === 'convert' || section === 'export';
+  for (const tab of tabs) {
+    const key = tab.dataset.conversionTab;
+    const active = key === section;
+    tab.setAttribute('aria-pressed', String(active));
+    if (active) dialog.querySelector('#conversion-title').textContent = tab.textContent;
+    if (key === 'export') tab.hidden = !chooseExportDirectory;
+    tab.disabled = Boolean(view.busy || (key === 'export' && !view.exportAvailable));
+  }
+  dialog.querySelector('#conversion-input').hidden = !editing;
+  chooseLibrary.disabled = !view.available || view.busy;
+  form.hidden = !editing || !view.book || !picker.hidden;
+  dialog.querySelector('#conversion-hint').textContent = section === 'export'
+    ? '选择 EPUB、TXT 或 FB2，导出 Markdown 和 JSONL。PDF 请从任务记录中的逐页结果导出。'
+    : '选择书籍后设置目标格式，转换结果将作为新版本加入书库。';
   const isPdf = view.book?.format === 'PDF';
   const kindleUnavailable = kindleBooks.has(view.book?.format) && !view.kindleAvailable;
-  const exporting = operation.value === 'export';
+  const exporting = view.section === 'export';
   const format = targetFormat(view);
   const selected = selectedExports();
-  operationLabel.hidden = !supportsBookExport(view.book?.format) || (!exporting && view.exportAvailable !== true);
-  operation.options[1].disabled = view.exportAvailable !== true;
-  operation.disabled = view.busy;
   exportOptions.hidden = !exporting;
   exportFormats.disabled = !view.exportAvailable || view.busy;
   markdownLayoutLabel.hidden = !exporting || !selected.includes('markdown');
@@ -788,7 +801,7 @@ function render(view) {
   startButton.textContent = exporting ? '开始导出' : '开始转换';
   const pdfOutputUnavailable = !exporting && format === 'PDF' && !view.epubPdfAvailable;
   const azw3OutputUnavailable = !exporting && format === 'AZW3' && !view.epubAzw3Available;
-  startButton.disabled = !view.available || (isPdf && (!view.pdfAvailable || aiUnavailable)) || pdfOutputUnavailable || azw3OutputUnavailable || kindleUnavailable || view.busy ||
+  startButton.disabled = form.hidden || !view.available || (isPdf && (!view.pdfAvailable || aiUnavailable)) || pdfOutputUnavailable || azw3OutputUnavailable || kindleUnavailable || view.busy ||
     (exporting && (!view.exportAvailable || !view.destination || !selected.length));
   previewPane.hidden = !preview;
   previewContent.hidden = !(preview?.workspace ? preview.metadata : preview?.pages);
@@ -800,9 +813,10 @@ function render(view) {
   notice(previewAi, pinned ? `转全书沿用试转的${jobAiLabel(pinned)}。${remote ? '分段所需的书页文字会发送给原先配置的服务。' : ''}` : '');
   renderWorkspace(view);
   corpusPicker.render(view);
-  jobsList.hidden = Boolean(preview || view.corpus);
+  jobsList.hidden = section !== 'jobs' || Boolean(preview);
   const unavailable = view.available === false
     ? '演示模式不支持文件转换。'
+    : !editing && !preview ? ''
     : exporting && view.exportAvailable === false ? '当前版本暂不支持文件导出。'
     : !view.corpus && !preview && pdfOutputUnavailable ? '请在带有内置排版引擎的桌面版中将 EPUB 转为 PDF。'
     : !view.corpus && !preview && azw3OutputUnavailable ? '请在带有 AZW3 转换组件的 Windows x64 桌面版中将 EPUB 转为 AZW3。'
@@ -822,7 +836,7 @@ function render(view) {
 }
 
 async function refresh(view) {
-  if (current !== view || !dialog.open || document.hidden) return;
+  if (current !== view || host.hidden || document.hidden) return;
   clearTimeout(view.timer);
   view.read?.abort();
   const read = new AbortController();
@@ -857,8 +871,8 @@ async function refresh(view) {
     view.readFailed = retry = true;
     notice(actionNotice, error.message, true);
   } finally {
-    if (current === view && view.read === read && dialog.open && !document.hidden && (retry || view.available)) {
-      const working = retry || view.jobs.some(job => active.has(job.status));
+    if (current === view && view.read === read && !host.hidden && !document.hidden && (retry || view.available)) {
+      const working = !retry && (view.section === 'jobs' || view.preview) && view.jobs.some(job => active.has(job.status));
       view.timer = setTimeout(() => void refresh(view), working ? activeRefreshDelay : idleRefreshDelay);
     }
   }
@@ -876,10 +890,18 @@ async function write(view, action, input, button) {
     if (!job?.id) throw new Error('转换服务未返回任务编号。');
     view.readFailed = false;
     if (action === '/start') {
-      if (!input.previewJobId) view.submitted = true;
+      // A successful submission consumes the native picker's one-use grants.
+      if (input.selectionId) setSource(view, null);
+      if (input.destinationId) view.destination = null;
+      view.requests.delete('source');
+      view.requests.delete('export');
       if (view.preview && view.preview.job.id === (input.previewJobId || input.pdfJobId)) clearPreview(view);
     }
-    if (action === '/corpus') corpusPicker.close(view);
+    if (action === '/corpus') { view.destination = null; corpusPicker.close(view); }
+    if (action === '/corpus' || action === '/start') {
+      view.section = 'jobs';
+      dialog.querySelector('.settings-content').scrollTop = 0;
+    }
     if (action === '/pdf/rerun') view.requests.delete('pdf-rerun');
     if (action === '/pdf/rerun-batch') view.requests.delete('pdf-rerun-batch');
     if (action === '/pdf/enhance') view.requests.delete('pdf-enhance');
@@ -923,9 +945,8 @@ function setSource(view, book, mode = 'convert') {
   view.book = book;
   view.format = conversionOutputFormat(book?.format);
   view.requests.clear();
-  view.submitted = false;
   view.destination = null;
-  operation.value = supportsBookExport(book?.format) ? mode : 'convert';
+  view.section = mode;
   for (const input of exportInputs) input.checked = true;
   markdownLayout.value = 'single';
   forceOcr.checked = false;
@@ -939,7 +960,6 @@ function setSource(view, book, mode = 'convert') {
 }
 
 export function openConversion(book = null, mode = 'convert', focusJobId) {
-  if (dialog.open) return;
   if (book && !conversionOutputFormat(book.format)) return;
   current?.read?.abort();
   if (current) {
@@ -948,18 +968,125 @@ export function openConversion(book = null, mode = 'convert', focusJobId) {
   }
   clearTimeout(current?.timer);
   current = { jobs: [], requests: new Map(), available: null, focusJobId };
-  setSource(current, book, mode);
+  hidePicker();
+  setSource(current, book, book ? mode : mode === 'new' ? 'convert' : 'jobs');
   notice(actionNotice, '');
   render(current);
-  dialog.showModal();
-  void refresh(current);
+  dialog.querySelector('.settings-content').scrollTop = 0;
+  if (host.hidden) document.dispatchEvent(new Event('zlib:show-conversion'));
+  else void refresh(current);
 }
 
 export function openConversionTask(id) {
   openConversion(null, 'convert', id);
 }
 
+document.addEventListener('zlib:conversion-enter', () => {
+  if (!current) openConversion(null, 'new');
+  else {
+    render(current);
+    void refresh(current);
+  }
+});
+dialog.querySelector('#conversion-close').onclick = () => document.dispatchEvent(new Event('zlib:exit-conversion'));
 openButton.addEventListener('click', () => openConversion());
+
+for (const tab of tabs) tab.addEventListener('click', () => {
+  const view = current;
+  if (!view || view.busy) return;
+  const next = tab.dataset.conversionTab;
+  hidePicker();
+  if (view.preview) clearPreview(view);
+  if (next !== 'corpus' && view.corpus) corpusPicker.close(view);
+  if (next === 'corpus') corpusPicker.open(view);
+  if (next === 'export' && !supportsBookExport(view.book?.format)) setSource(view, null, next);
+  view.section = next;
+  notice(actionNotice, '');
+  dialog.querySelector('.settings-content').scrollTop = 0;
+  render(view);
+});
+
+let libraryRead;
+export function forgetRemovedBooks(ids) {
+  if (current?.book?.id && ids.includes(current.book.id)) {
+    setSource(current, null, current.section);
+    render(current);
+  }
+}
+
+export function invalidateExportDirectory() {
+  if (current) current.destination = null;
+}
+
+function hidePicker() {
+  libraryRead?.abort();
+  picker.hidden = true;
+  rows.replaceChildren();
+}
+
+async function showBooks(page) {
+  const view = current;
+  if (!view || view.busy) return;
+  hidePicker();
+  const read = libraryRead = new AbortController();
+  picker.hidden = false;
+  pages.hidden = true;
+  rows.textContent = '正在读取书库…';
+  render(view);
+  try {
+    const query = new URLSearchParams({ query: pickerQuery.value.trim(), page });
+    const response = await fetch('/api/library?' + query, { signal: AbortSignal.any([read.signal, AbortSignal.timeout(15000)]) });
+    if (!response.ok) throw new Error('无法读取书库，请重试。');
+    const data = await response.json();
+    if (read.signal.aborted || current !== view) return;
+    rows.replaceChildren();
+    for (const book of data.items) {
+      const row = createNode('button', 'conversion-choice');
+      row.type = 'button';
+      row.disabled = book.availability !== 'available' || !(view.section === 'export'
+        ? supportsBookExport(book.format) : conversionOutputFormat(book.format));
+      const thumbnail = createNode('span', 'conversion-thumbnail', book.format);
+      if (book.cover) {
+        const cover = new Image();
+        cover.alt = '';
+        cover.loading = 'lazy';
+        cover.onerror = () => cover.remove();
+        cover.src = book.cover;
+        thumbnail.append(cover);
+      }
+      const info = createNode('span', '');
+      info.append(createNode('strong', '', book.title), createNode('small', '',
+        [book.author, book.format, row.disabled && (book.availability === 'available' ? '格式不支持' : '文件不可用')].filter(Boolean).join(' · ')));
+      row.append(thumbnail, info);
+      row.onclick = () => {
+        if (view.busy || current !== view) return;
+        hidePicker();
+        setSource(view, book, view.section);
+        notice(actionNotice, '');
+        render(view);
+        chooseLibrary.focus();
+      };
+      rows.append(row);
+    }
+    if (!data.items.length) rows.textContent = '未找到书籍';
+    pages.hidden = data.pages <= 1;
+    pages.querySelector('span').textContent = data.page + ' / ' + data.pages;
+    pages.firstElementChild.disabled = data.page <= 1;
+    pages.lastElementChild.disabled = data.page >= data.pages;
+    pages.firstElementChild.onclick = () => showBooks(data.page - 1);
+    pages.lastElementChild.onclick = () => showBooks(data.page + 1);
+    rows.scrollTop = 0;
+  } catch (error) {
+    if (!read.signal.aborted) rows.textContent = error.message;
+  }
+}
+chooseLibrary.onclick = () => { pickerQuery.value = ''; void showBooks(1); pickerQuery.focus(); };
+picker.onsubmit = event => { event.preventDefault(); void showBooks(1); };
+picker.querySelector('#conversion-picker-close').onclick = () => {
+  hidePicker();
+  render(current);
+  chooseLibrary.focus();
+};
 chooseLocalButton.addEventListener('click', async () => {
   const view = current;
   if (!view?.available || view.busy || !chooseLocalFile) return;
@@ -970,7 +1097,12 @@ chooseLocalButton.addEventListener('click', async () => {
   try {
     const file = await chooseLocalFile();
     if (current !== view || !file) return;
-    setSource(view, file, operation.value);
+    if (view.section === 'export' && !supportsBookExport(file.format)) {
+      if (view.book?.selectionId) setSource(view, null, 'export');
+      throw new Error('文档导出支持 EPUB、TXT 和 FB2。');
+    }
+    hidePicker();
+    setSource(view, file, view.section);
     selected = true;
   } catch (error) {
     if (current === view) notice(actionNotice, error.message.replace(/^Error invoking remote method '[^']+': Error: /, ''), true);
@@ -978,7 +1110,7 @@ chooseLocalButton.addEventListener('click', async () => {
     if (current === view) {
       view.busy = false;
       render(view);
-      if (selected) (operation.value === 'export' ? chooseDestination
+      if (selected) (view.section === 'export' ? chooseDestination
         : view.book?.format === 'PDF' && startButton.disabled && !aiProvider.disabled ? aiProvider : startButton).focus();
     }
   }
@@ -994,6 +1126,7 @@ async function pickExportDestination(button, next, target = current) {
   try {
     const selected = await chooseExportDirectory();
     if (isCurrent() && selected?.selectionId) {
+      if (target !== view) view.destination = null;
       target.destination = selected;
       picked = true;
     }
@@ -1008,7 +1141,7 @@ async function pickExportDestination(button, next, target = current) {
   }
 }
 chooseDestination.addEventListener('click', () => {
-  if (operation.value === 'export') void pickExportDestination(chooseDestination, startButton);
+  if (current?.section === 'export') void pickExportDestination(chooseDestination, startButton);
 });
 
 function submit(view, kind, input, button, action = '/start') {
@@ -1023,10 +1156,10 @@ function submit(view, kind, input, button, action = '/start') {
 
 function submitSource() {
   const view = current;
-  if (!view?.book || startButton.disabled || view.submitted || view.preview) return;
+  if (!view?.book || startButton.disabled || form.hidden || host.hidden) return;
   const { book } = view;
   const source = book.selectionId ? { selectionId: book.selectionId } : { libraryId: book.id };
-  if (operation.value === 'export') {
+  if (view.section === 'export') {
     const formats = selectedExports();
     if (view.destination) submit(view, 'export', {
       ...source, format: 'EXPORT', exportFormats: formats, destinationId: view.destination.selectionId,
@@ -1057,7 +1190,7 @@ aiProvider.addEventListener('change', () => {
   current.aiChoice = aiProvider.value;
   render(current);
 });
-for (const field of [operation, exportFormats, epubOutput, pdfLayout]) {
+for (const field of [exportFormats, epubOutput, pdfLayout]) {
   field.addEventListener('change', () => { if (current) render(current); });
 }
 previewBack.addEventListener('click', () => {
@@ -1081,13 +1214,12 @@ jupiterCancel.addEventListener('click', () => {
   if (!jupiterCancel.hidden && !jupiterCancel.disabled) void actJupiterPreview(current?.preview?.jupiter, true);
 });
 function openModelSettings() {
-  dialog.close();
   document.dispatchEvent(new CustomEvent('zlib:open-ai-settings', { detail: { section: 'model' } }));
 }
 modelSettingsButton.addEventListener('click', openModelSettings);
 jupiterSettings.addEventListener('click', openModelSettings);
 document.addEventListener('visibilitychange', () => {
-  if (!current || !dialog.open) return;
+  if (!current || host.hidden) return;
   if (document.hidden) {
     clearTimeout(current.timer);
     current.read?.abort();
@@ -1098,7 +1230,7 @@ document.addEventListener('visibilitychange', () => {
   void readJupiterPreview(current.preview?.jupiter, true);
 });
 document.addEventListener('zlib:jupiter-model-change', event => {
-  if (dialog.open && current?.book?.format === 'PDF') void refresh(current);
+  if (!host.hidden && current?.book?.format === 'PDF') void refresh(current);
   const state = current?.preview?.jupiter;
   if (!state || !activeJupiterPreview(state)) return;
   state.model = event.detail;
@@ -1202,6 +1334,7 @@ workspaceReselect.addEventListener('click', async () => {
   try {
     const selected = await chooseLocalFile();
     if (current !== view || view.preview !== preview || !selected) return;
+    if (view.book?.selectionId) setSource(view, null, view.section);
     if (selected.format !== 'PDF') throw new Error('请选择与任务对应的原 PDF。');
     notice(actionNotice, '正在核对原 PDF…');
     const metadata = await request('/pdf/relink', { id: preview.job.id, selectionId: selected.selectionId });
@@ -1262,13 +1395,20 @@ previewFull.addEventListener('click', () => {
   if (!view?.preview || previewFull.disabled || previewFull.hidden) return;
   submit(view, 'preview-full', { previewJobId: view.preview.job.id, format: 'EPUB' }, previewFull);
 });
-dialog.addEventListener('close', () => {
-  if (dialog.open) return;
+document.addEventListener('zlib:conversion-leave', () => {
+  hidePicker();
   current?.read?.abort();
   if (current) {
     clearPreview(current);
     corpusPicker.close(current);
   }
   clearTimeout(current?.timer);
-  current = null;
+  if (current?.busy || !['convert', 'export'].includes(current?.section)) current = null;
+  else {
+    // Keep only the draft while off-screen. Re-fetch task records on return.
+    current.jobs = [];
+    current.signature = null;
+    current.focusJobId = undefined;
+    jobsList.replaceChildren();
+  }
 });

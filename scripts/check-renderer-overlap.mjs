@@ -75,7 +75,7 @@ try {
   const saved = page.waitForResponse(response => new URL(response.url()).pathname === '/api/settings');
   await page.locator('#settings-form button[type="submit"]').click();
   assert.equal((await saved).status(), 200);
-  await page.getByText('账号与站点设置已保存', { exact: true }).waitFor();
+  await page.getByText('账号设置已保存', { exact: true }).waitFor();
   await page.locator('#settings-form button[type="submit"]:not(:disabled)').waitFor();
   allowSearch.resolve();
   await nav('search').click();

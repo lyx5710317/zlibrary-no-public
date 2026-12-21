@@ -213,7 +213,7 @@ try {
   const agentRow = page.locator(`[data-conversion-job="${agentTask}"]`);
   await agentRow.waitFor();
   await page.waitForFunction(id => document.activeElement.dataset.conversionJob === id, agentTask);
-  await page.locator('#conversion-dialog').getByRole('button', { name: '关闭', exact: true }).click();
+  await page.locator('#conversion-dialog').getByRole('button', { name: '返回', exact: true }).click();
   await page.unroute('**/api/conversions?job=*');
   await page.locator('#mcp-permissions input[name="conversionWrite"]').check();
   assert.match(await toolCount.textContent(), /10\s*\/\s*22/);
@@ -339,7 +339,7 @@ try {
     assert.equal(chrome.headingRegion, 'drag');
     assert.equal(chrome.buttonRegion, 'no-drag');
     await page.locator('#open-conversions').click();
-    await page.locator('#conversion-dialog').getByRole('button', { name: '关闭', exact: true }).click();
+    await page.locator('#conversion-dialog').getByRole('button', { name: '返回', exact: true }).click();
     await application.evaluate(({ BrowserWindow }, bounds) => {
       BrowserWindow.getAllWindows()[0].setBounds(bounds);
     }, windowBounds);

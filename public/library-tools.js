@@ -1,6 +1,6 @@
 import { openWebdavImport, uploadToWebdav } from './webdav.js';
 import { sendCalibreBatch, supportsCalibreNoHandoff } from './calibreno-handoff.js';
-import { openConversion } from './conversion.js';
+import { openConversion, invalidateExportDirectory, forgetRemovedBooks } from './conversion.js';
 
 const bridge = window.desktopLibrary;
 const el = id => document.getElementById('library-' + id);
@@ -11,11 +11,11 @@ const importDialog = el('import-dialog');
 const actionDialog = el('action-dialog');
 const list = document.getElementById('local-library-results');
 const filters = all('[data-library-filter]');
-let working = false, importing = false, action, selectionRevision = 0;
+let working = false, importing = false, action, selectionRequest, selectionRevision = 0;
 
-async function post(route, data) {
+async function post(route, data, signal) {
   const response = await fetch('/api/' + route, {
-    method: 'POST', headers: { 'content-type': 'application/json', 'x-local-client': '1' }, body: JSON.stringify(data),
+    signal, method: 'POST', headers: { 'content-type': 'application/json', 'x-local-client': '1' }, body: JSON.stringify(data),
   });
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || '无法完成操作。');
@@ -63,8 +63,13 @@ function controls() {
   }
 }
 
-export function clearSelection() {
+export function cancelSelectionRequest() {
   selectionRevision++;
+  selectionRequest?.abort();
+}
+
+export function clearSelection() {
+  cancelSelectionRequest();
   selected.clear();
   controls();
 }
@@ -92,17 +97,23 @@ export function renderChoices(books) {
   controls();
 }
 
-function configureAction(kind) {
+let pendingBooks = [];
+export function removeBook(book) {
+  if (!working) configureAction('remove', [book]);
+}
+
+function configureAction(kind, items) {
+  pendingBooks = items;
   action = kind;
   const converting = kind === 'convert', exporting = kind === 'export';
-  el('action-heading').textContent = (converting ? '批量转换' : exporting ? '批量导出' : '移出书库') + ' · ' + selected.size + ' 本';
+  el('action-heading').textContent = (converting ? '批量转换' : exporting ? '批量导出' : '移出书库') + ' · ' + items.length + ' 本';
   el('action-description').textContent = converting
     ? '仅处理支持目标格式的书籍。PDF 使用本地规则和自动识别。'
     : exporting ? '支持 EPUB、TXT、FB2 和已有完整逐页结果的 PDF。每本书单独导出。'
-      : '默认只移出书库，保留磁盘文件、云端副本和下载记录。';
+      : (items.length === 1 ? '《' + items[0].title + '》\n' : '') + '默认只移出书库，保留磁盘文件、云端副本和下载记录。';
   el('target-wrap').hidden = !converting;
   el('export-formats').hidden = !exporting;
-  el('trash-wrap').hidden = kind !== 'remove' || !bridge?.trashLibraryBooks || selected.size > 50;
+  el('trash-wrap').hidden = kind !== 'remove' || !bridge?.trashLibraryBooks || items.length > 50 || !items.every(book => book.canTrash);
   el('trash').checked = false;
   if (converting) {
     const epub = [...selected.values()].some(book => book.format === 'EPUB');
@@ -112,6 +123,7 @@ function configureAction(kind) {
     el('target').replaceChildren(...targets.map(name => new Option(name, name)));
   }
   el('action-go').textContent = converting ? '开始转换' : exporting ? '选择导出目录…' : '确认移出';
+  actionDialog.dataset.action = kind;
   actionDialog.showModal();
 }
 
@@ -183,42 +195,46 @@ export function installLibraryTools({ books, criteria, search, reload, render, c
     clearSelection();
     render();
   };
+  actionDialog.addEventListener('close', () => { if (!actionDialog.open) pendingBooks = []; });
   el('action-back').onclick = () => actionDialog.close();
-  el('action-go').onclick = () => { actionDialog.close(); void run(action, true); };
+  el('action-go').onclick = () => { actionDialog.close(); void run(action, true, pendingBooks); };
   batch.onclick = event => {
     const button = event.target.closest('[data-batch-book]');
     if (button) void run(button.dataset.batchBook);
   };
 
-  async function run(kind, confirmed = false) {
+  async function run(kind, confirmed = false, items = [...selected.values()]) {
     if (working) return;
     working = true;
     controls();
     const revision = selectionRevision;
-    const items = [...selected.values()];
     const ids = items.map(item => item.id);
     const progress = (book, n) => report('正在发送 ' + n + ' / ' + items.length + ' · ' + book.title);
     try {
       if (kind === 'clear') return clearSelection();
       if (kind === 'page' || kind === 'all') {
-        const sources = kind === 'page' ? books() : (await post('library/selection', criteria())).items;
+        if (kind === 'all') selectionRequest = new AbortController();
+        const sources = kind === 'page' ? books() : (await post('library/selection', criteria(),
+          AbortSignal.any([selectionRequest.signal, AbortSignal.timeout(120_000)]))).items;
         if (revision === selectionRevision) for (const book of sources) selected.set(book.id, book);
         return;
       }
       if (!items.length) return;
       if (['convert', 'export'].includes(kind) && items.length > 20) throw new Error('转换或导出每批最多选择 20 本。');
       if (kind === 'webdav' && items.length > 50) throw new Error('WebDAV 每批最多选择 50 本。');
-      if (['convert', 'export', 'remove'].includes(kind) && !confirmed) return configureAction(kind);
+      if (['convert', 'export', 'remove'].includes(kind) && !confirmed) return configureAction(kind, items);
       let results, description;
       if (kind === 'remove') {
-        if (el('trash').checked) {
+        if (!el('trash-wrap').hidden && el('trash').checked) {
           const outcome = await bridge.trashLibraryBooks(ids);
           if (!outcome) return;
+          forgetRemovedBooks(outcome.removed);
           for (const id of outcome.removed) selected.delete(id);
           report('已移入回收站 ' + outcome.removed.length + ' 本 · 保留 ' + (ids.length - outcome.removed.length) + ' 本');
         } else {
           const outcome = await post('library/remove', { ids });
-          clearSelection();
+          forgetRemovedBooks(ids);
+          for (const id of ids) selected.delete(id);
           report('已移出 ' + outcome.removed + ' 本，磁盘文件仍保留。');
         }
         await reload();
@@ -239,6 +255,7 @@ export function installLibraryTools({ books, criteria, search, reload, render, c
           if (!exportFormats.length) throw new Error('请至少选择一种导出格式。');
           const destination = await bridge.chooseExportDirectory();
           if (!destination) return;
+          invalidateExportDirectory();
           Object.assign(options, { format: 'EXPORT', destinationId: destination.selectionId, exportFormats });
         }
         ({ results } = await post('conversions/batch', options));
@@ -251,8 +268,9 @@ export function installLibraryTools({ books, criteria, search, reload, render, c
       }
       report(description + ' ' + (results.length - errors.length) + ' 本 · 未提交 ' + errors.length + ' 本', errors);
       if (results.some(row => row.jobId)) openConversion();
-    } catch (error) { report(error.message); }
-    finally { working = false; controls(); }
+    } catch (error) {
+      if (!selectionRequest?.signal.aborted) report(error.name === 'TimeoutError' ? '读取书库超时，请缩小筛选范围后重试。' : error.message);
+    } finally { selectionRequest = undefined; working = false; controls(); }
   }
   const available = () => {
     batch.querySelector('[data-batch-book="calibreno"]').hidden = !supportsCalibreNoHandoff('EPUB');

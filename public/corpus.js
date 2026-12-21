@@ -31,7 +31,7 @@ export function createCorpusPicker({ dialog, getView, renderView, request, submi
 
   function render(view) {
     const state = view.corpus;
-    openButton.hidden = !hasDirectoryPicker || view.available === false || view.exportAvailable === false || Boolean(view.preview || state);
+    openButton.hidden = !hasDirectoryPicker || view.available === false || view.exportAvailable === false;
     openButton.disabled = !view.exportAvailable || view.busy;
     form.hidden = !state;
     if (!state) return;
@@ -174,9 +174,8 @@ export function createCorpusPicker({ dialog, getView, renderView, request, submi
     void readSources(view);
   }
 
-  openButton.addEventListener('click', () => {
-    const view = getView();
-    if (!view?.exportAvailable || view.busy || view.preview || view.corpus) return;
+  function open(view) {
+    if (!view?.exportAvailable || view.busy || view.corpus) return;
     form.reset();
     view.corpus = { kind: kind.value, format: format.value, query: '', page: 1, pages: 1, selected: new Map() };
     view.destination = null;
@@ -184,11 +183,12 @@ export function createCorpusPicker({ dialog, getView, renderView, request, submi
     clearNotice();
     void readSources(view);
     kind.focus();
-  });
+  }
   back.addEventListener('click', () => {
     const view = getView();
     if (!view?.corpus || view.busy) return;
     close(view);
+    view.section = 'jobs';
     clearNotice();
     renderView(view);
     openButton.focus();
@@ -223,5 +223,5 @@ export function createCorpusPicker({ dialog, getView, renderView, request, submi
       excludeReview: excludeReview.checked, deduplicate: deduplicate.checked, validationPercent: Number(validation.value),
     }, submitButton, '/corpus');
   });
-  return { render, close };
+  return { render, open, close };
 }

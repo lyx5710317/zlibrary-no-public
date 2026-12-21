@@ -23,25 +23,6 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-@Composable
-internal fun DeleteDownload(model: LibraryModel, row: Entry, dismiss: () -> Unit) {
-    if (!row.isAppDownload()) return
-    var confirm by remember(row.uri) { mutableStateOf(false) }
-    val ready = !model.deleting && !model.importing && !model.cloud.busy
-    TextButton({ confirm = true }, enabled = ready) {
-        Text("删除本机文件", color = palette.error)
-    }
-    if (confirm) AlertDialog(onDismissRequest = { confirm = false },
-        title = { Text("删除本机文件？") },
-        text = { Text("将永久删除本机中的《" + row.book.title + "》及其书库记录。电脑和 WebDAV 上的副本会保留。") },
-        confirmButton = { TextButton({
-            confirm = false
-            model.deleteLocal(row)
-            dismiss()
-        }, enabled = ready) { Text("确认删除", color = palette.error) } },
-        dismissButton = { TextButton({ confirm = false }) { Text("取消") } })
-}
-
 internal fun timeText(time: Long): String = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
     .withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(time))
 
@@ -61,6 +42,11 @@ internal suspend fun openBook(context: Context, row: Entry, model: LibraryModel,
     try {
         context.startActivity(if (choose) Intent.createChooser(action, "选择阅读器") else action)
         model.opened(row, builtIn = false)
+    } catch (_: android.content.ActivityNotFoundException) {
+        if (!choose && row.canReadText) {
+            model.readingBook = ReadingSession(row, fromShelf = model.page == Page.SHELF)
+            model.message("未找到外部阅读器，已切换为纯文字阅读")
+        } else model.message("未找到可用阅读器，请先安装或尝试传书")
     } catch (e: Exception) {
         model.message("没有可打开 ${row.book.format} 的应用，请尝试分享或安装阅读器")
     }
@@ -73,23 +59,50 @@ internal fun cloudBlock(model: LibraryModel): String? {
     return link.blocked(config.route)
 }
 
+internal enum class DownloadFilter(val label: String) {
+    ALL("全部"), ACTIVE("进行中"), ATTENTION("待处理"), SAVED("已保存");
+
+    fun matches(status: Status) = when (this) {
+        ALL -> true
+        ACTIVE -> status == Status.RUNNING || status == Status.WAITING
+        ATTENTION -> status == Status.FAILED || status == Status.PAUSED || status == Status.NETWORK_PAUSED
+        SAVED -> status == Status.SAVED
+    }
+}
+
 @Composable
 fun TransferPage(model: LibraryModel, rows: List<Entry>, progress: Progress?, download: (Book) -> Unit,
                  requestNotifications: () -> Unit) {
     val current = model.preparing
     val context = LocalContext.current
-    val jobs = rows.filter { it.book.url.isNotBlank() && it.book.id != current?.id }
-    val cloudRetries = jobs.filter(Entry::canRetryCloud)
+    val filter = model.downloadFilter
+    val jobs = remember(rows, current) { rows.filter { it.book.url.isNotBlank() && it.book.id != current?.id } }
+    val visible = remember(jobs, filter) { jobs.filter { filter.matches(it.status) } }
+    val preparing = current?.takeIf { filter.matches(Status.WAITING) }
+    val cloudRetries = remember(visible) { visible.filter(Entry::canRetryCloud) }
     val networkPaused = cloudRetries.count { it.status == Status.NETWORK_PAUSED }
     val blocked = if (cloudRetries.isNotEmpty()) cloudBlock(model) else null
-    val cloudActive = jobs.count { it.book.cloud && it.status in listOf(Status.RUNNING, Status.WAITING) }
+    val cloudActive = visible.count { it.book.cloud && DownloadFilter.ACTIVE.matches(it.status) }
+    val waiting = remember(visible) { visible.filter { it.book.cloud && it.status == Status.WAITING }.map { it.book.id } }
+    if (filter != DownloadFilter.ALL || jobs.any { it.status != Status.SAVED } || current != null) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            DownloadFilter.entries.forEach { choice ->
+                val count = jobs.count { choice.matches(it.status) } +
+                    if (current != null && choice.matches(Status.WAITING)) 1 else 0
+                if (count > 0 || choice == filter || choice == DownloadFilter.ALL)
+                    FilterChip(selected = choice == filter, onClick = { model.filterDownloads(choice) },
+                        label = { Text(choice.label + " " + count, fontSize = 13.sp) })
+            }
+        }
+    }
     LazyColumn(Modifier.fillMaxSize(), state = model.downloadsList, contentPadding = PaddingValues(16.dp, 2.dp, 16.dp, 20.dp)) {
-        if ((current != null || jobs.any { it.status in listOf(Status.RUNNING, Status.WAITING) }) &&
+        if ((preparing != null || visible.any { DownloadFilter.ACTIVE.matches(it.status) }) &&
             !NotificationManagerCompat.from(context).areNotificationsEnabled()) item {
             Muted("系统通知已关闭，可在本页查看下载进度。")
         }
-        if (current != null) item {
-            Notice(current.title, "正在获取下载地址…") {
+        if (preparing != null) item {
+            Notice(preparing.title, "正在获取下载地址…") {
                 TextButton(onClick = model::stopPreparing) { Text("取消") }
             }
         }
@@ -101,17 +114,28 @@ fun TransferPage(model: LibraryModel, rows: List<Entry>, progress: Progress?, do
             ).joinToString(" · ")
             Notice(if (networkPaused > 0 && cloudActive == 0) "网盘下载已暂停" else "网盘下载", summary) {
                 if (cloudRetries.isNotEmpty()) FilledTonalButton(
-                    onClick = { requestNotifications(); model.cloud.retryDownloads(cloudRetries.asReversed(), model::message) },
+                    onClick = {
+                        requestNotifications()
+                        model.cloud.retryDownloads(cloudRetries.asReversed(), model::message)
+                        model.filterDownloads(DownloadFilter.ALL)
+                    },
                     enabled = !model.cloud.busy && blocked == null
                 ) { Text("继续未完成的下载") }
+                if (waiting.isNotEmpty()) TextButton({ model.pauseWaiting(waiting) }) {
+                    Text("暂停等待中的任务")
+                }
             }
         }
         if (jobs.isEmpty() && current == null) item {
             Notice("暂无下载任务", "在搜索结果中选好版本，点「下载」就能在这里查看进度。") {
                 FilledTonalButton(onClick = { model.page = Page.SEARCH }) { Text("去搜索") }
             }
+        } else if (visible.isEmpty() && preparing == null) item {
+            Notice("当前分类没有任务", "切换到全部查看其他下载。") {
+                TextButton({ model.filterDownloads(DownloadFilter.ALL) }) { Text("查看全部") }
+            }
         }
-        items(jobs, key = { it.book.id }) { row ->
+        items(visible, key = { it.book.id }) { row ->
             val book = row.book
             val status = when (row.status) {
                 Status.SAVED -> "已保存"
@@ -151,7 +175,8 @@ fun TransferPage(model: LibraryModel, rows: List<Entry>, progress: Progress?, do
                     }
                 }
                 if (row.status != Status.NETWORK_PAUSED && row.error.isNotBlank())
-                    Text(row.error, fontSize = 14.sp, color = palette.error)
+                    Text(row.error, fontSize = 14.sp,
+                        color = if (row.status == Status.PAUSED) palette.onSurfaceVariant else palette.error)
                 if (row.status != Status.SAVED) Row(Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     when (row.status) {
@@ -164,8 +189,13 @@ fun TransferPage(model: LibraryModel, rows: List<Entry>, progress: Progress?, do
                                     (row.status == Status.PAUSED || row.status == Status.NETWORK_PAUSED)) "继续" else "重试")
                             }
                             if (book.cloud) TextButton(onClick = { model.cloud.settings = true }) { Text("同步设置") }
-                            else TextButton(onClick = { model.settings = true }) { Text("账号与站点") }
-                            TextButton(onClick = { model.remove(book.id) }) { Text("移除") }
+                            else if (row.httpStatus in listOf(401, 403, 517) && model.registry?.check(model.site) == SiteState.VERIFIED &&
+                                originOf(book.url) == model.site) {
+                                TextButton(onClick = { model.settings = true; model.openLogin() }) {
+                                    Text(if (row.httpStatus == 401) "重新登录" else "去验证")
+                                }
+                            } else if (!book.sample) TextButton(onClick = { model.settings = true }) { Text("账号与站点") }
+                            TextButton(onClick = { model.removeTask(row) }) { Text("移除") }
                         }
                     }
                 }
@@ -179,17 +209,10 @@ fun TransferPage(model: LibraryModel, rows: List<Entry>, progress: Progress?, do
 @Composable
 fun BookSheet(model: LibraryModel, book: Book, rows: List<Entry>, download: (Book) -> Unit, relink: () -> Unit) {
     val row = rows.firstOrNull { it.book.id == book.id }
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val versions = model.result?.books.orEmpty().filter {
         it.title.equals(book.title, true) && it.author == book.author && it.id != book.id
     }
     var expandedTitle by remember(book.id) { mutableStateOf(false) }
-    var remove by remember(book.id) { mutableStateOf(false) }
-    if (remove) AlertDialog(onDismissRequest = { remove = false }, title = { Text("从书库移除记录？") },
-        text = { Text("原文件将保留在原来的位置，需要时可再次导入。") },
-        confirmButton = { TextButton({ model.remove(book.id); model.selected = null }) { Text("移除记录") } },
-        dismissButton = { TextButton({ remove = false }) { Text("取消") } })
     ModalBottomSheet(onDismissRequest = { model.selected = null }, containerColor = palette.surface,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(22.dp, 4.dp, 22.dp, 28.dp),
@@ -208,45 +231,12 @@ fun BookSheet(model: LibraryModel, book: Book, rows: List<Entry>, download: (Boo
             }
             if (book.sample) Muted("离线样书 · 仅含原文节选")
             if (row?.status == Status.SAVED) {
-                Muted("来源　" + row.book.sourceLabel())
-                row.opened?.let { Muted("最近打开　${timeText(it)}") }
-                Muted("添加时间　${timeText(row.added)}")
-                row.downloaded?.let { Muted("下载时间　${timeText(it)}") }
-                fun launchFile(choose: Boolean = false) {
-                    scope.launch {
-                        openBook(context, row, model, choose)
-                        model.selected = null
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Button(onClick = { launchFile() }, Modifier.weight(1f)) { Text("打开阅读") }
-                    OutlinedButton(onClick = {
-                        model.selected = null
-                        model.sharing.show(row)
-                    }, Modifier.weight(1f)) { Text("传书") }
-                }
-                model.sharing.last(row.book)?.let { record ->
-                    RecordStatus(record, model.sharing)
-                }
-                ReadingActions(model, row) { model.selected = null }
-                if (model.cloud.saved != null) OutlinedButton({
-                    model.selected = null
-                    model.cloud.requestUpload(row)
-                }, Modifier.fillMaxWidth(), enabled = !model.cloud.busy) { Text("上传到 WebDAV") }
-                else TextButton({ model.selected = null; model.cloud.settings = true }) { Text("连接 WebDAV 书库") }
-                if (row.book.format == "EPUB") Muted("阅读器首次导入时，请按提示选择保存目录。若目录为空，可换阅读器再试。")
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    TextButton(onClick = { launchFile(true) }) { Text("换阅读器") }
-                    TextButton(onClick = relink, enabled = !model.importing) { Text("重新关联文件") }
-                }
-                FlowRow {
-                    TextButton(onClick = { remove = true }) { Text("移除记录，保留文件") }
-                    DeleteDownload(model, row) { model.selected = null }
-                }
+                SavedBookActions(model, row, dismiss = { model.selected = null }, relink = relink)
             } else if (row?.status == Status.RUNNING || row?.status == Status.WAITING) {
-                Button(onClick = { model.page = Page.TRANSFERS; model.selected = null }) { Text("查看进度") }
+                Button(onClick = model::visitDownloads) { Text("查看进度") }
             } else if (book.format in formats) {
                 Button(onClick = { download(book) }, Modifier.fillMaxWidth()) { Text("下载此版本") }
+                if (book.sample) SampleDeleteButton(model, listOf(book), rows) { model.selected = null }
             } else Muted("支持下载 EPUB、PDF 和 TXT，请选择其他版本。")
             if (versions.isNotEmpty()) {
                 Text("同名版本", fontWeight = FontWeight.SemiBold)

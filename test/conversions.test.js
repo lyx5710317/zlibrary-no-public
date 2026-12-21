@@ -108,10 +108,13 @@ test('cancelling a running job aborts conversion and removes its staged file bef
   const service = open();
   const { job: first } = await service.start({ libraryId, format: 'TXT', requestId: randomUUID() });
   await begun.promise;
+  assert.ok(service.usesBooks(new Set([libraryId])));
+  assert.equal(service.usesBooks(new Set([randomUUID()])), false);
   const { job: second } = await service.start({ libraryId, format: 'TXT', requestId: randomUUID() });
   assert.equal((await service.cancel({ id: first.id })).job.status, 'cancelled');
   await ended.promise;
   await waitFor(service, second.id, 'completed');
+  assert.equal(service.usesBooks(new Set([libraryId])), false);
   assert.equal(published.has(first.id), false);
   assert.deepEqual(await readdir(path.join(dataDir, 'converted-books')), [second.id]);
 });

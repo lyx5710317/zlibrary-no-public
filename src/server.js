@@ -1,3 +1,4 @@
+import { userFacingError } from './download-errors.js';
 import { rendererAssets } from './renderer-assets.js';
 import http from 'node:http';
 import path from 'node:path';
@@ -120,6 +121,7 @@ export async function startLibrary({
     const saved = JSON.parse(await readFile(configFile, 'utf8'));
     settings = { site: siteUrl(saved.site), browser: browserPreference(saved.browser), browserMode: browserMode(saved.browserMode), restoreSessionOnStart: saved.restoreSessionOnStart === true, downloadDirectory: downloadDirectoryPath(saved.downloadDirectory || defaultDirectory), downloadConcurrency: downloadConcurrency(saved.downloadConcurrency), ...quotaRecoverySettings(saved) };
     hasSavedSettings = true;
+    settings.autoUpdateSites = saved.autoUpdateSites === true;
   } catch (e) { if (e.code !== 'ENOENT') throw e; }
   if (!demo && !hasSavedSettings) {
     settings.restoreSessionOnStart = true;
@@ -129,6 +131,25 @@ export async function startLibrary({
   let directory = hasSavedSettings ? settings.downloadDirectory : await prepareDownloadDirectory(settings.downloadDirectory);
   const downloadNetwork = demo ? { active: false, source: 'demo', message: '演示模式无需外部下载网络。' } : await configureDownloadProxy();
   const siteTrust = await createSiteTrust({ ...siteTrustOptions, dataDir, demo });
+  let registryTimer, backgroundUpdate;
+  async function updateSites() {
+    await siteTrust.refresh();
+    const active = siteTrust.inspect(settings.site);
+    if (!demo && active.status !== 'verified' && (provider.context || provider.launching)) await provider.close();
+    return active;
+  }
+  function scheduleSiteUpdate() {
+    clearInterval(registryTimer);
+    if (demo || !settings.autoUpdateSites || closing) return;
+    const check = () => {
+      if (backgroundUpdate || closing) return;
+      backgroundUpdate = updateSites().catch(() => null).finally(() => { backgroundUpdate = undefined; });
+    };
+    check();
+    registryTimer = setInterval(check, 86400000);
+    registryTimer.unref();
+    return backgroundUpdate;
+  }
   const provider = new LibraryProvider({ getSettings: () => settings, dataDir, demo, siteTrust });
   const clients = new Map();
   const changedProgress = new Map();
@@ -183,7 +204,11 @@ export async function startLibrary({
     onDownloaded: ids => webdav?.trigger('download', ids) });
   const libraryChanged = () => { if (clients.size && !closing) broadcast('library', {}); };
   const importer = createLibraryImporter({ library, demo, getDirectory: () => directory, onChange: libraryChanged });
+  function booksInUse(ids) {
+    return [conversions, webdav, transfers, calibreNoHandoff].some(service => service.usesBooks(ids));
+  }
   async function removeLibraryBooks(ids) {
+    if (Array.isArray(ids) && booksInUse(new Set(ids))) throw new Error('所选书籍有转换、同步或发送任务，请等任务结束后再移出。');
     const result = await library.remove(ids);
     libraryChanged();
     return result;
@@ -397,8 +422,13 @@ export async function startLibrary({
       if (req.method === 'GET' && url.pathname === '/api/browser/session') return json(res, 200, { status: await accountSessionStatus() });
       if (req.method === 'GET' && url.pathname === '/api/health') return json(res, 200, { app: APP_ID, demo, directory, workspace: root, profile, pid: process.pid });
       if (req.method === 'GET' && url.pathname === '/api/state') return json(res, 200, { demo, version, appearance, settings, directory, downloadNetwork, browserSession: provider.sessionStatus(), siteTrust: siteTrust.inspect(settings.site), queue: queueSnapshot(), matching, websiteBooklist });
-      if (req.method === 'GET' && url.pathname === '/api/library') return json(res, 200,
-        await library.list(Object.fromEntries(url.searchParams), webdav.libraryStatuses()));
+      if (req.method === 'GET' && url.pathname === '/api/library') {
+        const controller = new AbortController();
+        res.once('close', () => controller.abort());
+        const listing = await library.list(Object.fromEntries(url.searchParams), webdav.libraryStatuses(), false, controller.signal);
+        if (!res.destroyed) json(res, 200, listing);
+        return;
+      }
       if (req.method === 'GET' && url.pathname === '/api/library/layout') return json(res, 200, { layout: appearance.libraryLayout });
       if (req.method === 'GET' && url.pathname === '/api/search/layout') return json(res, 200, { layout: appearance.searchLayout ?? null });
       if (req.method === 'GET' && url.pathname === '/api/transfers') return json(res, 200, await transfers.snapshot());
@@ -501,11 +531,11 @@ export async function startLibrary({
         }
         switch (url.pathname) {
           case '/api/site/check': return json(res, 200, siteTrust.inspect(input.site));
+          case '/api/site/probe': return json(res, 200, await siteTrust.probe(input.site));
           case '/api/site/refresh': {
-            try { await siteTrust.refresh(); }
+            let active;
+            try { active = await updateSites(); }
             catch { return json(res, 503, { error: '站点名单更新失败。请检查网络或稍后重试。' }); }
-            const active = siteTrust.inspect(settings.site);
-            if (!demo && active.status !== 'verified' && (provider.context || provider.launching)) await provider.close();
             return json(res, 200, { active, result: siteTrust.inspect(input.site ?? settings.site) });
           }
           case '/api/appearance': {
@@ -513,7 +543,14 @@ export async function startLibrary({
             if (theme !== 'light' && theme !== 'dark') throw new Error('请选择明亮或暗色主题');
             return json(res, 200, { theme: (await saveAppearance({ theme })).theme });
           }
-          case '/api/library/selection': return json(res, 200, await library.list(input, webdav.libraryStatuses(), true));
+          case '/api/library/selection': {
+            if (res.destroyed) return;
+            const controller = new AbortController();
+            res.once('close', () => controller.abort());
+            const selection = await library.list(input, webdav.libraryStatuses(), true, controller.signal);
+            if (!res.destroyed) json(res, 200, selection);
+            return;
+          }
           case '/api/library/remove': return json(res, 200, await removeLibraryBooks(input.ids));
           case '/api/library/layout': {
             if (!bookLayouts.has(input.layout)) throw new Error('请选择封面、网格或列表');
@@ -582,7 +619,7 @@ export async function startLibrary({
               if (!controller.signal.aborted) return json(res, 200, result);
             } catch (error) {
               if (controller.signal.aborted) return;
-              if (error.needsUser) return json(res, 400, { error: error.message, code: error.code, needsUser: true });
+              if (error.needsUser) return json(res, 400, { error: userFacingError(error), code: error.code, needsUser: true });
               throw error;
             } finally {
               res.off('close', abort);
@@ -608,7 +645,7 @@ export async function startLibrary({
             if (demo) return json(res, 200, { status: 'demo' });
             siteTrust.requireVerified(settings.site);
             if (accountCheckBusy() || settingsDependentRequests) return json(res, 200, { status: 'busy' });
-            if (!provider.context && await probeSavedAccount() === 'unreachable') {
+            if (!provider.sessionPage() && await probeSavedAccount() === 'unreachable') {
               return json(res, 200, { status: 'unreachable' });
             }
             return json(res, 200, { status: await accountSessionStatus() });
@@ -664,9 +701,13 @@ export async function startLibrary({
               await stopStartupSessionCheck();
               await provider.close();
               if (site !== settings.site) siteTrust.requireVerified(input.site);
-              const updated = { ...settings, site, browser, browserMode: mode, restoreSessionOnStart, downloadDirectory, downloadConcurrency: concurrency };
+              const autoUpdateSites = input.autoUpdateSites ?? settings.autoUpdateSites ?? false;
+              if (typeof autoUpdateSites !== 'boolean') throw new Error('请选择是否自动更新站点名单');
+              const updateChanged = autoUpdateSites !== settings.autoUpdateSites;
+              const updated = { ...settings, site, browser, browserMode: mode, restoreSessionOnStart, autoUpdateSites, downloadDirectory, downloadConcurrency: concurrency };
               await atomicJson(configFile, updated);
               settings = updated; directory = downloadDirectory; queue.setDirectory(directory); queue.setConcurrency(concurrency);
+              if (updateChanged) scheduleSiteUpdate();
               quotaRecovery.configure();
               return json(res, 200, { settings });
             } finally {
@@ -777,7 +818,7 @@ export async function startLibrary({
         return;
       }
       json(res, 404, { error: '未找到请求的资源' });
-    } catch (e) { if (!res.headersSent) json(res, e.code === 'ENOENT' ? 404 : 400, { error: e.message }); else res.destroy(); }
+    } catch (e) { if (res.destroyed) return; if (!res.headersSent) json(res, e.code === 'ENOENT' ? 404 : 400, { error: userFacingError(e) }); else res.destroy(); }
     finally { if (usesSettings) settingsDependentRequests--; }
   }
   const server = http.createServer((req, res) => {
@@ -805,6 +846,7 @@ export async function startLibrary({
     await mcp.start(origin);
     quotaRecovery.start();
     webdav.trigger('startup');
+    await scheduleSiteUpdate();
     if (!demo && settings.restoreSessionOnStart && siteTrust.inspect(settings.site).status === 'verified'
         && (hasSavedSettings || (await stat(path.join(dataDir, 'browser-profile-chrome')).catch(() => null))?.isDirectory())
         && !accountCheckBusy() && !settingsDependentRequests) {
@@ -814,6 +856,8 @@ export async function startLibrary({
 
   async function shutdown(reason) {
     if (started.reused) return;
+    clearInterval(registryTimer);
+    await backgroundUpdate;
     diagnostics.record('shutdown_requested', { reason });
     try {
       queue.closing = true;
@@ -850,9 +894,17 @@ export async function startLibrary({
   return {
     origin, reused: started.reused, get directory() { return directory; }, networkMessage: downloadNetwork.message, close, findCompletedFile,
     resolveLibraryFile: id => library.resolve(id),
+    async resolveTrashableLibraryFile(id) {
+      const file = await library.resolveTrashable(id, false);
+      return booksInUse(new Set([id])) ? null : file;
+    },
     importLibraryBooks: importer.start,
     cancelLibraryImport: importer.cancel,
-    removeLibraryBooks,
+    async trashLibraryBook(id, expected, move) {
+      const moved = await library.trash(id, expected, file => !closing && !booksInUse(new Set([id])) && move(file));
+      if (moved) libraryChanged();
+      return moved;
+    },
     async markLibraryOpened(id) { await library.markOpened(id); libraryChanged(); },
     getCalibreNoHandoffDirectory: id => calibreNoHandoff.getDirectory(id),
     setCalibreNoHandoffDirectory: directory => calibreNoHandoff.setDirectory(directory),

@@ -4,8 +4,17 @@ import { access, mkdir, mkdtemp, readFile, writeFile, rm } from 'node:fs/promise
 import os from 'node:os';
 import path from 'node:path';
 import { DownloadQueue, isRetryableDownloadError } from '../src/queue.js';
-import { downloadHttpError } from '../src/download-errors.js';
+import { downloadHttpError, userFacingError } from '../src/download-errors.js';
 import { until, waitForIdle } from './fixtures/queue.js';
+
+test('browser messages hide raw navigation traces, and storage errors remain actionable', () => {
+  const error = new Error('page.goto: net::ERR_CONNECTION_RESET at https://example.org/?session=private');
+  assert.match(userFacingError(error), /连接中断/);
+  assert.doesNotMatch(userFacingError(error), /private|goto|https/);
+  assert.match(userFacingError(new Error('net::ERR_CERT_DATE_INVALID')), /安全连接/);
+  assert.match(userFacingError({ code: 'ENOSPC' }), /磁盘空间不足/);
+  assert.equal(userFacingError(new Error('需要登录')), '需要登录');
+});
 
 async function setup(t, download, options = {}) {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'zlib-queue-'));

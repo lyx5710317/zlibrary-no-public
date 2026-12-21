@@ -15,6 +15,33 @@ import javax.xml.parsers.DocumentBuilderFactory
 import org.w3c.dom.Document
 
 class MobileTest {
+    @Test fun sessionProbeAcceptsOnlyTheFinalDocumentAfterTemporaryFailure() {
+        val probe = SessionProbe()
+        probe.started()
+        val landing = probe.generation
+        probe.temporaryFailure()
+        probe.finished()
+        assertNull(probe.observe(landing, VERIFY))
+        assertNull(probe.observe(landing, UNCONFIRMED))
+        probe.started()
+        assertNull(probe.observe(probe.generation, SIGNED_IN))
+        probe.finished()
+        assertNull(probe.observe(landing, SIGN_IN))
+        assertEquals(SIGNED_IN, probe.observe(probe.generation, SIGNED_IN))
+    }
+
+    @Test fun sessionProbeBounds503AndKeepsLoginAndVerificationDistinct() {
+        for (label in listOf(VERIFY, SIGN_IN, UNCONFIRMED, SIGNED_IN)) {
+            val probe = SessionProbe()
+            probe.started()
+            probe.temporaryFailure()
+            probe.finished()
+            repeat(6) { assertNull(probe.observe(probe.generation, label)) }
+            val expected = if (label == VERIFY || label == SIGN_IN) label else "站点暂时不可用，请稍后重试"
+            assertEquals(expected, probe.observe(probe.generation, label))
+        }
+    }
+
     @Test fun continueReadingChoosesTheLatestSavedLocalVersionOnlyOnUnfilteredShelf() {
         val first = Entry(Book("a", "同名书", "", "EPUB", ""), status = Status.SAVED, uri = "content://a", opened = 11)
         val latest = first.copy(book = first.book.copy(id = "dav-b"), uri = "content://b", opened = 22)

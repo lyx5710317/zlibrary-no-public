@@ -482,6 +482,7 @@ export async function createWebdavSync({ dataDir, demo, credentials, library, ge
     snapshot, save, test, list, enqueue, control, savePolicy, trigger: automation.trigger,
     compare() { ensureAvailable(); return automation.compare(); },
     async apply(input) { ensureAvailable(); await automation.apply(input); return snapshot(); },
+    usesBooks: ids => data.jobs.some(job => pendingJob(job) && ids.has(job.libraryId)),
     libraryStatuses() {
       const statuses = new Map();
       if (!data.settings) return statuses;

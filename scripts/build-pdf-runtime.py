@@ -53,6 +53,10 @@ def freeze():
         "--specpath", ROOT, "--collect-data", "rapidocr", "--collect-all", "pypdfium2_raw",
         "--hidden-import", "rapidocr.inference_engine.onnxruntime", "--collect-binaries", "onnxruntime",
         "--exclude-module", "pytest", WORKER)
+    # OCR only processes still images. The optional OpenCV video backend
+    # is discovered dynamically and is not needed by the PDF worker.
+    for plugin in (EXE.parent / "_internal" / "cv2").glob("opencv_videoio_ffmpeg*_64.dll"):
+        plugin.unlink()
     copy_licenses()
     run(EXE, "--check-runtime")
 
