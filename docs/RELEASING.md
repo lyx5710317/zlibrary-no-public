@@ -2,13 +2,13 @@
 
 ## 当前验证版本
 
-[桌面 1.1.18 和 Android 0.3.4](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.18) 共用一份 [SHA-256 清单](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.18/SHA256SUMS.txt)。[本版主要更新](RELEASE_1.1.18.md) · [构建源码 b5d6c1c](https://github.com/lyx5710317/zlibrary-no-public/commit/b5d6c1c86f45f700bff2dbd8d71a55fb4dd3c062) · [自动化检查](https://github.com/lyx5710317/zlibrary-no-public/actions/runs/50290881603)
+[桌面 1.1.19 和 Android 0.4.0](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.19) 共用一份 [SHA-256 清单](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.19/SHA256SUMS.txt)。[本版主要更新](RELEASE_1.1.19.md) · [构建源码 8abbb46](https://github.com/lyx5710317/zlibrary-no-public/commit/8abbb46e8b9948f442c1ee41498d1625bead9090) · [自动化检查](https://github.com/lyx5710317/zlibrary-no-public/actions/runs/50719533800)
 
 | 验证包 | 发布检查 |
 | --- | --- |
-| Windows x64 | EXE 未签名。438 项单测通过。使用发布的同一份 EXE 通过[全新安装和从 1.1.17 升级验收](https://github.com/lyx5710317/zlibrary-no-public/actions/runs/50291918459)。 |
-| macOS Apple Silicon | 应用使用临时签名，DMG 未签名，未公证。437 项单测通过，跳过 1 项 Windows 专用用例。[双平台构建和启动测试](https://github.com/lyx5710317/zlibrary-no-public/actions/runs/50290887037) · [安装包核对](https://github.com/lyx5710317/zlibrary-no-public/actions/runs/50292949753) |
-| Android 10+ | 版本代码 14。69 项单元测试通过。与 0.3.3 验证包签名一致，未新增权限。更新 BOOX 刷新组件后，已检查调用接口及随包许可，发布 APK 仍待 Leaf 复测。 |
+| Windows x64 | EXE 未签名。448 项单测通过。使用发布的同一份 EXE 通过[全新安装和从 1.1.18 升级验收](https://github.com/lyx5710317/zlibrary-no-public/actions/runs/50720380568)。 |
+| macOS Apple Silicon | 整个应用包使用临时签名，DMG 未签名，未公证。447 项单测通过，跳过 1 项 Windows 专用用例。[双平台构建和启动测试](https://github.com/lyx5710317/zlibrary-no-public/actions/runs/50719534390) · [安装包核对](https://github.com/lyx5710317/zlibrary-no-public/actions/runs/50721174183) |
+| Android 10+ | 版本代码 20。109 项单测通过。与 0.3.4 验证包签名一致，未新增权限。[手机与 BOOX 测试范围](ANDROID_0.4.0.md) |
 
 同一版同时发布 Android 时，在 `android/` 中运行 `gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleValidation`。用 Android SDK 的 `apksigner verify --print-certs` 对照前一版证书，用 `aapt dump badging` 检查包名、版本代码和最低系统。将 APK 的 SHA-256 追加到桌面构建生成的清单中。发布前逐个核对上传后的三个安装包和清单摘要。验证签名仅用于测试。
 
