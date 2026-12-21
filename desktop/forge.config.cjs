@@ -140,6 +140,14 @@ module.exports = {
     async prePackage(configuration, target) {
       if (platform && target !== platform) throw new Error('The signed target must match the build host.');
       configuration.packagerConfig.ignore = file => ignorePackagedFile(file, target);
+      if (process.platform === 'darwin' && target === 'darwin' && !osxSign) {
+        // Seal the validation bundle. Ad hoc signatures have no Developer ID team for hardened library validation.
+        configuration.packagerConfig.osxSign = {
+          identity: '-', identityValidation: false, preAutoEntitlements: false,
+          preEmbedProvisioningProfile: false, continueOnError: false,
+          optionsForFile: () => ({ hardenedRuntime: false }),
+        };
+      }
     },
     async generateAssets(configuration, target, arch) {
       if (target !== 'win32') return;

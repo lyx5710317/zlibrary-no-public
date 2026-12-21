@@ -171,12 +171,12 @@ async function macSignature(file, requireSigned, diskImage = false) {
   try {
     ({ stderr: details } = await command('codesign', ['--display', '--verbose=4', file], { ...process.env, LC_ALL: 'C' }));
   } catch (error) {
-    if (!requireSigned && /code object is not signed at all/i.test(error.stderr || '')) return 'unsigned';
+    if (diskImage && !requireSigned && /code object is not signed at all/i.test(error.stderr || '')) return 'unsigned';
     throw error;
   }
   const adHoc = /^Signature=adhoc$/m.test(details);
   const deep = diskImage ? [] : ['--deep'];
-  if (!adHoc || requireSigned) await nativeOutput('codesign', ['--verify', ...deep, '--strict', file]);
+  await nativeOutput('codesign', ['--verify', ...deep, '--strict', file]);
   if (!requireSigned) return adHoc ? 'ad-hoc' : 'signature-verified';
   if (adHoc || !/^Authority=Developer ID Application:/m.test(details)) throw new Error('macOS release requires a Developer ID application signature');
   await nativeOutput('xcrun', ['stapler', 'validate', file]);

@@ -38,7 +38,7 @@ async function fixture(t, suffix) {
   return file;
 }
 
-test('desktop validation builds omit distribution signing and include platform runtime icons', () => {
+test('native macOS validation builds seal the app with an ad hoc signature without notarizing', () => {
   for (const platform of ['win32', 'darwin']) {
     const result = loadConfiguration(platform, {}, `
       assert.equal(config.packagerConfig.windowsSign, undefined);
@@ -47,6 +47,16 @@ test('desktop validation builds omit distribution signing and include platform r
       assert.equal(config.makers[0].config.windowsSign, undefined);
       assert.equal(config.hooks.postMake, undefined);
       await config.hooks.prePackage(config, process.platform);
+      if (process.platform === 'darwin') {
+        const { optionsForFile, ...signing } = config.packagerConfig.osxSign;
+        assert.deepEqual(signing, {
+          identity: '-', identityValidation: false, preAutoEntitlements: false,
+          preEmbedProvisioningProfile: false, continueOnError: false,
+        });
+        assert.deepEqual(optionsForFile(), { hardenedRuntime: false });
+      } else {
+        assert.equal(config.packagerConfig.osxSign, undefined);
+      }
       assert.equal(config.packagerConfig.ignore('/desktop/forge.config.cjs'), false);
       assert.equal(config.packagerConfig.ignore('/desktop/app-icon.png'), false);
       assert.equal(config.packagerConfig.ignore('/desktop/tray.png'), process.platform === 'win32');
@@ -114,6 +124,8 @@ test('macOS signs and notarizes the app and applies the same requirement to the 
     assert.deepEqual(config.packagerConfig.osxSign, {
       identity: process.env.ZLIB_MAC_SIGN_IDENTITY, continueOnError: false,
     });
+    await config.hooks.prePackage(config, 'darwin');
+    assert.equal(config.packagerConfig.osxSign.identity, process.env.ZLIB_MAC_SIGN_IDENTITY);
     assert.equal(config.packagerConfig.osxNotarize.appleApiKey, realpathSync(process.env.ZLIB_MAC_NOTARY_API_KEY_FILE));
     assert.equal(config.packagerConfig.osxNotarize.appleApiKeyId, process.env.ZLIB_MAC_NOTARY_API_KEY_ID);
     assert.equal(config.packagerConfig.osxNotarize.appleApiIssuer, process.env.ZLIB_MAC_NOTARY_API_ISSUER);
