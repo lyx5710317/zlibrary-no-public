@@ -22,6 +22,16 @@ import { downloadLimitOnPage, downloadLimitFromText, dailyQuotaFromText, extract
 import { findExistingDownload } from './existing-download.js';
 import { createSiteNavigation } from './site-navigation.js';
 
+const reconnectStates = new Set(['denied', 'unreachable', 'rate-limited']);
+const accountMessages = {
+  denied: '站点拒绝了本次访问。请用普通浏览器打开同一首页对照，稍后再试。',
+  'rate-limited': '站点暂时限制访问频率，请稍后再试，避免连续刷新。',
+  unreachable: '登录页面暂不可用，请检查网络或稍后再试。',
+  verification: '请在专用浏览器中完成网站验证，保持窗口打开。',
+  'login-required': '请在专用浏览器中登录，保持窗口打开后返回应用。',
+  'logged-in': '当前页面已确认登录，可以返回应用。',
+};
+
 async function settleBrowserCleanup(work, timeoutMs = 2000) {
   let timer;
   await Promise.race([
@@ -222,17 +232,27 @@ export class LibraryProvider {
     if (this.demo) return { message: '演示模式不需要登录' };
     const context = await this.browser(true);
     const site = this.getSettings().site;
-    const existing = [this.recoveryPage, this.sessionProbePage, this.loginPage]
+    const existing = [this.recoveryPage, this.loginPage, this.sessionProbePage]
       .find(page => page && !page.isClosed() && new URL(page.url()).origin === site);
-    const page = existing || context.pages().find(tab => tab.url() === 'about:blank') || await context.newPage();
+    // A starting search or transfer can own a still-blank tab.
+    const page = existing || (!this.active && context.pages().find(tab => tab.url() === 'about:blank')) || await context.newPage();
+    let status;
     try {
       await this.siteNavigation?.protect(page);
-      if (!existing) await page.goto(site, { waitUntil: 'domcontentloaded', timeout: 45000 });
+      // Only a user action may retry a failed document. Never reload a form,
+      // a pending verification or the last search/download URL.
+      if (existing) status = await this.accountPageStatus(page, site).catch(() => 'unconfirmed');
+      if (!existing || reconnectStates.has(status)) {
+        if (this.recoveryPage === page) this.recoveryPage = null;
+        const response = await page.goto(site, { waitUntil: 'domcontentloaded', timeout: 45000 });
+        status = await this.accountPageStatus(page, site, response?.status?.()).catch(() => 'unconfirmed');
+      }
       if (new URL(page.url()).origin !== site) throw new Error('登录页面跳转到了其他站点。请核对站点地址。');
     } catch (error) {
       const blocked = this.siteNavigation?.wasBlocked(page);
       await closePage(page);
       if (blocked) throw new Error('已拦截登录页面跳转。请在「账号」核对目标地址。');
+      this.sessionProbeFailed = true;
       throw error;
     }
     this.loginPage = page;
@@ -240,14 +260,16 @@ export class LibraryProvider {
     await this.showWindow(page);
     await page.bringToFront();
     this.visible = true;
-    this.sessionMessage = `已显示 ${this.browserName}；请完成登录或网站验证。`;
-    return { message: `已打开 ${this.browserName}。请在此独立窗口完成登录或验证，保持窗口打开，然后回到这里搜索。日常 Chrome 的登录状态不会自动共享。` };
+    this.sessionMessage = accountMessages[status] || `已打开 ${this.browserName}。请在专用浏览器中核对账号状态。`;
+    return { status, message: this.sessionMessage };
   }
 
-  async checkPage(page) {
+  async checkPage(page, httpStatus) {
     const body = (await page.locator('body').innerText()).slice(0, 20000);
-    const problem = pageAccessProblem(await page.title(), body, page.url());
-    if (problem) throw Object.assign(new Error(problem.message), { code: problem.code, needsUser: true });
+    const problem = pageAccessProblem(await page.title(), body, page.url(), httpStatus);
+    if (problem) throw Object.assign(new Error(problem.message), {
+      code: problem.code, needsUser: true, ...(httpStatus === 429 && { httpStatus }),
+    });
   }
 
   sessionStatus() { return { open: !!this.context, browser: this.browserName, message: this.sessionMessage }; }
@@ -287,7 +309,7 @@ export class LibraryProvider {
           if (error.name !== 'TimeoutError' && !/execution context was destroyed|cannot find context|navigation/i.test(error.message)) throw error;
           status = 'no-page';
         }
-        if (status === 'logged-in' || status === 'denied' ||
+        if (status === 'logged-in' || status === 'denied' || status === 'rate-limited' ||
             (initialStatus !== 503 && !['no-page', 'unconfirmed'].includes(status))) break;
         if (performance.now() >= deadline || attempt === 8) break;
         await delay(400, undefined, { signal });
@@ -313,12 +335,12 @@ export class LibraryProvider {
   sessionPage() {
     if (!this.context) return;
     const site = this.getSettings().site;
-    const pages = [this.recoveryPage, this.sessionProbePage, ...this.context.pages()];
+    const pages = [this.recoveryPage, this.loginPage, this.sessionProbePage, ...this.context.pages()];
     return pages.find(candidate => candidate && !candidate.isClosed() && new URL(candidate.url()).origin === site);
   }
 
   async diagnoseSession() {
-    if (this.active || this.launching) return 'busy';
+    if (this.active || this.launching || this.loginRequest) return 'busy';
     if (!this.context) return 'not-open';
     const page = this.sessionPage();
     if (!page) return this.sessionProbeFailed ? 'unreachable' : 'no-page';
@@ -341,29 +363,28 @@ export class LibraryProvider {
     }), null, { timeout: 2000 });
     const current = new URL(snapshot.url);
     if (current.origin !== site) return 'no-page';
-    const problem = pageAccessProblem(snapshot.title, snapshot.text, snapshot.url);
+    const httpStatus = snapshot.httpStatus || initialStatus;
+    const problem = pageAccessProblem(snapshot.title, snapshot.text, snapshot.url, httpStatus);
     if (problem?.code === 'SITE_VERIFICATION_REQUIRED') return 'verification';
     if (problem?.code === 'SITE_ACCESS_DENIED') return 'denied';
+    if (problem?.code === 'SITE_RATE_LIMITED') return 'rate-limited';
     if (problem?.code === 'LOGIN_REQUIRED' || snapshot.loginForm || /\/(?:signin|auth)(?:\/|$)/i.test(current.pathname)) return 'login-required';
-    const httpStatus = snapshot.httpStatus || initialStatus;
-    if (httpStatus === 401) return 'login-required';
-    if (httpStatus === 403) return 'denied';
     if (httpStatus >= 400) return 'unreachable';
     return snapshot.signOut ? 'logged-in' : 'unconfirmed';
   }
 
   async inspectSession() {
+    if (this.loginRequest || this.active || this.launching) return { message: '浏览器正在处理任务，请稍后再检查。' };
     if (!this.context) return { message: '尚未打开登录浏览器，请先点击右上角的登录按钮。' };
-    const page = this.recoveryPage && !this.recoveryPage.isClosed() ? this.recoveryPage : this.context.pages().find(p => p.url().startsWith(this.getSettings().site));
+    const page = this.sessionPage();
     if (!page) return { message: '浏览器中没有当前站点页面，请先打开登录浏览器。' };
-    try {
-      await this.checkPage(page);
+    const status = await this.accountPageStatus(page, this.getSettings().site);
+    if (status === 'logged-in' || status === 'unconfirmed') {
       const limit = await downloadLimitOnPage(page);
       if (limit) { this.sessionMessage = '网站当前下载额度已用完；检查页面不会改变队列状态。'; return { ...this.sessionStatus(), downloadLimit: { code: limit.code, quota: limit.quota } }; }
-      this.sessionMessage = '当前页面未发现拒绝访问或验证提示；这不代表已确认登录，请在网站中核对账号状态。';
     }
-    catch (error) { if (!error.needsUser) throw error; this.sessionMessage = error.message; }
-    return { ...this.sessionStatus(), message: this.sessionMessage };
+    this.sessionMessage = accountMessages[status] || '当前页面无法确认登录状态，请在专用浏览器中核对。';
+    return this.sessionStatus();
   }
 
   async checkDownloadQuota({ signal } = {}) {
@@ -424,16 +445,18 @@ export class LibraryProvider {
     try {
       const context = await this.browser();
       signal?.throwIfAborted();
-      let response;
-      if (this.recoveryPage && !this.recoveryPage.isClosed() && this.recoveryPage.url() === target) {
+      let navigate = true;
+      if (!this.loginRequest && this.recoveryPage && !this.recoveryPage.isClosed() && this.recoveryPage.url() === target) {
         page = this.recoveryPage; this.recoveryPage = null;
+        const status = await this.accountPageStatus(page, base).catch(() => 'unconfirmed');
+        navigate = reconnectStates.has(status);
       } else {
         page = await this.operationPage(context);
-        signal?.throwIfAborted();
-        response = await page.goto(target, { waitUntil: 'domcontentloaded', timeout: 45000 });
       }
+      signal?.throwIfAborted();
+      const response = navigate ? await page.goto(target, { waitUntil: 'domcontentloaded', timeout: 45000 }) : null;
       if (new URL(page.url()).origin !== initial.origin) throw new Error('搜索页面跳转到了其他站点，请检查站点地址。');
-      await this.checkPage(page);
+      await this.checkPage(page, response?.status?.());
       if (!sameSearchPath(new URL(page.url()), initial)) throw new Error('搜索页面发生跳转，请重新搜索。');
       if (response && !response.ok()) {
         const status = response.status();
@@ -489,7 +512,7 @@ export class LibraryProvider {
       page.on('download', download => { void download.cancel().catch(() => {}); });
       const response = await navigateToBookDetail(page, () => page.goto(target.href, { waitUntil: 'domcontentloaded', timeout: 15000 }));
       if (new URL(page.url()).origin !== target.origin) throw new Error('书籍详情跳转到了其他站点。');
-      await this.checkPage(page);
+      await this.checkPage(page, response?.status?.());
       if (!sameBook()) throw new Error('书籍详情发生跳转。请回到搜索结果重试。');
       const details = await page.evaluate(extractBookDetailsDom);
       if (!sameBook()) throw new Error('书籍详情发生跳转。请回到搜索结果重试。');
@@ -500,6 +523,7 @@ export class LibraryProvider {
     } catch (error) {
       signal?.throwIfAborted();
       if (error.httpStatus === 204) return {};
+      if (error.code === 'SITE_ACCESS_DENIED' || error.code === 'SITE_RATE_LIMITED') throw error;
       if (error.needsUser) throw new Error('请打开登录浏览器，检查网站登录或验证状态后重试。');
       throw error;
     } finally {
@@ -536,7 +560,7 @@ export class LibraryProvider {
       page = await this.operationPage(context);
       if (signal.aborted) throw new Error('已停止读取书单');
       let response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 });
-      await this.checkPage(page);
+      await this.checkPage(page, response?.status?.());
       checkBooklistLocation();
       const booklistRoot = page.locator('.booklist-main .readlist-view').first();
       if (response && !response.ok()) {
@@ -691,7 +715,7 @@ export class LibraryProvider {
       const response = await navigateToBookDetail(page, () => page.goto(book.url, { waitUntil: 'domcontentloaded', timeout: 45000 }));
       const initialLimit = await downloadLimitOnPage(page);
       if (initialLimit) throw initialLimit;
-      await this.checkPage(page);
+      await this.checkPage(page, response?.status?.());
       await page.waitForLoadState('load', { timeout: 10000 }).catch(() => {});
       let button;
       try { button = await findDownloadButton(page, { timeoutMs: 15000 }); }
@@ -700,10 +724,10 @@ export class LibraryProvider {
         if (limit) throw limit;
         if (response?.status() !== 503) throw error;
         await page.waitForTimeout(1500);
-        await navigateToBookDetail(page, () => page.reload({ waitUntil: 'domcontentloaded', timeout: 45000 }));
+        const refreshed = await navigateToBookDetail(page, () => page.reload({ waitUntil: 'domcontentloaded', timeout: 45000 }));
         const refreshedLimit = await downloadLimitOnPage(page);
         if (refreshedLimit) throw refreshedLimit;
-        await this.checkPage(page);
+        await this.checkPage(page, refreshed?.status?.());
         await page.waitForLoadState('load', { timeout: 10000 }).catch(() => {});
         button = await findDownloadButton(page, { timeoutMs: 15000 });
       }

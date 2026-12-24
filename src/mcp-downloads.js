@@ -11,7 +11,7 @@ const failureStages = new Set(['starting', 'transferring', 'saving']);
 const downloadStates = new Set(['queued', 'running', 'completed', 'failed', 'cancelled']);
 const searchFailures = new Map([
   ['LOGIN_REQUIRED', 'SOURCE_LOGIN_REQUIRED'], ['SITE_VERIFICATION_REQUIRED', 'SOURCE_VERIFICATION_REQUIRED'],
-  ['SITE_ACCESS_DENIED', 'SOURCE_ACCESS_DENIED'],
+  ['SITE_ACCESS_DENIED', 'SOURCE_ACCESS_DENIED'], ['SITE_RATE_LIMITED', 'SOURCE_ACCESS_DENIED'],
 ]);
 
 function text(value, limit) {

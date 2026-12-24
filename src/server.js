@@ -270,7 +270,7 @@ export async function startLibrary({
     startupSessionController.abort();
     await startupSessionTask;
   }
-  const accountCheckBusy = () => savingSettings || startupSessionTask || provider.active || provider.launching
+  const accountCheckBusy = () => savingSettings || startupSessionTask || provider.active || provider.launching || provider.loginRequest
     || queue.busy || matching?.running || websiteBooklist?.running;
 
   async function accountSessionStatus() {
@@ -665,7 +665,7 @@ export async function startLibrary({
             ],
           }));
           case '/api/quota/check': {
-            if (provider.active || provider.launching) throw new Error('浏览器正在处理任务，请稍后检查额度');
+            if (provider.active || provider.launching || provider.loginRequest) throw new Error('浏览器正在处理任务，请稍后检查额度');
             return json(res, 200, await provider.checkDownloadQuota());
           }
           case '/api/quota-recovery': {
@@ -674,7 +674,7 @@ export async function startLibrary({
           }
           case '/api/quota-recovery/wait': {
             await updateQuotaSettings(async () => {
-              if (!queue.paused || queue.busy || provider.active || provider.launching) throw new Error('请先暂停下载并等待当前操作结束');
+              if (!queue.paused || queue.busy || provider.active || provider.launching || provider.loginRequest) throw new Error('请先暂停下载并等待当前操作结束');
               const version = queue.controlVersion;
               const options = quotaRecoverySettings({ quotaAutoResume: true, quotaCheckMinutes: input.quotaCheckMinutes ?? settings.quotaCheckMinutes });
               const result = await provider.checkDownloadQuota();

@@ -103,7 +103,8 @@ test('disabling, changing settings or shutting down during a probe prevents auto
 test('browser busy and persistence errors keep the queue paused', async t => {
   const fixture = await setup(t); const { monitor, provider, queue } = fixture;
   provider.active = 1; monitor.tick(); await fixture.due(); assert.equal(fixture.checks, 0);
-  provider.active = 0; queue.lastError = '任务记录保存失败'; monitor.tick(); await fixture.due(); assert.equal(fixture.checks, 0);
+  provider.active = 0; provider.loginRequest = Promise.resolve(); await fixture.due(); assert.equal(fixture.checks, 0);
+  provider.loginRequest = null; queue.lastError = '任务记录保存失败'; monitor.tick(); await fixture.due(); assert.equal(fixture.checks, 0);
   assert.equal(queue.paused, true);
 });
 

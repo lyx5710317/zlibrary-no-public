@@ -19,7 +19,8 @@ const sessionChecks = {
   'logged-in': ['ok', 'SESSION_LOGGED_IN', '当前站点页面显示已登录。'],
   'login-required': ['issue', 'SESSION_LOGIN_REQUIRED', '页面要求登录。', '在专用浏览器中登录后重新检查。'],
   verification: ['issue', 'SESSION_VERIFICATION_REQUIRED', '页面要求完成验证。', '在专用浏览器中完成网站验证。'],
-  denied: ['issue', 'SESSION_ACCESS_DENIED', '当前页面被网站拒绝访问。', '在专用浏览器中检查网站提示。'],
+  denied: ['issue', 'SESSION_ACCESS_DENIED', '站点拒绝了专用浏览器的访问，无法判断账号状态。', '用普通浏览器打开同一首页对照。若同样被拒，请保留参考编号并联系站点。若能打开，请在「账号」重新连接。'],
+  'rate-limited': ['issue', 'SESSION_RATE_LIMITED', '专用浏览器收到 HTTP 429。', '请等待访问限制解除，避免连续刷新。'],
   busy: ['unknown', 'SESSION_BUSY', '专用浏览器正在处理任务。', '任务结束后重新检查。'],
   unconfirmed: ['unknown', 'SESSION_UNCONFIRMED', '当前页面无法确认登录状态。', '在专用浏览器中核对账号状态。'],
 };
@@ -45,11 +46,15 @@ export async function probeSite(site, { fetchImpl = fetch, timeoutMs = 5000 } = 
   return response.status;
 }
 
-async function browserCheck(preference, findBrowser) {
+async function browserCheck(preference, findBrowser, provider) {
   try {
     const { name } = await findBrowser(preference);
     const browser = ['Chrome', 'Edge'].includes(name) ? name : '已配置的浏览器';
-    return result('browser', 'ok', 'BROWSER_FOUND', `检测到 ${browser}。`);
+    // Only report an already-running browser. Never launch a browser or read its profile.
+    let version;
+    try { version = provider?.context?.browser?.()?.version(); } catch { /* closing */ }
+    const running = provider?.browserName === name && /^\d{1,4}(?:\.\d{1,6}){1,3}$/.test(version) ? ` ${version}` : '';
+    return { ...result('browser', 'ok', 'BROWSER_FOUND', `检测到 ${browser}${running}。`), summary: browser + running };
   } catch {
     return result('browser', 'issue', 'BROWSER_NOT_FOUND', '未找到设置中选择的浏览器。', '安装 Chrome 或 Edge，或在设置中选择已安装的浏览器。');
   }
@@ -61,12 +66,19 @@ async function siteCheck(site, checkSite) {
     if (!Number.isInteger(status) || status < 100 || status > 599 || [405, 501].includes(status)) {
       return result('site', 'unknown', 'SITE_PROBE_UNSUPPORTED', '未能通过只读请求确认站点状态。', '在专用浏览器中打开站点确认。');
     }
-    if (status === 429) return result('site', 'issue', 'SITE_RATE_LIMITED', '站点返回 HTTP 429，请求暂时受限。', '等待限制解除后重新检查。');
-    if (status === 401 || status === 403) return result('site', 'issue', 'SITE_ACCESS_RESTRICTED', `站点可达，但返回 HTTP ${status}。`, '在专用浏览器中检查是否需要登录或验证。');
-    if (status >= 400) return result('site', 'issue', 'SITE_HTTP_ERROR', `站点返回 HTTP ${status}。`, '核对站点设置，或稍后重新检查。');
-    return result('site', 'ok', 'SITE_REACHABLE', '站点已响应只读连接检查。');
+    const response = (...args) => ({ ...result('site', ...args), summary: `HEAD HTTP ${status}` });
+    if (status === 429) return response('issue', 'SITE_RATE_LIMITED', '站点返回 HTTP 429，请求暂时受限。', '等待限制解除后重新检查。');
+    if (status === 401 || status === 403) return response('issue', 'SITE_ACCESS_RESTRICTED', `站点拒绝了无凭据的连接检查（HTTP ${status}）。`, '请以专用浏览器中的页面为准。');
+    if (status >= 400) return response('issue', 'SITE_HTTP_ERROR', `站点返回 HTTP ${status}。`, '核对站点设置，或稍后重新检查。');
+    return response('ok', 'SITE_REACHABLE', `站点已响应只读检查（HTTP ${status}）。登录状态请看「账号会话」。`);
   } catch (error) {
-    const timeout = error?.name === 'TimeoutError' || ['ETIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT'].includes(errorCode(error));
+    const code = errorCode(error);
+    if (['ENOTFOUND', 'EAI_AGAIN'].includes(code)) return result('site', 'issue', 'SITE_DNS_FAILED', '无法解析站点地址。', '检查网络和保存的站点地址。');
+    if (code === 'ECONNRESET') return result('site', 'issue', 'SITE_CONNECTION_RESET', '站点连接被重置。', '请用普通浏览器打开相同首页，确认网络是否可用。');
+    if (/^(?:CERT_|ERR_TLS_|UNABLE_TO_VERIFY_LEAF_SIGNATURE|DEPTH_ZERO_SELF_SIGNED_CERT)/.test(code)) {
+      return result('site', 'issue', 'SITE_TLS_FAILED', '无法确认站点的安全连接。', '请检查系统时间和站点地址，确认前不要输入账号信息。');
+    }
+    const timeout = error?.name === 'TimeoutError' || ['ETIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT'].includes(code);
     return result('site', 'issue', timeout ? 'SITE_TIMEOUT' : 'SITE_UNREACHABLE', timeout ? '站点连接超时。' : '未能建立站点连接。', '检查网络、代理和站点地址，并在专用浏览器中确认。');
   }
 }
@@ -115,7 +127,7 @@ function diagnosticReport(version, checks, failureStages) {
   const systemVersion = /^\d+(?:\.\d+){0,3}/.exec(release())?.[0] || '未知';
   return [
     `ZlibraryNo ${safeVersion} · ${system} ${systemVersion}`,
-    ...checks.map(({ label, statusLabel, code }) => `${label} · ${statusLabel} · ${code}`),
+    ...checks.map(({ label, statusLabel, code, summary }) => [label, statusLabel, code, summary].filter(Boolean).join(' · ')),
     ...(stageNames.length ? [`失败发生阶段 · ${stageNames.join('、')}`] : []),
   ].join('\n');
 }
@@ -125,10 +137,10 @@ export async function checkEnvironment({
 }, {
   findBrowser = resolveBrowser, checkSite = probeSite, checkWritable = checkDirectoryWritable, filesystemStat = statfs,
 } = {}) {
-  const occupied = () => Boolean(busy() || provider?.active || provider?.launching);
+  const occupied = () => Boolean(busy() || provider?.active || provider?.launching || provider?.loginRequest);
   const skip = id => result(id, 'skipped', 'DEMO_OFFLINE', '演示模式不依赖实际网站或账号。');
   const checks = await Promise.all([
-    browserCheck(settings.browser, findBrowser),
+    browserCheck(settings.browser, findBrowser, provider),
     demo ? skip('site') : !siteVerified
       ? result('site', 'skipped', 'SITE_NOT_VERIFIED', '当前站点尚未核验。', '在「账号」检测地址。')
       : occupied()

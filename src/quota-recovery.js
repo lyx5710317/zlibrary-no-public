@@ -54,7 +54,7 @@ export class QuotaRecovery {
     this.controller = new AbortController();
     this.state.message = '正在后台检查每日下载额度…'; this.publish();
     try {
-      if (this.provider.active || this.provider.launching) { this.state.message = '浏览器正在处理其他任务，稍后再检查'; return; }
+      if (this.provider.active || this.provider.launching || this.provider.loginRequest) { this.state.message = '浏览器正在处理其他任务，稍后再检查'; return; }
       const result = await this.provider.checkDownloadQuota({ signal: this.controller.signal });
       if (this.closed || generation !== this.generation || !this.eligible() || this.queue.autoPause !== reason) return;
       this.state.lastCheckedAt = new Date(this.now()).toISOString();

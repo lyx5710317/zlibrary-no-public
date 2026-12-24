@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { access } from 'node:fs/promises';
+import { accessScreen } from './site-access.js';
 
 export function browserPreference(value = 'chrome') {
   if (!['chrome', 'edge', 'auto'].includes(value)) throw new Error('请选择 Chrome、Edge 或自动选择浏览器');
@@ -31,10 +32,14 @@ export async function resolveBrowser(preference, { env = process.env, exists = a
   throw new Error(env.BROWSER_PATH ? 'BROWSER_PATH 指定的浏览器不存在，请检查路径' : `未找到${preference === 'edge' ? ' Edge' : preference === 'chrome' ? ' Chrome' : ' Chrome 或 Edge'}，请安装浏览器或在站点设置中更改浏览器选择`);
 }
 
-export function pageAccessProblem(title, body, url) {
-  if (/access denied|forbidden|diamwall/i.test(title) || /^\s*(access denied|forbidden)\b/i.test(body)) return { code: 'SITE_ACCESS_DENIED', message: '网站拒绝访问，已保留当前浏览器页面。请查看页面提示；若普通 Chrome 也无法访问，需先确认站点或网络可用性。' };
-  if (/just a moment|checking your browser|verify you are human|attention required|验证您是真人|安全验证/i.test(`${title}\n${body}`)) return { code: 'SITE_VERIFICATION_REQUIRED', message: '网站需要浏览器验证，已保留当前页面。请在 Chrome / Edge 中手动完成，保持窗口打开，然后重试。' };
-  if (/^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?(?:login|signin|sign-in|auth)(?:\/|$)/i.test(new URL(url).pathname)) {
+export function pageAccessProblem(title = '', body = '', url, httpStatus) {
+  const screen = accessScreen(title, body, httpStatus);
+  if (screen === 'verification') return { code: 'SITE_VERIFICATION_REQUIRED', message: '网站需要浏览器验证，已保留当前页面。请在 Chrome / Edge 中手动完成，保持窗口打开，然后重试。' };
+  if (screen === 'rate-limited') return { code: 'SITE_RATE_LIMITED', message: '站点暂时限制访问频率，请稍后再试，避免连续刷新。' };
+  if (screen === 'denied') {
+    return { code: 'SITE_ACCESS_DENIED', message: '站点拒绝了本次访问。请用普通浏览器打开同一首页对照，稍后在「设置 → 账号」重新连接。' };
+  }
+  if (httpStatus === 401 || /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?(?:login|signin|sign-in|auth)(?:\/|$)/i.test(new URL(url).pathname)) {
     return { code: 'LOGIN_REQUIRED', message: '网站要求登录，请在应用打开的浏览器中登录后重试。' };
   }
   return null;

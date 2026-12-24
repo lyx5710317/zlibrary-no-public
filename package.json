@@ -52,7 +52,7 @@
     "electron-squirrel-startup": "1.0.1",
     "jpeg-js": "0.4.4",
     "nodemailer": "10.6.1",
-    "parse5": "8.0.1",
+    "parse5": "8.1.1",
     "playwright-core": "^1.58.0",
     "pngjs": "7.0.0",
     "yauzl": "3.4.0",

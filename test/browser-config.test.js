@@ -27,3 +27,26 @@ test('distinguishes access denial, verification and login from a normal page', (
   assert.equal(pageAccessProblem('Sign in', '', 'https://example.com/login').code, 'LOGIN_REQUIRED');
   assert.equal(pageAccessProblem('Books', 'Welcome', 'https://example.com'), null);
 });
+
+test('recognizes localized access denials without treating normal books or challenges as denials', () => {
+  const url = 'https://library.example/login';
+  const reference = 'DW - TEST - A123 - B123 - C123';
+  for (const body of [
+    '即将前往\nlibrary.example\n无法授权此次访问。\n如需访问，请联系该网站并提供此参考编号。',
+    '正在打开 library.example\n参考编号\n' + reference,
+    'Your request cannot be authorized. Contact the website with this reference number.',
+    '无法授权此次访问。',
+  ]) {
+    const issue = pageAccessProblem('Loading', body, url, 200);
+    assert.equal(issue.code, 'SITE_ACCESS_DENIED');
+    assert.doesNotMatch(issue.message, /DW|library\.example/);
+  }
+  assert.equal(pageAccessProblem('Loading', '', url, 403).code, 'SITE_ACCESS_DENIED');
+  assert.equal(pageAccessProblem('Loading', '', url, 429).code, 'SITE_RATE_LIMITED');
+  assert.equal(pageAccessProblem('Books', '', 'https://library.example', 401).code, 'LOGIN_REQUIRED');
+  assert.equal(pageAccessProblem('Just a moment', '参考编号 ' + reference, url, 403).code, 'SITE_VERIFICATION_REQUIRED');
+  assert.equal(pageAccessProblem('Just a moment | DiamWall', '请完成安全验证', url, 403).code, 'SITE_VERIFICATION_REQUIRED');
+  assert.equal(pageAccessProblem('Books', '图书 即将前往世界尽头', 'https://library.example'), null);
+  assert.equal(pageAccessProblem('Books', '技术书籍 DiamWall ' + reference, 'https://library.example'), null);
+  assert.equal(pageAccessProblem('Forbidden Planet | Library', 'Books', 'https://library.example'), null);
+});

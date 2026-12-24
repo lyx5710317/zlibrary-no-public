@@ -5,8 +5,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { _electron as electron } from 'playwright-core';
 
-const executablePath = process.argv[2] && path.resolve(process.argv[2]);
-assert.ok(executablePath, 'Supply the packaged or installed Windows executable.');
+const fromSource = process.argv[2] === '--source';
+const executablePath = !fromSource && process.argv[2] ? path.resolve(process.argv[2]) : undefined;
+assert.ok(fromSource || executablePath, 'Supply --source or the packaged Windows executable.');
 const userData = await mkdtemp(path.join(await realpath(tmpdir()), 'zlib-offline-测试 '));
 const dataDir = path.join(userData, 'live');
 const externalDir = path.join(userData, '未入库文件');
@@ -75,6 +76,7 @@ try {
   });
   async function launchOffline() {
     application = await electron.launch({ executablePath, env, args: [
+      ...(fromSource ? [process.cwd()] : []),
       `--user-data-dir=${userData}`, '--disable-background-networking', `--proxy-server=${deadProxy}`,
     ] });
     const window = await application.firstWindow();

@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 
 const script = await readFile(new URL('../android/app/src/main/assets/login-layout.js', import.meta.url), 'utf8');
+const accessScript = (await readFile(new URL('../src/site-access.js', import.meta.url), 'utf8')).replace(/^export /m, '');
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 try {
   const page = await browser.newPage({ viewport: { width: 392, height: 720 }, isMobile: true, hasTouch: true });
@@ -24,7 +25,18 @@ try {
     </section>`;
   await page.route('**/*', route => route.request().url() === site + '/'
     ? route.fulfill({ contentType: 'text/html', body: html }) : route.abort());
-  const arrange = (open, target = site) => page.evaluate(`(${script})(${JSON.stringify(target)},${open})`);
+  const arrange = (open, target = site, status = 200) => page.evaluate(`(() => {
+    ${accessScript}
+    return accessScreen(document.title, document.body.innerText, ${status}) || (${script})(${JSON.stringify(target)},${open});
+  })()`);
+  await page.goto(site);
+  await page.locator('body').evaluate(body => body.prepend('即将前往 library.example 无法授权此次访问。'));
+  assert.equal(await arrange(true), 'denied');
+  assert.equal(await page.locator('#loginForm').isVisible(), false);
+  await page.goto(site);
+  assert.equal(await arrange(true, site, 403), 'denied');
+  await page.evaluate(() => { document.title = 'Just a moment | DiamWall'; });
+  assert.equal(await arrange(true, site, 403), 'verification');
   for (const direct of [false, true]) {
     await page.goto(site);
     assert.equal(await arrange(true, 'https://other.example'), 'blocked');

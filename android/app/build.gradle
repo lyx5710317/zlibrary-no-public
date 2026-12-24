@@ -58,6 +58,10 @@ def adapter = tasks.register('compileAdapter', JavaExec) {
 }
 def siteAssets = tasks.register('siteAssets', Sync) {
     from('../../src/site-registry.json')
+    from('../../src/site-access.js') {
+        filteringCharset = 'UTF-8'
+        filter { line -> line.replaceFirst('^export ', '') }
+    }
     from(adapter)
     into layout.buildDirectory.dir('generated/site')
 }

@@ -133,7 +133,11 @@ fun SearchPage(model: LibraryModel, rows: List<Entry>, download: (Book) -> Unit)
                 Notice("搜索遇到问题", hint) {
                     TextButton(onClick = model::retrySearch) { Text("重试") }
                     if (problem.account != null) TextButton(onClick = { model.settings = true; model.openLogin() }) {
-                        Text(if (problem.account == SIGN_IN) "重新登录" else "去验证")
+                        Text(when (problem.account) {
+                            SIGN_IN -> "重新登录"
+                            ACCESS_DENIED -> "查看站点"
+                            else -> "去验证"
+                        })
                     } else TextButton(onClick = { model.settings = true }) { Text("检查账号") }
                 }
             }

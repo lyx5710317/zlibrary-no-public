@@ -338,7 +338,19 @@ try {
 
     accountStatus = 'denied';
     await recheck.click();
-    await expectStatus('站点访问异常', 'attention');
+    await expectStatus('站点拒绝访问', 'attention');
+    assert.equal(await page.locator('#settings-login').textContent(), '重新连接');
+    assert.match(await page.locator('#browser-session').textContent(), /普通浏览器/);
+    await page.locator('#account-diagnostics').click();
+    await page.locator('#check-environment').waitFor();
+    await page.locator('[data-settings="site-settings-title"]').click();
+    await page.locator('#settings-login').click();
+    await expectStatus('站点拒绝访问', 'attention');
+    assert.equal(loginRequests, 2);
+    accountStatus = 'rate-limited';
+    await recheck.click();
+    await expectStatus('访问频率受限', 'attention');
+    assert.match(await page.locator('#browser-session').textContent(), /429/);
 
     serviceOnline = false;
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));

@@ -309,6 +309,8 @@ internal fun accountLabel(state: SiteState?, account: String) = when {
     account == SIGNED_IN -> SIGNED_IN
     account == SIGN_IN || account == "本机会话已清除" -> "登录"
     account == VERIFY -> "去验证"
+    account == ACCESS_DENIED -> "访问被拒"
+    account == RATE_LIMITED -> "请求受限"
     account == WEB_UNAVAILABLE -> "待修复"
     account == "检查登录中…" -> "检查中"
     account == "正在清除会话…" -> "清除中"

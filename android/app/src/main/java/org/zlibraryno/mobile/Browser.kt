@@ -33,6 +33,13 @@ private fun denied() = WebResourceResponse("text/plain", "utf-8", 403, "Blocked"
 
 open class SiteClient(private val app: LibraryApp, val site: String, private val error: (Problem) -> Unit) : WebViewClient() {
     private var released = false
+    private val accessScript by lazy { app.assets.open("site-access.js").bufferedReader().use { it.readText() } }
+    private var mainStatus = 0
+    protected open val inspectForbidden = true
+    internal fun accessCheck() = """
+        $accessScript
+        const screen = accessScreen(document.title, document.body ? document.body.innerText : '', $mainStatus);
+    """
     internal val rendererExit = CompletableDeferred<Unit>()
 
     // A client belongs to a single WebView. Android may report the same renderer to several clients.
@@ -72,6 +79,7 @@ open class SiteClient(private val app: LibraryApp, val site: String, private val
     }
 
     override fun onPageStarted(view: WebView, url: String, icon: android.graphics.Bitmap?) {
+        mainStatus = 0
         if (!allowed(url)) {
             view.stopLoading()
             error(Problem("站点已变更，请返回核验地址", true))
@@ -84,6 +92,9 @@ open class SiteClient(private val app: LibraryApp, val site: String, private val
 
     override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
         if (!request.isForMainFrame) return
+        mainStatus = response.statusCode
+        // A 403 may show an interactive challenge. Read the document before classifying it.
+        if (inspectForbidden && mainStatus == 403) return
         when (response.statusCode) {
             429 -> error(Problem("站点限制请求，请稍后手动重试", true))
             401 -> error(Problem("登录已失效，请重新登录", true, SIGN_IN))
@@ -132,18 +143,22 @@ private const val STATUS_SCRIPT = """
             return target.origin === location.origin && /\/(logout|signout)(\/|$)/i.test(target.pathname);
         } catch { return false; }
     });
-    const challenge = /just a moment|verify you are human|checking your browser|验证您是真人|安全验证/i.test(
-        document.title + ' ' + (document.body && document.body.innerText || '').slice(0,1200));
+    const challenge = screen === 'verification';
     const login = challenge || form || /\/(login|signin|sign-in|auth)(\/|$)/i.test(url.pathname);
 """
 
 const val SIGN_IN = "需要登录"
+const val ACCESS_DENIED = "站点拒绝访问"
+const val RATE_LIMITED = "访问频率受限"
+internal const val DENIED_HELP = "站点拒绝访问。请用系统浏览器打开同一首页对照，稍后再试。"
 const val VERIFY = "需要网页验证"
 const val SIGNED_IN = "已登录"
 const val UNCONFIRMED = "登录状态待确认"
 
 internal fun sessionLabel(status: JSONObject?, site: String): String = when {
     status == null || status.optString("origin") != site -> UNCONFIRMED
+    status.optString("screen") == "denied" -> ACCESS_DENIED
+    status.optString("screen") == "rate-limited" -> RATE_LIMITED
     status.optBoolean("challenge") -> VERIFY
     status.optBoolean("login") -> SIGN_IN
     status.optBoolean("logout") -> SIGNED_IN
@@ -154,7 +169,8 @@ internal fun sessionLabel(status: JSONObject?, site: String): String = when {
 suspend fun accountStatus(view: WebView, site: String): String {
     if (originOf(view.url.orEmpty()) != site) return "登录状态待确认"
     val status = withTimeoutOrNull(3500) {
-        view.inspect("(() => { $STATUS_SCRIPT return {login,logout,challenge,signInEntry,origin:location.origin} })()")
+        val client = view.webViewClient as SiteClient
+        view.inspect("(() => { ${client.accessCheck()} $STATUS_SCRIPT return {login,logout,challenge,screen,signInEntry,origin:location.origin} })()")
     } ?: return "登录状态待确认"
     return sessionLabel(status, site)
 }
@@ -167,6 +183,7 @@ internal suspend fun webDownload(app: LibraryApp, ticket: Ticket, site: String):
     val result = CompletableDeferred<String>()
     fun fail(e: Problem) { result.completeExceptionally(e) }
     val client = object : SiteClient(app, site, ::fail) {
+        override val inspectForbidden = false
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             if (request.isForMainFrame && request.isRedirect && request.method == "GET" &&
                 originOf(request.url.toString()) != site) {
@@ -223,6 +240,7 @@ internal class SessionProbe {
 
     fun observe(document: Int, label: String): String? {
         if (document != generation) return null
+        if (loaded && (label == ACCESS_DENIED || label == RATE_LIMITED)) return label
         if (unavailable) {
             if (++samples < 7) return null
             return if (label == VERIFY || label == SIGN_IN) label else "站点暂时不可用，请稍后重试"
@@ -328,6 +346,8 @@ class SiteReader(private val app: LibraryApp) {
                 val js = """(() => {
                     if (location.href === 'about:blank' || !document.body) return {pending:true};
                     if (location.origin !== ${JSONObject.quote(site)}) return {blocked:true};
+                    ${client.accessCheck()}
+                    if (screen === 'denied' || screen === 'rate-limited') return {screen};
                     $STATUS_SCRIPT
                     if (login) return {login:true,challenge};
                     $adapter
@@ -344,6 +364,8 @@ class SiteReader(private val app: LibraryApp) {
                     when {
                         snapshot.optBoolean("pending") -> return@repeat
                         snapshot.optBoolean("blocked") -> throw Problem("页面跳转异常，请检查站点", true)
+                        snapshot.optString("screen") == "denied" -> throw Problem(DENIED_HELP, true, ACCESS_DENIED)
+                        snapshot.optString("screen") == "rate-limited" -> throw Problem("访问频率受限，请稍后手动重试", true)
                         snapshot.optBoolean("challenge") -> throw Problem("请打开登录页完成网站验证", true, VERIFY)
                         snapshot.optBoolean("login") -> throw Problem("请先登录站点", true, SIGN_IN)
                         snapshot.optBoolean("quota") -> throw Problem("今日下载额度已用完，恢复后请手动重试", true)

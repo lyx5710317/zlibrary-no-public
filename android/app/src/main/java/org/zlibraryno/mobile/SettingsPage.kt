@@ -108,12 +108,20 @@ fun LoginPage(model: LibraryModel) {
     val layoutScript = remember { model.app.assets.open("login-layout.js").bufferedReader().use { it.readText() } }
     fun arrange(view: WebView, open: Boolean) {
         if (web !== view || originOf(view.url.orEmpty()) != site || !model.app.permitted(site)) return
-        view.evaluateJavascript("($layoutScript)(${JSONObject.quote(site)}, $open)") { result ->
-            if (open && web === view) {
+        val client = view.webViewClient as SiteClient
+        val script = """(() => {
+            ${client.accessCheck()}
+            return screen || ($layoutScript)(${JSONObject.quote(site)}, $open);
+        })()"""
+        view.evaluateJavascript(script) { result ->
+            if (web === view && model.app.permitted(site) && originOf(view.url.orEmpty()) == site) {
                 message = when (result) {
+                    "\"denied\"" -> DENIED_HELP
+                    "\"verification\"" -> "请在当前页面完成网站验证"
+                    "\"rate-limited\"" -> "访问频率受限，请稍后再试"
                     "\"missing\"" -> "未找到登录入口，请先完成网页验证或刷新"
                     "\"blocked\"" -> "请先核验站点地址"
-                    else -> ""
+                    else -> if (open) "" else message
                 }
             }
         }
@@ -166,7 +174,7 @@ fun LoginPage(model: LibraryModel) {
                 } else message = it.hint
             }) {
                 override fun onPageFinished(view: WebView, url: String) {
-                    if (originOf(url) == site) arrange(view, false)
+                    if (url == view.url && originOf(url) == site) arrange(view, false)
                 }
             }
             try {

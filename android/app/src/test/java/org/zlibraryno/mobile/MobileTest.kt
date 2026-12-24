@@ -163,6 +163,13 @@ class MobileTest {
         assertEquals(UNCONFIRMED, sessionLabel(snapshot, "https://other.example"))
         assertEquals(SIGN_IN, sessionLabel(snapshot.put("login", true), DEFAULT_SITE))
         assertEquals(VERIFY, sessionLabel(snapshot.put("challenge", true), DEFAULT_SITE))
+        assertEquals(ACCESS_DENIED, sessionLabel(snapshot.put("screen", "denied"), DEFAULT_SITE))
+        assertEquals(RATE_LIMITED, sessionLabel(snapshot.put("screen", "rate-limited"), DEFAULT_SITE))
+        assertEquals(UNCONFIRMED, sessionLabel(snapshot, "https://other.example"))
+        val denied = SessionProbe()
+        denied.started()
+        denied.finished()
+        assertEquals(ACCESS_DENIED, denied.observe(denied.generation, ACCESS_DENIED))
     }
 
     @Test fun invalidResponsesNeverBecomeBooks() {

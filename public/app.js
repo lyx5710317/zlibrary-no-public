@@ -934,11 +934,12 @@ const settingsAccountStatus = $('#settings-account-status');
 const sessionLabels = {
   checking: { label: '正在检查账号', tone: 'neutral', detail: '正在检查已保存的登录会话。' },
   saved: { label: '上次已登录', tone: 'neutral', detail: '浏览器已关闭。点「检查登录状态」重新核验。' },
-  unreachable: { label: '连接检查失败', tone: 'attention', detail: '未能打开登录页面，请检查网络和浏览器后重试。' },
+  unreachable: { label: '连接检查失败', tone: 'attention', detail: '登录页暂时无法打开。请检查网络，或到「诊断」检查站点连接。', reconnect: true },
   'logged-in': { label: '正常运行', tone: 'ok', detail: '本地服务已连接，账号已确认登录。' },
   'login-required': { label: '请登录账号', tone: 'login', detail: '点击打开专用浏览器并登录账号。', action: 'login' },
   verification: { label: '请完成验证', tone: 'attention', detail: '点击打开专用浏览器，按网站提示完成验证。', action: 'login' },
-  denied: { label: '站点访问异常', tone: 'attention', detail: '站点拒绝了当前会话，请在专用浏览器中查看提示。' },
+  denied: { label: '站点拒绝访问', tone: 'attention', detail: '请用普通浏览器打开同一站点首页对照。若能打开，稍后点「重新连接」。若仍被拒，请保留页面参考编号并联系站点。', reconnect: true },
+  'rate-limited': { label: '访问频率受限', tone: 'attention', detail: '站点返回 HTTP 429。请稍后再连接，避免连续刷新。', reconnect: true },
   'not-open': { label: '待检查账号', tone: 'neutral', detail: '请先打开专用浏览器，完成登录后返回这里。' },
   busy: { label: '待检查账号', tone: 'neutral', detail: '专用浏览器正在处理任务，稍后会重新检查。' },
   unconfirmed: { label: '待检查账号', tone: 'neutral', detail: '在专用浏览器中登录后返回应用，可在账号设置中检查登录状态。' },
@@ -955,21 +956,30 @@ let sessionCheck;
 function renderSidebarStatus() {
   const siteUnverified = state.app?.siteTrust && !['verified', 'demo'].includes(state.app.siteTrust.status);
   const key = serviceConnected === false ? 'disconnected' : state.app?.demo ? 'demo' : siteUnverified ? 'site-unverified' : sessionStatus;
-  const { label, tone, detail, action } = sessionLabels[key];
+  const { label, tone, detail, action, reconnect } = sessionLabels[key];
   if (sidebarStatusText.textContent !== label) sidebarStatusText.textContent = label;
   sidebarStatus.dataset.tone = tone;
-  sidebarStatus.title = detail;
   if (action) sidebarStatus.dataset.action = action;
   else delete sidebarStatus.dataset.action;
-  const needsLogin = action === 'login' || key === 'not-open' || key === 'unconfirmed' || key === 'unreachable';
+  const needsLogin = reconnect || action === 'login' || key === 'not-open' || key === 'unconfirmed';
   loginButton.hidden = !needsLogin;
-  if (!pendingButtons.has(loginButton)) loginButton.textContent = key === 'verification' ? '前往验证' : '登录账号';
+  if (!pendingButtons.has(loginButton)) {
+    const prompt = reconnect ? '重新连接' : key === 'verification' ? '前往验证' : '';
+    loginButton.textContent = prompt || '登录账号';
+    $('#settings-login').textContent = prompt || '打开登录浏览器 ↗';
+  }
   sidebarStatus.title = detail + ' 查看账号';
   const accountLabel = key === 'logged-in' ? '已登录' : label;
   const accountText = `账号状态 · ${accountLabel}`;
   if (settingsAccountStatus.textContent !== accountText) settingsAccountStatus.textContent = accountText;
   settingsAccountStatus.dataset.tone = tone;
+  const browser = state.app?.browserSession;
+  const browserState = browser && ['saved', 'not-open', 'unconfirmed'].includes(key)
+    ? `${browser.browser || '浏览器'} · ${browser.open ? '已打开' : '未打开'}。` : '';
+  $('#browser-session').textContent = browserState + detail;
+  $('#account-diagnostics').hidden = !reconnect;
   setDisabled('#settings-login', key === 'site-unverified' || pendingButtons.has(loginButton));
+  setDisabled('#settings-recheck', pendingButtons.has(loginButton));
 }
 
 function invalidateSessionStatus() {
@@ -1039,25 +1049,26 @@ async function openLoginBrowser() {
     }
     try {
       const result = await api('login', {});
-      toast(result.message);
+      toast(result.message, !!sessionLabels[result.status]?.reconnect);
       await refresh();
+      if (sessionStatus === 'unconfirmed' && Object.hasOwn(sessionLabels, result.status)) sessionStatus = result.status;
     } catch (error) {
       if (revision === sessionRevision && serviceConnected) {
         sessionStatus = previousStatus;
         renderSidebarStatus();
       }
       throw error;
-    } finally {
-      for (const button of loginButtons) {
-        button.textContent = button === loginButton ? '登录账号' : '打开登录浏览器 ↗';
-        button.disabled = button === $('#settings-login') && state.app?.siteTrust && !['verified', 'demo'].includes(state.app.siteTrust.status);
-      }
     }
   });
-  void checkAccount();
+  renderSidebarStatus();
+  void checkAccount({ force: true });
 }
 
 for (const button of loginButtons) button.onclick = () => void openLoginBrowser();
+$('#account-diagnostics').onclick = () => {
+  $('[data-settings="diagnostics-title"]').click();
+  $('#check-environment').focus();
+};
 sidebarStatus.onclick = () => {
   if (sidebarStatus.dataset.action === 'login') void openLoginBrowser();
   else {
@@ -2013,7 +2024,7 @@ async function readState() {
     if (first) { $('#quota-auto-resume').value = data.settings.quotaAutoResume ? 'on' : 'off'; $('#quota-check-minutes').value = data.settings.quotaCheckMinutes || 30; }
     $('#download-directory').textContent = data.directory;
     if (first && !linkStale && data.websiteBooklist) $('#website-booklist-url').value = data.websiteBooklist.url;
-    $('#browser-session').textContent = data.browserSession ? `${data.browserSession.browser || '浏览器'} · ${data.browserSession.open ? '已打开' : '未打开'}${data.browserSession.message ? `。${data.browserSession.message}` : ''}` : '重启本地服务后可查看浏览器会话。';
+    renderSidebarStatus();
     renderQueue(data.queue); textBooklist.renderMatching(data.matching); renderWebsiteBooklist(data.websiteBooklist);
     void checkAccount();
   } catch (e) {

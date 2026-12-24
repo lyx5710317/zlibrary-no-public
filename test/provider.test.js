@@ -162,6 +162,31 @@ test('a search landing on another site is closed before inspecting the page', as
   assert.equal(library.active, 0);
 });
 
+test('a repeated search requests a new document after denial but preserves manual verification', async () => {
+  const library = provider();
+  let title = 'Access Denied', visits = 0;
+  const url = 'https://library.example/s/Fixture?page=1';
+  const page = {
+    url: () => url, isClosed: () => false, title: async () => title,
+    locator: () => ({ innerText: async () => '', evaluate: async () => ({ title, url, httpStatus: 403 }) }),
+    goto: async target => {
+      assert.equal(target, url);
+      visits++;
+      return { status: () => 403 };
+    },
+  };
+  library.browser = async () => ({});
+  library.operationPage = async () => page;
+  await assert.rejects(library.search('Fixture', {}), { code: 'SITE_ACCESS_DENIED' });
+  assert.equal(visits, 1);
+  await assert.rejects(library.search('Fixture', {}), { code: 'SITE_ACCESS_DENIED' });
+  assert.equal(visits, 2);
+  title = 'Just a moment';
+  await assert.rejects(library.search('Fixture', {}), { code: 'SITE_VERIFICATION_REQUIRED' });
+  assert.equal(visits, 2);
+  assert.equal(library.recoveryPage, page);
+});
+
 test('booklist rejects a redirect to another host even when the pathname agrees', async () => {
   const library = provider();
   let closed = false;

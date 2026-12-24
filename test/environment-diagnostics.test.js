@@ -49,6 +49,36 @@ test('demo and busy modes skip external checks', async () => {
   assert.deepEqual(live.checks.slice(1, 3).map(({ code }) => code), ['SITE_PROBE_BUSY', 'SESSION_BUSY']);
 });
 
+test('separates a reachable site from a denied login and only reports allowlisted browser data', async () => {
+  let version = '141.0.1234.56';
+  const provider = {
+    browserName: 'Chrome', context: { browser: () => ({ version: () => version }) },
+    diagnoseSession: async () => 'denied',
+  };
+  const run = () => checkEnvironment({ settings, directory, provider }, dependencies);
+  const { checks, report } = await run();
+  assert.match(report, /Chrome 141\.0\.1234\.56/);
+  assert.match(report, /HEAD HTTP 200/);
+  assert.match(report, /SESSION_ACCESS_DENIED/);
+  assert.match(checks[2].action, /普通浏览器/);
+  version = '141.0.0.1 Cookie=secret DW-TEST-1234-5678-ABCD';
+  assert.doesNotMatch(JSON.stringify(await run()), /secret|DW-TEST|library\.example/);
+});
+
+test('network failure codes distinguish connection errors without exposing raw errors', async () => {
+  for (const [code, expected] of [
+    ['ECONNRESET', 'SITE_CONNECTION_RESET'], ['ENOTFOUND', 'SITE_DNS_FAILED'],
+    ['CERT_HAS_EXPIRED', 'SITE_TLS_FAILED'], ['ETIMEDOUT', 'SITE_TIMEOUT'],
+  ]) {
+    const result = await checkEnvironment({ settings, directory, provider: { diagnoseSession: async () => 'rate-limited' } }, {
+      ...dependencies, checkSite: async () => { throw new Error('private', { cause: { code } }); },
+    });
+    assert.equal(result.checks[1].code, expected);
+    assert.equal(result.checks[2].code, 'SESSION_RATE_LIMITED');
+    assert.doesNotMatch(JSON.stringify(result), /private/);
+  }
+});
+
 test('network check only sends a credential-free HEAD to the saved origin and does not follow redirects', async () => {
   const status = await probeSite(site, {
     fetchImpl: async (url, request) => {

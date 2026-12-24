@@ -14,7 +14,7 @@ export function userFacingError(error) {
   if (/ERR_INTERNET_DISCONNECTED/i.test(message)) return '网络已断开，请恢复网络后重试。';
   if (/timeout|timed_out/i.test(message)) return '网站响应超时，请检查网络后重试。';
   if (/has been closed/i.test(message)) return '专用浏览器已关闭，请重新打开后重试。';
-  return '站点连接中断，请检查网络或前往「设置 → 账号」测试连接。';
+  return '站点连接中断，请检查网络或前往「设置 → 诊断」检查运行环境。';
 }
 
 export function downloadFailureStage(error) {
@@ -43,11 +43,7 @@ export function downloadHttpError(status) {
   if (status === 429) return downloadLimitError('request-limit', { httpStatus: status });
   if (status === 206) return Object.assign(new Error('下载服务器返回 HTTP 206，仅收到文件的一部分。请重新获取下载链接后重试。'), { httpStatus: status });
   const reasons = { 410: '下载链接已失效', 502: '网关错误', 503: '服务暂时不可用', 504: '网关超时', 522: '网站源站连接超时' };
-  let message;
-  if (status === 429) message = '下载服务器返回 HTTP 429（请求过于频繁或达到下载限制）。请暂停下载，稍后再试，并检查网站显示的下载额度。';
-  else {
-    const advice = status === 522 ? '网站加速节点连接源站超时，并非本地保存失败。请等待网站恢复后重试。' : status === 410 ? '请重新获取下载链接，或选择其他版本。' : status >= 500 ? '请稍后重试，或选择其他版本。' : '请检查登录状态、下载额度及该书是否仍可下载。';
-    message = `下载服务器返回 HTTP ${status}（${reasons[status] || '请求失败'}）。${advice}其他书籍会继续下载。`;
-  }
+  const advice = status === 522 ? '网站加速节点连接源站超时，请等待网站恢复后重试。' : status === 410 ? '请重新获取下载链接，或选择其他版本。' : status >= 500 ? '请稍后重试，或选择其他版本。' : '请检查登录状态、下载额度及该书是否仍可下载。';
+  const message = `下载服务器返回 HTTP ${status}（${reasons[status] || '请求失败'}）。${advice}其他书籍会继续下载。`;
   return Object.assign(new Error(message), { httpStatus: status });
 }

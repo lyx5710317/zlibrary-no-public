@@ -12,8 +12,10 @@ try {
   await context.route('**/*', route => route.abort());
   await context.route('https://fixture.example/**', async route => {
     const url = new URL(route.request().url()); requests.push(url);
+    if (url.pathname === '/') return route.fulfill({ contentType: 'text/html', body: '<title>Books</title><a href="/logout">Logout</a>' });
     if (url.pathname.startsWith('/s/')) {
       const query = decodeURIComponent(url.pathname.slice(3));
+      if (query === 'challenge') return route.fulfill({ contentType: 'text/html', body: '<title>Just a moment | DiamWall</title><body>Verify you are human</body>' });
       if (query === 'denied') return route.fulfill({ contentType: 'text/html', body: '<title>Access Denied | DiamWall</title><body>Denied</body>' });
       if (query === 'server-unavailable') return route.fulfill({ status: 503, contentType: 'text/html', body: '<body>Temporarily unavailable</body>' });
       if (query === 'empty') return route.fulfill({ contentType: 'text/html', body: '<body>No books found</body>' });
@@ -152,15 +154,20 @@ try {
   // Simulate the visible-session lifecycle while keeping the test browser headless.
   provider.visible = true;
   await context.addCookies([{ name: 'fixture_session', value: 'logged-in', url: 'https://fixture.example' }]);
-  await assert.rejects(() => provider.search('denied', {}), /已保留/);
+  const deniedCount = requests.length;
+  await assert.rejects(() => provider.search('denied', {}), { code: 'SITE_ACCESS_DENIED' });
+  assert.equal(requests.length, deniedCount + 1);
+  assert.equal((await provider.login()).status, 'logged-in');
+  assert.deepEqual(requests.slice(deniedCount + 1).map(url => url.href), ['https://fixture.example/']);
+  await assert.rejects(() => provider.search('challenge', {}), { code: 'SITE_VERIFICATION_REQUIRED' });
   const retained = provider.recoveryPage;
   assert.ok(retained && !retained.isClosed(), 'Blocked search page must remain open for the user');
   const requestCount = requests.length;
   await provider.login();
   assert.equal(provider.context, context, 'Login and search must share the same browser context');
-  assert.equal(requests.length, requestCount, 'Opening login must not navigate away from the blocked page');
+  assert.equal(requests.length, requestCount, 'Opening login must not navigate away from a manual challenge');
   await retained.setContent('<title>Books</title><z-bookcard href="/book/2/verified" title="Verified Book" extension="pdf"></z-bookcard>');
-  const recovered = await provider.search('denied', {});
+  const recovered = await provider.search('challenge', {});
   assert.equal(recovered.books[0].title, 'Verified Book');
   assert.equal(requests.length, requestCount, 'Retry should read the manually recovered page without reloading');
   assert.equal((await context.cookies()).find(c => c.name === 'fixture_session').value, 'logged-in');

@@ -78,6 +78,57 @@ test('a persistent 503 does not authenticate, and a manual recheck can reuse the
   assert.ok(pages.every(page => page.goto.mock.callCount() === 1));
 });
 
+test('denied startup page is read passively and one manual login requests only the trusted homepage', async t => {
+  let snapshot = { url: site, text: '即将前往 library.example 无法授权此次访问。', httpStatus: 200 };
+  const { provider, pages } = await landingFixture(t, async () => snapshot);
+  await provider.restoreSession();
+  const [page] = pages;
+  page.bringToFront = t.mock.fn(async () => {});
+  assert.equal(await provider.diagnoseSession(), 'denied');
+  assert.match((await provider.inspectSession()).message, /拒绝/);
+  assert.equal(page.goto.mock.callCount(), 1);
+  const [a, b] = await Promise.all([provider.login(), provider.login()]);
+  assert.equal(a.status, 'denied');
+  assert.deepEqual(a, b);
+  assert.deepEqual(page.goto.mock.calls.map(c => c.arguments[0]), [site, site]);
+  assert.equal(pages.length, 1);
+  snapshot = { url: site, httpStatus: 403, title: 'Just a moment | DiamWall' };
+  assert.equal((await provider.login()).status, 'verification');
+  snapshot = { url: site, loginForm: true, httpStatus: 200 };
+  assert.equal((await provider.login()).status, 'login-required');
+  snapshot = { url: site, signOut: true, httpStatus: 200 };
+  assert.equal((await provider.login()).status, 'logged-in');
+  assert.equal(page.goto.mock.callCount(), 2, 'preserve verification, login forms and authenticated pages');
+});
+
+test('reconnecting from a denied search never replays its URL or reports a stale startup tab', async t => {
+  const { provider } = await landingFixture(t, async () => ({ url: site, httpStatus: 403 }));
+  await provider.restoreSession();
+  let url = site + '/s/private?filter=private';
+  const page = {
+    ...authenticPage(), url: () => url, bringToFront: async () => {},
+    locator: () => ({ evaluate: async () => ({ url, httpStatus: url === site ? 200 : 403, signOut: true }) }),
+    goto: t.mock.fn(async target => { url = target; return { status: () => 200 }; }),
+  };
+  provider.recoveryPage = page;
+  assert.equal((await provider.login()).status, 'logged-in');
+  assert.deepEqual(page.goto.mock.calls.map(c => c.arguments[0]), [site]);
+  assert.equal(provider.recoveryPage, null);
+  assert.equal(await provider.diagnoseSession(), 'logged-in');
+});
+
+test('login never navigates a blank tab reserved by a concurrent search', async t => {
+  const provider = new LibraryProvider({ getSettings: () => ({ site }), headless: true });
+  const pending = { url: () => 'about:blank', isClosed: () => false };
+  const login = { ...authenticPage(), goto: t.mock.fn(async () => {}), bringToFront: async () => {} };
+  provider.context = { pages: () => [pending], newPage: async () => login };
+  provider.visible = true;
+  provider.active = 1;
+  assert.equal((await provider.login()).status, 'logged-in');
+  assert.equal(provider.loginPage, login);
+  assert.equal(login.goto.mock.callCount(), 1);
+});
+
 test('a cancelled landing check never retains a page or retries a navigation', async t => {
   const controller = new AbortController();
   const { provider, pages } = await landingFixture(t, async () => {
