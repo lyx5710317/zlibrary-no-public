@@ -83,6 +83,9 @@ internal fun SavedBookActions(model: LibraryModel, entry: Entry, dismiss: () -> 
         }
         OutlinedButton({ dismiss(); model.sharing.show(entry) }, Modifier.weight(1f), contentPadding = padding) { Text("传书") }
     }
+    if (!builtIn && entry.book.format == "EPUB" && entry.opened == null) {
+        Muted("外部阅读器首次打开时，可能需要选择保存目录。")
+    }
     if (digest != null) {
         Row(Modifier.fillMaxWidth().clickable { progress = true }.heightIn(min = 48.dp),
             verticalAlignment = Alignment.CenterVertically) {
@@ -103,10 +106,10 @@ internal fun SavedBookActions(model: LibraryModel, entry: Entry, dismiss: () -> 
         if (progress) ReadingDialog(model, digest, { progress = false }) { }
     }
     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        if (!builtIn && entry.canReadText) TextButton({ readText() }) { Text("纯文字阅读") }
         if (relink == null) TextButton({ dismiss(); model.selected = entry.book }) { Text("本机详情") }
         else if (model.cloud.saved != null) TextButton({ dismiss(); model.cloud.requestUpload(entry) },
             enabled = !model.cloud.busy) { Text("上传到 WebDAV") }
-        else if (!builtIn && entry.canReadText) TextButton({ readText() }) { Text("纯文字阅读") }
         TextButton({ more = !more }) {
             Text(if (more) "收起操作" else "更多操作")
             Icon(if (more) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, null)
@@ -115,13 +118,10 @@ internal fun SavedBookActions(model: LibraryModel, entry: Entry, dismiss: () -> 
     if (more) {
         HorizontalDivider()
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (!builtIn && entry.canReadText && (model.cloud.saved != null || relink == null))
-                TextButton({ readText() }) { Text("纯文字阅读") }
             TextButton({ external(true) }) { Text("换阅读器") }
             if (relink != null) TextButton(relink, enabled = !model.importing) { Text("重新关联文件") }
             if (model.cloud.saved == null) TextButton({ dismiss(); model.cloud.settings = true }) { Text("连接 WebDAV 书库") }
         }
-        if (entry.book.format == "EPUB") Muted("外部阅读器首次导入时，请按提示选择保存目录。")
         Muted("来源　" + entry.book.sourceLabel())
         entry.opened?.let { Muted("最近打开　" + timeText(it)) }
         Muted("添加时间　" + timeText(entry.added))

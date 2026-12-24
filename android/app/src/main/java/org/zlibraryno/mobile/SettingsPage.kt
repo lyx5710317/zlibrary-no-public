@@ -104,17 +104,19 @@ fun LoginPage(model: LibraryModel) {
     var web by remember { mutableStateOf<WebView?>(null) }
     var message by remember { mutableStateOf("") }
     var failure by remember { mutableStateOf<String?>(null) }
+    var navigation by remember { mutableIntStateOf(0) }
     val site = model.site
     val layoutScript = remember { model.app.assets.open("login-layout.js").bufferedReader().use { it.readText() } }
     fun arrange(view: WebView, open: Boolean) {
         if (web !== view || originOf(view.url.orEmpty()) != site || !model.app.permitted(site)) return
         val client = view.webViewClient as SiteClient
+        val document = navigation
         val script = """(() => {
             ${client.accessCheck()}
             return screen || ($layoutScript)(${JSONObject.quote(site)}, $open);
         })()"""
         view.evaluateJavascript(script) { result ->
-            if (web === view && model.app.permitted(site) && originOf(view.url.orEmpty()) == site) {
+            if (web === view && document == navigation && model.app.permitted(site) && originOf(view.url.orEmpty()) == site) {
                 message = when (result) {
                     "\"denied\"" -> DENIED_HELP
                     "\"verification\"" -> "请在当前页面完成网站验证"
@@ -143,6 +145,7 @@ fun LoginPage(model: LibraryModel) {
             }) { Text("刷新") }
             TextButton(onClick = {
                 val view = web ?: return@TextButton
+                val document = navigation
                 scope.launch {
                     if (web !== view) return@launch
                     val state = try {
@@ -152,7 +155,7 @@ fun LoginPage(model: LibraryModel) {
                         if (web === view) failure = e.hint
                         return@launch
                     }
-                    if (web !== view) return@launch
+                    if (web !== view || document != navigation || !model.app.permitted(site)) return@launch
                     model.account = state
                     message = model.account
                     if (model.account == SIGNED_IN && model.app.permitted(site)) {
@@ -173,6 +176,13 @@ fun LoginPage(model: LibraryModel) {
                     failure = it.hint
                 } else message = it.hint
             }) {
+                override fun onPageStarted(view: WebView, url: String, icon: android.graphics.Bitmap?) {
+                    if (web === view) {
+                        navigation++
+                        message = ""
+                    }
+                    super.onPageStarted(view, url, icon)
+                }
                 override fun onPageFinished(view: WebView, url: String) {
                     if (url == view.url && originOf(url) == site) arrange(view, false)
                 }

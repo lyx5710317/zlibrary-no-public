@@ -219,35 +219,48 @@ internal suspend fun webDownload(app: LibraryApp, ticket: Ticket, site: String):
 
 data class SearchResult(val books: List<Book>, val next: String?, val previous: String?, val incomplete: Boolean)
 
-// A 503 landing document may replace itself. Ignore observations from a previous
-// document, and give the site a bounded window to finish its own navigation.
+// A challenge may clear in place or replace the document. Observe only the
+// current page; no retries or background form submissions.
 internal class SessionProbe {
     var generation = 0
         private set
-    private var loaded = false
-    private var unavailable = false
+    var loaded = false
+        private set
+    private var temporaryStatus = 0
     private var samples = 0
+    private var previous = ""
+    private var consecutive = 0
 
     fun started() {
         generation++
         loaded = false
-        unavailable = false
+        temporaryStatus = 0
         samples = 0
+        previous = ""
+        consecutive = 0
     }
 
     fun finished() { loaded = true }
-    fun temporaryFailure() { unavailable = true }
+    fun temporaryFailure(status: Int = 503) { temporaryStatus = status }
 
     fun observe(document: Int, label: String): String? {
-        if (document != generation) return null
-        if (loaded && (label == ACCESS_DENIED || label == RATE_LIMITED)) return label
-        if (unavailable) {
-            if (++samples < 7) return null
-            return if (label == VERIFY || label == SIGN_IN) label else "站点暂时不可用，请稍后重试"
-        }
-        if (!loaded) return null
+        if (document != generation || !loaded) return null
+        if (label == ACCESS_DENIED || label == RATE_LIMITED) return label
+        if (label == SIGNED_IN && temporaryStatus == 0) return SIGNED_IN
+        val observed = if (temporaryStatus == 517) VERIFY else label
+        consecutive = if (previous == observed) consecutive + 1 else 1
+        previous = observed
         samples++
-        return label.takeIf { it == SIGNED_IN || it == VERIFY || (it == SIGN_IN && samples >= 3) || samples >= 10 }
+        // Seven consecutive checks allow roughly 3.5–4.2 seconds for an
+        // automatic transition. Never authenticate from a 503/517 document.
+        return when {
+            observed == VERIFY && consecutive >= 7 -> VERIFY
+            observed == SIGN_IN && consecutive >= 3 && (temporaryStatus == 0 || samples >= 7) -> SIGN_IN
+            temporaryStatus == 503 && samples >= 7 && observed != VERIFY && observed != SIGN_IN ->
+                "站点暂时不可用，请稍后重试"
+            observed == UNCONFIRMED && consecutive >= 10 -> UNCONFIRMED
+            else -> null
+        }
     }
 }
 
@@ -266,9 +279,12 @@ class SiteReader(private val app: LibraryApp) {
                 super.onPageStarted(view, url, icon)
             }
             override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
-                if (request.isForMainFrame && response.statusCode == 503 && originOf(request.url.toString()) == site)
-                    probe.temporaryFailure()
-                else super.onReceivedHttpError(view, request, response)
+                if (!request.isForMainFrame || originOf(request.url.toString()) != site) return
+                when (response.statusCode) {
+                    503, 517 -> probe.temporaryFailure(response.statusCode)
+                    429 -> failure = Problem("站点限制请求，请稍后手动重试", true, RATE_LIMITED)
+                    else -> super.onReceivedHttpError(view, request, response)
+                }
             }
             override fun onPageFinished(view: WebView, url: String) {
                 if (url == view.url && originOf(url) == site) probe.finished()
@@ -286,6 +302,7 @@ class SiteReader(private val app: LibraryApp) {
                     delay(if (it < 3) 350 else 700)
                     if (!app.permitted(site)) return@withTimeoutOrNull UNCONFIRMED
                     failure?.let { return@withTimeoutOrNull it.account ?: it.hint }
+                    if (!probe.loaded) return@repeat
                     val document = probe.generation
                     val label = accountStatus(view, site)
                     failure?.let { return@withTimeoutOrNull it.account ?: it.hint }

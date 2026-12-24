@@ -15,6 +15,55 @@ import javax.xml.parsers.DocumentBuilderFactory
 import org.w3c.dom.Document
 
 class MobileTest {
+    @Test fun temporaryChallengeCanResolveOnTheSamePageWithoutPrompting() {
+        val probe = SessionProbe()
+        probe.started()
+        probe.finished()
+        val document = probe.generation
+        repeat(6) { assertNull(probe.observe(document, VERIFY)) }
+        assertEquals(SIGNED_IN, probe.observe(document, SIGNED_IN))
+    }
+
+    @Test fun challengeRequiresConsecutiveChecksOnTheCurrentDocument() {
+        val probe = SessionProbe()
+        probe.started()
+        probe.finished()
+        val first = probe.generation
+        repeat(6) { assertNull(probe.observe(first, VERIFY)) }
+        probe.started()
+        probe.finished()
+        val next = probe.generation
+        assertNull(probe.observe(first, VERIFY))
+        repeat(6) { assertNull(probe.observe(next, VERIFY)) }
+        assertNull(probe.observe(next, UNCONFIRMED))
+        repeat(6) { assertNull(probe.observe(next, VERIFY)) }
+        assertEquals(VERIFY, probe.observe(next, VERIFY))
+    }
+
+    @Test fun verificationResponseMustBeReplacedBeforeAcceptingLogin() {
+        val probe = SessionProbe()
+        probe.started()
+        probe.temporaryFailure(517)
+        probe.finished()
+        repeat(6) { assertNull(probe.observe(probe.generation, SIGNED_IN)) }
+        assertEquals(VERIFY, probe.observe(probe.generation, SIGNED_IN))
+        probe.started()
+        probe.finished()
+        assertEquals(SIGNED_IN, probe.observe(probe.generation, SIGNED_IN))
+    }
+
+    @Test fun briefLoginEntryCannotOverrideAHydratingHomepageOrHideDenials() {
+        for (outcome in listOf(SIGNED_IN, RATE_LIMITED, ACCESS_DENIED)) {
+            val probe = SessionProbe()
+            probe.started()
+            probe.finished()
+            val document = probe.generation
+            repeat(6) { assertNull(probe.observe(document, UNCONFIRMED)) }
+            repeat(2) { assertNull(probe.observe(document, SIGN_IN)) }
+            assertEquals(outcome, probe.observe(document, outcome))
+        }
+    }
+
     @Test fun sessionProbeAcceptsOnlyTheFinalDocumentAfterTemporaryFailure() {
         val probe = SessionProbe()
         probe.started()

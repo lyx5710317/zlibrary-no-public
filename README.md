@@ -184,6 +184,8 @@ MCP 通过本机 `stdio` 把 Agent 接到桌面应用。ZlibraryNo 和客户端�
 
 ### 安卓版本
 
+**Android 0.4.1（源码版）** 改进了启动时的登录检查，减少网站自动跳转期间误报「去验证」的情况。书籍详情页可直接选择「纯文字阅读」，首次用外部阅读器打开 EPUB 前会提示可能需要选择保存目录。
+
 [下载 Android 0.4.0 验证包](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.19/ZlibraryNo-0.4.0-android-validation.apk)。点「书库 → 本机 → ＋ 导入」可添加手机已有的电子书。点封面进入详情，可以打开阅读器、传书，或对 TXT 和 EPUB 使用纯文字阅读。
 
 | 本机书库 | 书籍详情 | 传书与导入确认 |
