@@ -2,6 +2,19 @@ const $ = selector => document.querySelector(selector);
 const settingsView = $('#view-settings');
 const settingsSection = $('#transfer-settings');
 const settingsStatus = $('#transfer-settings-status');
+const koChoose = $('#ko-choose');
+const koPanel = koChoose.closest('details');
+koPanel.hidden = !window.desktopLibrary?.koreader;
+async function koFolder(action) {
+  koChoose.disabled = true;
+  try {
+    const dir = await window.desktopLibrary.koreader(action);
+    if (dir) $('#ko-folder').textContent = dir;
+  } catch (error) { notice(settingsStatus, error.message, true); }
+  finally { koChoose.disabled = false; }
+}
+koPanel.ontoggle = () => { if (koPanel.open) void koFolder('folder'); };
+koChoose.onclick = () => koFolder('choose');
 const dialog = $('#transfer-dialog');
 const targetField = $('#transfer-target');
 const sendButton = $('#transfer-send');

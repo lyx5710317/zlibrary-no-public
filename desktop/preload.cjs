@@ -20,6 +20,8 @@ contextBridge.exposeInMainWorld('desktopLibrary', {
   receiveWithCalibreNo: () => ipcRenderer.invoke('desktop-library:receive-with-calibreno'),
   openCalibreNoBook: (libraryId, bookId) => ipcRenderer.invoke('desktop-library:open-calibreno-book', libraryId, bookId),
   relinkLibraryFile: id => ipcRenderer.invoke('desktop-library:relink-library-file', id),
+  opds: (action, options) => ipcRenderer.invoke('desktop-library:opds', action, options),
+  koreader: (action, ids, request) => ipcRenderer.invoke('desktop-library:koreader', action, ids, request),
   importLibraryBooks: (kind, mode) => ipcRenderer.invoke('desktop-library:import-books', kind, mode),
   cancelLibraryImport: () => ipcRenderer.invoke('desktop-library:cancel-import-books'),
   onLibraryImportProgress(callback) {

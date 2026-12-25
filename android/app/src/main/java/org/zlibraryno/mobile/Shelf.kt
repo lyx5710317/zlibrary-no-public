@@ -254,6 +254,7 @@ fun ShelfPage(model: LibraryModel, records: List<Entry>, importFile: () -> Unit,
             } else if (remote) cloud.selection = index.catalog[id] else model.selected = row.book
         }
     }
+    val koImport = rememberKOImport(model, importFile)
     MainBar(model, switcher = {
         ShelfSwitcher(view) { focus.clearFocus(); model.showShelf(it, entries) }
     }) { compact ->
@@ -265,7 +266,7 @@ fun ShelfPage(model: LibraryModel, records: List<Entry>, importFile: () -> Unit,
         }) { Text(if (choosing) "取消" else "多选") }
         else
         Row(Modifier.widthIn(min = 48.dp).heightIn(min = 48.dp)
-            .clickable(enabled = !model.importing && !model.deleting && !choosing, role = Role.Button, onClick = importFile)
+            .clickable(enabled = !model.importing && !model.deleting && !choosing, role = Role.Button, onClick = koImport)
             .padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center) {
             if (model.importing && model.paper) Text("导入中", fontSize = 12.sp)
@@ -305,6 +306,7 @@ fun ShelfPage(model: LibraryModel, records: List<Entry>, importFile: () -> Unit,
             }, enabled = picked.isNotEmpty() && !cloud.busy) { Text("下载所选") }
             else {
                 val selectedBooks = remember(entries, chosen) { entries.filter { it.book.id in chosen } }
+                KOActions(model, selectedBooks, batch = true)
                 RemovalButtons(model, selectedBooks, compact = true) { choosing = false }
             }
         }

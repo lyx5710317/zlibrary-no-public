@@ -1,4 +1,5 @@
 import { userFacingError } from './download-errors.js';
+import { createOpds } from './opds.js';
 import { rendererAssets } from './renderer-assets.js';
 import http from 'node:http';
 import path from 'node:path';
@@ -18,6 +19,7 @@ import { startRuntimeDiagnostics } from './runtime-diagnostics.js';
 import { QuotaRecovery, quotaRecoverySettings } from './quota-recovery.js';
 import { checkDirectoryWritable, checkEnvironment } from './environment-diagnostics.js';
 import { BooklistCompletions } from './booklist-completions.js';
+import { createKORecords } from './koreader.js';
 import { createLocalLibrary } from './local-library.js';
 import { createLibraryImporter } from './library-import.js';
 import { createTransfers } from './transfers.js';
@@ -37,6 +39,7 @@ import { createSiteTrust, defaultSite } from './site-trust.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const bookLayouts = new Set(['cover', 'grid', 'list']);
+const appearanceThemes = new Set(['light', 'dark', 'system']);
 const settingsDependentActions = new Set([
   '/api/search', '/api/search/book-details', '/api/login', '/api/browser/check', '/api/diagnostics',
   '/api/quota/check', '/api/quota-recovery', '/api/quota-recovery/wait',
@@ -55,6 +58,7 @@ export async function startLibrary({
   onThemeChange = () => {},
   transferCredentials,
   webdavCredentials,
+  opdsCredentials,
   webdavWifi,
   aiCredentials,
   mcpLauncher,
@@ -82,7 +86,7 @@ export async function startLibrary({
   let appearance = { theme: 'light', libraryLayout: 'cover' };
   try {
     const saved = JSON.parse(await readFile(appearanceFile, 'utf8'));
-    if (saved?.theme === 'dark') appearance.theme = 'dark';
+    if (appearanceThemes.has(saved?.theme)) appearance.theme = saved.theme;
     if (bookLayouts.has(saved?.libraryLayout)) appearance.libraryLayout = saved.libraryLayout;
     if (bookLayouts.has(saved?.searchLayout)) appearance.searchLayout = saved.searchLayout;
   } catch (error) {
@@ -202,6 +206,7 @@ export async function startLibrary({
   await queue.init();
   library = await createLocalLibrary({ dataDir, demo, pdfWorkerPath, getJobs: () => queue.jobs, filePath: job => queue.filePath(job),
     onDownloaded: ids => webdav?.trigger('download', ids) });
+  const opds = !demo && opdsCredentials ? createOpds({ library, dataDir, credentials: opdsCredentials }) : null;
   const libraryChanged = () => { if (clients.size && !closing) broadcast('library', {}); };
   const importer = createLibraryImporter({ library, demo, getDirectory: () => directory, onChange: libraryChanged });
   function booksInUse(ids) {
@@ -213,6 +218,7 @@ export async function startLibrary({
     libraryChanged();
     return result;
   }
+  const koRecords = createKORecords(dataDir);
   const transfers = createTransfers({ dataDir, demo, library, getBrowser: () => settings.browser, credentials: transferCredentials });
   webdav = await createWebdavSync({
     dataDir, demo, library, credentials: webdavCredentials, isWifi: webdavWifi, getDirectory: () => directory,
@@ -540,7 +546,7 @@ export async function startLibrary({
           }
           case '/api/appearance': {
             const { theme } = input;
-            if (theme !== 'light' && theme !== 'dark') throw new Error('请选择明亮或暗色主题');
+            if (!appearanceThemes.has(theme)) throw new Error('请选择明亮主题、暗色主题或跟随系统');
             return json(res, 200, { theme: (await saveAppearance({ theme })).theme });
           }
           case '/api/library/selection': {
@@ -812,8 +818,8 @@ export async function startLibrary({
         const [file, type] = rendererAssets[url.pathname];
         const content = await readFile(path.join(root, 'public', file));
         res.writeHead(200, { 'Content-Type': type, 'Cache-Control': url.pathname === '/' ? 'no-store' : 'no-cache' });
-        res.end(url.pathname === '/' && appearance.theme === 'dark'
-          ? content.toString('utf8').replace('<html lang="zh-CN" data-theme="light">', '<html lang="zh-CN" data-theme="dark">')
+        res.end(url.pathname === '/' && appearance.theme !== 'light'
+          ? content.toString('utf8').replace('data-theme="light"', `data-theme="${appearance.theme}"`)
           : content);
         return;
       }
@@ -874,7 +880,7 @@ export async function startLibrary({
       const queueStopped = queue.close();
       const browserStopped = provider.close({ shutdown: true });
       const results = await Promise.allSettled([queueStopped, browserStopped, quotaRecovery.close(), transfers.close(),
-        calibreNoHandoff.close(), webdav.close(), importer.close(), conversions.close(), mcp.close(),
+        opds?.close(), calibreNoHandoff.close(), webdav.close(), importer.close(), conversions.close(), mcp.close(),
         jupiterPreview.close(), jupiterModel.close(), jupiterRuntime.close(), stopStartupSessionCheck(),
         importTask, matchingTask, ...requests, stopped]);
       const failures = results.filter(result => result.status === 'rejected').map(result => result.reason);
@@ -893,11 +899,16 @@ export async function startLibrary({
   }
   return {
     origin, reused: started.reused, get directory() { return directory; }, networkMessage: downloadNetwork.message, close, findCompletedFile,
+    opds,
     resolveLibraryFile: id => library.resolve(id),
     async resolveTrashableLibraryFile(id) {
       const file = await library.resolveTrashable(id, false);
       return booksInUse(new Set([id])) ? null : file;
     },
+    koRecords,
+    koBook: id => library.bookDetails(id),
+    koTarget: webdav.readingTarget,
+    koExchange: (digest, request) => webdav.reading(koRecords, digest, request),
     importLibraryBooks: importer.start,
     cancelLibraryImport: importer.cancel,
     async trashLibraryBook(id, expected, move) {
@@ -917,7 +928,7 @@ export async function startLibrary({
       if (linked && clients.size && !closing) broadcast('library', {});
       return linked;
     },
-    isWorking: () => Boolean(queue.busy || provider.active || provider.launching || matching?.running || websiteBooklist?.running
+    isWorking: () => Boolean(opds?.isRunning() || queue.busy || provider.active || provider.launching || matching?.running || websiteBooklist?.running
       || importer.isWorking() || webdav.isWorking() || conversions.isWorking() || jupiterPreview.isWorking() || jupiterModel.isWorking() || requests.size),
   };
 }

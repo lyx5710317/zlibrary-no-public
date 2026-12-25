@@ -98,6 +98,12 @@ async function selectTheme(page, theme) {
   await appearance(page, theme);
 }
 
+async function checkPalette(page, scheme) {
+  await page.waitForFunction(expected => getComputedStyle(document.documentElement).colorScheme === expected, scheme);
+  const paint = await colors(page, 'body');
+  assert.deepEqual(paint.background, scheme === 'dark' ? [17, 17, 16] : [249, 249, 248]);
+}
+
 async function checkBrand(page, theme) {
   const image = page.getByRole('img', { name: 'ZlibraryNo', exact: true });
   await image.waitFor();
@@ -252,11 +258,36 @@ try {
   assert.equal(await reopened.locator('#download-concurrency').inputValue(), '3');
   assert.equal(await reopened.locator('#download-directory-input').inputValue(), defaultDirectory);
   assert.equal(await reopened.locator('input[name="appearance-theme"][value="dark"]').isChecked(), true);
-  await selectTheme(reopened, 'light');
-  assert.deepEqual((await colors(reopened, 'body')).background, [249, 249, 248]);
+  await reopened.emulateMedia({ colorScheme: 'light' });
+  await selectTheme(reopened, 'system');
+  await checkPalette(reopened, 'light');
+  assert.ok(await reopened.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await reopened.emulateMedia({ colorScheme: 'dark' });
+  await checkPalette(reopened, 'dark');
+  await reopened.emulateMedia({ colorScheme: 'light' });
+  await checkPalette(reopened, 'light');
+  assert.ok(await reopened.getByRole('radio', { name: '跟随系统' }).isChecked());
+  await reopened.close();
+  await service.close();
+
+  service = await startLibrary(config);
+  const systemPage = await browser.newPage({ colorScheme: 'dark' });
+  systemPage.on('pageerror', error => pageErrors.push(error.message));
+  await systemPage.goto(service.origin);
+  await systemPage.locator('#demo-banner:not([hidden])').waitFor();
+  await appearance(systemPage, 'system');
+  await checkPalette(systemPage, 'dark');
+  await openView(systemPage, 'settings');
+  await selectTheme(systemPage, 'light');
+  await checkPalette(systemPage, 'light');
+  await systemPage.emulateMedia({ colorScheme: 'light' });
+  await systemPage.locator('html:not([data-system-dark])').waitFor({ state: 'attached' });
+  await systemPage.emulateMedia({ colorScheme: 'dark' });
+  await systemPage.locator('html[data-system-dark]').waitFor({ state: 'attached' });
+  await checkPalette(systemPage, 'light');
   assert.equal(await readFile(settingsFile, 'utf8'), originalSettings);
   assert.deepEqual(pageErrors, []);
-  console.log('PASS: light/dark accent colors, readable interaction states, rendered progress, desktop/mobile brand, settings layout, restart persistence, and legacy configuration.');
+  console.log('PASS: manual and live system themes, accent colors, readable interaction states, rendered progress, desktop/mobile brand, settings layout, restart persistence, and legacy configuration.');
 } finally {
   await browser?.close();
   await service?.close();

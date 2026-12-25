@@ -27,6 +27,10 @@ internal fun timeText(time: Long): String = DateTimeFormatter.ofPattern("yyyy-MM
     .withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(time))
 
 internal suspend fun openBook(context: Context, row: Entry, model: LibraryModel, choose: Boolean = false) {
+    if (!choose && model.app.prefs.getBoolean("ko.default", false) && koIntent(context, row) != null) {
+        openKOReader(context, row, model)
+        return
+    }
     val uri = row.uri?.toUri()
     val accessible = uri != null && withContext(Dispatchers.IO) {
         runCatching { context.contentResolver.openFileDescriptor(uri, "r")?.use { true } ?: false }.getOrDefault(false)

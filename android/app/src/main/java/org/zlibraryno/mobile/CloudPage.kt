@@ -87,7 +87,7 @@ internal fun CloudSettings(model: LibraryModel) {
     var forget by remember { mutableStateOf(false) }
     val candidate = form.copy(server = form.server.trim(), folder = form.folder.trim(), user = form.user.trim(),
         pin = form.pin.replace(Regex("[:\\s]"), "").lowercase())
-    val previous = saved?.sameConnection(candidate) == true
+    val previous = cloud.hasPassword && saved?.sameConnection(candidate) == true
     var edited by remember(cloud.busy, saved) { mutableStateOf(false) }
     @Composable fun field(label: String, text: String, type: KeyboardType = KeyboardType.Text, change: (String) -> Unit) {
         OutlinedTextField(text, { edited = true; change(it.take(2048)) }, Modifier.fillMaxWidth(), singleLine = true,
@@ -106,27 +106,26 @@ internal fun CloudSettings(model: LibraryModel) {
         Column(Modifier.fillMaxWidth().background(palette.surface, panelShape).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(9.dp)) {
             Text("WebDAV", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-            Muted("直接连接 WebDAV。请在各设备上使用相同的服务器、目录和托管模式。")
+            Muted("各设备的服务器、目录和托管模式需一致。")
             field("HTTPS 服务器", form.server, KeyboardType.Uri) { form = form.copy(server = it, pin = ""); password = "" }
             field("远程书籍目录", form.folder) { form = form.copy(folder = it) }
             if (DavConfig.isLan(form.server.trim().toHttpUrlOrNull()?.host.orEmpty())) {
                 field("NAS 证书指纹（可选）", form.pin) { form = form.copy(pin = it); password = "" }
-                Muted("使用私有证书时，填写从 NAS 独立核实的 SHA-256 指纹。")
+                Muted("私有证书请填经 NAS 核实的 SHA-256 指纹。")
             }
             field("用户名", form.user) { form = form.copy(user = it); password = "" }
-            field(if (previous) "应用密码（已保存）" else "应用密码", password, KeyboardType.Password) { password = it }
+            field(if (previous && password.isEmpty()) "应用密码（已保存）" else "应用密码", password, KeyboardType.Password) { password = it }
             toggle("使用托管目录", form.managed) { form = form.copy(managed = it) }
-            Muted(if (form.managed) "选择 Books 的上一级目录。首次上传可创建 Books。" else "只列出所选目录当前层的电子书。")
+            Muted(if (form.managed) "选择 Books 的上级目录。" else "仅读取当前目录。")
             HorizontalDivider()
             toggle("同步封面", form.covers) { form = form.copy(covers = it) }
-            Muted(if (form.covers) "刷新只同步书目和封面，原书按需下载。" else "刷新只同步书目，原书按需下载。")
-            Muted("在书籍详情手动上传书籍或进度时才需要写入权限。")
+            Muted("原书按需下载，上传和双向合并需写入权限。")
             if (!edited) {
                 CloudStatus(cloud)
                 if (cloud.syncStats.isNotEmpty() && !cloud.busy) Muted("上次成功同步 · " + cloud.syncStats)
                 if (saved?.covers == true && cloud.items.isNotEmpty()) {
                     val covered = remember(cloud.items) { cloud.items.count { it.coverHash.isNotBlank() } }
-                    Muted(if (covered == 0) "未发现封面，请在电脑端开启封面同步并重新同步书籍。"
+                    Muted(if (covered == 0) "暂无封面，请在电脑端同步封面。"
                         else "云端共 " + cloud.items.size + " 本，其中 $covered 本有封面。")
                 }
             }
@@ -148,7 +147,7 @@ internal fun CloudSettings(model: LibraryModel) {
             }
         }
         if (saved != null) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton({ cloud.refresh(full = true) }, enabled = !cloud.busy && !edited && candidate == saved && password.isEmpty()) { Text("完整核对书目") }
+            TextButton({ cloud.refresh(full = true) }, enabled = previous && !cloud.busy && !edited && candidate == saved && password.isEmpty()) { Text("完整核对书目") }
             TextButton({ forget = true }, enabled = !cloud.busy) { Text("断开 WebDAV", color = palette.error) }
         }
     }

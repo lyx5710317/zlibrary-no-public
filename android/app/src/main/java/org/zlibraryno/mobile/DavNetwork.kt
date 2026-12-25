@@ -37,6 +37,11 @@ internal data class DavLink(val handle: Long?, val cellularOnly: Boolean = false
     }
 }
 
+// A sleeping e-reader can show the dialog before Wi-Fi has returned. Wait only
+// before the first request, never replay an interrupted upload or progress update.
+internal suspend fun StateFlow<DavLink>.awaitLocalNetwork(timeoutMillis: Long = 12_000): Boolean =
+    withTimeoutOrNull(timeoutMillis) { first { it.blocked(DavRoute.LAN) == null } } != null
+
 internal class DavLinkLost(val route: DavRoute, val previous: DavLink) : CancellationException("WebDAV network changed")
 
 // A socket can fail just before Android sends onLost, or after Wi-Fi has already

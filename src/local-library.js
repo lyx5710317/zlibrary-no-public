@@ -386,6 +386,18 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
     return { items, query, format, page: current, total: matching.length, pages, warning, languages: index.languages };
   }
 
+  // Expose a metadata-only snapshot. No paths, source URLs or transfer history leave the library.
+  async function opdsCatalog() {
+    await sync();
+    // A new index invalidates this snapshot without retaining an older copy of the entire library.
+    lookup.opdsRows ??= lookup.ordered.filter(({ entry }) => formats.has(entry.format) && entry.format !== 'DEMO')
+      .map(({ entry }) => ({
+        id: entry.id, ...sharedFields(entry), format: entry.format,
+        converted: !!jobIdForConversion(entry), addedAt: libraryDates(entry).addedAt, cover: !!canReadCover(entry),
+      }));
+    return lookup.opdsRows;
+  }
+
   async function bookDetails(id, requestedPage = 1) {
     await sync();
     const { byId, bySource } = lookup;
@@ -741,7 +753,7 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
       id: entry.id, filename: entry.filename, source: originOf(entry), converted: !!jobIdForConversion(entry),
     }));
   }
-  return { sync, list, bookDetails, known, findExisting, resolve, resolveTrashable, trash, cover, idForJob, relink, conversionSource, conversionWorkKey,
+  return { sync, list, opdsCatalog, bookDetails, known, findExisting, resolve, resolveTrashable, trash, cover, idForJob, relink, conversionSource, conversionWorkKey,
     addDerived, derivedIdForJob, webdavCandidates, addWebdav, sharedMetadata, mergeWebdav, register, markOpened, remove, syncCandidates,
     indexedFiles: () => entries.filter(entry => !entry.removedAt && nativePath(entry.file)).map(entry => entry.file) };
 }

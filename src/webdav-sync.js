@@ -1,3 +1,4 @@
+import { publishPosition, readingScope, readPosition, syncRecords } from './webdav-reading.js';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -480,6 +481,31 @@ export async function createWebdavSync({ dataDir, demo, credentials, library, ge
 
   return {
     snapshot, save, test, list, enqueue, control, savePolicy, trigger: automation.trigger,
+    readingTarget: () => available ? readingScope(data.settings) : null,
+    async reading(store, sha, request) {
+      ensureAvailable();
+      const target = readingScope(data.settings);
+      if (!target || target.key !== request.scope || sha !== request.digest) {
+        throw new SyncError('网盘设置或原书已变化，请重新打开阅读记录。');
+      }
+      if (request.action === 'auto') return { auto: await store.automatic(sha, target.key, request.enabled) };
+      if (request.automatic) {
+        if (!await store.automatic(sha, target.key)) throw new SyncError('本书未开启自动合并。');
+        if (data.policy.wifiOnly && !await automation.canConnect()) {
+          throw new SyncError('未确认连接 Wi-Fi，已跳过本次自动合并。');
+        }
+      }
+      const client = await connect(null, AbortSignal.any([shutdown.signal, AbortSignal.timeout(90000)]));
+      if (target.key !== readingScope(data.settings)?.key) throw new SyncError('网盘设置已变化，请重新打开。');
+      if (request.action === 'publish') {
+        if (!(await store.load(sha)).progress.includes(request.percent)) throw new SyncError('请选择已导入的进度。');
+        return { position: await publishPosition(client, sha, request.compared, request.percent) };
+      }
+      if (!['read', 'sync'].includes(request.action)) throw new SyncError('无效的同步操作。');
+      const position = await readPosition(client, sha);
+      const result = await syncRecords(client, store, sha, request.action === 'sync');
+      return { ...result, position };
+    },
     compare() { ensureAvailable(); return automation.compare(); },
     async apply(input) { ensureAvailable(); await automation.apply(input); return snapshot(); },
     usesBooks: ids => data.jobs.some(job => pendingJob(job) && ids.has(job.libraryId)),

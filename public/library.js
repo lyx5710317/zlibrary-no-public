@@ -100,6 +100,11 @@ function bookActions(item) {
       : { action: 'save', label: '保存副本', icon: 'download', compact: true });
     actions.push({ action: 'transfer', label: '发送到…', icon: 'send', compact: true });
     if (item.format !== 'DEMO') actions.push({ action: 'webdav', label: '上传到 WebDAV', icon: 'upload' });
+    if (bridge?.koreader && item.format !== 'DEMO') {
+      actions.push({ action: 'ko-send', label: '发送到 KOReader', icon: 'send' },
+        { action: 'ko-open', label: '用 KOReader 打开…', icon: 'bookopen' },
+        { action: 'ko-records', label: 'KOReader 阅读记录', icon: 'bookopen' });
+    }
     if (supportsCalibreNoHandoff(item.format)) actions.push({ action: 'calibreno', label: '送到 CalibreNo', icon: 'send' });
     if (conversionOutputFormat(item.format)) actions.push({ action: 'convert', label: '转换…', icon: 'replace' });
     if (supportsBookExport(item.format)) actions.push({ action: 'export', label: '导出…', icon: 'upload' });
@@ -327,11 +332,201 @@ async function handleBookAction(event) {
   if (book) await runBookAction(action, book, button, insideDialog);
 }
 
+function showKORecords(book) {
+  const panel = document.getElementById('ko-records');
+  const load = panel.querySelector('#ko-import');
+  const reload = panel.querySelector('#ko-refresh');
+  const save = panel.querySelector('#ko-export');
+  const summary = panel.querySelector('#ko-summary');
+  const notes = panel.querySelector('#ko-notes');
+  const sync = panel.querySelector('#ko-sync-panel');
+  const feedback = panel.querySelector('#ko-feedback');
+  function message(text = '', error = false) {
+    feedback.textContent = text;
+    feedback.classList.toggle('danger-text', error);
+  }
+  const percent = panel.querySelector('#ko-percent');
+  const auto = panel.querySelector('#ko-auto');
+  const current = panel.querySelector('#ko-current');
+  const publishRow = panel.querySelector('#ko-publish-row');
+  const publish = panel.querySelector('#ko-publish');
+  function updatePublish() {
+    publish.disabled = !compared || !percent.options.length || Number(percent.value) === compared.point?.percent;
+  }
+  percent.onchange = updatePublish;
+  let scope, digest, compared;
+  function point(value) {
+    compared = value;
+    const p = value?.point;
+    current.textContent = value ? '网盘续读 · ' + (p ? [p.percent + '%', p.label].filter(Boolean).join(' · ') : '未设置') : '';
+    publishRow.hidden = !value || !percent.options.length;
+    updatePublish();
+  }
+  let canExport = false;
+  function busy(value) {
+    load.disabled = reload.disabled = sync.disabled = value;
+    save.disabled = value || !canExport;
+  }
+  reload.hidden = true;
+  reload.onclick = () => refresh('records');
+  save.onclick = async () => {
+    busy(true);
+    try {
+      const saved = await window.desktopLibrary.koreader('export-markdown', book.id, { digest });
+      if (saved && load.onclick === choose) message('已导出 Markdown。');
+    } catch (error) { if (load.onclick === choose) message(error.message, true); }
+    finally { if (load.onclick === choose) busy(false); }
+  };
+  async function exchange(action, extra = {}) {
+    busy(true);
+    message('正在同步…');
+    try {
+      const result = await window.desktopLibrary.koreader('exchange', book.id, { scope, digest, action, ...extra });
+      if (load.onclick !== choose || !panel.open || !result) return;
+      if (action === 'auto') {
+        auto.checked = result.auto;
+        message(result.auto ? '已开启自动合并。' : '已关闭自动合并。');
+        if (result.auto) await exchange('sync', { automatic: true });
+        return;
+      }
+      if (result.data) render(result.data);
+      point(result.position);
+      message(action === 'publish' ? '网盘进度已更新。' : action === 'read'
+        ? '已读取，未上传。' : result.sent ? '已双向合并。' : '记录已一致。');
+    } catch (error) {
+      if (load.onclick !== choose) return;
+      if (action === 'auto') auto.checked = !extra.enabled;
+      point(null);
+      message(error.message, true);
+    } finally { if (load.onclick === choose) busy(false); }
+  }
+  sync.hidden = true;
+  message();
+  summary.textContent = '';
+  percent.replaceChildren();
+  point(null);
+  panel.querySelector('#ko-read').onclick = () => exchange('read');
+  panel.querySelector('#ko-sync').onclick = () => exchange('sync');
+  auto.onchange = () => exchange('auto', { enabled: auto.checked });
+  publish.onclick = () => {
+    const value = Number(percent.value);
+    if (!compared || !percent.options.length) return;
+    if (compared.point?.percent === value) return;
+    if (confirm('将网盘续读位置' + (compared.point ? '从 ' + compared.point.percent + '% ' : '') +
+      '设为 ' + value + '%？采用后按百分比定位。')) {
+      void exchange('publish', { percent: value, compared });
+    }
+  };
+  panel.querySelector('#ko-title-book').textContent = book.title;
+  notes.replaceChildren();
+  panel.showModal();
+  async function refresh(action) {
+    const previous = summary.textContent;
+    summary.textContent = '正在核对原书…';
+    message();
+    busy(true);
+    try {
+      const result = await window.desktopLibrary.koreader(action, book.id);
+      if (!panel.open || load.onclick !== choose) return;
+      if (!result) { summary.textContent = previous; return; }
+      digest = result.digest;
+      scope = result.target?.key;
+      sync.hidden = !scope;
+      panel.querySelector('#ko-server').textContent = result.target?.label || '';
+      auto.checked = result.auto;
+      if (action === 'records') reload.hidden = !result.linked;
+      message(result.message, result.failed);
+      render(result.data);
+      point(null);
+      if (scope && result.auto && !result.failed) await exchange('sync', { automatic: true });
+    } catch (error) {
+      if (load.onclick === choose) {
+        summary.textContent = previous;
+        message(error.message, true);
+      }
+    }
+    finally { if (load.onclick === choose) busy(false); }
+  }
+  function render(data) {
+      canExport = !!(data.notes.length || data.progress.length);
+      const selected = percent.value;
+      percent.replaceChildren(...data.progress.map(p => new Option(p + '%', p)));
+      if (selected && data.progress.includes(Number(selected))) percent.value = selected;
+      summary.textContent = data.notes.length + ' 条记录';
+      if (data.progress.length) {
+        const history = data.progress.map(p => p + '%').join(' / ');
+        if (data.progress.length <= 3) summary.append(' · 进度 ' + history);
+        else {
+          const details = document.createElement('details');
+          const heading = document.createElement('summary');
+          heading.textContent = '历史进度 ' + data.progress.length + ' 项';
+          details.append(heading, history);
+          summary.append(details);
+        }
+      }
+      notes.replaceChildren();
+      let index = 0;
+      function more() {
+        for (const item of data.notes.slice(index, index + 50)) {
+          const row = document.createElement('div');
+          row.setAttribute('role', 'listitem');
+          const line = document.createElement('div');
+          line.className = 'ko-location';
+          const kind = document.createElement('span');
+          kind.textContent = item.kind;
+          line.append(kind, [item.chapter, item.page && '页 ' + item.page, item.time].filter(Boolean).join(' · '));
+          row.append(line);
+          if (item.text) {
+            const quote = document.createElement('div');
+            quote.textContent = item.text;
+            row.append(quote);
+          }
+          if (item.note) {
+            const note = document.createElement('div');
+            note.className = 'ko-comment';
+            note.textContent = '笔记 · ' + item.note;
+            row.append(note);
+          }
+          notes.append(row);
+        }
+        index += 50;
+        if (index < data.notes.length) {
+          const button = document.createElement('button');
+          button.className = 'text-button';
+          button.textContent = '显示更多';
+          button.onclick = () => { button.remove(); more(); };
+          notes.append(button);
+        }
+      }
+      more();
+  }
+  const choose = () => refresh('import-records');
+  load.onclick = choose;
+  void refresh('records');
+}
+
 async function runBookAction(action, book, button, insideDialog = false) {
   const id = book.id;
   if (action === 'remove') {
     if (bookDialog.open) bookDialog.close();
     return removeBook(book);
+  }
+  if (action === 'ko-records') return showKORecords(book);
+  if (action.startsWith('ko-')) {
+    const target = insideDialog ? bookNotice : status;
+    button.disabled = true;
+    try {
+      if (action === 'ko-open') {
+        await window.desktopLibrary.koreader('open', id);
+        return;
+      }
+      notice('正在发送到 KOReader…', false, target);
+      const [row] = await window.desktopLibrary.koreader('send', [id]) || [];
+      if (!row) notice('', false, target);
+      else notice(row.error || (row.skipped ? '目录中已有相同文件 · ' : '已发送到 KOReader · ') + row.filename, !!row.error, target);
+    } catch (error) { notice(error.message, true, target); }
+    finally { button.disabled = false; }
+    return;
   }
   if (action === 'webdav') {
     const target = insideDialog ? bookNotice : status;

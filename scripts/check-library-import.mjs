@@ -75,6 +75,83 @@ try {
   await page.waitForFunction(() => document.querySelector('#library-report-text').textContent.includes('新增 34 本 · 跳过重复 1 本'), null, { timeout: 45000 });
   await waitCount(34);
   assert.equal((await readdir(path.join(books, '本地导入'))).length, 34);
+  await mkdir(path.join(folder, '随笔 2.sdr'));
+  await writeFile(path.join(folder, '随笔 2.sdr', 'metadata.txt.lua'), 'return {["percent_finished"]=0.63}');
+  await click('#library-import');
+  await click('[data-import-kind="koreader"]');
+  await report('读取 1 本的阅读记录');
+  await waitCount(34);
+  const koDir = path.join(root, 'KOReader');
+  await mkdir(koDir);
+  const exportFile = path.join(root, '笔记.json');
+  await writeFile(exportFile, JSON.stringify({ entries: [{ text: '正文摘录', note: '导入的笔记', page: 22 }] }));
+  const noteFile = path.join(root, '阅读记录.md');
+  await app.evaluate(({ dialog }, { dir, exportFile, noteFile }) => {
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath: noteFile });
+    const original = dialog.showOpenDialog, confirm = dialog.showMessageBox;
+    dialog.showOpenDialog = async (win, opts) => {
+      if (opts.title.includes('KOReader 书籍目录')) return { canceled: false, filePaths: [dir] };
+      if (opts.title.includes('KOReader 记录')) return { canceled: false, filePaths: [exportFile] };
+      return original(win, opts);
+    };
+    dialog.showMessageBox = async (win, opts) => opts.message.startsWith('合并到')
+      ? { response: 1 } : confirm(win, opts);
+  }, { dir: koDir, exportFile, noteFile });
+  await click('#library-select');
+  await selectPair();
+  await batch('koreader');
+  await checked(0);
+  assert.equal((await readdir(koDir)).length, 2);
+  await selectPair();
+  await batch('koreader');
+  await report('跳过重复 2 本');
+  await checked(0);
+  assert.equal((await readdir(koDir)).length, 2);
+  await click('#library-select');
+  await page.locator('#local-library-results [data-library-id]').first().click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'KOReader 阅读记录' }).click();
+  await page.locator('#ko-summary').filter({ hasText: '条记录' }).waitFor();
+  await click('#ko-import');
+  await page.locator('#ko-notes').getByText(/导入的笔记/).waitFor();
+  await click('#ko-import');
+  await page.waitForSelector('#ko-import:enabled');
+  assert.equal(await page.locator('#ko-notes').getByText(/导入的笔记/).count(), 1);
+  await click('#ko-export');
+  await page.locator('#ko-feedback').filter({ hasText: '已导出 Markdown' }).waitFor();
+  const md = await readFile(noteFile, 'utf8');
+  assert.ok(md.includes('笔记 · 导入的笔记'));
+  assert.ok(md.includes('> 正文摘录'));
+  await click('#ko-export');
+  await page.locator('#ko-feedback').filter({ hasText: '同名文件' }).waitFor();
+  assert.equal(await readFile(noteFile, 'utf8'), md);
+  // KOReader writes the sidecar when the reader closes a book, sometimes long after transfer.
+  const sent = await readdir(koDir);
+  for (const filename of sent) {
+    const dir = path.join(koDir, path.parse(filename).name + '.sdr');
+    await mkdir(dir);
+    await writeFile(path.join(dir, 'metadata.txt.lua'),
+      'return {["percent_finished"]=0.47,["annotations"]={{["drawer"]="lighten",["text"]="发送后新增的划线"}}}');
+  }
+  await click('#ko-refresh');
+  await page.locator('#ko-notes').getByText(/发送后新增的划线/).waitFor();
+  assert.match(await page.textContent('#ko-summary'), /47%/);
+  await click('#ko-refresh');
+  await page.waitForSelector('#ko-refresh:enabled');
+  assert.equal(await page.locator('#ko-notes').getByText(/发送后新增的划线/).count(), 1);
+  for (const filename of sent) {
+    const file = path.join(koDir, filename);
+    const bytes = await readFile(file);
+    bytes[0] ^= 1;
+    await writeFile(file, bytes);
+    await writeFile(path.join(koDir, path.parse(filename).name + '.sdr', 'metadata.txt.lua'),
+      'return {["percent_finished"]=0.89}');
+  }
+  await click('#ko-refresh');
+  await page.locator('#ko-feedback').filter({ hasText: '无法核对原书' }).waitFor();
+  assert.doesNotMatch(await page.textContent('#ko-summary'), /89%/);
+  assert.match(await page.textContent('#ko-notes'), /发送后新增的划线/);
+  assert.match(await page.textContent('#ko-notes'), /导入的笔记/);
+  await click('#ko-records form button');
   await click('#library-import');
   await page.check('#library-import-dialog input[value="link"]');
   await click('[data-import-kind="files"]');
@@ -168,6 +245,52 @@ try {
   await waitCount(34);
   await page.setViewportSize({ width: 760, height: 740 });
   await snapshot('dark');
+  await click('#library-select');
+  const recordsMenu = async () => {
+    await page.locator('#local-library-results [data-library-id]').first().click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'KOReader 阅读记录' }).click();
+    await page.waitForSelector('#ko-read:enabled');
+  };
+  await recordsMenu();
+  for (const percent of [14, 27, 39, 52]) {
+    await writeFile(exportFile, JSON.stringify({ percent_finished: percent / 100,
+      entries: [{ text: '正文摘录', note: '导入的笔记', page: 22 }] }));
+    await click('#ko-import');
+    await page.waitForSelector('#ko-import:enabled');
+  }
+  assert.equal(await page.locator('#ko-notes .ko-comment').filter({ hasText: '导入的笔记' }).count(), 1);
+  await click('#ko-summary summary');
+  assert.match(await page.textContent('#ko-summary'), /14% \/ 27% \/ 39% \/ 52%/);
+  await click('#ko-read');
+  await page.locator('#ko-feedback').filter({ hasText: '未上传' }).waitFor();
+  assert.equal([...webdav.files.keys()].some(name => name.includes('/koreader/')), false);
+  await page.check('#ko-auto');
+  await page.locator('#ko-feedback').filter({ hasText: '已双向合并' }).waitFor();
+  await click('#ko-records form button');
+  await recordsMenu();
+  await page.locator('#ko-feedback').filter({ hasText: '已一致' }).waitFor();
+  assert.equal(await page.isChecked('#ko-auto'), true);
+  await page.selectOption('#ko-percent', '27');
+  await page.evaluate(() => {
+    const original = window.confirm;
+    window.confirm = text => {
+      window.confirm = original;
+      return text.startsWith('将网盘续读位置设为 27%');
+    };
+  });
+  await click('#ko-publish');
+  await page.locator('#ko-current').filter({ hasText: '27%' }).waitFor();
+  assert.equal(await page.isDisabled('#ko-publish'), true);
+  await page.selectOption('#ko-percent', '39');
+  assert.equal(await page.isEnabled('#ko-publish'), true);
+  await click('#ko-read');
+  await page.locator('#ko-feedback').filter({ hasText: '未上传' }).waitFor();
+  assert.equal(await page.inputValue('#ko-percent'), '39');
+  assert.equal(await page.locator('#ko-records').evaluate(el => el.scrollWidth <= el.clientWidth + 1), true);
+  await page.uncheck('#ko-auto');
+  await page.locator('#ko-feedback').filter({ hasText: '已关闭' }).waitFor();
+  await click('#ko-records form button');
+  await click('#library-select');
   await selectPair();
   await batch('webdav');
   await report('已提交 WebDAV 上传 2 本');
@@ -214,7 +337,8 @@ try {
     .some(job => job.automatic && job.name === '云端新增.txt' && job.status === 'completed'));
   assert.deepEqual(await readdir(path.join(books, 'WebDAV')), ['云端新增.txt']);
   assert.equal((await readdir(path.join(books, '本地导入'))).length, 34);
-  assert.equal((await readdir(folder)).length, 35);
+  assert.equal((await readdir(folder)).filter(name => name.endsWith('.txt')).length, 35);
+  assert.equal(await readFile(path.join(folder, '随笔 2.sdr', 'metadata.txt.lua'), 'utf8'), 'return {["percent_finished"]=0.63}');
   assert.equal(await readFile(original, 'utf8'), '书名：原件\n作者：乙\n一份关联的文件');
   await page.locator('#local-library-search input[type="search"]').fill('原件');
   await page.locator('#local-library-search input[type="search"]').press('Enter');
@@ -226,7 +350,7 @@ try {
   await waitCount(0);
   assert.ok((await readFile(original, 'utf8')).includes('一份关联的文件'));
   assert.deepEqual(errors, []);
-  console.log('Desktop import, filters, selection, export, handoff, WebDAV, restart and automatic import without restoring removals passed.');
+  console.log('Desktop import, KOReader records and batch transfer, filters, selection, export, handoff, WebDAV, restart and automatic import without restoring removals passed.');
 } catch (error) {
   console.error(errors, await page?.evaluate(() => ['#local-library-count','#library-report','#local-library-notice','#webdav-status','dialog[open]']
     .map(selector => document.querySelector(selector)?.textContent.trim().slice(0, 180))).catch(() => []));

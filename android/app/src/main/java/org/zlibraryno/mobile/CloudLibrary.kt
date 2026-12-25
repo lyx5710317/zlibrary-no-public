@@ -68,6 +68,7 @@ internal class CloudLibrary(private val app: LibraryApp, private val scope: Coro
     private val starting = mutableSetOf<String>()
     private val prefs = app.getSharedPreferences("webdav", 0)
     private val root = File(app.filesDir, "cloud")
+    val hasPassword: Boolean get() = !prefs.getString("secret", null).isNullOrBlank()
 
     init {
         work("正在读取目录…") {
@@ -166,6 +167,7 @@ internal class CloudLibrary(private val app: LibraryApp, private val scope: Coro
     private fun password(config: DavConfig, input: String = ""): String {
         if (input.isNotEmpty()) return input
         val original = saved?.takeIf { it.sameConnection(config) } ?: throw Problem("请填写 WebDAV 应用密码")
+        if (!hasPassword) throw Problem("请填写 WebDAV 应用密码")
         return original.unlock(prefs.getString("secret", null).orEmpty())
     }
 

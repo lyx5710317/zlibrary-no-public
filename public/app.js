@@ -201,7 +201,8 @@ desktop?.onMenuCommand?.(async command => {
 });
 
 const themeOptions = $$('input[name="appearance-theme"]');
-let savedTheme = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+const isTheme = theme => themeOptions.some(option => option.value === theme);
+let savedTheme = document.documentElement.dataset.theme;
 let themeWrite = Promise.resolve();
 let themeRevision = 0;
 
@@ -1993,7 +1994,7 @@ async function readState() {
     $('#app-version').textContent = data.version ? `当前版本 ${data.version}` : '';
     $('#import-legacy').hidden = !desktop?.importLegacy || data.demo;
     $('#library-import').hidden = !desktop?.importLibraryBooks || data.demo;
-    if (first && themeRevision === 0 && ['light', 'dark'].includes(data.appearance?.theme)) {
+    if (first && themeRevision === 0 && isTheme(data.appearance?.theme)) {
       savedTheme = data.appearance.theme;
       applyTheme(savedTheme);
     }

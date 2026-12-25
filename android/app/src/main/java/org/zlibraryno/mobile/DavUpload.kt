@@ -17,6 +17,7 @@ internal interface DavStore : DavCatalogSource {
     suspend fun matches(relative: String, payload: DavPayload): Boolean?
     suspend fun create(relative: String, payload: DavPayload, report: DavReport): Boolean
     suspend fun getProgress(relative: String): ByteArray
+    suspend fun getKORecords(relative: String): ByteArray
 }
 
 // Reopen the content URI instead of materialising the book in memory or copying it into the cache.

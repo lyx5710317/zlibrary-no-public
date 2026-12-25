@@ -141,9 +141,11 @@ async function checkSquirrel(installer, appArchive, expectedVersion) {
 }
 
 async function smokeTest(executable) {
-  const script = fileURLToPath(new URL('./check-desktop.mjs', import.meta.url));
-  const { stdout } = await command(process.execPath, [script, executable], process.env, 240000);
-  process.stdout.write(stdout);
+  for (const name of ['check-desktop.mjs', 'check-opds.mjs']) {
+    const script = fileURLToPath(new URL(name, import.meta.url));
+    const { stdout } = await command(process.execPath, [script, executable], process.env, 240000);
+    process.stdout.write(stdout);
+  }
 }
 
 async function checkWindows(options, expected) {

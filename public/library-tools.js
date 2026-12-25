@@ -128,6 +128,7 @@ function configureAction(kind, items) {
 }
 
 function setupImport(reload) {
+  importDialog.querySelector('[data-import-kind="koreader"]').hidden = !bridge?.koreader;
   el('import').onclick = () => importDialog.showModal();
   el('import-close').onclick = () => {
     if (!importing) return importDialog.close();
@@ -154,6 +155,7 @@ function setupImport(reload) {
       const result = await bridge.importLibraryBooks(kind, mode);
       if (!result) return;
       const counts = ['新增 ' + result.added + ' 本', '跳过重复 ' + result.duplicate + ' 本', '失败 ' + result.failed + ' 项'];
+      if (kind === 'koreader') counts.push('读取 ' + (result.reading || 0) + ' 本的阅读记录');
       if (result.related) counts.push(result.related + ' 本有相近版本，请在详情中核对');
       report((result.cancelled ? '已停止 · ' : '') + counts.join(' · '),
         result.errors.map(item => item.filename + ' · ' + item.reason));
@@ -244,6 +246,12 @@ export function installLibraryTools({ books, criteria, search, reload, render, c
         ({ results } = await uploadToWebdav(ids));
         window.dispatchEvent(new Event('library:update'));
         description = '已提交 WebDAV 上传';
+      } else if (kind === 'koreader') {
+        if (ids.length > 50) throw new Error('KOReader 每批最多选择 50 本。');
+        report('正在发送到 KOReader…');
+        results = await bridge.koreader('send', ids);
+        if (!results) return report('已取消发送');
+        description = 'KOReader';
       } else if (kind === 'calibreno') {
         results = await sendCalibreBatch(items, progress);
         if (!results) return;
@@ -266,12 +274,17 @@ export function installLibraryTools({ books, criteria, search, reload, render, c
         if (row.error) errors.push((items.find(item => item.id === row.id)?.title || '') + ' · ' + row.error);
         else selected.delete(row.id);
       }
-      report(description + ' ' + (results.length - errors.length) + ' 本 · 未提交 ' + errors.length + ' 本', errors);
+      if (kind === 'koreader') {
+        const skipped = results.filter(row => row.skipped).length;
+        report('KOReader · 已发送 ' + (results.length - errors.length - skipped) + ' 本 · 跳过重复 ' + skipped +
+          ' 本 · 失败 ' + errors.length + ' 本', errors);
+      } else report(description + ' ' + (results.length - errors.length) + ' 本 · 未提交 ' + errors.length + ' 本', errors);
       if (results.some(row => row.jobId)) openConversion();
     } catch (error) {
       if (!selectionRequest?.signal.aborted) report(error.name === 'TimeoutError' ? '读取书库超时，请缩小筛选范围后重试。' : error.message);
     } finally { selectionRequest = undefined; working = false; controls(); }
   }
+  batch.querySelector('[data-batch-book="koreader"]').hidden = !bridge?.koreader;
   const available = () => {
     batch.querySelector('[data-batch-book="calibreno"]').hidden = !supportsCalibreNoHandoff('EPUB');
     batch.querySelector('[data-batch-book="export"]').hidden = !bridge?.chooseExportDirectory;

@@ -6,7 +6,7 @@ export const rendererFontFiles = [
 export const rendererAssets = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   ...Object.fromEntries([
-    'mcp-clients.js', 'conversion-status.js', 'queue-view.js', 'text-booklist.js', 'library-tools.js', 'webdav-plan.js',
+    'opds.js', 'theme.js', 'mcp-clients.js', 'conversion-status.js', 'queue-view.js', 'text-booklist.js', 'library-tools.js', 'webdav-plan.js',
     'app.js', 'ui-controls.js', 'library.js', 'transfer.js', 'conversion.js', 'corpus.js', 'ai.js', 'ai-local.js', 'calibreno-handoff.js', 'webdav.js',
   ].map(file => ['/' + file, [file, 'text/javascript; charset=utf-8']])),
   ...Object.fromEntries(rendererFontFiles.map(file => ['/' + file, [file, 'font/ttf']])),

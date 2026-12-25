@@ -239,6 +239,11 @@ internal class DavClient(val config: DavConfig, secret: String) : DavStore {
         }
     }
 
+    override suspend fun getKORecords(relative: String): ByteArray {
+        require(Regex("""\.zlibraryno/koreader/[0-9a-f]{64}/[0-9]{12}\.json""").matches(relative))
+        return execute(request(relative).build()) { it.bounded(koRecordLimit) }
+    }
+
     override suspend fun getProgress(relative: String): ByteArray {
         require(relative.startsWith(".zlibraryno/progress/"))
         return execute(request(relative).build()) { it.bounded(4096) }

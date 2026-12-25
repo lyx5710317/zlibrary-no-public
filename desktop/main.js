@@ -1,4 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, safeStorage, shell, Tray } from 'electron';
+import { registerKOReader } from './koreader.js';
 import squirrelStartup from 'electron-squirrel-startup';
 import { randomUUID } from 'node:crypto';
 import { constants, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
@@ -186,12 +187,12 @@ function startService() {
       calibreNoHandoffLegacyDirectory: path.join(app.getPath('appData'), 'ZlibraryNo-CalibreNo', 'inbox'),
       transferCredentials: desktopCredentials,
       webdavCredentials: desktopCredentials,
+      opdsCredentials: desktopCredentials,
       aiCredentials: desktopCredentials,
       mcpLauncher: desktopMcpLauncher(),
       onBooklistCompletion: showCompletionNotification,
       onThemeChange(theme) {
         nativeTheme.themeSource = theme;
-        if (windows && mainWindow && !mainWindow.isDestroyed()) mainWindow.setTitleBarOverlay(windowButtonOverlay());
       },
       onShutdown(error) {
         if (error) dialog.showErrorBox('停止服务时遇到问题', error.message);
@@ -268,8 +269,9 @@ async function requestWindowClose() {
   try {
     const { response } = await dialog.showMessageBox(mainWindow, {
       type: 'question',
-      message: '任务仍在运行',
-      detail: '可关闭窗口并继续处理任务，或保存任务状态后退出。',
+      message: service?.opds?.isRunning() ? 'OPDS 书库仍在共享' : '任务仍在运行',
+      detail: service?.opds?.isRunning() ? '后台运行将继续共享书库。暂停并退出会停止共享并中断取书。'
+        : '可关闭窗口并继续处理任务，或保存任务状态后退出。',
       buttons: ['继续后台运行', '暂停并退出', '取消'],
       defaultId: 0,
       cancelId: 2,
@@ -334,6 +336,15 @@ function trustedRenderer(event) {
 }
 
 function installDirectoryActions() {
+  ipcMain.handle('desktop-library:opds', async (event, action, options) => {
+    if (!trustedRenderer(event) || !service?.opds || quitting || importing) return null;
+    const current = service;
+    try {
+      const result = await current.opds.control(action, options);
+      if (service !== current || quitting || !trustedRenderer(event)) return null;
+      return result;
+    } catch (error) { return { problem: error.message }; }
+  });
   const canUseAppMenu = event => process.platform === 'win32' && trustedRenderer(event) && !quitting;
   ipcMain.handle('desktop-library:menu-items', event => canUseAppMenu(event)
     ? fileCommands().map(item => item.type === 'separator' ? null : { id: item.id, label: item.label, disabled: item.enabled === false })
@@ -472,11 +483,13 @@ function installDirectoryActions() {
     return service.relinkLibraryFile(id, result.filePaths[0]);
   });
   const canSelectConversionFile = event => !demo && service && trustedRenderer(event) && !importing && !quitting;
+  registerKOReader({ ipcMain, dialog, window: () => mainWindow, valid: canSelectConversionFile,
+    current: () => service, data: desktopDataDirectory });
   ipcMain.handle('desktop-library:import-books', async (event, kind, mode) => {
-    if (!canSelectConversionFile(event) || !['files', 'folder'].includes(kind) || !['copy', 'link'].includes(mode)) return null;
+    if (!canSelectConversionFile(event) || !['files', 'folder', 'koreader'].includes(kind) || !['copy', 'link'].includes(mode)) return null;
     const current = service;
-    const selection = await dialog.showOpenDialog(mainWindow, kind === 'folder' ? {
-      title: '选择要导入的文件夹（包含子目录）', properties: ['openDirectory'],
+    const selection = await dialog.showOpenDialog(mainWindow, kind !== 'files' ? {
+      title: kind === 'koreader' ? '选择包含原书和 .sdr 阅读记录的目录' : '选择要导入的文件夹（包含子目录）', properties: ['openDirectory'],
     } : {
       title: '导入本地电子书', properties: ['openFile', 'multiSelections'],
       filters: [{ name: '电子书', extensions: ['epub', 'pdf', 'txt', 'fb2', 'mobi', 'azw3', 'djvu', 'djv'] }],
@@ -488,7 +501,7 @@ function installDirectoryActions() {
       if (now - last < 150 || event.sender.isDestroyed() || current !== service) return;
       last = now;
       event.sender.send('desktop-library:import-progress', update);
-    });
+    }, kind === 'koreader' ? current.koRecords : undefined);
   });
   ipcMain.handle('desktop-library:cancel-import-books', event => {
     if (canSelectConversionFile(event)) service.cancelLibraryImport();
@@ -781,6 +794,9 @@ else if (!squirrelStartup) {
     void quit('desktop-quit');
   });
   app.whenReady().then(async () => {
+    if (windows) nativeTheme.on('updated', () => {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setTitleBarOverlay(windowButtonOverlay());
+    });
     if (!app.isPackaged) app.dock?.setIcon(appIconPath);
     app.setAboutPanelOptions({ applicationName: displayName, applicationVersion: app.getVersion(), iconPath: appIconPath });
     installDirectoryActions();

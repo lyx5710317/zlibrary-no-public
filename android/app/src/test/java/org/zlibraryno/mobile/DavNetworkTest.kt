@@ -32,6 +32,22 @@ class DavNetworkTest {
         assertNotNull(offline.blocked(DavRoute.REMOTE))
     }
 
+    @Test fun eReaderWaitsForLanOnlyWhileRecordsAreOpen() = runBlocking {
+        val links = MutableStateFlow(offline)
+        val pending = async(start = CoroutineStart.UNDISPATCHED) { links.awaitLocalNetwork(1500) }
+        links.value = mobile
+        yield()
+        assertFalse(pending.isCompleted)
+        links.value = wifi
+        assertTrue(pending.await())
+        assertEquals(0, links.subscriptionCount.value)
+        links.value = offline
+        assertFalse(links.awaitLocalNetwork(30))
+        val closing = launch(start = CoroutineStart.UNDISPATCHED) { links.awaitLocalNetwork() }
+        closing.cancelAndJoin()
+        assertEquals(0, links.subscriptionCount.value)
+    }
+
     @Test fun disconnectedBatchNeverMakesAnInitialRequestOrAutoRetries() = runBlocking {
         val links = MutableStateFlow(offline)
         var requests = 0

@@ -1,6 +1,6 @@
 {
   "name": "zlibrary-local-library",
-  "version": "1.1.19",
+  "version": "1.1.20",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -29,6 +29,7 @@
     "desktop:package": "electron-forge package",
     "desktop:make": "electron-forge make",
     "test:desktop": "node scripts/check-desktop.mjs",
+    "test:opds": "node --test test/opds.test.js && node scripts/check-opds.mjs",
     "test": "node scripts/test-unit.mjs",
     "test:ui": "node scripts/check-ui.mjs",
     "test:views": "node scripts/check-result-views.mjs",
@@ -55,6 +56,7 @@
     "parse5": "8.1.1",
     "playwright-core": "^1.58.0",
     "pngjs": "7.0.0",
+    "qrcode-generator": "2.0.4",
     "yauzl": "3.4.0",
     "yazl": "3.3.1"
   },

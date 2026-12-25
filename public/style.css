@@ -243,7 +243,7 @@ figure.conversion-preview-card figcaption{margin:0}
   --plank-edge: #cfceca;
 }
 
-:root[data-theme="dark"] {
+:root:is([data-theme="dark"], [data-theme="system"][data-system-dark]) {
   color-scheme: dark;
   --bg: #111110;
   --paper: #222221;
@@ -304,7 +304,7 @@ figure.conversion-preview-card figcaption{margin:0}
   filter: brightness(1.04);
   mix-blend-mode: multiply;
 }
-:root[data-theme="dark"] .brand-logo img {
+:root:is([data-theme="dark"], [data-theme="system"][data-system-dark]) .brand-logo img {
   filter: invert(1) hue-rotate(180deg) contrast(1.15) brightness(1.1);
   mix-blend-mode: screen;
 }
@@ -1232,6 +1232,29 @@ button.search-tab-close { flex: 0 0 auto; inline-size: 24px; block-size: 24px; m
 #library-report :is(ul,strong) { overflow-wrap: anywhere; }
 #library-report ul { max-height: 150px; overflow: auto; margin: 4px 0; padding-left: 18px; color: var(--muted); font-size: var(--ui-caption-size); }
 #library-report ul:empty { display: none; }
+#ko-records { width: min(560px, calc(100vw - 28px)); font-size: var(--ui-control-size); line-height: 1.55; }
+#ko-book-info { display: grid; gap: 3px; margin-top: var(--ui-row-gap); overflow-wrap: anywhere; }
+#ko-title-book { font-size: var(--ui-section-size); font-weight: 600; }
+#ko-summary, .ko-location { font-size: var(--ui-caption-size); color: var(--muted); }
+#ko-summary details { display: inline-block; margin-left: 10px; vertical-align: top; max-width: 100%; }
+#ko-summary summary { cursor: pointer; }
+#ko-records .library-tool-row { margin-top: 10px; }
+#ko-sync-panel { margin: 14px 0 0; padding: 4px 12px 10px; min-width: 0; border: 1px solid var(--line); border-radius: var(--ui-radius); }
+#ko-sync-panel legend { max-width: 100%; overflow-wrap: anywhere; font-weight: 600; }
+#ko-server { color: var(--muted); font-size: var(--ui-caption-size); font-weight: 400; }
+#ko-sync-panel label { margin: 0 0 0 auto; cursor: pointer; }
+#ko-sync-panel .library-tool-row { margin-top: 6px; }
+#ko-sync-panel p { margin: 6px 0 0; }
+#ko-sync-panel #ko-current:not(:empty) { padding-top: 8px; border-top: 1px solid var(--line); color: var(--ink); }
+#ko-records #ko-feedback:not(:empty) { margin-top: 10px; }
+#ko-records #ko-feedback.danger-text { color: var(--danger); }
+#ko-records :is(#ko-feedback,#ko-current):empty { display: none; }
+#ko-notes:not(:empty) { margin-top: 12px; }
+#ko-notes > div { padding: 12px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; white-space: pre-wrap; }
+#ko-notes > div:last-child { padding-bottom: 0; }
+.ko-location { display: flex; align-items: baseline; gap: 8px; margin-bottom: 5px; }
+.ko-location span { flex-shrink: 0; color: var(--accent); background: var(--accent-soft); padding: 1px 6px; border-radius: 4px; }
+.ko-comment { margin-top: 6px; border-inline-start: 2px solid var(--accent-fill); padding-inline-start: 9px; }
 .library-tool-dialog { width: min(490px, calc(100vw - 28px)); }
 .library-tool-dialog label { display: flex; align-items: center; gap: 6px; margin-block-start: 12px; }
 .library-tool-dialog p { color: var(--muted); font-size: var(--ui-caption-size); margin: 5px 0; overflow-wrap: anywhere; }
@@ -1628,6 +1651,17 @@ main > .settings-view {
 .settings-content .settings-quota-wait { margin-block-start: 12px; padding-block-start: 12px; }
 .settings-content .settings-quota-wait p { margin-block: 4px 8px; }
 .settings-content .transfer-history { margin-block-start: 8px; }
+.settings-content #opds-panel { border-bottom: 1px solid var(--line); }
+#opds-status { margin-inline-start: 8px; color: var(--muted); font-size: var(--ui-caption-size); font-weight: 400; }
+#opds-status.active { color: var(--success); }
+#opds-panel #opds-address { width: min(100%, 260px); }
+#opds-panel #opds-port { width: 86px; }
+#opds-panel #opds-notice.danger { color: var(--danger); }
+#opds-connection:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 18px; padding: 14px 0; border-top: 1px solid var(--line); }
+#opds-connection > div { flex: 1 1 280px; min-width: 0; }
+#opds-qr { max-width: 100%; height: auto; image-rendering: pixelated; }
+.opds-value { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 8px; font-size: var(--ui-control-size); }
+.opds-value code { overflow-wrap: anywhere; user-select: text; }
 .settings-content .webdav-section { border-block-start: 1px solid var(--line); }
 .webdav-bar, .webdav-list > :is(div,label,button) {
   display: flex;

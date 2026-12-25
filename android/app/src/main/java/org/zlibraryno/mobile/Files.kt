@@ -267,7 +267,15 @@ internal fun Entry.currentForRelink(current: Entry?): Entry {
     return current
 }
 
-suspend fun LibraryApp.importFile(uri: Uri, replace: String? = null): String = withContext(Dispatchers.IO) {
+internal data class ImportedDocument(val digest: String, val duplicate: Boolean)
+
+suspend fun LibraryApp.importFile(uri: Uri, replace: String? = null): String {
+    if (importDocument(uri, replace).duplicate) return "书库中已有这本书，请在详情中重新关联"
+    return if (replace == null) "已加入书库" else "文件已重新关联"
+}
+
+internal suspend fun LibraryApp.importDocument(uri: Uri, replace: String? = null, fromTree: Boolean = false):
+    ImportedDocument = withContext(Dispatchers.IO) {
     ready.await()
     val old = if (replace != null) dao.get(replace) ?: throw Problem("原记录已移除") else null
     val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
@@ -286,6 +294,7 @@ suspend fun LibraryApp.importFile(uri: Uri, replace: String? = null): String = w
         }
         validateFile(temp, format)
         val hash = encodeHash(digest)
+        val sha = java.util.Base64.getUrlDecoder().decode(hash).hex()
         val id = "local-$hash"
         if (old != null) {
             if (old.status != Status.SAVED || old.book.format != format) throw Problem("请重新选择同格式的原文件")
@@ -294,7 +303,7 @@ suspend fun LibraryApp.importFile(uri: Uri, replace: String? = null): String = w
             if (expected == null && name != fileName(old.book)) throw Problem("旧记录缺少校验信息，请选取原文件名")
         }
         val location = uri.toString()
-        val duplicate = "书库中已有这本书，请在详情中重新关联"
+        val duplicate = ImportedDocument(sha, duplicate = true)
         if (dao.match(hash, id, location, replace) != null) return@withContext duplicate
         val base = old?.book ?: Book(id, name.substringBeforeLast('.'), "", format, "")
         val book = describe(base, temp)
@@ -306,8 +315,10 @@ suspend fun LibraryApp.importFile(uri: Uri, replace: String? = null): String = w
                     val latest = old?.currentForRelink(dao.get(old.book.id))
                     if (dao.match(hash, id, location, replace) != null) return@withTransaction false
                     val hadAccess = contentResolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission }
-                    contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    acquired = !hadAccess
+                    if (!fromTree) {
+                        contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        acquired = !hadAccess
+                    }
                     val row = latest ?: Entry(book, status = Status.SAVED)
                     dao.put(row.copy(book = book, uri = location, fingerprint = hash))
                     true
@@ -319,7 +330,7 @@ suspend fun LibraryApp.importFile(uri: Uri, replace: String? = null): String = w
         }
         if (!imported) return@withContext duplicate
         old?.uri?.takeIf { it != location }?.let { releaseUnusedAccess(setOf(it)) }
-        if (old == null) "已加入书库" else "文件已重新关联"
+        ImportedDocument(sha, duplicate = false)
     } finally {
         temp.delete()
     }

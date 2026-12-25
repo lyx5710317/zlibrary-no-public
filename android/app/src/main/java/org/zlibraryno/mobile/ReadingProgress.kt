@@ -14,13 +14,16 @@ internal data class ReadingPoint(val percent: Int, val label: String = "", val b
         require(offset in 0..159 && (offset == 0 || block != null))
     }
     val summary get() = listOf("$percent%", label).filter { it.isNotBlank() }.joinToString(" · ")
+    // A percentage alone must not discard a precise location at the same progress.
+    fun canAdoptOver(local: ReadingPoint?): Boolean =
+        local == null || percent != local.percent || (block != null && (block != local.block || offset != local.offset))
     fun json() = JSONObject().put("percent", percent).put("label", label).put("block", block)
         .also { if (offset > 0) it.put("offset", offset) }
 
     companion object {
         fun parse(obj: JSONObject): ReadingPoint {
             val percent = obj.get("percent") as Int
-            return ReadingPoint(percent, obj.getString("label"), if (obj.has("block")) obj.get("block") as Int else null,
+            return ReadingPoint(percent, obj.getString("label"), if (obj.isNull("block")) null else obj.get("block") as Int,
                 if (obj.has("offset")) obj.get("offset") as Int else 0)
         }
     }

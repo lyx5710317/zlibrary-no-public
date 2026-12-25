@@ -76,6 +76,16 @@ class DavTest {
         assertEquals(listOf(unknown), availableBooks(listOf(item("too big", maxDavBytes + 1), item("empty", 0), unknown), emptyList()))
     }
 
+    @Test fun matchingPercentKeepsTheLocalTextLocator() {
+        val local = ReadingPoint(24, "第 3 章", 21, 12)
+        assertFalse(ReadingPoint(24, "KOReader").canAdoptOver(local))
+        assertFalse(local.copy(label = "同一位置").canAdoptOver(local))
+        assertTrue(local.copy(offset = 13).canAdoptOver(local))
+        assertTrue(local.canAdoptOver(ReadingPoint(24)))
+        assertTrue(ReadingPoint(32).canAdoptOver(local))
+        assertTrue(ReadingPoint(0).canAdoptOver(null))
+    }
+
     @Test fun directoriesAreEncodedAndCredentialsAreScoped() {
         assertTrue(config.sameConnection(config.copy(managed = false, covers = false)))
         assertFalse(config.sameConnection(config.copy(user = "another")))

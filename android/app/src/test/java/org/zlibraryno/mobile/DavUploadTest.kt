@@ -22,6 +22,7 @@ class DavUploadTest {
     private class Disk : DavStore {
         val folders = mutableSetOf("")
         val files = mutableMapOf<String, ByteArray>()
+        var racePayload: ByteArray? = null
         var race = false
         var denied = ""
         var writes = 0
@@ -46,6 +47,7 @@ class DavUploadTest {
             require(data.size <= limit && data.sha() == hash)
             return data
         }
+        override suspend fun getKORecords(relative: String) = files[relative] ?: throw DavMissing()
         override suspend fun getProgress(relative: String) = files[relative] ?: throw DavMissing()
         override suspend fun matches(relative: String, payload: DavPayload) = files[relative]?.sha()?.equals(payload.sha)
         override suspend fun create(relative: String, payload: DavPayload, report: DavReport): Boolean {
@@ -53,7 +55,7 @@ class DavUploadTest {
             if (denied.isNotEmpty() && relative.startsWith(denied)) throw Problem("read only")
             if (race) {
                 race = false
-                files[relative] = "other device".toByteArray()
+                files[relative] = racePayload ?: "other device".toByteArray()
                 return false
             }
             if (relative in files) return false
@@ -144,6 +146,49 @@ class DavUploadTest {
         val body = different.body { _, _, _ -> }
         assertThrows(IOException::class.java) { body.writeTo(Buffer()) }
         Unit
+    }
+
+    @Test fun koRecordsReadDesktopRevisionAndPreserveBothWriters() = runBlocking {
+        val store = Disk()
+        val path = ".zlibraryno/koreader/" + source.sha
+        val active = ".zlibraryno/progress/" + source.sha
+        store.ensureFolder(active)
+        store.files[active + "/000000000001.json"] =
+            """{"version":1,"sha256":"${source.sha}","revision":1,"label":"KOReader","percent":72}""".toByteArray()
+        val first = """{"version":1,"sha256":"${source.sha}","revision":1,"progress":[35],"notes":[["划线","4","第一章","摘录","笔记",""]]}"""
+        val mine = KONote("书签", "8", "", "", "", "")
+        var local = KORecords(listOf(50), listOf(mine))
+        suspend fun merge(data: KORecords): KORecords {
+            local = local.merge(data)
+            return local
+        }
+        store.race = true
+        store.racePayload = first.toByteArray()
+        val result = store.exchangeKO(source.sha, true, ::merge)
+        assertTrue(result.sent)
+        assertEquals(ReadingPoint(72, "KOReader"), result.position.point)
+        assertEquals(setOf(35, 50), local.progress.toSet())
+        assertEquals("笔记", local.notes.last().note)
+        assertEquals(2, local.notes.size)
+        assertFalse(store.exchangeKO(source.sha, true, ::merge).sent)
+        local = KORecords()
+        assertFalse(store.exchangeKO(source.sha, false, ::merge).sent)
+        assertEquals(mine, local.notes.last())
+        assertEquals(1, store.writes)
+        assertEquals(1L, store.readPoint(source.sha).revision)
+        val revision = path + "/000000000002.json"
+        store.files[revision] = first.toByteArray()
+        assertTrue(runCatching { store.exchangeKO(source.sha, true, ::merge) }.isFailure)
+        assertEquals(1, store.writes)
+    }
+
+    @Test fun koRejectsUntrustedRecordsBeforeMerging() {
+        val record = """{"version":1,"sha256":"${source.sha}","revision":1,"progress":[0,100],"notes":[]}"""
+        assertEquals(listOf(0, 100), decodeKORevision(record.toByteArray(), source.sha, 1).progress)
+        for (bad in listOf(record.replace(source.sha, device), record.replace("100", "101"),
+            record.replace("[0,100]", "[true]"), record.replace("[]", "[[]]"), record.replace("version", "extra"))) {
+            assertTrue(runCatching { decodeKORevision(bad.toByteArray(), source.sha, 1) }.isFailure)
+        }
     }
 
     @Test fun progressUsesContentAndRejectsStaleOrConcurrentWrites() = runBlocking {

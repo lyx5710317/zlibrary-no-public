@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh-CN" data-theme="light">
-<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ZlibraryNo</title><link rel="icon" href="/favicon.svg"><link rel="stylesheet" href="/style.css"><script type="module" src="/app.js"></script></head>
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ZlibraryNo</title><link rel="icon" href="/favicon.svg"><script src="/theme.js"></script><link rel="stylesheet" href="/style.css"><script type="module" src="/app.js"></script></head>
 <body>
   <aside class="sidebar">
     <a class="brand" href="/">
@@ -234,6 +234,7 @@
         <button type="button" class="text-button" data-batch-book="page">选本页</button>
         <button type="button" class="text-button" data-batch-book="all">全选结果</button>
         <button type="button" class="text-button" data-batch-book="clear">清空</button>
+        <button type="button" class="button small" data-batch-book="koreader" hidden>发送到 KOReader</button>
         <button type="button" class="button small" data-batch-book="webdav">上传到 WebDAV</button>
         <button type="button" class="button small" data-batch-book="calibreno">送到 CalibreNo</button>
         <button type="button" class="button small" data-batch-book="convert">转换…</button>
@@ -244,16 +245,45 @@
         <div class="library-tool-row"><strong id="library-report-text" role="status"></strong><button type="button" class="text-button" id="library-report-close">关闭</button></div>
         <ul id="library-report-errors"></ul>
       </div>
+      <dialog id="ko-records" class="conversion-dialog panel library-tool-dialog" aria-labelledby="ko-title">
+        <div class="conversion-heading"><h2 id="ko-title">KOReader 阅读记录</h2><form method="dialog"><button class="button small">关闭</button></form></div>
+        <div id="ko-book-info">
+          <strong id="ko-title-book"></strong>
+          <div id="ko-summary" role="status"></div>
+        </div>
+        <div class="library-tool-row">
+          <button type="button" class="button small" id="ko-import">导入记录…</button>
+          <button type="button" class="button small" id="ko-refresh" hidden>刷新记录</button>
+          <button type="button" class="button small" id="ko-export" disabled>导出 Markdown…</button>
+        </div>
+        <fieldset id="ko-sync-panel" hidden>
+          <legend>WebDAV · <span id="ko-server"></span></legend>
+          <div class="library-tool-row">
+            <button type="button" class="button small" id="ko-read">从网盘读取</button>
+            <button type="button" class="button small" id="ko-sync">双向合并</button>
+            <label title="开启时立即合并，打开、刷新或导入本书记录时再次合并"><input type="checkbox" id="ko-auto">本书自动合并</label>
+          </div>
+          <p>合并上传批注、书签和历史进度。续读位置另设。</p>
+          <p id="ko-current"></p>
+          <div class="library-tool-row" id="ko-publish-row" hidden>
+            <select aria-label="选择续读进度" id="ko-percent"></select>
+            <button type="button" class="button small" id="ko-publish">设为网盘续读</button>
+          </div>
+        </fieldset>
+        <p id="ko-feedback" role="status"></p>
+        <div id="ko-notes" aria-label="批注与书签" role="list"></div>
+      </dialog>
       <dialog id="library-import-dialog" class="conversion-dialog panel library-tool-dialog" aria-labelledby="library-import-heading">
         <div class="conversion-heading"><h2 id="library-import-heading">导入书籍</h2><button type="button" class="button small" id="library-import-close">关闭</button></div>
         <div id="library-import-options">
           <label><input type="radio" name="library-mode" value="copy" checked>复制到书库目录</label>
-          <p>在下载目录下的「本地导入」文件夹保存副本，保留原文件。</p>
+          <p>副本存入「本地导入」，保留原文件。</p>
           <label><input type="radio" name="library-mode" value="link">关联原文件</label>
-          <p>直接使用原位置的书籍。文件移动后需要重新关联。</p>
+          <p>移动文件后需重新关联。</p>
           <div class="library-tool-row">
             <button type="button" class="button primary" data-import-kind="files">选择文件…</button>
             <button type="button" class="button" data-import-kind="folder">选择文件夹…</button>
+            <button type="button" class="text-button" data-import-kind="koreader" hidden>从 KOReader 导入书籍和记录…</button>
             <button type="button" class="text-button" data-import-kind="webdav">从 WebDAV 导入</button>
           </div>
           <p>文件夹包含子目录。相同内容自动跳过。</p>
@@ -965,6 +995,16 @@
               </form>
             </details>
             <details class="panel settings-panel transfer-panel setting-disclosure">
+              <summary>KOReader · 书籍目录</summary>
+              <div class="setting-row">
+                <div class="setting-copy">
+                  <p class="setting-title" id="ko-folder">首次发送时选择目录</p>
+                  <p class="setting-description">选择本机或已挂载的设备目录。</p>
+                </div>
+                <div class="setting-control"><button id="ko-choose" type="button" class="button">选择目录…</button></div>
+              </div>
+            </details>
+            <details class="panel settings-panel transfer-panel setting-disclosure">
               <summary>最近传书记录</summary>
               <ul id="transfer-history" class="transfer-history"></ul>
             </details>
@@ -978,6 +1018,7 @@
                   <div id="appearance-options" class="theme-options" role="group" aria-labelledby="appearance-theme-title">
                     <label class="theme-option"><input type="radio" name="appearance-theme" value="light" checked><span>明亮主题</span></label>
                     <label class="theme-option"><input type="radio" name="appearance-theme" value="dark"><span>暗色主题</span></label>
+                    <label class="theme-option"><input type="radio" name="appearance-theme" value="system"><span>跟随系统</span></label>
                   </div>
                 </div>
               </div>
@@ -985,18 +1026,53 @@
           </section>
           <section class="settings-group" id="group-sync-title" hidden aria-labelledby="sync-title">
             <h2 id="sync-title" class="settings-section-title">同步</h2>
+            <details id="opds-panel" class="panel settings-panel setting-disclosure" hidden>
+              <summary>OPDS 无线书库 <span id="opds-status">已关闭</span></summary>
+              <p class="setting-description">凭密码可浏览和下载全库。HTTP 未加密，仅限可信局域网。</p>
+              <div class="setting-row">
+                <div class="setting-copy">
+                  <label class="setting-title" for="opds-address">共享网络</label>
+                  <p class="setting-description">选择与阅读器同网段的地址。退出应用即停止共享。</p>
+                </div>
+                <div class="setting-control">
+                  <select id="opds-address"></select>
+                  <input id="opds-port" type="number" min="1024" max="65535" value="8789" aria-label="OPDS 端口">
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-copy"><p class="setting-title">只读共享</p>
+                  <p id="opds-notice" class="setting-description" role="status"></p>
+                </div>
+                <div class="setting-control">
+                  <button type="button" id="opds-reset" class="text-button">重置密码</button>
+                  <button type="button" id="opds-toggle" class="button primary">开启共享</button>
+                </div>
+              </div>
+              <div id="opds-connection" hidden>
+                <img id="opds-qr" width="154" height="154" alt="仅含 OPDS 地址的二维码">
+                <div>
+                  <p class="setting-title">在 KOReader 中添加 OPDS 书库</p>
+                  <p class="setting-description">放大镜 → OPDS 书目 → 菜单 → 添加书目。二维码仅含地址。</p>
+                  <div class="opds-value"><code id="opds-url" class="setting-monospace"></code>
+                    <button type="button" class="button small" id="opds-copy">复制地址</button></div>
+                  <div class="opds-value">账号 <code id="opds-user" class="setting-monospace"></code></div>
+                  <div class="opds-value">密码 <code id="opds-password" class="setting-monospace">••••••••</code>
+                    <button type="button" class="button small" id="opds-reveal">显示密码</button></div>
+                </div>
+              </div>
+            </details>
             <form id="webdav-form" class="panel settings-panel" autocomplete="off">
               <div class="setting-row">
                 <div class="setting-copy">
                   <label class="setting-title" for="webdav-server">WebDAV 服务器</label>
-                  <p class="setting-description">填写服务商提供的 HTTPS 地址，可包含端口和路径。</p>
+                  <p class="setting-description">HTTPS 地址，可含端口和路径。</p>
                 </div>
                 <div class="setting-control"><input id="webdav-server" type="url" required maxlength="2048" spellcheck="false" placeholder="https://dav.example.com/dav/"></div>
               </div>
               <div class="setting-row" id="webdav-pin-row" hidden>
                 <div class="setting-copy">
                   <label class="setting-title" for="webdav-fingerprint">NAS 证书指纹</label>
-                  <p class="setting-description" id="webdav-pin-note">可选。仅填写从 NAS 管理端独立核实的 SHA-256 指纹。留空使用常规证书验证。</p>
+                  <p class="setting-description" id="webdav-pin-note">可选。仅填经 NAS 管理端核实的 SHA-256 指纹。</p>
                 </div>
                 <div class="setting-control"><input id="webdav-fingerprint" type="text" spellcheck="false" maxlength="128" autocomplete="off" placeholder="SHA-256" aria-describedby="webdav-pin-note"></div>
               </div>
@@ -1023,7 +1099,7 @@
               <div class="setting-row">
                 <div class="setting-copy">
                   <label class="setting-title" for="webdav-password">应用密码</label>
-                  <p class="setting-description">使用 WebDAV 专用密码，由系统在本机加密保存。</p>
+                  <p class="setting-description">WebDAV 专用密码，在本机加密保存。</p>
                 </div>
                 <div class="setting-control"><input id="webdav-password" type="password" maxlength="2048" autocomplete="new-password" required></div>
               </div>
@@ -1281,4 +1357,5 @@
   <script type="module" src="/library.js"></script>
   <script type="module" src="/ai.js"></script>
   <script type="module" src="/transfer.js"></script>
+  <script type="module" src="/opds.js"></script>
 </body></html>

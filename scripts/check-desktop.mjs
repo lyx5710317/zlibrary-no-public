@@ -477,13 +477,18 @@ try {
   const nativeThemeSource = () => application.evaluate(({ nativeTheme }) => nativeTheme.themeSource);
   assert.equal(await nativeThemeSource(), 'light');
   await page.locator('[data-settings="appearance-title"]').click();
-  for (const [theme, label] of [['dark', '暗色主题'], ['light', '明亮主题'], ['dark', '暗色主题']]) {
+  for (const [theme, label] of [['dark', '暗色主题'], ['system', '跟随系统'], ['light', '明亮主题'], ['dark', '暗色主题']]) {
     const appearanceSaved = page.waitForResponse(response => new URL(response.url()).pathname === '/api/appearance'
       && response.request().method() === 'POST' && response.ok());
     await page.getByRole('radio', { name: label }).check();
     await appearanceSaved;
     assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
     assert.equal(await nativeThemeSource(), theme);
+    if (theme === 'system') {
+      const dark = await application.evaluate(({ nativeTheme }) => nativeTheme.shouldUseDarkColors);
+      await page.waitForFunction(expected => getComputedStyle(document.documentElement).colorScheme === expected,
+        dark ? 'dark' : 'light');
+    }
   }
 
   if (process.platform === 'win32') {
