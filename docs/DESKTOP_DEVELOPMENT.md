@@ -1,10 +1,8 @@
 # ZlibraryNo 开发技术文档
 
-当前优先级和跨版本待办以[后续开发任务](ROADMAP.md)为准。桌面开发版已完成本地书库、WebDAV 手动与自动传输、随书同步和可选托管目录。接下来验证更多网盘并衔接 Android。
+当前优先级见[后续开发任务](ROADMAP.md)。桌面 1.1.20 和 Android 0.4.2 可通过 WebDAV 同步书籍与阅读记录，支持从 KOReader 导入书籍与笔记。桌面端还可通过 OPDS 在局域网提供书籍。详见[本版更新](RELEASE_1.1.20.md)和[代码来源与许可](../THIRD_PARTY_NOTICES.md)。
 
-以现有 Node.js 下载引擎为基础，先交付可安装的 Windows 和 macOS 应用，再改造高频操作。Android 需要先验证登录、文件保存和后台传输，再确定首版范围。本文记录 ZlibraryNo 的桌面架构和后续验收计划。 [代码来源与许可](../THIRD_PARTY_NOTICES.md)
-
-当前桌面开发版为 1.1.19。桌面端已接入书库和传书、内置格式转换、PDF 逐页处理、Markdown／JSONL 导出、AI 辅助分段和本地 MCP。相关功能与验证边界另见 [转换、AI 与 MCP 开发计划](CONVERSION_AI_MCP_DEVELOPMENT.md) · [发布验收范围](RELEASING.md#当前验证版本)。
+桌面应用基于 Node.js 下载引擎，提供本地书库、传书、内置格式转换、PDF 逐页处理、Markdown／JSONL 导出、AI 辅助分段和本地 MCP。相关功能与验证边界另见 [转换、AI 与 MCP 开发计划](CONVERSION_AI_MCP_DEVELOPMENT.md) · [发布验收范围](RELEASING.md#当前验证版本)。
 
 ## 1. 当前结构
 
