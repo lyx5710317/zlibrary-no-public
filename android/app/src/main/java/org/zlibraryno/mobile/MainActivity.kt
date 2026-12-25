@@ -122,14 +122,15 @@ val panelShape = RoundedCornerShape(18.dp)
 val palette @Composable get() = MaterialTheme.colorScheme
 
 // Some reader firmware omits DocumentsUI, and a managed profile can block it.
-internal fun ActivityResultLauncher<Array<String>>.openDocuments(types: Array<String>, model: LibraryModel): Boolean {
+internal fun <T> ActivityResultLauncher<T>.openDocuments(input: T, model: LibraryModel,
+    report: (String) -> Unit = model::message): Boolean {
     try {
-        launch(types)
+        launch(input)
         return true
     } catch (_: ActivityNotFoundException) {
-        model.message("系统文件选择器不可用，请启用后重试")
+        report("系统文件选择器不可用，请启用后重试")
     } catch (_: SecurityException) {
-        model.message("系统限制了文件选择，请检查设备设置")
+        report("系统限制了文件选择，请检查设备设置")
     }
     return false
 }

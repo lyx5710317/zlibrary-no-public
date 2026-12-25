@@ -147,7 +147,7 @@ internal fun rememberKOImport(model: LibraryModel, importFile: () -> Unit): () -
     if (visible) AlertDialog({ visible = false }, title = { Text("导入书籍") }, text = {
         Column {
             TextButton({ visible = false; importFile() }) { Text("选择本地文件…") }
-            TextButton({ visible = false; picker.launch(null) }, enabled = model.canManageBooks) {
+            TextButton({ visible = false; picker.openDocuments(null, model) }, enabled = model.canManageBooks) {
                 Text("从 KOReader 导入书籍和记录…")
             }
             Muted("关联目录及子目录，读取同名 .sdr。保留原书。")
@@ -280,9 +280,9 @@ internal fun KORecordDialog(model: LibraryModel, row: Entry, dismiss: () -> Unit
                     style = MaterialTheme.typography.titleMedium, color = palette.onSurface)
                 Muted("${data.notes.size} 条记录 · 本机 " + (local?.summary ?: "未设置"))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton({ picker.launch(arrayOf("*/*")) }, enabled = !busy) { Text("导入记录…") }
+                    TextButton({ picker.openDocuments(arrayOf("*/*"), model) { notice = it } }, enabled = !busy) { Text("导入记录…") }
                     if (linked) TextButton({ refresh() }, enabled = !busy) { Text("刷新记录") }
-                    TextButton({ export.launch(fileName(row.book).substringBeforeLast('.') + " - KOReader.md") },
+                    TextButton({ export.openDocuments(fileName(row.book).substringBeforeLast('.') + " - KOReader.md", model) { notice = it } },
                         enabled = !busy && (data.notes.isNotEmpty() || data.progress.isNotEmpty())) { Text("导出 Markdown…") }
                 }
                 if (busy) LoadingLine()

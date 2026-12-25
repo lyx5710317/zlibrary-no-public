@@ -155,6 +155,7 @@ internal fun KOActions(model: LibraryModel, entries: List<Entry>, batch: Boolean
     val context = LocalContext.current
     var folder by remember { mutableStateOf(prefs.getString("ko.folder", null)?.toUri()) }
     var sendAfter by remember { mutableStateOf(false) }
+    var folderError by remember { mutableStateOf("") }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) try {
             context.contentResolver.takePersistableUriPermission(uri,
@@ -162,9 +163,15 @@ internal fun KOActions(model: LibraryModel, entries: List<Entry>, batch: Boolean
             prefs.edit { putString("ko.folder", uri.toString()) }
             folder = uri
             if (sendAfter) { visible = false; model.sendKOBooks(entries, uri) }
-        } catch (_: Exception) { model.message("请选择支持长期读写的目录") }
+        } catch (_: Exception) { folderError = "请选择支持长期读写的目录" }
+    }
+    fun chooseFolder(initial: Uri?, send: Boolean) {
+        folderError = ""
+        sendAfter = send
+        picker.openDocuments(initial, model) { folderError = it }
     }
     TextButton({
+        folderError = ""
         folder = prefs.getString("ko.folder", null)?.toUri()
         visible = true
     }, enabled = entries.isNotEmpty() && model.canManageBooks) { Text(if (batch) "发到 KOReader" else "KOReader") }
@@ -192,10 +199,11 @@ internal fun KOActions(model: LibraryModel, entries: List<Entry>, batch: Boolean
                 Text("阅读记录")
             }
             Muted(folder?.let { Documents.getTreeDocumentId(it) } ?: "首次发送时选择书籍目录")
-            TextButton({ sendAfter = false; picker.launch(folder) }) { Text("选择目录…") }
+            if (folderError.isNotEmpty()) Text(folderError, color = palette.error)
+            TextButton({ chooseFolder(folder, false) }) { Text("选择目录…") }
             OutlinedButton({
                 val dir = folder
-                if (dir == null) { sendAfter = true; picker.launch(null) }
+                if (dir == null) chooseFolder(null, true)
                 else { visible = false; model.sendKOBooks(entries, dir) }
             }) { Text("发送到目录 · ${entries.size} 本") }
         }

@@ -60,9 +60,15 @@ function Test-MissingPicker([string]$Original) {
     $restore = if ($Matches[1] -eq '0') { 'default-state' } else { 'enable' }
     try {
         [void](Invoke-TestShell 'pm disable-user --user 0 com.android.documentsui')
-        Invoke-TestTap '导入文件'
-        [void](Assert-TestView '系统文件选择器不可用，请启用后重试')
-        Assert-SameProcess $Original
+        $options = if ([version]$version -ge [version]'0.4.2') {
+            '选择本地文件…','从 KOReader 导入书籍和记录…'
+        } else { '' }
+        foreach ($option in $options) {
+            Invoke-TestTap '导入文件'
+            if ($option) { Invoke-TestTap $option }
+            [void](Assert-TestView '系统文件选择器不可用，请启用后重试')
+            Assert-SameProcess $Original
+        }
     } finally {
         [void](Invoke-TestShell "pm $restore --user 0 com.android.documentsui")
     }
