@@ -1,6 +1,6 @@
 # ZlibraryNo 开发技术文档
 
-当前优先级见[后续开发任务](ROADMAP.md)。桌面 1.1.20 和 Android 0.4.2 可通过 WebDAV 同步书籍与阅读记录，支持从 KOReader 导入书籍与笔记。桌面端还可通过 OPDS 在局域网提供书籍。详见[本版更新](RELEASE_1.1.20.md)和[代码来源与许可](../THIRD_PARTY_NOTICES.md)。
+当前优先级见[后续开发任务](ROADMAP.md)。桌面 1.1.21 和 Android 0.4.3 支持应用内更新、WebDAV 同步和 KOReader 记录导入。桌面可通过 OPDS 在局域网提供书籍，Android 可直接连接取书。详见[本版更新](RELEASE_1.1.21.md)和[代码来源与许可](../THIRD_PARTY_NOTICES.md)。
 
 桌面应用基于 Node.js 下载引擎，提供本地书库、传书、内置格式转换、PDF 逐页处理、Markdown／JSONL 导出、AI 辅助分段和本地 MCP。相关功能与验证边界另见 [转换、AI 与 MCP 开发计划](CONVERSION_AI_MCP_DEVELOPMENT.md) · [发布验收范围](RELEASING.md#当前验证版本)。
 

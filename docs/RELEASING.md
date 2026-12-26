@@ -1,16 +1,16 @@
 # GitHub 发布指南
 
-下一版的应用内更新需要在发布安装包后生成并发布签名清单。见[应用内更新和维护者步骤](APP_UPDATES.md)。
-
 ## 当前验证版本
 
-[桌面 1.1.20 和 Android 0.4.2](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.20) 共用一份 [SHA-256 清单](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.20/SHA256SUMS.txt)。[本版主要更新](RELEASE_1.1.20.md) · [构建源码 67e4de4](https://github.com/lyx5710317/zlibrary-no-public/commit/67e4de4ebeb88e2cb1e8dc4aabfcc74f3a01eec0) · [自动化检查](https://github.com/lyx5710317/zlibrary-no-public/actions/runs/51812076855)
+[桌面 1.1.21 和 Android 0.4.3](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.21) 共用一份 [SHA-256 清单](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.21/SHA256SUMS.txt)。[本版主要更新](RELEASE_1.1.21.md) · [构建源码 4b27bc2](https://github.com/lyx5710317/zlibrary-no-public/commit/4b27bc23acb9c48e550ce6fbd3cedb26e1ad7221) · [自动化检查](https://github.com/lyx5710317/zlibrary-no-public/actions/runs/51949714779)
 
 | 验证包 | 发布检查 |
 | --- | --- |
-| Windows x64 | EXE 未签名。470 项单测通过。使用发布的同一份 EXE 通过[全新安装和从 1.1.19 升级验收](https://github.com/lyx5710317/zlibrary-no-public/actions/runs/51813099048)。 |
-| macOS Apple Silicon | 应用使用临时签名，DMG 未签名，未经公证。469 项单测通过，跳过 1 项 Windows 专用用例。[双平台构建和启动测试](https://github.com/lyx5710317/zlibrary-no-public/actions/runs/51812084218) |
-| Android 10+ | 版本代码 22。121 项单测通过。与 0.4.0 验证包签名一致。[升级与测试范围](RELEASE_1.1.20.md#android-升级) |
+| Windows x64 | EXE 未签名。483 项单测通过。使用同一份 EXE 通过[全新安装和从 1.1.20 升级验收](https://github.com/lyx5710317/zlibrary-no-public/actions/runs/51951535769)。 |
+| macOS Apple Silicon | 应用使用临时签名，DMG 未签名，未经公证。482 项单测通过，跳过 1 项 Windows 专用用例。[双平台构建和启动测试](https://github.com/lyx5710317/zlibrary-no-public/actions/runs/51949715681) |
+| Android 10+ | 版本代码 23。130 项单测通过。与 0.4.2 验证包签名一致，通过 Android 15 模拟器覆盖升级。[升级与测试范围](RELEASE_1.1.21.md#android-升级) |
+
+发布后还需生成、校验并推送签名清单。见[应用内更新和维护者步骤](APP_UPDATES.md)。
 
 同一版同时发布 Android 时，在 `android/` 中运行 `gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleValidation`。用 Android SDK 的 `apksigner verify --print-certs` 对照前一版证书，用 `aapt dump badging` 检查包名、版本代码和最低系统。将 APK 的 SHA-256 追加到桌面构建生成的清单中。发布前逐个核对上传后的三个安装包和清单摘要。验证签名仅用于测试。
 
@@ -90,7 +90,7 @@ prepare 会在忽略的 `release/` 中创建一个新的唯一目录和对应 ZI
 
 ## 桌面构建验收与正式签名
 
-Windows 和 macOS 以根目录 `package.json` 中的版本号构建发布包，锁文件同步更新。安装后可在「设置 → 诊断与本地数据」核对当前版本。GitHub Release 与国内镜像应引用同一批验收后的安装文件和 SHA-256 校验文件。记录测试包和对外发行包时分别标记渠道。
+Windows 和 macOS 以根目录 `package.json` 中的版本号构建发布包，锁文件同步更新。安装后可在「设置 → 诊断 → 关于 ZlibraryNo」核对当前版本。GitHub Release 与国内镜像应引用同一批验收后的安装文件和 SHA-256 校验文件。记录测试包和对外发行包时分别标记渠道。
 
 从 Windows x64 或 macOS Apple Silicon 主机发起对应构建，使用 Node.js 24 与 npm 10.9 或更新版本。Windows 构建使用 64 位 Python 3.11 打包随应用分发的 OCR 运行时，可用 `ZLIB_PDF_BUILD_PYTHON` 指向构建机上的 Python 解释器。构建时校验随包提供的 llama.cpp 和 Epub3-Kindle 官方归档，并用固定版本的 Zig 和 libmobi 源码构建 Kindle 格式读取组件。默认构建用于内部验证。 [桌面打包工作流](../.github/workflows/desktop.yml) · [OCR 构建脚本](../scripts/build-pdf-runtime.py) · [llama.cpp 构建脚本](../scripts/build-llama-runtime.mjs) · [libmobi 构建脚本](../scripts/build-kindle-runtime.mjs) · [Epub3-Kindle 打包脚本](../scripts/build-epub3-kindle-runtime.mjs)
 
