@@ -327,3 +327,12 @@ npm run desktop:make -- --arch=x64
 macOS 将打包参数改成 `--arch=arm64`。桌面和浏览器验收使用隔离数据。 [贡献与截图复现](CONTRIBUTING.md) · [桌面开发](docs/DESKTOP_DEVELOPMENT.md) · [转换、AI 和 MCP 开发文档](docs/CONVERSION_AI_MCP_DEVELOPMENT.md) · [发布指南](docs/RELEASING.md)
 
 项目采用 [MIT 许可证](LICENSE)。代码来源与第三方组件见[许可说明](THIRD_PARTY_NOTICES.md)。 [问题反馈](https://github.com/lyx5710317/zlibrary-no-public/issues)
+
+## Star History
+
+<a href="https://www.star-history.com/?repos=lyx5710317%2Fzlibrary-no-public&amp;type=date&amp;legend=top-left">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=lyx5710317/zlibrary-no-public&amp;type=date&amp;theme=dark&amp;legend=top-left">
+    <img alt="ZlibraryNo 的 GitHub Star 增长趋势" src="https://api.star-history.com/chart?repos=lyx5710317/zlibrary-no-public&amp;type=date&amp;legend=top-left" width="100%">
+  </picture>
+</a>
