@@ -26,7 +26,10 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
     val messages = notices.receiveAsFlow()
     // Opening Room must not block the first frame.
     val rows = flow { emitAll(app.dao.all()) }.flowOn(Dispatchers.IO)
+    internal val updates = app.updates
     internal val sharing = BookSharing(app, viewModelScope)
+    internal val opds = OpdsLibrary(app, viewModelScope)
+    internal var settingsPage by mutableStateOf("")
     internal val cloud = CloudLibrary(app, viewModelScope)
     internal val reading = ReadingHistory(app)
     internal val readerPreferences = ReaderPreferences(app)
@@ -43,6 +46,7 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
     internal val homePage get() = if (paper) Page.SHELF else Page.SEARCH
     var page by mutableStateOf(Page.entries.find { it.name == app.prefs.getString("lastTab", null) } ?: homePage)
     internal var retryBook by mutableStateOf<Book?>(null)
+    internal var multiSelect by mutableStateOf(false)
     var settings by mutableStateOf(false)
     var login by mutableStateOf(false)
     var account by mutableStateOf(UNCONFIRMED)
@@ -81,7 +85,7 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
         ShelfSource.entries.find { it.name == app.prefs.getString("shelfSource", null) } ?: ShelfSource.ALL,
         app.prefs.getBoolean("shelfRecent", false)))
         private set
-    var shelfView by mutableStateOf(ShelfView.restore(app.prefs.getString("shelfView", if (paper) "LIST" else null)))
+    var shelfView by mutableStateOf(ShelfView.restore(app.prefs.getString("shelfView", if (paper) "LIST" else "GRID")))
         private set
     var shelfOrder by mutableStateOf(ShelfOrder(
         ShelfColumn.entries.find { it.name == app.prefs.getString("shelfColumn", null) } ?: ShelfColumn.ADDED,
@@ -252,9 +256,11 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun visitDownloads() {
+        sharing.history = false
         filterDownloads(DownloadFilter.ALL)
         resumeJob?.cancel()
         readingBook = null
+        settingsPage = ""
         cloud.settings = false
         cloud.selection = null
         settings = false
@@ -365,6 +371,7 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
         if (request.text.isBlank() || request.text in listOf(".", "..")) return message("请输入书名、作者或 ISBN")
         if (!sample && registry?.check(site) != SiteState.VERIFIED) {
             settings = true
+            settingsPage = "账号与站点"
             return message("请核验站点")
         }
         val current = query
@@ -417,6 +424,11 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
 
     fun download(book: Book, confirmedRetry: Boolean = false) {
         if (deleting) return message("正在处理书库，请稍后再试")
+        if (book.opds) {
+            selected = null
+            opds.enqueue(listOf(book), ::message)
+            return
+        }
         if (book.cloud) {
             cloud.enqueue(book, ::message)
             return
@@ -519,7 +531,7 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
                     login = false
                     session?.cancel()
                     preparation?.cancel()
-                    if (app.progress.value?.id?.startsWith("dav-") != true) {
+                    if (app.progress.value?.id?.usesSiteAccount() == true) {
                         app.activeTransfer?.cancel()
                         app.activeCall?.cancel()
                     }

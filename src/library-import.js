@@ -1,8 +1,7 @@
 import path from 'node:path';
-import { constants } from 'node:fs';
-import { copyFile, link, lstat, mkdir, mkdtemp, opendir, realpath, rmdir, unlink } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, opendir, realpath, rmdir, unlink } from 'node:fs/promises';
 import { sidecar } from './koreader.js';
-import { hashFile } from './library-file.js';
+import { hashFile, publishStagedFile } from './library-file.js';
 import { fileFormat, inspectLibraryImport } from './local-library.js';
 import { libraryMetadata } from './library-metadata.js';
 
@@ -49,12 +48,8 @@ export async function publish(temp, folder, filename, digest, size, signal, { pr
       if (!await exists(file) && await exists(path.join(folder, path.parse(file).name + '.sdr'))) continue;
     }
     try {
-      try { await link(temp, file); }
-      catch (error) {
-        if (!['EPERM', 'ENOTSUP', 'ENOSYS', 'EXDEV', 'EINVAL'].includes(error.code)) throw error;
-        await copyFile(temp, file, constants.COPYFILE_EXCL);
-      }
-      return { file, created: true };
+      const rollback = await publishStagedFile(temp, file, digest, size);
+      return { file, created: true, rollback };
     } catch (error) {
       if (error.code !== 'EEXIST') throw error;
       const existing = await lstat(file);
@@ -135,7 +130,7 @@ async function importFiles({ roots, mode, library, directory, signal, progress, 
       progress({ phase: 'import', current: i + 1, total: files.length, filename });
       signal.throwIfAborted();
       const temp = stage && path.join(stage, 'book.part');
-      let created;
+      let rollback;
       try {
         const source = await inspectLibraryImport(file);
         if (!source) { failed(file, '文件内容与格式不符或无法读取'); continue; }
@@ -165,16 +160,16 @@ async function importFiles({ roots, mode, library, directory, signal, progress, 
         if (temp) {
           if (checkFirst && await hashFile(source.file, source.bytes, signal, temp) !== digest) throw new Error();
           const published = await publish(temp, folder, filename, digest, source.bytes, signal);
-          if (published.created) created = published.file;
+          rollback = published.rollback;
           book = await inspectLibraryImport(published.file);
           if (!book) throw new Error();
         }
         const metadata = await libraryMetadata({ ...book, filename });
         // An identical file already in the destination belongs to the user.
-        records.push({ book, metadata, digest, source: 'local', mode: created ? 'copy' : 'link' });
+        records.push({ book, metadata, digest, source: 'local', mode: rollback ? 'copy' : 'link' });
         index.add(source.bytes, digest);
       } catch (error) {
-        if (created) await unlink(created).catch(() => {});
+        await rollback?.();
         signal.throwIfAborted();
         failed(file, error.code === 'ENOSPC' ? '磁盘空间不足' : '文件发生变化或无法读写');
       } finally { if (temp) await unlink(temp).catch(() => {}); }

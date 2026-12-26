@@ -20,6 +20,10 @@ contextBridge.exposeInMainWorld('desktopLibrary', {
   receiveWithCalibreNo: () => ipcRenderer.invoke('desktop-library:receive-with-calibreno'),
   openCalibreNoBook: (libraryId, bookId) => ipcRenderer.invoke('desktop-library:open-calibreno-book', libraryId, bookId),
   relinkLibraryFile: id => ipcRenderer.invoke('desktop-library:relink-library-file', id),
+  update: action => ipcRenderer.invoke('desktop-library:update', action),
+  onUpdate(callback) {
+    if (typeof callback === 'function') ipcRenderer.on('desktop-library:update-state', (_event, state) => callback(state));
+  },
   opds: (action, options) => ipcRenderer.invoke('desktop-library:opds', action, options),
   koreader: (action, ids, request) => ipcRenderer.invoke('desktop-library:koreader', action, ids, request),
   importLibraryBooks: (kind, mode) => ipcRenderer.invoke('desktop-library:import-books', kind, mode),
@@ -30,6 +34,7 @@ contextBridge.exposeInMainWorld('desktopLibrary', {
   trashLibraryBooks: ids => ipcRenderer.invoke('desktop-library:trash-books', ids),
   chooseConversionFile: () => ipcRenderer.invoke('desktop-library:choose-conversion-file'),
   chooseExportDirectory: () => ipcRenderer.invoke('desktop-library:choose-export-directory'),
+  exportMcpLog: filter => ipcRenderer.invoke('desktop-library:export-mcp-log', filter),
   openExportDirectory: id => ipcRenderer.invoke('desktop-library:open-export-directory', id),
   onShowCompletion(callback) {
     if (typeof callback !== 'function') return;

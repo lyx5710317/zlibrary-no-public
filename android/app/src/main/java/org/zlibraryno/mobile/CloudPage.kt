@@ -3,6 +3,8 @@ package org.zlibraryno.mobile
 import android.text.format.Formatter
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -22,6 +24,7 @@ import androidx.compose.ui.unit.sp
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 internal fun Book.sourceLabel() = when {
+    opds -> "OPDS"
     cloud -> "WebDAV"
     url.isBlank() -> "本地导入"
     else -> "下载"
@@ -40,41 +43,38 @@ private fun CloudStatus(cloud: CloudLibrary, compact: Boolean = false) {
 }
 
 @Composable
-internal fun CloudTabs(model: LibraryModel, count: Int, localActions: @Composable () -> Unit) {
+internal fun SectionTabs(titles: List<String>, selected: Int, choose: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+        .background(palette.surfaceContainer, panelShape).padding(3.dp).selectableGroup()) {
+        titles.forEachIndexed { index, title ->
+            val active = index == selected
+            val paper = LocalPaper.current && active
+            Box(Modifier.weight(1f).heightIn(min = 48.dp)
+                .background(if (paper) palette.primary else if (active) palette.surface else palette.surfaceContainer, panelShape)
+                .selectable(active, role = Role.Tab) { if (!active) choose(index) }
+                .padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
+                Text(title, fontWeight = if (active) FontWeight.Bold else FontWeight.Normal, fontSize = 14.sp,
+                    color = if (paper) palette.onPrimary else if (active) palette.primary else palette.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun CloudTabs(model: LibraryModel) {
     val cloud = model.cloud
-    Column(Modifier.padding(horizontal = 14.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            for (remote in listOf(false, true)) {
-                val active = remote == cloud.visible
-                val label = if (remote) "云端" else "本机"
-                val number = if (remote) cloud.items.size else count
-                Column(Modifier.clickable(role = Role.Tab) {
-                    if (!active) {
-                        cloud.visible = remote
-                        model.searchShelf("")
-                        model.resetShelfPosition()
-                    }
-                }.padding(end = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(label + if (number > 0) " $number" else "", Modifier.padding(vertical = 9.dp),
-                        color = if (active) palette.primary else palette.onSurfaceVariant,
-                        fontWeight = if (active) FontWeight.Bold else FontWeight.Normal, fontSize = 14.sp, maxLines = 1)
-                    Spacer(Modifier.width(22.dp).height(2.dp).then(if (active) Modifier.background(palette.primary) else Modifier))
-                }
-            }
-            Spacer(Modifier.weight(1f))
-            if (!cloud.visible) localActions()
-            if (cloud.visible && cloud.saved != null) {
-                IconButton(onClick = { if (cloud.busy) cloud.cancel() else cloud.refresh() }) {
-                    if (cloud.busy) Icon(Icons.Default.Close, "停止刷新")
-                    else Icon(Icons.Default.Refresh, "刷新云端书库")
-                }
-                IconButton(onClick = { cloud.settings = true }) { Icon(Icons.Default.Edit, "WebDAV 设置", Modifier.size(19.dp)) }
-            }
-        }
-        if (cloud.visible) {
-            if (cloud.busy) LoadingLine()
-            CloudStatus(cloud, compact = true)
-        }
+    val opds = model.opds
+    val selected = if (opds.visible) 2 else if (cloud.visible) 1 else 0
+    SectionTabs(listOf("本机", "WebDAV", "OPDS"), selected) { index ->
+        cloud.visible = index == 1
+        opds.visible = index == 2
+        if (!opds.visible) opds.stop()
+        model.searchShelf("")
+        model.resetShelfPosition()
+    }
+    if (cloud.visible) {
+        if (cloud.busy) LoadingLine()
+        Box(Modifier.padding(horizontal = 16.dp)) { CloudStatus(cloud, compact = true) }
     }
 }
 
@@ -105,7 +105,6 @@ internal fun CloudSettings(model: LibraryModel) {
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.fillMaxWidth().background(palette.surface, panelShape).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            Text("WebDAV", fontWeight = FontWeight.Bold, fontSize = 18.sp)
             Muted("各设备的服务器、目录和托管模式需一致。")
             field("HTTPS 服务器", form.server, KeyboardType.Uri) { form = form.copy(server = it, pin = ""); password = "" }
             field("远程书籍目录", form.folder) { form = form.copy(folder = it) }
@@ -116,7 +115,8 @@ internal fun CloudSettings(model: LibraryModel) {
             field("用户名", form.user) { form = form.copy(user = it); password = "" }
             field(if (previous && password.isEmpty()) "应用密码（已保存）" else "应用密码", password, KeyboardType.Password) { password = it }
             toggle("使用托管目录", form.managed) { form = form.copy(managed = it) }
-            Muted(if (form.managed) "选择 Books 的上级目录。" else "仅读取当前目录。")
+            val folder = form.folder.trim().trim('/')
+            Muted("将读取 /" + listOf(folder, if (form.managed) "Books" else "").filter { it.isNotEmpty() }.joinToString("/"))
             HorizontalDivider()
             toggle("同步封面", form.covers) { form = form.copy(covers = it) }
             Muted("原书按需下载，上传和双向合并需写入权限。")
@@ -141,6 +141,7 @@ internal fun CloudSettings(model: LibraryModel) {
                         model.page = Page.SHELF
                         model.searchShelf("")
                         model.resetShelfPosition()
+                        model.opds.visible = false
                         cloud.visible = true
                     }
                 }, enabled = !cloud.busy) { Text("保存并同步") }

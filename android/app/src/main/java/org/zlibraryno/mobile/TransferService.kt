@@ -48,9 +48,28 @@ fun LibraryApp.cancel(id: String) {
     scope.launch { dao.cancelWaiting(id) }
 }
 
+internal fun String.usesSiteAccount() = !startsWith("dav-") && !startsWith("opds-")
+
+// The transaction that registered the rows has already checked for duplicates.
+// Start the foreground service once, even when hundreds of books were selected.
+internal suspend fun LibraryApp.enqueueBatch(tickets: List<Ticket>, rows: List<Entry>): Boolean {
+    if (tickets.isEmpty()) return false
+    tickets.forEach { pending[it.book.id] = it }
+    try {
+        startForegroundService(Intent(this, TransferService::class.java))
+        return true
+    } catch (_: Exception) {
+        tickets.forEach { if (pending[it.book.id] === it) pending.remove(it.book.id) }
+        db.withTransaction {
+            for (row in rows) dao.finishUnpublished(row.book.id, row.added, Status.PAUSED, "请在应用前台继续下载")
+        }
+        return false
+    }
+}
+
 suspend fun LibraryApp.hold(reason: String, includeCloud: Boolean = false) {
-    // Account and site errors have no bearing on the user's independent WebDAV account.
-    pending.entries.removeAll { includeCloud || it.value.cloud == null }
+    // Keep both independent library sources running on site authentication errors.
+    pending.entries.removeAll { includeCloud || it.key.usesSiteAccount() }
     dao.pause(reason, includeCloud)
 }
 
@@ -95,7 +114,7 @@ internal fun canReconnectFile(error: IOException, sent: Boolean): Boolean {
 internal fun quotaFileProblem() = Problem("站点未返回文件（HTTP 513）。请先检查额度，再选择网页重试。", true, httpStatus = 513)
 
 internal fun Entry.needsRetryConfirmation() = status == Status.FAILED && httpStatus == 513 &&
-    !book.sample && !book.cloud
+    !book.sample && book.id.usesSiteAccount()
 
 internal fun downloadFailure(e: Exception, webRetry: Boolean): String {
     val reason = e.message.orEmpty()
@@ -164,13 +183,22 @@ class TransferService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForeground(NOTICE, notification("正在准备下载"))
+        try {
+            startForeground(NOTICE, notification("正在准备下载"))
+        } catch (failure: RuntimeException) {
+            // Android may revoke the foreground start window between enqueue and delivery.
+            if (failure !is IllegalStateException && failure !is SecurityException) throw failure
+            stopDownloads("系统未允许后台下载，请在应用前台继续")
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         if (loop?.isActive != true) {
             loop = serviceScope.launch {
                 try {
                     while (app.pending.isNotEmpty()) {
                         val (id, ticket) = app.pending.entries.first()
                         app.pending.remove(id)
+                        app.activeOpdsBook = ticket.book.takeIf { it.opds }
                         app.progress.value = Progress(id)
                         val transfer = launch(start = CoroutineStart.LAZY) {
                             try {
@@ -186,6 +214,7 @@ class TransferService : Service() {
                         try { transfer.join() }
                         finally {
                             app.activeTransfer = null
+                            app.activeOpdsBook = null
                             app.progress.value = null
                         }
                     }
@@ -205,6 +234,28 @@ class TransferService : Service() {
         val row = queued.copy(status = Status.RUNNING)
         try {
             if (app.dao.startWaiting(book.id) != 1) return
+            if (book.opds) {
+                manager.notify(NOTICE, notification(book.title))
+                withContext(Dispatchers.IO) {
+                    val tmp = File.createTempFile("opds-", ".part", cacheDir)
+                    try {
+                        var last = 0L
+                        app.opdsClientFor(book).download(book, tmp) { bytes, total ->
+                            val now = android.os.SystemClock.elapsedRealtime()
+                            if (now - last >= app.progressInterval(350) || bytes == total) {
+                                last = now
+                                app.progress.value = Progress(book.id, bytes, total)
+                            }
+                        }
+                        validateFile(tmp, book.format)
+                        val hash = fingerprint(tmp)
+                        if (app.dao.match(hash, "local-$hash", "") != null) throw Problem("本机已有相同内容")
+                        ensureActive()
+                        app.publish(row, tmp, hash)
+                    } finally { tmp.delete() }
+                }
+                return
+            }
             ticket.cloud?.let { item ->
                 manager.notify(NOTICE, notification(book.title))
                 withContext(Dispatchers.IO) {
@@ -254,25 +305,26 @@ class TransferService : Service() {
                 val current = app.dao.get(book.id) ?: return@withContext
                 if (current.added != row.added || current.status !in listOf(Status.WAITING, Status.RUNNING))
                     return@withContext
-                val interrupted = if (book.cloud) stopped else null
-                if (e is DavLinkLost && interrupted == null && app.activeTransfer?.isCancelled != true) {
+                val interrupted = stopped
+                val cancelled = e is CancellationException || app.activeTransfer?.isCancelled == true
+                if (e is DavLinkLost && interrupted == null && !cancelled) {
                     app.pauseCloudBatch(ticket, e)
                     return@withContext
                 }
-                val cancelled = e is CancellationException || app.activeTransfer?.isCancelled == true
                 val message = when {
                     interrupted != null -> interrupted
                     cancelled -> ""
                     book.cloud && e is javax.net.ssl.SSLException -> "证书验证失败，请检查 NAS 证书指纹"
                     else -> downloadFailure(e, ticket.confirmedRetry)
                 }
-                if (e is Problem && e.hold) app.hold("队列已暂停，请检查账号和网络后手动重试")
                 val status = when {
                     interrupted != null -> Status.PAUSED
                     cancelled -> Status.CANCELLED
                     else -> Status.FAILED
                 }
-                app.dao.finishUnpublished(book.id, row.added, status, message, (e as? Problem)?.httpStatus)
+                val failure = (e as? Problem)?.takeIf { status == Status.FAILED }
+                if (failure?.hold == true) app.hold("队列已暂停，请检查账号和网络后手动重试")
+                app.dao.finishUnpublished(book.id, row.added, status, message, failure?.httpStatus)
             }
         } finally {
             app.activeCall = null

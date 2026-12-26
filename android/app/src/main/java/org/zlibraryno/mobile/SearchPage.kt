@@ -58,6 +58,7 @@ fun SearchPage(model: LibraryModel, rows: List<Entry>, download: (Book) -> Unit)
     val request = model.query
     val result = model.result
     val lookup = remember(rows) { rows.associateBy { it.book.id } }
+    var filtersVisible by remember { mutableStateOf(false) }
     val submit = {
         focus.clearFocus()
         model.search()
@@ -77,12 +78,15 @@ fun SearchPage(model: LibraryModel, rows: List<Entry>, download: (Book) -> Unit)
                         if (model.input.isNotBlank()) IconButton(onClick = { model.input = ""; model.resetSearch() }) {
                             Icon(Icons.Default.Clear, "清空")
                         }
+                        IconButton(onClick = { filtersVisible = !filtersVisible }) {
+                            Icon(Icons.Default.ArrowDropDown, "筛选")
+                        }
                         IconButton(onClick = submit, modifier = Modifier.padding(end = 3.dp)) {
                             Icon(Icons.Default.Search, "开始搜索")
                         }
                     }
                 })
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.horizontalScroll(rememberScrollState()).padding(top = 6.dp)) {
+            if (filtersVisible || model.format.isNotEmpty() || model.language.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.horizontalScroll(rememberScrollState()).padding(top = 6.dp)) {
                 FilterMenu(model.format, mapOf("" to "全部格式") + formats.associateWith { it }) {
                     model.searchFilters(format = it)
                     if (model.samples) model.search(Search("离线样书", it, model.language), true)

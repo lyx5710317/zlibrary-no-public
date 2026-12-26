@@ -33,7 +33,7 @@ async function launch() {
 async function settings() {
   await page.click('.nav[data-view="settings"]');
   await page.click('[data-settings="sync-title"]');
-  await page.click('#opds-panel summary');
+  await page.click('#opds-method');
   await page.waitForSelector('#opds-toggle:enabled');
   await page.selectOption('#opds-address', address);
   await page.fill('#opds-port', '39879');
@@ -109,9 +109,9 @@ try {
     assert.deepEqual(received, await readFile(source));
     console.log('PASS: Android fetched catalog and identical EPUB over LAN.');
   }
-  await page.click('#opds-panel summary');
+  await page.click('#webdav-method');
   await page.waitForFunction(() => document.getElementById('opds-password').textContent === '••••••••');
-  await page.click('#opds-panel summary');
+  await page.click('#opds-method');
   await page.waitForSelector('#opds-toggle:enabled');
   await toggle(false);
   await assert.rejects(fetch(url));

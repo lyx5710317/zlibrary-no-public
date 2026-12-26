@@ -14,7 +14,12 @@ function Invoke-TestShell([string]$Command) {
     return ($lines -join "`n").Trim()
 }
 function Get-TestLabels([int]$ExpectedRotation = -1) {
-    $raw = (& $Adb -s $Serial exec-out uiautomator dump /dev/tty) -join ''
+    # A rotating WebView can temporarily have no accessibility root.
+    for ($attemptDump = 0; $attemptDump -lt 3; $attemptDump++) {
+        $raw = (& $Adb -s $Serial exec-out uiautomator dump /dev/tty) -join ''
+        if ($raw -match '<hierarchy') { break }
+        Start-Sleep -Milliseconds 450
+    }
     if ($raw -notmatch '<hierarchy') { throw 'Unable to inspect activity' }
     if ($ExpectedRotation -ge 0 -and $raw -notmatch "hierarchy rotation=`"$ExpectedRotation`"") {
         throw "Display did not rotate to $ExpectedRotation"
@@ -139,6 +144,7 @@ try {
     [void](Invoke-TestShell 'input keyevent BACK')
     Start-Sleep -Milliseconds 650
     Invoke-TestTap '设置'
+    if ([version]$version -ge [version]'0.4.3') { Invoke-TestTap '账号与站点' }
     Invoke-TestTap '打开登录页'
     [void](Assert-TestView '显示登录框')
     foreach ($r in 1,0,1,0) {

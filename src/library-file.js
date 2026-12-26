@@ -1,8 +1,30 @@
 import { createHash } from 'node:crypto';
 import { constants, createWriteStream } from 'node:fs';
-import { open } from 'node:fs/promises';
+import { copyFile, link, lstat, open, unlink } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
 import { Transform } from 'node:stream';
+
+// A published path may be edited or replaced before indexing finishes. Never
+// roll it back on path alone, including on volumes that cannot hard-link.
+export async function publishStagedFile(staged, target, digest, size) {
+  try { await link(staged, target); }
+  catch (error) {
+    if (!['EPERM', 'ENOTSUP', 'ENOSYS', 'EXDEV', 'EINVAL'].includes(error.code)) throw error;
+    await copyFile(staged, target, constants.COPYFILE_EXCL);
+  }
+  const published = await lstat(target, { bigint: true });
+  async function unchanged() {
+    const now = await lstat(target, { bigint: true });
+    return now.isFile() && now.dev === published.dev && now.ino === published.ino && now.ino !== 0n
+      && now.ctimeNs === published.ctimeNs && now.mtimeNs === published.mtimeNs && Number(now.size) === size;
+  }
+  return async function rollback() {
+    try {
+      if (!await unchanged() || await hashFile(target, size, new AbortController().signal) !== digest) return;
+      if (await unchanged()) await unlink(target);
+    } catch { /* Leave an unverified file in place. */ }
+  };
+}
 
 export async function hashFile(file, size, signal, staged) {
   signal.throwIfAborted();

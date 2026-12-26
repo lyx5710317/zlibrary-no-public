@@ -2,6 +2,7 @@
 
 本项目源码使用 MIT 许可证，依赖与外部服务的授权分别处理。
 
+- **ZXing Core**　Android 0.4.3 使用 `com.google.zxing:core:3.5.3` 识别 OPDS 地址二维码。© ZXing authors，按 [Apache License 2.0](https://github.com/zxing/zxing/blob/zxing-3.5.3/LICENSE) 使用。[项目源码](https://github.com/zxing/zxing/tree/zxing-3.5.3/core)。
 - **BOOX 设备 SDK**　Android 0.3.4 使用 `com.onyx.android.sdk:onyxsdk-device:1.3.7` 的屏幕刷新接口，不引入传递依赖。[厂商发布的 POM](https://repo.boox.com/repository/maven-public/com/onyx/android/sdk/onyxsdk-device/1.3.7/onyxsdk-device-1.3.7.pom)标明 BSD-3。[许可和免责声明](android/app/src/main/assets/licenses/onyxsdk-device.txt)随 APK 分发。
 - **早期下载引擎**继承自 `lcyy052/Zlib-downloader-public` 的 `7ab047e` 基线，采用 MIT 许可证。项目随附的 `LICENSE` 保留原版权声明与许可文本。 [源码基线](https://github.com/lcyy052/Zlib-downloader-public/tree/7ab047e6436e9f61d8597823987aa5a6f44ed1f9) · [MIT 许可证](LICENSE)
 - **Lucide 图标**用于导航、视图和操作菜单，随应用本地提供。图标使用 ISC 许可证，其中源自 Feather 的图形使用 MIT 许可证。[随附许可证](public/icons-LICENSE.txt)

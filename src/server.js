@@ -192,11 +192,12 @@ export async function startLibrary({
     onChange: snapshot => { if (clients.size) broadcast('completions', snapshot); },
     onNotify: record => { if (!demo && !closing) onBooklistCompletion(record); },
   });
-  let library, webdav;
+  let library, webdav, mcp;
   const queue = new DownloadQueue({
     file: path.join(dataDir, 'queue.json'), provider, directory, concurrency: settings.downloadConcurrency,
     delayMs: demo ? 150 : 2500, onChange: queueChanged, moveLegacyFiles,
     onPersist: async jobs => {
+      mcp?.downloads(jobs);
       const [notices, index] = await Promise.allSettled([completions.reconcile(jobs), library?.sync(jobs)]);
       if (notices.status === 'rejected') diagnostics.record('completion_history_save_failed', { code: notices.reason?.code });
       if (index.status === 'rejected') diagnostics.record('library_sync_failed', { code: index.reason?.code });
@@ -296,7 +297,7 @@ export async function startLibrary({
   const requests = new Set();
   const aiRequest = new AbortController();
   const aiSettings = createAiSettings({ dataDir, demo, credentials: aiCredentials });
-  const mcp = createMcpConnection({ dataDir, demo, launcher: mcpLauncher, onActivityChange: () => {
+  mcp = createMcpConnection({ dataDir, demo, launcher: mcpLauncher, onActivityChange: () => {
     if (!closing) broadcast('mcp-activity', {});
   } });
   const mcpDownloads = createMcpDownloads({
@@ -465,10 +466,14 @@ export async function startLibrary({
       if (req.method === 'GET' && url.pathname === '/api/jupiter/preview') {
         return json(res, 200, await jupiterPreview.status(Object.fromEntries(url.searchParams)));
       }
-      if (req.method === 'POST' && url.pathname === '/api/mcp/call') {
+      if (req.method === 'POST' && ['/api/mcp/call', '/api/mcp/session'].includes(url.pathname)) {
         if (!mcp.authorized(req.headers.authorization)) return json(res, 403, { error: '本地 MCP 连接未启用或凭证无效。' });
         const input = await body(req);
         if (!mcp.authorized(req.headers.authorization) || closing) return json(res, 403, { error: '本地 MCP 连接已停止。' });
+        if (url.pathname === '/api/mcp/session') {
+          if (!mcp.connect(input, res)) json(res, 409, { error: '无法登记 MCP 会话。' });
+          return;
+        }
         const observation = mcp.observeCall(input);
         let result;
         let failure;
@@ -480,7 +485,7 @@ export async function startLibrary({
           failure = mcpToolFailure(error);
         }
         const outcome = !failure ? 'succeeded' : failure.code === 'PERMISSION_DENIED' ? 'denied' : 'failed';
-        observation?.finish(outcome, result);
+        observation?.finish(outcome, result, failure?.code);
         return failure ? json(res, failure.status, { code: failure.code }) : json(res, 200, result);
       }
       if (req.method === 'GET' && url.pathname === '/api/conversions') {
@@ -589,6 +594,8 @@ export async function startLibrary({
           case '/api/ai/test': return json(res, 200, await aiSettings.test({ signal: aiRequest.signal, draft: input.draft }));
           case '/api/mcp/settings': return json(res, 200, await mcp.save(input));
           case '/api/mcp/activity/clear': return json(res, 200, mcp.clearActivity());
+          case '/api/mcp/log': return json(res, 200, mcp.logs(input));
+          case '/api/mcp/log/settings': return json(res, 200, await mcp.configureLog(input));
           case '/api/mcp/test': return json(res, 200, await mcp.test(aiRequest.signal));
           case '/api/jupiter/model/download': return json(res, 202, await jupiterModel.download());
           case '/api/jupiter/model/pause': return json(res, 200, await jupiterModel.pause());
@@ -850,6 +857,7 @@ export async function startLibrary({
   if (started.reused) diagnostics.close();
   else {
     await mcp.start(origin);
+    mcp.downloads(queue.jobs);
     quotaRecovery.start();
     webdav.trigger('startup');
     await scheduleSiteUpdate();
@@ -872,6 +880,7 @@ export async function startLibrary({
       importController?.abort();
       aiRequest.abort();
       mcpDownloads.close();
+      mcp.disconnectAll();
       clearTimeout(queueEventTimer);
       for (const client of clients.keys()) client.end();
       const stopped = new Promise(resolve => server.close(() => resolve()));
@@ -900,6 +909,7 @@ export async function startLibrary({
   return {
     origin, reused: started.reused, get directory() { return directory; }, networkMessage: downloadNetwork.message, close, findCompletedFile,
     opds,
+    exportMcpLog: filter => mcp.logs(filter, true),
     resolveLibraryFile: id => library.resolve(id),
     async resolveTrashableLibraryFile(id) {
       const file = await library.resolveTrashable(id, false);

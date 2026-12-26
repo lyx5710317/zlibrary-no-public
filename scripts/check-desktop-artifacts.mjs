@@ -141,7 +141,7 @@ async function checkSquirrel(installer, appArchive, expectedVersion) {
 }
 
 async function smokeTest(executable) {
-  for (const name of ['check-desktop.mjs', 'check-opds.mjs']) {
+  for (const name of ['check-desktop.mjs', 'check-opds.mjs', 'check-app-updates.mjs']) {
     const script = fileURLToPath(new URL(name, import.meta.url));
     const { stdout } = await command(process.execPath, [script, executable], process.env, 240000);
     process.stdout.write(stdout);

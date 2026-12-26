@@ -53,6 +53,9 @@ interface LibraryDao {
     @Query("SELECT * FROM books WHERE status IN ('SAVED','WAITING','RUNNING')")
     suspend fun reserved(): List<Entry>
 
+    @Query("SELECT id FROM books WHERE id IN (:ids) AND status IN ('SAVED','WAITING','RUNNING')")
+    suspend fun reservedIds(ids: List<String>): List<String>
+
     @Query("SELECT * FROM books WHERE id=:id")
     suspend fun get(id: String): Entry?
 
@@ -91,7 +94,7 @@ interface LibraryDao {
     @Query("SELECT * FROM books WHERE status IN ('WAITING','RUNNING')")
     suspend fun unfinished(): List<Entry>
 
-    @Query("UPDATE books SET status='PAUSED', error=:reason WHERE status='WAITING' AND (:includeCloud OR id NOT LIKE 'dav-%')")
+    @Query("UPDATE books SET status='PAUSED', error=:reason WHERE status='WAITING' AND (:includeCloud OR (id NOT LIKE 'dav-%' AND id NOT LIKE 'opds-%'))")
     suspend fun pause(reason: String, includeCloud: Boolean)
 
     @Query("UPDATE books SET status='NETWORK_PAUSED', error=:reason WHERE id IN (:ids) " +
@@ -167,10 +170,12 @@ class LibraryApp : Application() {
             }).build()
     }
     val dao by lazy { db.books() }
+    internal val updates by lazy { AppUpdates(this) }
     internal val davNetwork by lazy { DavNetwork(this) }
     val progress = MutableStateFlow<Progress?>(null)
     val pending = linkedMapOf<String, Ticket>()
     var activeTransfer: Job? = null
+    internal var activeOpdsBook: Book? = null
     @Volatile var activeCall: okhttp3.Call? = null
     val site: String get() = prefs.getString("site", DEFAULT_SITE) ?: DEFAULT_SITE
 
@@ -214,8 +219,12 @@ class LibraryApp : Application() {
 }
 
 internal fun Entry.interruptedDownload(): Entry = copy(uri = null, fingerprint = null,
-    status = if (book.cloud) Status.PAUSED else Status.FAILED,
-    error = if (book.cloud) "网盘下载已中断，可在下载页继续" else "上次下载中断，请重新下载")
+    status = if (book.cloud || book.opds) Status.PAUSED else Status.FAILED,
+    error = when {
+        book.cloud -> "网盘下载已中断，可在下载页继续"
+        book.opds -> "OPDS 下载已中断，请连接原书库后继续"
+        else -> "上次下载中断，请重新下载"
+    })
 
 fun validBookId(site: String, link: String): String? {
     if (originOf(link) != site) return null

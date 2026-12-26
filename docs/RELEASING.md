@@ -1,5 +1,7 @@
 # GitHub 发布指南
 
+下一版的应用内更新需要在发布安装包后生成并发布签名清单。见[应用内更新和维护者步骤](APP_UPDATES.md)。
+
 ## 当前验证版本
 
 [桌面 1.1.20 和 Android 0.4.2](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.20) 共用一份 [SHA-256 清单](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.20/SHA256SUMS.txt)。[本版主要更新](RELEASE_1.1.20.md) · [构建源码 67e4de4](https://github.com/lyx5710317/zlibrary-no-public/commit/67e4de4ebeb88e2cb1e8dc4aabfcc74f3a01eec0) · [自动化检查](https://github.com/lyx5710317/zlibrary-no-public/actions/runs/51812076855)

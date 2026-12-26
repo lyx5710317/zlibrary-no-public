@@ -17,7 +17,7 @@ import javax.net.ssl.SSLException
 
 private const val keyName = "webdav-v1"
 
-private fun vaultKey(): SecretKey {
+@Synchronized private fun vaultKey(): SecretKey {
     val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
     (store.getKey(keyName, null) as? SecretKey)?.let { return it }
     val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
@@ -26,18 +26,21 @@ private fun vaultKey(): SecretKey {
     return generator.generateKey()
 }
 
-private fun DavConfig.seal(password: String): String {
+private fun DavConfig.seal(password: String) = sealSecret(scope(), password)
+private fun DavConfig.unlock(value: String) = openSecret(scope(), value)
+
+internal fun sealSecret(binding: String, password: String): String {
     val cipher = Cipher.getInstance("AES/GCM/NoPadding")
     cipher.init(Cipher.ENCRYPT_MODE, vaultKey())
-    cipher.updateAAD(scope().toByteArray())
+    cipher.updateAAD(binding.toByteArray())
     return Base64.getEncoder().encodeToString(cipher.iv + cipher.doFinal(password.toByteArray()))
 }
 
-private fun DavConfig.unlock(value: String): String = try {
+internal fun openSecret(binding: String, value: String): String = try {
     val bytes = Base64.getDecoder().decode(value)
     val cipher = Cipher.getInstance("AES/GCM/NoPadding")
     cipher.init(Cipher.DECRYPT_MODE, vaultKey(), GCMParameterSpec(128, bytes, 0, 12))
-    cipher.updateAAD(scope().toByteArray())
+    cipher.updateAAD(binding.toByteArray())
     cipher.doFinal(bytes, 12, bytes.size - 12).decodeToString()
 } catch (_: Exception) { throw Problem("无法读取应用密码，请重新填写") }
 
@@ -301,12 +304,8 @@ internal class CloudLibrary(private val app: LibraryApp, private val scope: Coro
                         return@withContext
                     }
                     val scopeKey = config.scope()
-                    for (item in batch) app.pending[item.book.id] = Ticket(item.book, "", "", cloud = item, davScope = scopeKey)
-                    try {
-                        app.startForegroundService(android.content.Intent(app, TransferService::class.java))
-                    } catch (_: Exception) {
-                        batch.forEach { app.pending.remove(it.book.id) }
-                        app.dao.putAll(rows.map { it.copy(status = Status.PAUSED, error = "请在应用前台继续下载") })
+                    val tickets = batch.map { Ticket(it.book, "", "", cloud = it, davScope = scopeKey) }
+                    if (!app.enqueueBatch(tickets, rows)) {
                         message("请在应用前台继续下载")
                         return@withContext
                     }

@@ -128,10 +128,10 @@ internal fun SavedBookActions(model: LibraryModel, entry: Entry, dismiss: () -> 
         Muted("添加时间　" + timeText(entry.added))
         entry.downloaded?.let { Muted("下载时间　" + timeText(it)) }
         model.sharing.last(entry.book)?.let { RecordStatus(it, model.sharing) }
-    }
-    HorizontalDivider()
-    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        RemovalButtons(model, listOf(entry), dismiss = dismiss)
+        HorizontalDivider()
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            RemovalButtons(model, listOf(entry), dismiss = dismiss)
+        }
     }
 }
 

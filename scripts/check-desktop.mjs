@@ -102,7 +102,7 @@ try {
     return route.fulfill({ json: { ok: true, toolCount } });
   });
   await page.getByRole('button', { name: 'AI 配置', exact: true }).click();
-  await page.getByRole('heading', { name: 'AI 配置', exact: true }).waitFor();
+  await page.getByRole('region', { name: 'AI 配置', exact: true }).waitFor();
   await page.locator('#ai-preference-pane').waitFor();
   assert.equal(await page.locator('[data-ai-settings="preference"]').getAttribute('aria-pressed'), 'true');
   await page.locator('[data-ai-settings="mcp"]').click();
@@ -326,11 +326,11 @@ try {
     await page.locator('.nav[data-view="library"]').click();
     const chrome = await page.evaluate(() => {
       const overlay = navigator.windowControlsOverlay.getTitlebarAreaRect();
-      const actions = document.querySelector('.library-heading-actions');
+      const actions = document.querySelector('.library-toolbar-actions');
       return {
         buttonStart: overlay.right, height: overlay.height, viewport: innerWidth,
         actionsEnd: actions.getBoundingClientRect().right,
-        headingRegion: getComputedStyle(actions.parentElement).getPropertyValue('app-region'),
+        headingRegion: getComputedStyle(actions.closest('.workspace-toolbar')).getPropertyValue('app-region'),
         buttonRegion: getComputedStyle(actions.querySelector('button')).getPropertyValue('app-region'),
       };
     });

@@ -97,6 +97,26 @@ try {
   await page.goto(service.origin);
   await page.locator('#demo-banner:not([hidden])').waitFor();
   assert.equal(await tabs.count(), 1);
+  // Simulate two long lists independent of fixture length and font metrics.
+  await page.evaluate(() => {
+    for (const view of document.querySelectorAll('#view-search, #view-booklist')) {
+      const rows = document.createElement('pre');
+      rows.className = 'fixture-rows';
+      rows.textContent = 'sample book\n'.repeat(100);
+      view.append(rows);
+    }
+  });
+  await page.evaluate(() => window.scrollTo(0, 240));
+  await page.locator('.nav[data-view="booklist"]').click();
+  assert.equal(await page.evaluate(() => scrollY), 0);
+  await page.evaluate(() => window.scrollTo(0, 120));
+  await page.locator('.nav[data-view="search"]').click();
+  assert.equal(await page.evaluate(() => scrollY), 240);
+  await page.locator('.nav[data-view="booklist"]').click();
+  assert.equal(await page.evaluate(() => scrollY), 120);
+  await page.locator('.nav[data-view="search"]').click();
+  await page.evaluate(() => document.querySelectorAll('.fixture-rows').forEach(el => el.remove()));
+  await page.evaluate(() => window.scrollTo(0, 0));
   await filterToggle.click();
   await format.selectOption('EPUB');
   const firstSearch = searchRequest('Austen reading');

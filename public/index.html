@@ -22,13 +22,46 @@
         <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#bell"></use></svg>
         <span id="completion-unread" class="completion-unread" hidden></span>
       </button>
-      <button id="mcp-activity-button" class="icon-button" type="button" aria-label="MCP 活动" title="MCP 活动" aria-expanded="false" aria-controls="mcp-activity-popover" hidden>
-        <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#layers"></use></svg><span id="mcp-sidebar-summary" role="status" hidden></span>
-      </button>
       <button type="button" id="app-menu" class="icon-button" aria-label="应用菜单" aria-haspopup="menu" title="应用菜单" aria-expanded="false" hidden><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#more"></use></svg></button>
     </div>
   </aside>
   <main>
+    <header class="workspace-toolbar">
+      <div class="search-tab-bar" data-page-tools="search">
+        <div id="search-tabs" role="tablist" aria-label="搜索页签"></div>
+        <button type="button" id="new-search-tab" class="icon-button" aria-label="新建搜索页签" title="新建搜索页签">+</button>
+      </div>
+      <div class="section-switch" data-page-tools="booklist" hidden role="group" aria-label="书单来源">
+        <button type="button" data-source="website" aria-pressed="true" aria-controls="website-import">网站链接</button>
+        <button type="button" data-source="text" aria-pressed="false" aria-controls="text-import">粘贴书目 / 导入文件</button>
+      </div>
+      <div data-page-tools="queue" hidden>
+        <button type="button" class="button small" id="calibreno-download-history" data-calibreno-history hidden>发送记录</button>
+      </div>
+      <div class="library-tools" data-page-tools="library" hidden>
+        <small id="local-library-count" aria-live="polite"></small>
+        <div class="library-toolbar-actions">
+          <button type="button" class="button small" id="library-import" hidden aria-label="导入" title="导入"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#upload"></use></svg><span>导入</span></button>
+          <button type="button" class="button small" id="library-select" aria-pressed="false">多选</button>
+          <button type="button" class="button small" id="open-conversions" aria-label="转换任务" title="转换任务"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#replace"></use></svg><span>转换任务</span></button>
+          <button type="button" class="button small" id="calibreno-handoff-history" data-calibreno-history hidden aria-label="发送记录" title="发送记录"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#send"></use></svg><span>发送记录</span></button>
+          <div class="library-display" role="group" aria-label="书库显示方式">
+            <button type="button" data-library-layout="cover" aria-pressed="true" aria-controls="local-library-results" aria-label="封面" title="封面"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#bookopen"></use></svg><span>封面</span></button>
+            <button type="button" data-library-layout="grid" aria-pressed="false" aria-controls="local-library-results" aria-label="网格" title="网格"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#grid"></use></svg><span>网格</span></button>
+            <button type="button" data-library-layout="list" aria-pressed="false" aria-controls="local-library-results" aria-label="列表" title="列表"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#list"></use></svg><span>列表</span></button>
+          </div>
+        </div>
+      </div>
+      <div class="toolbar-spacer"></div>
+      <div data-page-tools="search"><button type="button" class="button small" id="login" hidden>登录账号</button></div>
+      <button id="mcp-activity-button" type="button" aria-label="MCP 活动" aria-expanded="false" aria-controls="mcp-activity-popover" hidden>
+        <svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#layers"></use></svg>
+        <span id="mcp-avatars" aria-hidden="true"></span>
+        <span id="mcp-summary" aria-hidden="true">MCP</span>
+        <span id="mcp-activity-status" class="visually-hidden" role="status"></span>
+        <span class="mcp-dot" aria-hidden="true"></span>
+      </button>
+    </header>
       <section id="completion-notices" class="completion-popover" aria-labelledby="completion-notices-title" hidden>
         <h2 id="completion-notices-title" tabindex="-1">书单提醒</h2>
         <div id="completion-notice-list"><p>暂无书单提醒</p></div>
@@ -37,30 +70,32 @@
       <section id="mcp-activity-popover" class="mcp-activity-popover" popover="auto" aria-labelledby="mcp-popover-title">
         <header class="mcp-popover-heading">
           <div><h2 id="mcp-popover-title" tabindex="-1">MCP</h2><p id="mcp-popover-status" role="status"></p></div>
-          <button id="mcp-popover-settings" type="button" class="button small">MCP 设置</button>
+          <div class="settings-actions">
+            <button id="mcp-popover-settings" type="button" class="icon-button" aria-label="MCP 设置" title="MCP 设置"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#settings"></use></svg></button>
+            <input id="mcp-popover-toggle" type="checkbox" role="switch" class="jupiter-model-switch" aria-label="启用本地 MCP" disabled>
+          </div>
         </header>
+        <button id="mcp-popover-copy" type="button" disabled><span>本地连接 · stdio</span><span>复制配置</span></button>
+        <p id="mcp-popover-feedback" role="status" hidden></p>
         <section id="mcp-popover-agent-section" class="mcp-popover-section" aria-labelledby="mcp-popover-agent-title" hidden>
           <h3 id="mcp-popover-agent-title">Agent</h3>
           <ul id="mcp-popover-agents"></ul>
         </section>
+        <section id="mcp-running-section" class="mcp-popover-section" hidden>
+          <h3>正在执行</h3><ol id="mcp-running" class="mcp-call-list"></ol>
+        </section>
         <section class="mcp-popover-section" aria-labelledby="mcp-popover-calls-title">
-          <div class="mcp-popover-heading"><h3 id="mcp-popover-calls-title">最近活动</h3><button id="mcp-popover-clear" type="button" class="text-button" disabled>清除</button></div>
+          <div class="mcp-popover-heading"><h3 id="mcp-popover-calls-title">最近活动</h3><button id="mcp-popover-clear" type="button" class="text-button" title="仅清除本次活动，不删除历史日志" disabled>清除活动</button></div>
           <p id="mcp-popover-empty">暂无活动</p>
           <ol id="mcp-popover-calls" class="mcp-call-list"></ol>
         </section>
         <footer class="mcp-popover-section mcp-popover-heading">
-          <button id="mcp-popover-copy" type="button" class="button small" disabled>复制连接配置</button>
-          <p id="mcp-popover-feedback" role="status" hidden></p>
+          <button id="mcp-open-log" type="button" class="text-button">查看全部日志 →</button>
         </footer>
       </section>
     <div id="connection-error" class="notice danger" hidden></div>
     <div id="demo-banner" class="notice" hidden>演示模式 · 书籍信息为示例；下载生成 .demo.txt 占位文件，不是真实电子书。</div>
-    <section id="view-search" class="view">
-      <div class="section-heading workflow-heading"><h1>搜索书籍</h1><button type="button" class="button small" id="login" hidden>登录账号</button></div>
-      <div class="search-tab-bar">
-        <div id="search-tabs" role="tablist" aria-label="搜索页签"></div>
-        <button type="button" id="new-search-tab" class="icon-button" aria-label="新建搜索页签" title="新建搜索页签">+</button>
-      </div>
+    <section id="view-search" aria-label="搜索书籍" class="view">
       <div id="search-tab-panel" role="tabpanel">
       <form id="search-form" class="search-panel">
         <div class="search-line"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#search"></use></svg><input id="query" name="query" required maxlength="300" placeholder="搜索书名、作者或 ISBN…" aria-label="搜索书名、作者或 ISBN"><button class="button primary" type="submit" id="search-submit">搜索</button><button type="button" class="button" id="toggle-filters" aria-expanded="false" aria-controls="search-filters"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#sliders"></use></svg>筛选</button></div>
@@ -113,12 +148,7 @@
         </form>
       </dialog>
     </section>
-    <section id="view-booklist" class="view" hidden>
-      <div class="section-heading workflow-heading"><h1>书单导入</h1></div>
-      <div class="section-switch" role="group" aria-label="书单来源">
-        <button type="button" data-source="website" aria-pressed="true" aria-controls="website-import">网站链接</button>
-        <button type="button" data-source="text" aria-pressed="false" aria-controls="text-import">粘贴书目 / 导入文件</button>
-      </div>
+    <section id="view-booklist" aria-label="书单导入" class="view" hidden>
       <div id="website-import">
       <form id="website-booklist-form" class="panel"><h2>读取网站书单</h2><div class="booklist-url-row"><input id="website-booklist-url" type="url" required placeholder="粘贴可访问的 Z-Library 书单链接" aria-label="Z-Library 书单链接"><button class="button primary" id="import-website-booklist" type="submit" disabled>读取书单</button><button class="button" id="stop-website-booklist" type="button" hidden>停止读取</button></div><p class="list-hint">读取完成或停止后，确认要加入队列的书籍。书单中的版本会保留。</p></form>
       <p id="website-changed" role="status" class="list-hint" hidden>链接已更改，请重新读取书单。</p>
@@ -142,11 +172,7 @@
       <div id="match-message" class="notice" role="status" hidden></div><div id="match-results" class="match-results"></div>
       </div></div>
     </section>
-    <section id="view-queue" class="view" aria-labelledby="queue-heading" hidden>
-      <div class="section-heading download-heading">
-        <h1 id="queue-heading">下载管理</h1>
-        <button type="button" class="button small" id="calibreno-download-history" data-calibreno-history hidden>发送记录</button>
-      </div>
+    <section id="view-queue" aria-label="下载管理" class="view" hidden>
       <p class="notice" data-calibreno-send-status role="status" hidden></p>
       <div id="queue-empty" class="empty-state" hidden><h2>暂无下载任务</h2><div class="empty-actions"><button class="button primary" type="button" data-view="search">搜索书籍</button><button class="button" type="button" data-view="booklist">导入书单</button></div></div>
       <section class="panel queue-control-panel" id="queue-control-panel" aria-labelledby="queue-control-title">
@@ -185,21 +211,7 @@
       <div id="single-toolbar" class="results-top"><div><h2>单本任务</h2><span id="queue-meta">文件保存在已配置的下载目录</span></div><div class="result-actions"><button class="button" id="clear-selected-queue" disabled>清除所选记录 <span id="queue-selected-count">0</span></button><button class="text-button" id="clear-queue">清除已结束记录</button></div></div>
       <div class="notice" id="queue-error" hidden></div><div id="queue-list" class="queue-list"></div>
     </section>
-    <section id="view-library" class="view" hidden>
-      <div class="section-heading library-heading">
-        <h1>我的书库 <small id="local-library-count" aria-live="polite"></small></h1>
-        <div class="library-heading-actions">
-          <button type="button" class="button small" id="library-import" hidden>＋ 导入</button>
-          <button type="button" class="button small" id="library-select" aria-pressed="false">多选</button>
-          <button type="button" class="button small" id="open-conversions"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#replace"></use></svg>转换任务</button>
-          <button type="button" class="button small" id="calibreno-handoff-history" data-calibreno-history hidden>发送记录</button>
-          <div class="library-display" role="group" aria-label="书库显示方式">
-            <button type="button" data-library-layout="cover" aria-pressed="true" aria-controls="local-library-results"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#bookopen"></use></svg>封面</button>
-            <button type="button" data-library-layout="grid" aria-pressed="false" aria-controls="local-library-results"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#grid"></use></svg>网格</button>
-            <button type="button" data-library-layout="list" aria-pressed="false" aria-controls="local-library-results"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#list"></use></svg>列表</button>
-          </div>
-        </div>
-      </div>
+    <section id="view-library" aria-label="我的书库" class="view" hidden>
       <form id="local-library-search" class="panel library-search">
         <label><span class="visually-hidden">搜索书名、作者、出版社或 ISBN</span>
           <input id="local-library-query" type="search" maxlength="300" placeholder="书名、作者、出版社或 ISBN">
@@ -317,8 +329,7 @@
         <form method="dialog"><button type="submit" class="button small">关闭</button></form>
       </dialog></div>
     </section>
-    <section id="view-conversion" class="view settings-view" hidden>
-      <div class="section-heading workflow-heading settings-heading"><h1>转换</h1></div>
+    <section id="view-conversion" aria-label="转换" class="view settings-view" hidden>
       <div id="conversion-dialog" class="settings-shell">
         <div class="settings-navigation section-switch" role="group" aria-label="转换分类">
           <button type="button" data-conversion-tab="convert" aria-pressed="false"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#replace"></use></svg>格式转换</button>
@@ -594,8 +605,7 @@
         </div>
       </div>
     </section>
-    <section id="view-ai" class="view settings-view" hidden>
-      <div class="section-heading workflow-heading settings-heading"><h1>AI 配置</h1></div>
+    <section id="view-ai" aria-label="AI 配置" class="view settings-view" hidden>
       <div class="settings-shell">
         <div class="settings-navigation section-switch" role="group" aria-label="AI 配置分类">
           <button type="button" data-ai-settings="preference" aria-controls="ai-preference-pane" aria-pressed="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#sliders"></use></svg>PDF处理方式</button>
@@ -691,7 +701,11 @@
           </section>
           <section id="ai-mcp-pane" class="settings-group" aria-labelledby="ai-mcp-title" hidden>
             <h2 id="ai-mcp-title" class="settings-section-title">MCP 连接</h2>
-            <div class="panel settings-panel">
+            <div class="section-switch" id="mcp-tabs" role="group" aria-label="MCP 设置分类">
+              <button type="button" aria-pressed="true" aria-controls="mcp-connection">连接与权限</button>
+              <button type="button" aria-pressed="false" aria-controls="mcp-log">调用日志</button>
+            </div>
+            <div id="mcp-connection" class="panel settings-panel">
               <div class="setting-row">
                 <div class="setting-copy">
                   <h3 class="setting-title">本地连接</h3>
@@ -703,6 +717,10 @@
                   <button id="mcp-refresh" class="button" type="button" disabled>刷新调用状态</button>
                   <button id="mcp-show-activity" class="button" type="button" aria-expanded="false" aria-controls="mcp-activity-popover" disabled>查看活动</button>
                 </div>
+              </div>
+              <div id="mcp-activity" aria-live="polite" hidden>
+                <p id="mcp-bridge-check" class="setting-description"></p>
+                <p id="mcp-agent-check" class="setting-description"></p>
               </div>
               <form id="mcp-permissions" hidden>
                 <fieldset aria-describedby="mcp-permissions-help">
@@ -776,21 +794,59 @@
                   <textarea id="mcp-sample" aria-label="Agent 试用指令" readonly rows="2" spellcheck="false"></textarea>
                 </div>
               </section>
-              <div id="mcp-activity" aria-live="polite" hidden>
-                <p id="mcp-bridge-check" class="setting-description"></p>
-                <p id="mcp-agent-check" class="setting-description"></p>
-              </div>
               <section id="mcp-agent-activity" class="mcp-section" aria-labelledby="mcp-agent-activity-title" hidden>
-                <h3 id="mcp-agent-activity-title" class="setting-title">Agent 活动</h3>
+                <h3 id="mcp-agent-activity-title" class="setting-title">最近活动</h3>
                 <ol id="mcp-agent-calls" class="mcp-call-list" aria-labelledby="mcp-agent-activity-title" tabindex="0"></ol>
               </section>
             </div>
+            <section id="mcp-log" class="panel settings-panel" aria-label="MCP 调用日志" hidden>
+              <div class="mcp-section-header">
+                <p id="mcp-statistics" class="setting-title"></p>
+                <div class="settings-actions">
+                  <button type="button" class="button small" id="mcp-export" disabled>导出脱敏日志</button>
+                  <button type="button" class="button small" id="mcp-clear-log" disabled>清空日志</button>
+                </div>
+              </div>
+              <div class="settings-actions" id="mcp-filters">
+                <select id="mcp-filter-client" aria-label="筛选 Agent"><option value="">全部 Agent</option></select>
+                <select id="mcp-filter-tool" aria-label="筛选操作">
+                  <option value="">全部操作</option><option value="connections">连接事件</option><option value="downloads">下载结果</option>
+                </select>
+                <select id="mcp-filter-outcome" aria-label="筛选结果">
+                  <option value="">全部结果</option><option value="running">执行中</option><option value="succeeded">成功</option>
+                  <option value="denied">拒绝</option><option value="failed">失败</option><option value="interrupted">中断</option>
+                </select>
+                <select id="mcp-filter-days" aria-label="筛选时间">
+                  <option value="30">近 30 天</option><option value="7">近 7 天</option><option value="1">今天</option>
+                </select>
+              </div>
+              <p id="mcp-log-warning" class="setting-description" role="alert" hidden></p>
+              <div class="mcp-table-shell">
+                <table id="mcp-history" class="mcp-table" aria-label="调用记录">
+                  <thead><tr><th>时间</th><th>Agent</th><th>操作</th><th>结果</th><th>耗时</th></tr></thead>
+                  <tbody></tbody>
+                </table>
+                <p id="mcp-log-empty" class="setting-description">正在读取日志…</p>
+              </div>
+              <div id="mcp-log-paging" class="mcp-section-header">
+                <span class="setting-description" id="mcp-log-count"></span>
+                <div class="settings-actions">
+                  <button type="button" class="button small" id="mcp-log-previous" disabled>上一页</button>
+                  <button type="button" class="button small" id="mcp-log-next" disabled>下一页</button>
+                </div>
+              </div>
+              <div class="settings-actions" id="mcp-log-policy">
+                <label class="check-label"><input type="checkbox" id="mcp-log-enabled" disabled>保存调用日志</label>
+                <label class="check-label"><input type="checkbox" id="mcp-log-subjects" disabled>记录书名和搜索词</label>
+              </div>
+              <p class="setting-description">仅保存在本机，最多 30 天或 5,000 条。导出时移除书名、搜索词和任务 ID。</p>
+              <p class="setting-description" id="mcp-log-notice" role="status"></p>
+            </section>
           </section>
         </div>
       </div>
     </section>
-    <section id="view-settings" class="view settings-view" hidden>
-      <div class="section-heading workflow-heading settings-heading"><h1>设置</h1></div>
+    <section id="view-settings" aria-label="设置" class="view settings-view" hidden>
       <div class="settings-shell">
         <div class="settings-navigation section-switch" role="group" aria-label="设置分类">
           <button type="button" data-settings="site-settings-title" aria-controls="group-site-settings-title" aria-pressed="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#globe"></use></svg>账号</button>
@@ -1026,8 +1082,19 @@
           </section>
           <section class="settings-group" id="group-sync-title" hidden aria-labelledby="sync-title">
             <h2 id="sync-title" class="settings-section-title">同步</h2>
-            <details id="opds-panel" class="panel settings-panel setting-disclosure" hidden>
-              <summary>OPDS 无线书库 <span id="opds-status">已关闭</span></summary>
+            <div class="sync-methods" role="group" aria-label="同步方式">
+              <button type="button" id="webdav-method" aria-controls="webdav-panel" aria-pressed="true">
+                <svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#refresh"></use></svg>
+                <span>WebDAV　云端同步<small>同步书籍与阅读记录</small></span>
+                <span id="webdav-badge">未配置</span>
+              </button>
+              <button type="button" id="opds-method" aria-controls="opds-panel" aria-pressed="false" hidden>
+                <svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#library"></use></svg>
+                <span>OPDS　局域网共享<small>让阅读器浏览和下载本机书籍</small></span>
+                <span id="opds-status">已关闭</span>
+              </button>
+            </div>
+            <div id="opds-panel" class="panel settings-panel" aria-labelledby="opds-method" hidden>
               <p class="setting-description">凭密码可浏览和下载全库。HTTP 未加密，仅限可信局域网。</p>
               <div class="setting-row">
                 <div class="setting-copy">
@@ -1060,7 +1127,14 @@
                     <button type="button" class="button small" id="opds-reveal">显示密码</button></div>
                 </div>
               </div>
-            </details>
+            </div>
+            <div id="webdav-panel" aria-labelledby="webdav-method">
+            <div class="webdav-links" role="group" aria-label="WebDAV 快捷定位">
+              <button type="button" data-jump="form">连接设置</button>
+              <button type="button" data-jump="sync" disabled>同步偏好</button>
+              <button type="button" data-jump="manual">手动同步</button>
+              <button type="button" data-jump="history">同步记录</button>
+            </div>
             <form id="webdav-form" class="panel settings-panel" autocomplete="off">
               <div class="setting-row">
                 <div class="setting-copy">
@@ -1225,7 +1299,7 @@
                 <p class="setting-description">每批最多 50 本。只提交选中的项目，内容相同自动跳过，内容不同加序号保留。</p>
               </div>
             </div>
-            <div class="panel settings-panel webdav-section">
+            <div id="webdav-manual" class="panel settings-panel webdav-section">
               <div class="setting-row">
                 <div class="setting-copy">
                   <h3 class="setting-title">手动同步</h3>
@@ -1249,7 +1323,7 @@
               </div>
               <p class="setting-description" role="status" id="webdav-feedback" hidden></p>
             </div>
-            <div class="panel settings-panel webdav-section">
+            <div id="webdav-history" class="panel settings-panel webdav-section">
               <div class="webdav-bar">
                 <h3 class="setting-title">同步记录</h3>
                 <p class="setting-description" id="webdav-last"></p>
@@ -1264,6 +1338,7 @@
               <p class="setting-description" id="webdav-queue-status" role="status" hidden></p>
               <div id="webdav-jobs" class="webdav-list"></div>
             </div>
+            </div>
           </section>
           <section class="settings-group" id="group-diagnostics-title" hidden aria-labelledby="diagnostics-title">
             <h2 id="diagnostics-title" class="settings-section-title">诊断</h2>
@@ -1273,7 +1348,30 @@
                   <p class="setting-title">关于 ZlibraryNo</p>
                   <p class="setting-description" id="app-version"></p>
                 </div>
-                <a class="button small" href="https://github.com/lyx5710317/zlibrary-no-public/releases" target="_blank" rel="noopener noreferrer">查看发布版本 ↗</a>
+                <div class="settings-actions">
+                  <a class="text-button" href="https://github.com/lyx5710317/zlibrary-no-public/releases" target="_blank" rel="noopener noreferrer">发布记录 ↗</a>
+                  <button id="update-check" type="button" class="button small" hidden>检查更新</button>
+                </div>
+              </div>
+              <div id="update-panel" hidden>
+                <div class="setting-row">
+                  <div class="setting-copy">
+                    <p id="update-info" class="setting-description" role="status"></p>
+                    <p id="update-last" class="setting-description"></p>
+                  </div>
+                  <label class="setting-description site-auto-label"><input type="checkbox" id="update-auto"> 自动检查更新</label>
+                </div>
+                <div id="update-details" hidden>
+                  <p class="setting-title" id="update-version"></p>
+                  <p class="setting-description" id="update-notes"></p>
+                  <progress id="update-progress" aria-label="安装包下载进度"></progress>
+                  <div class="settings-actions">
+                    <button type="button" id="update-action" class="button small primary">下载更新</button>
+                    <button type="button" id="update-ignore" class="text-button">跳过此版本</button>
+                    <a id="update-page" class="text-button" target="_blank" rel="noopener noreferrer">完整日志 ↗</a>
+                    <a id="update-mirror" class="text-button" target="_blank" rel="noopener noreferrer">国内下载 ↗</a>
+                  </div>
+                </div>
               </div>
             </div>
             <div class="panel settings-panel">
@@ -1358,4 +1456,5 @@
   <script type="module" src="/ai.js"></script>
   <script type="module" src="/transfer.js"></script>
   <script type="module" src="/opds.js"></script>
+  <script type="module" src="/updates.js"></script>
 </body></html>

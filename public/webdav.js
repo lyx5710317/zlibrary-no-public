@@ -35,6 +35,7 @@ export async function uploadToWebdav(libraryId) {
 export async function openWebdavImport() {
   document.querySelector('.nav[data-view="settings"]').click();
   document.querySelector('[data-settings="sync-title"]').click();
+  el('method').click();
   // Let the settings visibility observer start its refresh first.
   await Promise.resolve();
   await refresh();
@@ -86,6 +87,9 @@ function controls() {
   syncPlan.refresh(state, disabled || dirty, dirty);
   for (const input of form.querySelectorAll('input')) input.disabled = disabled;
   const saved = state?.settings;
+  el('badge').textContent = dirty ? '未保存' : running() ? '同步中' : saved ? '已配置' : '未配置';
+  el('badge').classList.toggle('active', !!saved && !dirty);
+  section.querySelector('[data-jump="sync"]').disabled = !saved;
   el('pin-row').hidden = !localHttps();
   const same = saved && el('server').value.trim() === saved.server && el('username').value.trim() === saved.username
     && fingerprint() === (saved.fingerprint || '');
@@ -402,6 +406,16 @@ el('import').onclick = () => perform('feedback', async () => {
   notice('feedback', '已加入同步队列，请在下方查看进度。');
   el('jobs').scrollIntoView({ block: 'nearest' });
 });
+
+for (const jump of section.querySelectorAll('[data-jump]')) {
+  jump.onclick = () => {
+    const target = el(jump.dataset.jump);
+    if (jump.dataset.jump === 'sync' && el('options').hidden) el('options-toggle').click();
+    target.tabIndex = -1;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: 'start' });
+  };
+}
 
 const observer = new MutationObserver(() => { if (visible()) void refresh(); else clearTimeout(timer); });
 const syncPlan = installSyncPlan({ el, api, perform, render, notice, text, size, controls });

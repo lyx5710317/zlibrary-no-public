@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { mkdtemp, mkdir, realpath, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { createKORecords, koMarkdown, parseKOReader, sidecar } from '../src/koreader.js';
-import { sendBook } from '../desktop/koreader.js';
+import { registerKOReader, sendBook } from '../desktop/koreader.js';
 
 const lua = String.raw`-- we can read Lua syntax here!
 return {
@@ -104,4 +104,26 @@ test('sending a new edition leaves orphaned KOReader history untouched', async t
   assert.equal((await sendBook(book, folder)).filename, '旧书 (2).txt');
   assert.equal((await sendBook(book, folder)).skipped, true);
   assert.equal(await readFile(path.join(old, 'metadata.txt.lua'), 'utf8'), lua);
+});
+
+test('KOReader remains busy until the asynchronous exchange has actually settled', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'ko-reader-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const file = path.join(root, 'book.txt');
+  await writeFile(file, 'hello');
+  const entered = Promise.withResolvers(), completed = Promise.withResolvers();
+  const service = {
+    resolveLibraryFile: async () => ({ file, bytes: 5 }),
+    koExchange() { entered.resolve(); return completed.promise; },
+  };
+  let invoke;
+  const pending = registerKOReader({ ipcMain: { handle: (_, cb) => { invoke = cb; } },
+    current: () => service, valid: () => true });
+  const first = invoke({}, 'exchange', 'one', {});
+  await entered.promise;
+  assert.ok(pending());
+  await assert.rejects(invoke({}, 'exchange', 'two', {}), /正在处理/);
+  completed.resolve('done');
+  assert.equal(await first, 'done');
+  assert.equal(pending(), undefined);
 });

@@ -100,3 +100,22 @@ test('corrupt data and mismatched hashes never replace notes', async t => {
     assert.equal(dav.files.has(ko + '000000000002.json'), false);
   }
 });
+
+test('reading exchange blocks account replacement and is joined during shutdown', async t => {
+  const dav = await webdavFixture();
+  t.after(dav.close);
+  const { api, service } = await dav.start('busy');
+  await api('webdav/settings', dav.config);
+  const scope = service.koTarget().key;
+  const entered = Promise.withResolvers(), finish = Promise.withResolvers();
+  service.koRecords.automatic = async () => { entered.resolve(); return finish.promise; };
+  const task = service.koExchange(digest, { action:'auto', scope, digest, enabled:true });
+  try {
+    await entered.promise;
+    assert.equal(service.isWorking(), true);
+    await assert.rejects(api('webdav/settings', { clear:true }), /同步完成/);
+    assert.equal(service.koTarget().key, scope);
+  } finally { finish.resolve(true); }
+  assert.deepEqual(await task, { auto:true });
+  assert.equal(service.isWorking(), false);
+});

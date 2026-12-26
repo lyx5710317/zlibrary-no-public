@@ -12,8 +12,8 @@ android {
         applicationId 'org.zlibraryno.mobile'
         minSdk 29
         targetSdk 35
-        versionCode 22
-        versionName '0.4.2'
+        versionCode 23
+        versionName '0.4.3'
     }
     buildFeatures { compose true; buildConfig true }
     buildTypes {
@@ -57,6 +57,7 @@ def adapter = tasks.register('compileAdapter', JavaExec) {
     scripts.each { args '--js', new File(input, it) }
 }
 def siteAssets = tasks.register('siteAssets', Sync) {
+    from('../../src/update-key.txt')
     from('../../src/site-registry.json')
     from('../../src/site-access.js') {
         filteringCharset = 'UTF-8'
@@ -82,6 +83,7 @@ dependencies {
     implementation 'androidx.core:core-ktx:1.15.0'
     implementation 'io.coil-kt:coil-compose:2.7.0'
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    implementation 'com.google.zxing:core:3.5.3'
     implementation 'com.google.code.gson:gson:2.11.0'
     implementation 'org.bouncycastle:bcprov-jdk18on:1.80'
     testImplementation 'junit:junit:4.13.2'

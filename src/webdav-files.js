@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { copyFile, link, lstat, mkdir, open, realpath, unlink } from 'node:fs/promises';
+import { lstat, mkdir, open, realpath } from 'node:fs/promises';
+import { publishStagedFile } from './library-file.js';
 import path from 'node:path';
 import { fileFormat, inspectLibraryImport } from './local-library.js';
 import { checkRemoteSpace, SyncError, remotePath } from './webdav-client.js';
@@ -164,16 +165,12 @@ async function publish(staged, folder, name, { digest, bytes }, signal) {
     signal.throwIfAborted();
     const target = path.join(folder, numbered(name, i));
     try {
-      try { await link(staged, target); }
-      catch (error) {
-        if (!['ENOTSUP', 'ENOSYS', 'EPERM', 'EXDEV', 'EINVAL'].includes(error.code)) throw error;
-        await copyFile(staged, target, constants.COPYFILE_EXCL);
-      }
-      return { target, created: true };
+      const rollback = await publishStagedFile(staged, target, digest, bytes);
+      return { target, rollback };
     } catch (error) {
       if (error.code !== 'EEXIST') throw error;
       const existing = await inspectLibraryImport(target);
-      if (existing?.bytes === bytes && await localHash(existing, signal) === digest) return { target, created: false };
+      if (existing?.bytes === bytes && await localHash(existing, signal) === digest) return { target };
     }
   }
   throw new SyncError('本地同名文件过多，请整理下载目录。');
@@ -223,12 +220,12 @@ export async function importBook(options) {
     }
     signal.throwIfAborted();
     progress(0, null, 'registering');
-    const { target, created } = await publish(staged, folder, job.name, result, signal);
+    const { target, rollback } = await publish(staged, folder, job.name, result, signal);
     try {
       const libraryId = await library.addWebdav(target, result.digest);
       return { ...result, libraryId, savedAs: path.basename(target) };
     } catch {
-      if (created) await unlink(target).catch(() => {});
+      await rollback?.();
       throw new SyncError('无法写入书库，请检查数据目录权限和可用空间。');
     }
   } finally { await discardPartial(job); }

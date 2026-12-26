@@ -130,7 +130,12 @@ async function prepareDownloadProgress(page) {
 }
 
 async function checkProgressFill(page, theme) {
-  const image = await page.locator('.download-overall-meter').screenshot();
+  // Queue refreshes replace the meter node even when the completed value is unchanged.
+  const meter = page.locator('.download-overall-meter[value="1"][max="1"]');
+  await meter.evaluate(el => el.scrollIntoView({ block: 'center' }));
+  const clip = await meter.boundingBox();
+  assert.ok(clip && clip.height > 0);
+  const image = await page.screenshot({ clip });
   // A progress element's pseudo-element color is not exposed reliably by Chromium.
   const fill = await page.evaluate(async base64 => {
     const preview = new Image();
@@ -221,8 +226,9 @@ try {
   await openView(page, 'settings');
   assert.match(await page.locator('nav [data-view="settings"]').textContent(), /设置\s*$/);
   assert.doesNotMatch(await page.locator('nav [data-view="settings"]').textContent(), /站点设置/);
-  for (const name of ['设置', '账号', '下载', '传书', '外观', '同步', '诊断']) {
-    if (name !== '设置') await page.locator('[data-settings]').filter({ hasText: new RegExp('^' + name + '$') }).click();
+  await page.getByRole('region', { name: '设置', exact: true }).waitFor();
+  for (const name of ['账号', '下载', '传书', '外观', '同步', '诊断']) {
+    await page.locator('[data-settings]').filter({ hasText: new RegExp('^' + name + '$') }).click();
     await page.getByRole('heading', { name, exact: true }).waitFor();
   }
   const copy = (await page.locator('body').textContent()).replace(/\s+/g, '');

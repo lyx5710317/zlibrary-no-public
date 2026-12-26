@@ -26,6 +26,12 @@ import org.json.JSONObject
 
 @Composable
 fun SettingsPage(model: LibraryModel) {
+    when (model.settingsPage) {
+        "" -> return SettingsHome(model)
+        "版本更新" -> return UpdatePage(model)
+        "OPDS" -> return OpdsSettings(model)
+        "阅读与显示" -> return Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) { DisplaySettings(model) }
+    }
     val context = LocalContext.current
     val registryPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) model.refresh(uri)
@@ -36,6 +42,7 @@ fun SettingsPage(model: LibraryModel) {
     val active = state == SiteState.VERIFIED && siteAddress(draft) == model.site
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        if (model.settingsPage == "账号与站点") {
         Notice("站点账号", if (active) model.account else "请检查站点地址") {
             Button(onClick = model::openLogin, enabled = active) { Text("打开登录页") }
             TextButton(onClick = { model.restoreAccount(true) }, enabled = active && model.account != "检查登录中…") {
@@ -43,16 +50,6 @@ fun SettingsPage(model: LibraryModel) {
             }
             TextButton(onClick = model::logout, enabled = model.preparing == null && model.app.activeTransfer == null) {
                 Text("清除会话")
-            }
-        }
-        Notice("书库同步", model.cloud.saved?.let { "WebDAV · " + model.cloud.items.size + " 本云端书籍" }
-            ?: "连接桌面书库，按需下载到本机。") {
-            OutlinedButton(onClick = { model.cloud.settings = true }) { Text("WebDAV 设置") }
-        }
-        DisplaySettings(model)
-        if (model.hiddenSamples.isNotEmpty()) {
-            Notice("离线样书", "恢复搜索页中的样书入口。已删除的文件需要重新下载。") {
-                OutlinedButton(model::restoreSamples, enabled = !model.deleting) { Text("恢复离线样书") }
             }
         }
         Column(Modifier.fillMaxWidth().background(palette.surface, panelShape).padding(16.dp),
@@ -80,6 +77,12 @@ fun SettingsPage(model: LibraryModel) {
                 enabled = !model.checking) { Text("从文件导入签名名单") }
             Muted("在线更新不可用时可导入发布方的 JSON 文件。签名、版本或有效期校验失败会保留本机名单。")
         }
+        } else {
+        if (model.hiddenSamples.isNotEmpty()) {
+            Notice("离线样书", "在搜索页重新显示样书。") {
+                OutlinedButton(model::restoreSamples, enabled = !model.deleting) { Text("恢复离线样书") }
+            }
+        }
         Notice("网络连接", if (active) model.network else "请先保存已核验的站点") {
             OutlinedButton(onClick = model::testNetwork, enabled = active) { Text("检查连接") }
         }
@@ -94,7 +97,8 @@ fun SettingsPage(model: LibraryModel) {
             }) { Text("在浏览器中打开") }
         }
         Muted("下载位置　Download / ZlibraryNo")
-        Muted("ZlibraryNo Android ${BuildConfig.VERSION_NAME} · 验证版")
+        TextButton({ model.settingsPage = "版本更新" }) { Text("当前版本 " + BuildConfig.VERSION_NAME + "　检查更新") }
+        }
     }
 }
 
@@ -160,6 +164,7 @@ fun LoginPage(model: LibraryModel) {
                     message = model.account
                     if (model.account == SIGNED_IN && model.app.permitted(site)) {
                         model.login = false
+                        model.settingsPage = ""
                         model.settings = false
                         if (model.problem != null) model.retrySearch()
                     }
@@ -209,7 +214,39 @@ fun LoginPage(model: LibraryModel) {
         }, modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds())
         TextButton(onClick = {
             model.login = false
+            model.settingsPage = ""
             model.settings = false
         }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("返回应用") }
+    }
+}
+
+@Composable
+private fun SettingsHome(model: LibraryModel) {
+    @Composable fun option(label: String, value: String, go: () -> Unit = { model.settingsPage = label }) {
+        Row(Modifier.fillMaxWidth().background(palette.surface, panelShape).clickable(onClick = go)
+            .heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(label, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+            Muted(value)
+            Text("›", color = palette.onSurfaceVariant)
+        }
+    }
+    @Composable fun heading(text: String) {
+        Text(text, Modifier.padding(top = 12.dp, bottom = 3.dp), color = palette.primary, fontWeight = FontWeight.SemiBold)
+    }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        heading("账号")
+        option("账号与站点", accountLabel(model.registry?.check(model.site), model.account))
+        heading("同步与书库")
+        option("WebDAV", if (model.cloud.saved != null) "已配置" else "未配置") { model.cloud.settings = true }
+        option("OPDS", if (model.opds.saved.isEmpty()) "未添加" else "已保存 " + model.opds.saved.size + " 个")
+        heading("偏好")
+        option("阅读与显示", model.app.displayMode.label)
+        heading("其他")
+        option("诊断与网络", "检查连接")
+        option("版本更新", if (model.updates.dot) "●  有新版本" else BuildConfig.VERSION_NAME)
+        Spacer(Modifier.height(16.dp))
+        Muted("ZlibraryNo　" + BuildConfig.VERSION_NAME)
     }
 }

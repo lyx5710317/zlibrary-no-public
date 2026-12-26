@@ -1,0 +1,153 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import path from 'node:path';
+import { tmpdir } from 'node:os';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import { compareVersions, readFeed, selectUpdate } from '../src/update-feed.js';
+import { createUpdater, downloadUpdate } from '../desktop/updates.js';
+
+const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+const parse = text => readFeed(text, publicKey.export({ type:'spki', format:'der' }));
+const payloadBytes = Buffer.from('sample update');
+const item = { version:'1.1.22', date:'2026-12-28', tag:'v1.1.22', notes:'更新',
+  size:payloadBytes.length, sha256:createHash('sha256').update(payloadBytes).digest('hex') };
+function signed(sequence, target = item) {
+  const payload = JSON.stringify({ format:1, sequence, targets:{'win32-x64': target} });
+  return JSON.stringify({ payload, signature:sign(null, Buffer.from(payload), privateKey).toString('base64') });
+}
+async function cache(t) {
+  const directory = await mkdtemp(path.join(tmpdir(), 'update-test-'));
+  t.after(() => rm(directory, {recursive:true,force:true}));
+  return directory;
+}
+test('signed app releases compare numeric platform versions and reject foreign keys, edits and unsafe links', async () => {
+  const feed = readFeed(await readFile(new URL('../updates.json', import.meta.url),'utf8'));
+  assert.ok(feed.targets.android.code > 0);
+  assert.equal(compareVersions('1.1.10','1.1.9'), 1);
+  assert.equal(selectUpdate(parse(signed(1)), 'win32-x64','1.1.23'), null);
+  assert.throws(() => readFeed(signed(1)));
+  assert.throws(() => parse(signed(1).replaceAll('1.1.22','1.1.24')));
+  assert.throws(() => parse(signed(1,{...item,mirror:'https://example.com/'})));
+  assert.throws(() => selectUpdate(parse(signed(1)),'darwin-arm64','1.1.21'));
+});
+test('checks never download, ignore persists, old manifests fail, install rechecks bytes', async t => {
+  const directory = await cache(t);
+  let sequence = 2, downloads = 0, installed = 0;
+  const config = { directory, current:'1.1.21', platform:'win32-x64', notify() {}, parse,
+    request: async url => {
+      if (url.hostname === 'raw.githubusercontent.com') return new Response(signed(sequence));
+      downloads++;
+      return new Response(payloadBytes);
+    }, install: async () => { installed++; } };
+  const first = await createUpdater(config);
+  assert.equal((await first.run('check')).dot, true);
+  await first.run('ignore');
+  const second = await createUpdater(config);
+  assert.equal(second.state().dot, false);
+  sequence = 1;
+  assert.match((await second.run('check')).message, /验证/);
+  assert.equal(downloads, 0);
+  sequence = 3;
+  await second.run('check');
+  assert.equal((await second.run('download')).ready, true);
+  await second.run('install');
+  assert.equal(installed, 1);
+  await writeFile(path.join(directory,item.sha256+'.exe'),Buffer.alloc(item.size));
+  assert.match((await second.run('install')).message,/校验失败/);
+  assert.equal(installed, 1);
+});
+test('cached installers and incomplete files report consistent progress after restart', async t => {
+  const directory = await cache(t);
+  const config = { directory, current: '1.1.21', platform: 'win32-x64', parse, notify() {},
+    request: async url => new Response(url.hostname === 'raw.githubusercontent.com' ? signed(1) : payloadBytes) };
+  const client = await createUpdater(config);
+  await client.run('check');
+  await client.run('download');
+  const restarted = await createUpdater(config);
+  assert.equal(restarted.state().ready, true);
+  assert.equal(restarted.state().bytes, item.size);
+  const file = path.join(directory, item.sha256 + '.exe');
+  await rm(file);
+  await writeFile(file + '.part', Buffer.alloc(item.size + 1));
+  const broken = await createUpdater(config);
+  assert.equal(broken.state().ready, false);
+  assert.equal(broken.state().bytes, 0);
+  assert.equal((await broken.run('download')).ready, true);
+});
+
+test('update resumes only exact byte ranges, restarts on 200, refuses tampering and foreign redirects', async t => {
+  const file = path.join(await cache(t), 'app.exe');
+  const options = { file, item:selectUpdate(parse(signed(1)), 'win32-x64','1.0.0'),
+    signal:new AbortController().signal, progress(){} };
+  const run = request => downloadUpdate({...options,request});
+  await writeFile(file+'.part',payloadBytes.subarray(0,3));
+  await run(async (_url, { headers }) => {
+    assert.equal(headers.Range,'bytes=3-');
+    return new Response(payloadBytes.subarray(3),{status:206,headers:{'content-range':'bytes 3-12/13'}});
+  });
+  assert.deepEqual(await readFile(file),payloadBytes);
+  await rm(file);
+  await writeFile(file+'.part','bad');
+  await run(async () => new Response(payloadBytes));
+  assert.deepEqual(await readFile(file),payloadBytes);
+  await rm(file);
+  await assert.rejects(run(async () => new Response(Buffer.alloc(item.size))),/digest/);
+  await writeFile(file+'.part',payloadBytes.subarray(0,3));
+  await assert.rejects(run(async () => new Response(payloadBytes.subarray(3), {
+    status:206, headers:{ 'content-range':'bytes 3-12/13', 'content-length':'9' }
+  })), /length/);
+  await assert.rejects(readFile(file+'.part'), { code:'ENOENT' });
+  await assert.rejects(run(async () => Response.redirect('https://example.org/a')),/host/);
+  await assert.rejects(readFile(file));
+});
+
+test('background checks are opt-out, do not fetch installers, and respect 24 hours across restart', async t => {
+  const directory = await cache(t);
+  let checks = 0;
+  const config = { directory, current:'1.1.21', platform:'win32-x64', notify() {}, parse,
+    request: async url => {
+      assert.equal(url.hostname,'raw.githubusercontent.com');
+      checks++;
+      return new Response(signed(2));
+    } };
+  const first = await createUpdater(config);
+  await first.run('disable');
+  await first.run('automatic');
+  assert.equal(checks, 0);
+  await first.run('enable');
+  assert.equal((await first.run('automatic')).dot, true);
+  await first.run('automatic');
+  const reopened = await createUpdater(config);
+  await reopened.run('automatic');
+  assert.equal(checks, 1);
+  await reopened.run('check');
+  assert.equal(checks, 2);
+});
+
+test('cancel retains a resumable prefix, install must be explicitly confirmed, old files expire after upgrade', async t => {
+  const directory = await cache(t);
+  let started;
+  const prefix = new Promise(resolve => { started = resolve; });
+  let calls = 0, installed = 0;
+  const config = { directory, current:'1.1.21', platform:'win32-x64', parse,
+    notify: ({ bytes }) => { if (bytes === 3) started(); },
+    confirm: async () => false, install: async () => { installed++; },
+    request: async url => {
+      if (url.hostname === 'raw.githubusercontent.com') return new Response(signed(1));
+      if (calls++) return new Response(payloadBytes);
+      return new Response(new ReadableStream({ start(controller) { controller.enqueue(payloadBytes.subarray(0, 3)); } }));
+    } };
+  const client = await createUpdater(config);
+  await client.run('check');
+  const transfer = client.run('download');
+  await prefix;
+  await client.run('cancel');
+  assert.match((await transfer).message,/暂停/);
+  assert.equal((await client.run('download')).ready,true);
+  assert.equal((await client.run('install')).task,'');
+  assert.equal(installed, 0);
+  const upgraded = await createUpdater({ ...config, current:item.version });
+  assert.equal(upgraded.state().item, null);
+  await assert.rejects(readFile(path.join(directory,item.sha256+'.exe')), { code:'ENOENT' });
+});

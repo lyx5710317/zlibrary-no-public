@@ -1,0 +1,49 @@
+const bridge = window.desktopLibrary;
+const el = id => document.getElementById('update-' + id);
+const mb = size => (size / 1048576).toFixed(1) + ' MB';
+let action;
+
+function render(state) {
+  if (!state) return;
+  const { auto, item, bytes, ready, task, last, message, dot } = state;
+  const loading = task === 'download';
+  const checking = task === 'check' || task === 'automatic';
+  el('panel').hidden = el('check').hidden = false;
+  document.querySelector('.nav[data-view="settings"]').classList.toggle('has-app-update', dot);
+  document.querySelector('[data-settings="diagnostics-title"]').classList.toggle('has-app-update', dot);
+  el('auto').checked = auto;
+  el('check').textContent = checking ? '检查中…' : '检查更新';
+  el('check').disabled = el('auto').disabled = !!task;
+  el('last').textContent = last ? '上次检查　' + new Date(last).toLocaleString() : '每天检查一次，下载前询问';
+  el('info').textContent = loading ? '正在下载　' + mb(bytes) + ' / ' + mb(item.size)
+    : task === 'install' ? '正在核对安装包…'
+    : message || (ready ? '已下载，可稍后安装' : !item && last ? '上次检查时已是最新版本' : '');
+  el('info').hidden = !el('info').textContent;
+  el('details').hidden = !item;
+  if (!item) return;
+  el('version').textContent = '新版本 ' + item.version + '　·　' + item.date + '　·　' + mb(item.size);
+  el('notes').textContent = item.notes;
+  el('progress').hidden = !loading;
+  el('progress').value = bytes / item.size;
+  el('page').href = item.page;
+  el('mirror').hidden = !item.mirror;
+  if (item.mirror) el('mirror').href = item.mirror;
+  el('ignore').hidden = !!task || !dot || ready;
+  el('action').disabled = !!task && !loading;
+  el('action').textContent = loading ? '暂停下载' : ready ? (item.file.endsWith('.dmg') ? '打开安装包' : '安装更新')
+    : bytes ? '继续下载' : '下载更新';
+  action = loading ? 'cancel' : ready ? 'install' : 'download';
+}
+
+if (bridge?.update) {
+  const run = name => bridge.update(name).then(render).catch(() => {
+    el('info').hidden = false;
+    el('info').textContent = '更新服务暂不可用';
+  });
+  bridge.onUpdate(render);
+  el('check').onclick = () => run('check');
+  el('auto').onchange = () => run(el('auto').checked ? 'enable' : 'disable');
+  el('action').onclick = () => run(action);
+  el('ignore').onclick = () => run('ignore');
+  void run('state');
+}

@@ -3,11 +3,12 @@ import { registerKOReader } from './koreader.js';
 import squirrelStartup from 'electron-squirrel-startup';
 import { randomUUID } from 'node:crypto';
 import { constants, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { open, stat } from 'node:fs/promises';
+import { open, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startLibrary } from '../src/server.js';
 import { epubPdfRenderer } from './epub-pdf.js';
+import { createUpdater } from './updates.js';
 import { fetchDesktopModel } from './model-download.js';
 import { jupiterAsset } from '../src/jupiter-model.js';
 import { calibreNoHandoffPreferences } from '../src/calibreno-handoff.js';
@@ -36,6 +37,7 @@ let service;
 let startingService;
 let quitting = false;
 let allowQuit = false;
+let updater, pendingReader;
 let confirmingClose = false;
 let importing = false;
 
@@ -208,10 +210,12 @@ async function quit(reason, serviceAlreadyClosed = false) {
   quitting = true;
   try {
     await startingService?.catch(() => {});
+    updater?.close();
     if (!serviceAlreadyClosed) await service?.close(reason);
   } catch (error) {
     dialog.showErrorBox('停止服务时遇到问题', error.message);
   } finally {
+    await pendingReader?.();
     tray?.destroy();
     allowQuit = true;
     app.quit();
@@ -261,7 +265,7 @@ function hideForBackground() {
 
 async function requestWindowClose() {
   if (importing || quitting || confirmingClose) return;
-  if (!service?.isWorking()) {
+  if (!pendingReader?.() && !service?.isWorking() && updater?.state().task !== 'download') {
     await quit('desktop-window-close');
     return;
   }
@@ -335,7 +339,72 @@ function trustedRenderer(event) {
     isAppPage(parseUrl(event.senderFrame.url));
 }
 
+async function confirmUpdate(item) {
+  const { response } = await dialog.showMessageBox(mainWindow, {
+    type: 'question', message: '安装 ZlibraryNo ' + item.version + '？',
+    detail: windows ? '校验成功后，应用将退出并打开安装程序。' : '打开磁盘映像后，退出应用并将新版拖入“应用程序”。',
+    buttons: [windows ? '退出并安装' : '打开安装包', '稍后'], defaultId: 1, cancelId: 1,
+  });
+  return response === 0 && !quitting;
+}
+
+async function launchUpdate(file) {
+  if (quitting || importing || pendingReader?.() || service?.isWorking()) return service?.opds?.isRunning()
+    ? '请先关闭 OPDS 共享，再安装更新' : '请等待当前任务结束，再安装更新';
+  if (windows && !windowsInstallRoot()) {
+    shell.showItemInFolder(file);
+    return '当前为免安装版本，请退出应用后手动安装';
+  }
+  if (windows) {
+    quitting = true;
+    try {
+      await service.close('desktop-update');
+      if (await shell.openPath(file)) throw Error('未能启动安装器');
+    } catch {
+      shell.showItemInFolder(file);
+      dialog.showErrorBox('安装未启动', '请在退出后手动打开已下载的安装包。');
+    } finally {
+      tray?.destroy();
+      allowQuit = true;
+      app.quit();
+    }
+    return '';
+  }
+  if (await shell.openPath(file)) throw Error('未能打开安装包');
+  return '请退出应用并将新版拖入“应用程序”';
+}
+
+function registerUpdates() {
+  if (demo || !['win32', 'darwin'].includes(process.platform)) {
+    ipcMain.handle('desktop-library:update', () => null);
+    return;
+  }
+  const start = createUpdater({
+    directory: path.join(app.getPath('userData'), 'app-updates'),
+    current: app.getVersion(), platform: process.platform + '-' + process.arch,
+    request: fetchDesktopModel, confirm: confirmUpdate, install: launchUpdate,
+    notify(state) {
+      if (!quitting && mainWindow && !mainWindow.isDestroyed() && isAppPage(parseUrl(mainWindow.webContents.getURL())))
+        mainWindow.webContents.send('desktop-library:update-state', state);
+    },
+  }).then(value => {
+    updater = value;
+    if (app.isPackaged && !app.commandLine.hasSwitch('user-data-dir')) {
+      const check = () => { if (!quitting) void updater.run('automatic'); };
+      setTimeout(check, 15000).unref();
+      setInterval(check, 3600000).unref();
+    }
+    return value;
+  }).catch(() => null);
+  ipcMain.handle('desktop-library:update', async (event, action) => {
+    const client = await start;
+    if (!client || !trustedRenderer(event) || quitting) return null;
+    return client.run(action);
+  });
+}
+
 function installDirectoryActions() {
+  registerUpdates();
   ipcMain.handle('desktop-library:opds', async (event, action, options) => {
     if (!trustedRenderer(event) || !service?.opds || quitting || importing) return null;
     const current = service;
@@ -483,7 +552,7 @@ function installDirectoryActions() {
     return service.relinkLibraryFile(id, result.filePaths[0]);
   });
   const canSelectConversionFile = event => !demo && service && trustedRenderer(event) && !importing && !quitting;
-  registerKOReader({ ipcMain, dialog, window: () => mainWindow, valid: canSelectConversionFile,
+  pendingReader = registerKOReader({ ipcMain, dialog, window: () => mainWindow, valid: canSelectConversionFile,
     current: () => service, data: desktopDataDirectory });
   ipcMain.handle('desktop-library:import-books', async (event, kind, mode) => {
     if (!canSelectConversionFile(event) || !['files', 'folder', 'koreader'].includes(kind) || !['copy', 'link'].includes(mode)) return null;
@@ -540,6 +609,18 @@ function installDirectoryActions() {
     if (result.canceled || !result.filePaths[0] || !canSelectConversionFile(event)) return null;
     return service.selectLocalConversionFile(result.filePaths[0]);
   });
+  ipcMain.handle('desktop-library:export-mcp-log', async (event, filter) => {
+    if (!canSelectConversionFile(event) || !filter || typeof filter !== 'object') return false;
+    const current = service;
+    const result = await dialog.showSaveDialog(mainWindow, {
+      title: '导出脱敏日志', defaultPath: 'ZlibraryNo-MCP-' + new Date().toISOString().slice(0, 10) + '.jsonl',
+      filters: [{ name: 'JSON Lines', extensions: ['jsonl'] }], properties: ['showOverwriteConfirmation'],
+    });
+    if (result.canceled || !result.filePath || service !== current || !canSelectConversionFile(event)) return false;
+    if (path.extname(result.filePath).toLowerCase() !== '.jsonl') throw new Error('请使用 .jsonl 扩展名。');
+    await writeFile(result.filePath, current.exportMcpLog(filter), { mode: 0o600 });
+    return true;
+  });
   ipcMain.handle('desktop-library:choose-export-directory', async event => {
     if (!canSelectConversionFile(event)) return null;
     const result = await dialog.showOpenDialog(mainWindow, {
@@ -569,7 +650,7 @@ async function openDownloads() {
 }
 
 async function importLegacyData() {
-  if (!mainWindow || importing || quitting || demo || !service) return;
+  if (!mainWindow || importing || quitting || demo || !service || pendingReader?.()) return;
   importing = true;
   let result;
   try {

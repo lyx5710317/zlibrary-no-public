@@ -23,7 +23,7 @@ export async function sendBook(book, folder, signal = new AbortController().sign
 }
 
 export function registerKOReader({ ipcMain, dialog, window, valid, current, data }) {
-  let busy = false, lastBook;
+  let pending, lastBook;
   const config = () => path.join(data(), 'koreader.json');
   async function folder() {
     try { return JSON.parse(await readFile(config(), 'utf8')).folder || ''; }
@@ -34,8 +34,9 @@ export function registerKOReader({ ipcMain, dialog, window, valid, current, data
     const service = current();
     const active = () => current() === service && valid(event);
     if (action === 'folder') return folder();
-    if (busy) throw new Error('KOReader 正在处理书籍，请稍后再试。');
-    busy = true;
+    if (pending) throw new Error('KOReader 正在处理书籍，请稍后再试。');
+    const { promise, resolve } = Promise.withResolvers();
+    pending = promise;
     try {
       if (action === 'choose' || action === 'send') {
         let dir = await folder();
@@ -113,7 +114,7 @@ export function registerKOReader({ ipcMain, dialog, window, valid, current, data
           ? lastBook.digest : await hashFile(book.file, book.bytes, new AbortController().signal);
         lastBook = { stamp, digest };
         if (!active()) return null;
-        if (action === 'exchange') return service.koExchange(digest, request);
+        if (action === 'exchange') return await service.koExchange(digest, request);
         const result = record ? { data: await service.koRecords.merge(digest, record) }
           : await service.koRecords.refresh(digest, book);
         const target = service.koTarget();
@@ -139,6 +140,7 @@ export function registerKOReader({ ipcMain, dialog, window, valid, current, data
         return true;
       }
       return null;
-    } finally { busy = false; }
+    } finally { pending = undefined; resolve(); }
   });
+  return () => pending;
 }

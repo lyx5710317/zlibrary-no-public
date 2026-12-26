@@ -34,17 +34,14 @@ internal fun RecordStatus(record: ShareRecord, sharing: BookSharing) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ShareHistory(sharing: BookSharing) {
     var clear by remember { mutableStateOf(false) }
-    ModalBottomSheet({ sharing.history = false }, containerColor = palette.surface,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(20.dp, 0.dp, 20.dp, 32.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item {
                 Header("传书记录", if (sharing.records.isEmpty()) null else "清空") { clear = true }
-                Muted("仅在本机保留最近 30 次记录。导入或同步结果请在接收端核实。")
+                Muted("仅保留最近 30 次。请在接收端确认导入。")
             }
             if (sharing.records.isEmpty()) item { Text("暂无传书记录") }
             items(sharing.records, key = { it.id }) {
@@ -52,7 +49,6 @@ internal fun ShareHistory(sharing: BookSharing) {
                 RecordStatus(it, sharing)
             }
         }
-    }
     if (clear) AlertDialog({ clear = false }, title = { Text("清空本机传书记录？") },
         text = { Text("书库和原文件都会保留。") },
         confirmButton = { TextButton({ sharing.clear(); clear = false }) { Text("清空") } },
@@ -61,7 +57,8 @@ internal fun ShareHistory(sharing: BookSharing) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ShareSheet(sharing: BookSharing, row: Entry, relink: () -> Unit) {
+internal fun ShareSheet(model: LibraryModel, row: Entry, relink: () -> Unit) {
+    val sharing = model.sharing
     val context = LocalContext.current
     val focus = LocalFocusManager.current
     val file = sharing.file
@@ -108,22 +105,23 @@ internal fun ShareSheet(sharing: BookSharing, row: Entry, relink: () -> Unit) {
             if (last != null && !sharing.sending) RecordStatus(last, sharing)
             if (sharing.note.isNotBlank()) Text(sharing.note, color = if (sharing.busy) palette.primary else palette.error)
             if (!boox) {
+                Text("阅读器", fontWeight = FontWeight.SemiBold)
+                KOActions(model, listOf(row), batch = true)
+                OutlinedButton({ boox = true; sharing.note = "" }, Modifier.fillMaxWidth(), enabled = !sharing.busy) {
+                    Text("BOOXDrop · 局域网")
+                }
+                HorizontalDivider()
+                Text("系统分享", fontWeight = FontWeight.SemiBold)
                 for (target in listOf(Destination.WEREAD, Destination.KINDLE)) {
                     val available = remember(file, target) {
                         file.intent(target).resolveActivity(context.packageManager) != null
                     }
-                    FilledTonalButton({ choose(target) }, Modifier.fillMaxWidth(), enabled = available && !sharing.busy) {
+                    OutlinedButton({ choose(target) }, Modifier.fillMaxWidth(), enabled = available && !sharing.busy) {
                         Text(if (available) "传到 ${target.title}" else "${target.title} · 无可用接收应用")
                     }
-                    if (target == Destination.WEREAD) {
-                        Muted(if (available) "在微信读书中确认账号并导入书架。" else "请安装或更新微信读书，或从本机选取上面的文件。")
-                    } else {
-                        Muted("在 Kindle 中核对账号、书名和作者，再决定是否加入云端书库。")
-                        if (!available || sharing.note.contains("Kindle")) TextButton({ web("https://www.amazon.com/sendtokindle") }) { Text("在 Kindle 官网手动选书") }
+                    if (target == Destination.KINDLE && (!available || sharing.note.contains("Kindle"))) {
+                        TextButton({ web("https://www.amazon.com/sendtokindle") }) { Text("在 Kindle 官网手动选书") }
                     }
-                }
-                FilledTonalButton({ boox = true; sharing.note = "" }, Modifier.fillMaxWidth(), enabled = !sharing.busy) {
-                    Text("传到 BOOX · 局域网")
                 }
                 OutlinedButton({ choose(Destination.OTHER) }, Modifier.fillMaxWidth(), enabled = !sharing.busy) { Text("其他分享") }
             } else {

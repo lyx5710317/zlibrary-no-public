@@ -11,6 +11,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
@@ -54,13 +55,14 @@ enum class ShelfView(val label: String, val columns: Int) {
 
 enum class ShelfColumn(val label: String) { TITLE("书名"), AUTHOR("作者"), FORMAT("格式"), ADDED("加入时间") }
 
-enum class ShelfSource(val label: String) { ALL("全部来源"), DOWNLOADED("下载"), IMPORTED("本地导入"), CLOUD("WebDAV") }
+enum class ShelfSource(val label: String) { ALL("全部来源"), DOWNLOADED("下载"), IMPORTED("本地导入"), CLOUD("WebDAV"), OPDS("OPDS") }
 
 data class ShelfFilter(val format: String = "", val source: ShelfSource = ShelfSource.ALL, val recent: Boolean = false) {
     fun applyTo(rows: List<Entry>): List<Entry> {
         val matches = rows.filter { row ->
             (format.isEmpty() || format == row.book.format) &&
                 (source == ShelfSource.ALL || source == when {
+                    row.book.opds -> ShelfSource.OPDS
                     row.book.cloud -> ShelfSource.CLOUD
                     row.book.url.isEmpty() -> ShelfSource.IMPORTED
                     else -> ShelfSource.DOWNLOADED
@@ -210,6 +212,14 @@ private fun ContinueReading(model: LibraryModel, row: Entry) {
 @Composable
 fun ShelfPage(model: LibraryModel, records: List<Entry>, importFile: () -> Unit, requestNotifications: () -> Unit) {
     val cloud = model.cloud
+    if (model.opds.visible) {
+        MainBar(model) {
+            Text("书库", Modifier.weight(1f), fontWeight = FontWeight.Bold, fontSize = 21.sp)
+        }
+        CloudTabs(model)
+        OpdsShelf(model, records, requestNotifications)
+        return
+    }
     val remote = cloud.visible
     val items = if (remote) cloud.items else null
     val count = remember(records) { records.count { it.status == Status.SAVED } }
@@ -255,16 +265,15 @@ fun ShelfPage(model: LibraryModel, records: List<Entry>, importFile: () -> Unit,
         }
     }
     val koImport = rememberKOImport(model, importFile)
-    MainBar(model, switcher = {
-        ShelfSwitcher(view) { focus.clearFocus(); model.showShelf(it, entries) }
-    }) { compact ->
-        Spacer(Modifier.weight(1f))
-        if (remote && hasBooks) TextButton({
-            focus.clearFocus()
-            choosing = !choosing
-            selected = emptySet()
-        }) { Text(if (choosing) "取消" else "多选") }
-        else
+    MainBar(model) { compact ->
+        Text("书库", Modifier.weight(1f), fontWeight = FontWeight.Bold, fontSize = 21.sp)
+        if (remote) {
+            if (cloud.saved != null) IconButton(onClick = { if (cloud.busy) cloud.cancel() else cloud.refresh() }) {
+                if (cloud.busy) Icon(Icons.Default.Close, "停止刷新")
+                else Icon(Icons.Default.Refresh, "刷新云端书库")
+            }
+            TextButton({ cloud.settings = true }) { Text("WebDAV 设置") }
+        } else
         Row(Modifier.widthIn(min = 48.dp).heightIn(min = 48.dp)
             .clickable(enabled = !model.importing && !model.deleting && !choosing, role = Role.Button, onClick = koImport)
             .padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically,
@@ -278,14 +287,22 @@ fun ShelfPage(model: LibraryModel, records: List<Entry>, importFile: () -> Unit,
             }
         }
     }
-    CloudTabs(model, count) {
+    if (!choosing) CloudTabs(model)
+    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        ShelfSwitcher(view) { focus.clearFocus(); model.showShelf(it, entries) }
+        Spacer(Modifier.weight(1f))
         if (hasBooks) TextButton({
             focus.clearFocus()
             choosing = !choosing
             selected = emptySet()
         }) { Text(if (choosing) "取消" else "多选") }
     }
-    if (choosing) {
+    DisposableEffect(choosing) {
+        model.multiSelect = choosing
+        onDispose { model.multiSelect = false }
+    }
+    val selectionBar: @Composable () -> Unit = {
+        HorizontalDivider()
         val largeText = !remote && LocalDensity.current.fontScale > 1.25f
         FlowRow(Modifier.fillMaxWidth().padding(horizontal = 10.dp), horizontalArrangement = Arrangement.SpaceBetween,
             maxItemsInEachRow = if (largeText) 2 else 4) {
@@ -325,7 +342,9 @@ fun ShelfPage(model: LibraryModel, records: List<Entry>, importFile: () -> Unit,
             filtersOpen = false
         }
     }
-    if (!ready && entries.isEmpty()) return
+    if (!ready && entries.isEmpty()) { if (choosing) selectionBar(); return }
+    Column(Modifier.fillMaxSize()) {
+    Box(Modifier.weight(1f)) {
     if (entries.isEmpty()) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             if (remote && !hasBooks && cloud.busy) {
@@ -350,13 +369,13 @@ fun ShelfPage(model: LibraryModel, records: List<Entry>, importFile: () -> Unit,
                 }
             }
         }
-        return
+        return@Box
     }
 
     LaunchedEffect(result) { if (ready) model.restoreShelfAnchor(entries) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        // Match the jacket size across both views, with room for metadata on three-column cards.
-        val coverWidth = ((maxWidth - 22.dp) / 4 - 10.dp).coerceIn(40.dp, 135.dp)
+        val coverWidth = if (view == ShelfView.GRID) ((maxWidth - 48.dp) / 3).coerceIn(40.dp, 155.dp)
+            else ((maxWidth - 22.dp) / 4 - 10.dp).coerceIn(40.dp, 135.dp)
         val side = when (view) {
             ShelfView.COVERS -> 11.dp
             ShelfView.GRID -> 13.dp
@@ -414,6 +433,9 @@ fun ShelfPage(model: LibraryModel, records: List<Entry>, importFile: () -> Unit,
             }
         }
     }
+    }
+    if (choosing) selectionBar()
+    }
 }
 
 private val BookRatio = 5f / 7f
@@ -431,23 +453,12 @@ private fun CoverBook(book: Book, modifier: Modifier, width: Dp, hold: (() -> Un
 @Composable
 private fun GridBook(book: Book, modifier: Modifier, width: Dp, hold: (() -> Unit)?, detail: () -> Unit) {
     val shape = RoundedCornerShape(10.dp)
-    Column(modifier.fillMaxHeight().clip(shape).border(1.dp, palette.outlineVariant, shape)
-        .combinedClickable(onLongClick = hold, onClick = detail).padding(horizontal = 7.dp, vertical = 9.dp)) {
+    Column(modifier.fillMaxHeight().clip(shape)
+        .combinedClickable(onLongClick = hold, onClick = detail).padding(vertical = 7.dp)) {
         Cover(book, Modifier.align(Alignment.CenterHorizontally).size(width, width / BookRatio)
             .then(if (LocalPaper.current) Modifier else Modifier.shadow(2.dp, RoundedCornerShape(4.dp))))
         Text(book.title, Modifier.padding(top = 6.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
             lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Spacer(Modifier.weight(1f))
-        if (LocalDensity.current.fontScale > 1.35f) {
-            Text(book.author, fontSize = 11.sp, lineHeight = 15.sp, color = palette.onSurfaceVariant,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(book.format, fontSize = 11.sp, lineHeight = 15.sp, maxLines = 1, color = palette.primary)
-        } else Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (book.author.isNotBlank()) Text(book.author, Modifier.weight(1f, fill = false).padding(end = 3.dp),
-                fontSize = 11.sp, color = palette.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                lineHeight = 15.sp)
-            Text(book.format, fontSize = 11.sp, lineHeight = 15.sp, maxLines = 1, color = palette.primary)
-        }
     }
 }
 

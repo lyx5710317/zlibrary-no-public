@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readFile, readdir, writeFile, mkdir } from 'node:fs/promises';
+import { readFile, readdir, writeFile, mkdir, rename } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { webdavFixture } from './fixtures/webdav.js';
 import { webdavClient } from '../src/webdav-client.js';
+import { importBook } from '../src/webdav-files.js';
 
 async function setup(t) {
   const fixture = await webdavFixture();
@@ -12,6 +13,35 @@ async function setup(t) {
   const local = await fixture.start('first');
   return { ...fixture, ...local };
 }
+
+test('failed WebDAV registration only rolls back an unchanged file created by that import', async t => {
+  const { defaultDirectory: directory } = await setup(t);
+  const body = Buffer.from('original text\n'.repeat(50));
+  for (const change of ['replaced', 'edited', 'untouched']) {
+    const name = change + '.txt';
+    const target = path.join(directory, 'WebDAV', name);
+    const changed = Buffer.alloc(body.length, 65);
+    await assert.rejects(importBook({
+      directory, job: { relative: name, name }, signal: new AbortController().signal,
+      progress() {}, checkpoint() {},
+      index: { lookup() {}, matching: () => [] },
+      client: {
+        inspect: async () => ({ self: { bytes: body.length } }),
+        get: async (path, info, read) => read([body], body.length, 0),
+      },
+      library: {
+        webdavCandidates: () => [],
+        async addWebdav(file) {
+          if (change === 'replaced') await rename(file, file + '.previous');
+          if (change !== 'untouched') await writeFile(file, changed);
+          throw new Error('database unavailable');
+        },
+      },
+    }), /无法写入书库/);
+    if (change === 'untouched') await assert.rejects(readFile(target), { code: 'ENOENT' });
+    else assert.deepEqual(await readFile(target), changed);
+  }
+});
 
 async function done(api) {
   for (let i = 0; i < 400; i++) {

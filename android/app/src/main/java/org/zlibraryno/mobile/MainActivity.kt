@@ -99,17 +99,17 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val colors = if (model.paper) paperColors() else if (isSystemInDarkTheme()) darkColorScheme(
-                primary = Color(0xFF92D1EC), onPrimary = Color(0xFF003549),
+                primary = Color(0xFF92C6E1), onPrimary = Color(0xFF003549),
                 background = Color(0xFF111B24), surface = Color(0xFF1B2834),
                 surfaceContainer = Color(0xFF233441), secondaryContainer = Color(0xFF254659),
                 onSecondaryContainer = Color(0xFFCAEAFF), onSurfaceVariant = Color(0xFFB3C6D2)
             ) else lightColorScheme(
-                primary = Color(0xFF12688F), onPrimary = Color.White,
+                primary = Color(0xFF346B89), onPrimary = Color.White,
                 onBackground = Color(0xFF152D3B), onSurface = Color(0xFF152D3B),
                 onSurfaceVariant = Color(0xFF506A78), background = Color(0xFFF5F8FA),
-                surface = Color.White, surfaceContainer = Color(0xFFEBF1F5),
-                surfaceContainerLow = Color.White, secondaryContainer = Color(0xFFD8EDFA),
-                onSecondaryContainer = Color(0xFF105E80), outlineVariant = Color(0xFFD9E4EA)
+                surface = Color.White, surfaceContainer = Color(0xFFF2F4F5),
+                surfaceContainerLow = Color.White, secondaryContainer = Color(0xFFEAF4F9),
+                onSecondaryContainer = Color(0xFF244E65), outlineVariant = Color(0xFFE2E1DE)
             )
             CompositionLocalProvider(LocalPaper provides model.paper) {
                 MaterialTheme(colorScheme = colors) { LibraryScreen(model) }
@@ -118,7 +118,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-val panelShape = RoundedCornerShape(18.dp)
+val panelShape = RoundedCornerShape(12.dp)
 val palette @Composable get() = MaterialTheme.colorScheme
 
 // Some reader firmware omits DocumentsUI, and a managed profile can block it.
@@ -199,12 +199,21 @@ fun LibraryScreen(model: LibraryModel) {
             confirmButton = { TextButton({ model.retryBook = null; model.download(book, confirmedRetry = true) }) { Text("网页重试") } },
             dismissButton = { TextButton({ model.retryBook = null }) { Text("取消") } })
     }
-    val viewingSearch = model.page == Page.SEARCH && model.query != null
-    BackHandler(cloud.settings || model.login || model.settings || model.page != model.homePage || viewingSearch) {
+    fun backSettings() {
         when {
             cloud.settings -> cloud.settings = false
             model.login -> model.login = false
-            model.settings -> model.settings = false
+            model.settingsPage.isNotEmpty() -> {
+                if (model.settingsPage == "OPDS") model.opds.stop()
+                model.settingsPage = ""
+            }
+            else -> model.settings = false
+        }
+    }
+    val viewingSearch = model.page == Page.SEARCH && model.query != null
+    BackHandler(cloud.settings || model.login || model.settings || model.page != model.homePage || viewingSearch) {
+        when {
+            cloud.settings || model.settings -> backSettings()
             viewingSearch && (model.query?.page ?: 1) > 1 -> model.previousPage()
             viewingSearch -> model.resetSearch()
             else -> model.page = model.homePage
@@ -214,7 +223,7 @@ fun LibraryScreen(model: LibraryModel) {
         containerColor = if (model.settings || cloud.settings) palette.background else palette.surface,
         snackbarHost = { SnackbarHost(snack) },
         bottomBar = {
-            if (!model.settings && !cloud.settings) {
+            if (!model.settings && !cloud.settings && !model.multiSelect) {
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                     HorizontalDivider(thickness = .5.dp, color = palette.outlineVariant)
                     NavigationBar(containerColor = palette.surface, tonalElevation = 0.dp,
@@ -245,34 +254,27 @@ fun LibraryScreen(model: LibraryModel) {
             if (model.settings || cloud.settings) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { when {
-                        cloud.settings -> cloud.settings = false
-                        model.login -> model.login = false
-                        else -> model.settings = false
-                    } }) {
+                    IconButton(onClick = ::backSettings) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
                     }
-                    Text(if (cloud.settings) "书库同步" else if (model.login) model.site.removePrefix("https://") else "设置",
+                    Text(if (cloud.settings) "WebDAV" else if (model.login) model.site.removePrefix("https://") else model.settingsPage.ifEmpty { "设置" },
                         fontWeight = FontWeight.Bold, fontSize = 20.sp, modifier = Modifier.weight(1f))
                 }
             } else if (model.page != Page.SHELF) {
-                MainBar(model) { compact ->
+                MainBar(model) { _ ->
                     val history = model.page == Page.TRANSFERS
-                    val hideBrand = history && compact && LocalDensity.current.fontScale > 1.3f
-                    if (!hideBrand) {
+                    if (!history) {
                         val brand = androidx.compose.ui.text.buildAnnotatedString {
                             append("ZlibraryNo")
                             val blue = androidx.compose.ui.text.SpanStyle(color = if (model.paper) Color.Black else Color(0xFF02A0E4))
                             addStyle(blue, 0, 1)
                             addStyle(blue, length - 1, length)
                         }
-                        Text(brand, Modifier.weight(1f), fontSize = 17.sp, color = palette.onSurface,
+                        Text(brand, Modifier.weight(1f), fontSize = 20.sp, color = palette.onSurface,
                             fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    } else {
+                        Text("下载", Modifier.weight(1f), fontSize = 21.sp, fontWeight = FontWeight.Bold)
                     }
-                    if (history) {
-                        TextButton(onClick = { model.sharing.history = true }) { Text("传书记录", fontSize = 13.sp) }
-                    }
-                    if (hideBrand) Spacer(Modifier.weight(1f))
                 }
             }
             when {
@@ -289,9 +291,8 @@ fun LibraryScreen(model: LibraryModel) {
     val sharing = model.sharing
     cloud.uploadTarget?.let { UploadDialog(cloud, it) }
     cloud.selection?.let { CloudDetail(model, it, rows, progress, download) }
-    if (sharing.history) ShareHistory(sharing)
     sharing.row?.let { entry ->
-        ShareSheet(sharing, entry) {
+        ShareSheet(model, entry) {
             sharing.dismiss()
             chooseFile(entry.book)
         }
@@ -323,7 +324,7 @@ fun MainBar(model: LibraryModel, switcher: (@Composable () -> Unit)? = null,
             content: @Composable RowScope.(compact: Boolean) -> Unit) {
     val focus = LocalFocusManager.current
     val label = accountLabel(model.registry?.check(model.site), model.account)
-    val openSettings = { focus.clearFocus(); model.settings = true }
+    val openSettings = { focus.clearFocus(); model.settingsPage = ""; model.settings = true }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val scale = LocalDensity.current.fontScale
         val compact = maxWidth < 352.dp || scale > 1.15f
@@ -333,8 +334,11 @@ fun MainBar(model: LibraryModel, switcher: (@Composable () -> Unit)? = null,
                 verticalAlignment = Alignment.CenterVertically) {
                 if (!wrap) switcher?.invoke()
                 content(compact && !wrap)
-                Row(Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp)
-                    .clickable(role = Role.Button, onClickLabel = "打开账号与站点", onClick = openSettings),
+                if (model.page == Page.SEARCH) Row(Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp)
+                    .clickable(role = Role.Button, onClickLabel = "打开账号与站点") {
+                        openSettings()
+                        model.settingsPage = "账号与站点"
+                    },
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
                     if (label == SIGNED_IN) {
                         Spacer(Modifier.size(6.dp).background(
@@ -350,7 +354,12 @@ fun MainBar(model: LibraryModel, switcher: (@Composable () -> Unit)? = null,
                     }
                 }
                 IconButton(onClick = openSettings) {
-                    Icon(Icons.Default.Settings, "设置", Modifier.size(21.dp), tint = palette.onSurface)
+                    Box {
+                        Icon(Icons.Default.Settings, "设置", Modifier.size(21.dp), tint = palette.onSurface)
+                        if (model.updates.dot) Spacer(Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-2).dp)
+                            .size(7.dp).background(palette.primary, androidx.compose.foundation.shape.CircleShape)
+                            .semantics { contentDescription = "有新版本" })
+                    }
                 }
             }
             if (wrap) switcher?.invoke()

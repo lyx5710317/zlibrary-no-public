@@ -94,15 +94,21 @@ let conversionOrigin = 'library';
 document.addEventListener('zlib:show-conversion', () => view('conversion'));
 document.addEventListener('zlib:exit-conversion', () => view(conversionOrigin));
 
+const viewScroll = new Map();
+
 function view(name) {
   const previous = $('.nav.active')?.dataset.view;
   if (name === 'conversion' && previous !== name) conversionOrigin = previous || 'library';
   const aiWasVisible = !aiSettingsView.hidden;
   const searchWasVisible = !$('#view-search').hidden;
   if (searchWasVisible && name !== 'search') saveSearchTabView();
+  if (!searchWasVisible && previous && previous !== name) viewScroll.set(previous, window.scrollY);
   for (const el of $$('.view')) {
     const hidden = el.id !== `view-${name}`;
     if (el.hidden !== hidden) el.hidden = hidden;
+  }
+  for (const tools of $$('[data-page-tools]')) {
+    tools.hidden = tools.dataset.pageTools !== name;
   }
   $$('.nav').forEach(el => {
     const current = el.classList.toggle('active', el.dataset.view === name);
@@ -113,12 +119,12 @@ function view(name) {
     document.dispatchEvent(new Event(name === 'conversion' ? 'zlib:conversion-enter' : 'zlib:conversion-leave'));
   }
   if (name === 'queue' && state.app) renderQueue(state.app.queue);
-  if (name === 'search' && !searchWasVisible) window.scrollTo(0, activeSearchTab().scrollY);
   if (name === 'booklist' && state.app) {
     textBooklist.renderMatching(state.app.matching);
     renderWebsiteBooklist(state.app.websiteBooklist);
   }
   if (name === 'ai' || aiWasVisible) notifyAiSettings();
+  if (previous !== name) window.scrollTo(0, name === 'search' ? activeSearchTab().scrollY : viewScroll.get(name) ?? 0);
 }
 $$('[data-view]').forEach(button => button.addEventListener('click', () => view(button.dataset.view)));
 

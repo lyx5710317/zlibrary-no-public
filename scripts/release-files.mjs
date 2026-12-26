@@ -12,7 +12,7 @@ const androidBuildFiles = new Set([
 const androidSource = /^android\/app\/src\/(?:main|test)\/.+\.(?:kt|xml|js|png)$/;
 export const releaseEntries = [
   '.gitignore', 'LICENSE', 'README.md', 'SECURITY.md', 'CONTRIBUTING.md',
-  'THIRD_PARTY_NOTICES.md', 'package.json', 'package-lock.json', 'start.bat',
+  'THIRD_PARTY_NOTICES.md', 'updates.json', 'package.json', 'package-lock.json', 'start.bat',
   '.github', 'desktop', 'src', 'public', 'scripts', 'skills', 'test', 'examples', 'docs',
   '.gitattributes', ...androidBuildFiles, 'android/app/src',
 ];
@@ -27,7 +27,7 @@ export function assertReleasePath(relative) {
   const parts = normalized.split('/');
   if (!normalized || path.isAbsolute(relative) || /^[a-z]:/i.test(relative) || parts.some(part => !part || part === '.' || part === '..')) throw new Error('Unsafe release path');
   if (parts.some(part => blockedNames.has(part.toLowerCase()) || /^\.env(?:\.|$)/i.test(part) || /storage[-_]?state/i.test(part))) throw new Error('Sensitive path is not allowed');
-  if (androidBuildFiles.has(normalized) || androidSource.test(normalized) || normalized === 'scripts/check-android-compat.ps1') return normalized;
+  if (androidBuildFiles.has(normalized) || androidSource.test(normalized) || ['scripts/check-android-compat.ps1', 'scripts/prepare-update.ps1'].includes(normalized)) return normalized;
   if (normalized === 'android/app/src/main/assets/licenses/onyxsdk-device.txt') return normalized;
   if (normalized.startsWith('android/')) throw new Error('Unexpected Android file');
   if (normalized !== 'LICENSE' && normalized !== '.gitignore' && normalized !== '.gitattributes' && !bundledFontPaths.has(normalized)

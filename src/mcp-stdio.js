@@ -1,4 +1,6 @@
 import { constants, realpathSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { request as httpRequest } from 'node:http';
 import { open } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -249,10 +251,78 @@ async function loadRegistration(registrationPath) {
     const match = typeof origin === 'string' && /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})$/.exec(origin);
     if (data?.version !== 1 || !match || Number(match[1]) > 65535
         || typeof token !== 'string' || !/^[0-9a-f]{64}$/i.test(token) || !permissions) throw new Error();
-    return { origin, token, permissions };
+    return { origin, token, permissions, sessions: data.sessions === true };
   } finally {
     await handle.close();
   }
+}
+
+// Keep presence independent from tool traffic. No polling while connected, and
+// never delay an RPC response waiting for the desktop to start or reconnect.
+function bridgePresence(registrationPath) {
+  const sessionId = randomUUID();
+  let name, socket, retry, connecting = false, stopped = false, delay = 1000;
+  let endpoint;
+  function reconnect() {
+    if (stopped || retry) return;
+    retry = setTimeout(() => { retry = undefined; void connect(); }, delay).unref();
+    delay = Math.min(20_000, delay * 2);
+  }
+  async function connect() {
+    if (stopped || connecting || socket || process.env.ZLIBRARY_MCP_TEST_KEY) return;
+    connecting = true;
+    try {
+      const registration = await loadRegistration(registrationPath);
+      if (stopped || !registration.sessions) return;
+      const req = httpRequest(registration.origin + '/api/mcp/session', {
+        agent: false, method: 'POST', headers: {
+          'Content-Type': 'application/json', Authorization: 'Bearer ' + registration.token,
+        },
+      });
+      socket = req;
+      req.setTimeout(5000, () => req.destroy());
+      req.on('response', response => {
+        if (response.statusCode !== 200) { req.destroy(); return; }
+        delay = 1000;
+        endpoint = registration;
+        req.setTimeout(0);
+        response.on('error', () => req.destroy());
+        response.resume();
+      });
+      req.on('error', () => req.destroy());
+      req.once('close', () => { socket = endpoint = undefined; reconnect(); });
+      req.end(JSON.stringify({ sessionId, name }));
+    } catch { reconnect(); }
+    finally { connecting = false; }
+  }
+  return {
+    identify(clientName) {
+      if (clientName && clientName !== name) {
+        name = clientName;
+        socket?.destroy();
+      }
+      if (!socket && !connecting) {
+        clearTimeout(retry);
+        retry = undefined;
+        void connect();
+      }
+      return name;
+    },
+    sessionId,
+    async close() {
+      stopped = true;
+      clearTimeout(retry);
+      if (endpoint) {
+        // A bounded goodbye lets the desktop distinguish EOF from an unexpected socket loss.
+        await fetch(endpoint.origin + '/api/mcp/session', {
+          method: 'POST', redirect: 'error', signal: AbortSignal.timeout(500),
+          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + endpoint.token },
+          body: JSON.stringify({ sessionId, close: true }),
+        }).then(response => response.body?.cancel()).catch(() => {});
+      }
+      socket?.destroy();
+    },
+  };
 }
 
 async function limitedJson(response) {
@@ -277,7 +347,8 @@ function toolError(text) {
 async function callDesktop(registrationPath, name, args, client, cancellation) {
   let response;
   try {
-    const { origin, token } = await loadRegistration(registrationPath);
+    const { origin, token, sessions } = await loadRegistration(registrationPath);
+    if (!sessions) delete client.sessionId;
     const timeout = AbortSignal.timeout(5000);
     response = await fetch(origin + '/api/mcp/call', {
       method: 'POST', redirect: 'error', signal: cancellation ? AbortSignal.any([timeout, cancellation]) : timeout,
@@ -352,6 +423,12 @@ function invalidModernMetadata(meta) {
 }
 
 export async function runMcpStdio({ registrationPath, input = process.stdin, output = process.stdout }) {
+  const presence = bridgePresence(registrationPath);
+  try { await serveStdio(registrationPath, input, output, presence); }
+  finally { await presence.close(); }
+}
+
+async function serveStdio(registrationPath, input, output, presence) {
   const decoder = new TextDecoder('utf8', { fatal: true });
   let legacyVersion;
   let modern = false;
@@ -378,7 +455,7 @@ export async function runMcpStdio({ registrationPath, input = process.stdin, out
     if (active.size >= maxActiveToolCalls) return respond(toolError('ZlibraryNo 正在处理其他请求。请稍后重试。'));
     const controller = new AbortController();
     const probe = process.env.ZLIBRARY_MCP_TEST_KEY;
-    const client = { ...(clientName && { name: clientName }), ...(probe && { probe }) };
+    const client = { sessionId: presence.sessionId, ...(clientName && { name: clientName }), ...(probe && { probe }) };
     const pending = callDesktop(registrationPath, name, args, client, controller.signal)
       .then(result => {
         if (!controller.signal.aborted) return write(respond(result));
@@ -423,13 +500,14 @@ export async function runMcpStdio({ registrationPath, input = process.stdin, out
           });
         } else {
           modern = true;
+          const name = presence.identify(mcpClientName(meta?.[clientInfoKey]?.name));
           if (request.method === 'server/discover') {
             reply = modernResult(id, { supportedVersions: [modernVersion], capabilities, ...publicCache });
           } else if (request.method === 'tools/list') {
             reply = request.params.cursor === undefined
               ? modernResult(id, { tools: await availableTools(), ...uncached }) : invalidParams(id);
           } else if (request.method === 'tools/call') {
-            reply = beginToolCall(id, request.params, mcpClientName(meta?.[clientInfoKey]?.name));
+            reply = beginToolCall(id, request.params, name);
             if (!reply) continue;
           } else reply = unsupportedMethod(id);
         }
@@ -439,7 +517,7 @@ export async function runMcpStdio({ registrationPath, input = process.stdin, out
         if (legacyVersion || typeof requested !== 'string') reply = rpcError(id, -32602, 'MCP 初始化参数无效。');
         else {
           legacyVersion = legacyVersions.includes(requested) ? requested : legacyVersions[0];
-          legacyClientName = mcpClientName(request.params?.clientInfo?.name);
+          legacyClientName = presence.identify(mcpClientName(request.params?.clientInfo?.name));
           reply = rpcResult(id, { protocolVersion: legacyVersion, serverInfo, capabilities });
         }
       } else if (!legacyVersion) reply = rpcError(id, -32002, '请先初始化 MCP。');

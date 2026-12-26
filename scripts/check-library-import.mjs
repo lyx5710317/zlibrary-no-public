@@ -32,7 +32,7 @@ async function start() {
 }
 const click = selector => page.click(selector);
 const batch = kind => click('[data-batch-book="' + kind + '"]');
-const waitCount = n => page.waitForFunction(n => document.querySelector('#local-library-count').textContent.trim() === '· ' + n + ' 本', n);
+const waitCount = n => page.waitForFunction(n => document.querySelector('#local-library-count').textContent.trim() === n + ' 本', n);
 const checked = n => page.waitForFunction(n => document.querySelector('#library-selected-count').textContent === '已选 ' + n + ' 本', n);
 const report = message => page.waitForFunction(message => document.querySelector('#library-report-text').textContent.includes(message), message);
 const filter = (field, value) => page.selectOption('[data-library-filter="' + field + '"]', value);

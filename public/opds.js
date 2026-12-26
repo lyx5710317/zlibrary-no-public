@@ -17,7 +17,7 @@ function message(value, problem = false) {
   el('notice').classList.toggle('danger', problem);
 }
 function update(data, action) {
-  panel.hidden = false;
+  el('method').hidden = false;
   const changed = running !== data.running;
   running = data.running;
   const address = el('address');
@@ -27,7 +27,7 @@ function update(data, action) {
   const selected = data.address || previous;
   if (selected && data.choices.some(item => item.address === selected)) address.value = selected;
   if (running || changed) el('port').value = data.port;
-  el('status').textContent = running ? '共享中 · ' + data.address : '已关闭';
+  el('status').textContent = running ? '共享中' : '已关闭';
   el('status').classList.toggle('active', running);
   el('toggle').textContent = running ? '关闭共享' : '开启共享';
   el('connection').hidden = !running;
@@ -52,10 +52,10 @@ async function control(action) {
   el('toggle').disabled = el('reset').disabled = el('reveal').disabled = true;
   try {
     const result = await bridge(action, { address: el('address').value, port: el('port').valueAsNumber });
-    if (!result) { panel.hidden = true; hideSecret(); return; }
+    if (!result) { document.getElementById('webdav-method').click(); el('method').hidden = true; hideSecret(); return; }
     if (result.problem) throw new Error(result.problem);
     if (action === 'reveal') {
-      if (visible() && panel.open) {
+      if (visible() && !panel.hidden && document.hasFocus()) {
         el('password').textContent = result;
         el('reveal').textContent = '隐藏密码';
         hideTimer = setTimeout(hideSecret, 30000);
@@ -86,7 +86,19 @@ if (bridge) {
     try { await navigator.clipboard.writeText(el('url').textContent); message('地址已复制。'); }
     catch { message('请选中地址后手动复制。', true); }
   };
-  panel.ontoggle = () => panel.open ? refresh() : hideSecret();
+  const dav = document.getElementById('webdav-panel');
+  const davButton = document.getElementById('webdav-method');
+  function selectMethod(opds) {
+    panel.hidden = !opds;
+    dav.hidden = opds;
+    el('method').setAttribute('aria-pressed', String(opds));
+    davButton.setAttribute('aria-pressed', String(!opds));
+    if (opds) refresh();
+    else hideSecret();
+  }
+  el('method').hidden = false;
+  el('method').onclick = () => selectMethod(true);
+  davButton.onclick = () => selectMethod(false);
   const observer = new MutationObserver(refresh);
   for (const node of [section, settings]) observer.observe(node, { attributes: true, attributeFilter: ['hidden'] });
   document.addEventListener('visibilitychange', refresh);

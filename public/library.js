@@ -16,7 +16,7 @@ const pageLabel = document.querySelector('#local-library-page');
 const previous = document.querySelector('#local-library-previous');
 const next = document.querySelector('#local-library-next');
 const refresh = document.querySelector('#local-library-refresh');
-const layoutButtons = [...libraryView.querySelectorAll('[data-library-layout]')];
+const layoutButtons = [...document.querySelectorAll('[data-library-layout]')];
 const bookDialog = document.querySelector('#library-book-dialog');
 const bookDetails = document.querySelector('#library-book-details');
 const bookNotice = document.querySelector('#library-book-notice');
@@ -272,7 +272,7 @@ async function loadLibrary(target = requestedPage, feedback = '') {
     if (!response.ok || !Array.isArray(data.items)) throw new Error(data.error || '暂时无法读取本地书库');
     page = requestedPage = data.page;
     pageCount = data.pages;
-    title.textContent = '· ' + data.total + ' 本';
+    title.textContent = data.total + ' 本';
     items = data.items;
     updateLanguages(data.languages);
     renderBooks();

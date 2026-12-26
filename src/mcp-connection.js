@@ -3,11 +3,12 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { mcpToolCatalog, mcpTools } from './mcp-stdio.js';
-import { defaultMcpPermissions, legacyMcpPermissions, mcpClientName, parseMcpPermissions } from './mcp-tool-access.js';
+import { defaultMcpPermissions, legacyMcpPermissions, parseMcpPermissions } from './mcp-tool-access.js';
+import { createMcpLog, safeAgentName } from './mcp-log.js';
 import { atomicJson } from './utils.js';
 
 const recordedTools = new Set(mcpTools.map(({ name }) => name));
-const taskStatuses = new Set(['queued', 'running', 'completed', 'failed', 'cancelled', 'interrupted']);
+const taskStatuses = new Set(['queued', 'running', 'completed', 'failed', 'cancelled', 'interrupted', 'paused']);
 const handoffStates = new Set(['sending', 'published', 'waiting', 'added', 'duplicate', 'review', 'failed']);
 const activityLimit = 100;
 
@@ -116,6 +117,8 @@ export function createMcpConnection({ dataDir, demo, launcher, onActivityChange 
   let agentActivity = [];
   const activeCalls = new Map();
   const agentCounts = new Map();
+  const sessions = new Map();
+  const log = createMcpLog({ dataDir, tools: recordedTools, onChange: onActivityChange });
   let activityId = 0;
   let error;
   let writes = Promise.resolve();
@@ -126,11 +129,20 @@ export function createMcpConnection({ dataDir, demo, launcher, onActivityChange 
   }
   function activitySnapshot() {
     const ready = Boolean(token);
+    const agents = new Map([...agentCounts].map(([name, agent]) => [name, { ...agent }]));
+    for (const session of sessions.values()) {
+      const { clientName } = session;
+      const agent = agents.get(clientName) ?? { clientName, active: 0, total: 0 };
+      agent.connected = true;
+      agent.sessionCalls = (agent.sessionCalls || 0) + session.calls;
+      agent.connectedAt ??= session.at;
+      agents.set(clientName, agent);
+    }
     return {
-      available, enabled, ready,
+      available, enabled, ready, ...(error && { error }),
       activeCalls: ready ? [...activeCalls.values()].reverse().map(entry => ({ ...entry })) : [],
       agentActivity: ready ? agentActivity.map(entry => ({ ...entry })) : [],
-      agents: ready ? [...agentCounts.values()].reverse().map(agent => ({ ...agent })) : [],
+      agents: ready ? [...agents.values()].reverse() : [],
     };
   }
   function snapshot() {
@@ -144,6 +156,7 @@ export function createMcpConnection({ dataDir, demo, launcher, onActivityChange 
     };
   }
   function resetActivity() {
+    log.interrupt();
     lastAgentCall = lastBridgeTest = undefined;
     agentActivity = [];
     activeCalls.clear();
@@ -161,17 +174,22 @@ export function createMcpConnection({ dataDir, demo, launcher, onActivityChange 
     return task;
   }
   async function register(secret = randomBytes(32).toString('hex')) {
-    await atomicJson(registration, { version: 1, origin, token: secret, permissions }, { mode: 0o600 });
+    await atomicJson(registration, { version: 1, origin, token: secret, permissions, sessions: true }, { mode: 0o600 });
     token = secret;
+  }
+  function disconnectAll() {
+    for (const session of sessions.values()) session.end();
   }
   async function unregister() {
     token = undefined;
+    disconnectAll();
     await unlink(registration).catch(error => { if (error.code !== 'ENOENT') throw error; });
   }
   async function start(serviceOrigin) {
     if (!available) return;
     origin = serviceOrigin;
     await change(async () => {
+      await log.start();
       try {
         const saved = await readFile(preferences, 'utf8').then(JSON.parse).catch(error => {
           if (error.code === 'ENOENT') return {};
@@ -231,7 +249,37 @@ export function createMcpConnection({ dataDir, demo, launcher, onActivityChange 
     return timingSafeEqual(Buffer.from(token), Buffer.from(header.slice(7)));
   }
   function close() {
-    return available ? change(() => unregister().catch(() => {})) : Promise.resolve();
+    if (!available) return Promise.resolve();
+    return change(async () => {
+      await unregister().catch(() => {});
+      await log.close();
+    });
+  }
+  // An authenticated, open loopback socket represents one living stdio bridge.
+  // A successful tool call alone never implies that its client is still present.
+  function connect(input, response) {
+    const id = safeId(input?.sessionId);
+    if (token && id && input?.close === true) {
+      sessions.get(id)?.end();
+      response.writeHead(204).end();
+      return true;
+    }
+    if (!token || !id || sessions.has(id) || sessions.size >= 64 || response.destroyed) return false;
+    const clientName = safeAgentName(input.name);
+    const at = new Date().toISOString();
+    function end(lost = false) {
+      if (!sessions.delete(id)) return;
+      log.append({ event: lost ? 'connection_lost' : 'disconnected', clientName });
+      if (!response.destroyed) response.end();
+      onActivityChange();
+    }
+    sessions.set(id, { at, clientName, calls: 0, end });
+    response.once('close', () => end(true));
+    response.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store' });
+    response.flushHeaders();
+    log.append({ event: 'connected', clientName, at });
+    onActivityChange();
+    return true;
   }
   function touchAgent(clientName, at) {
     const agent = agentCounts.get(clientName) ?? { ...(clientName && { clientName }), active: 0, total: 0, succeeded: 0, failed: 0, denied: 0 };
@@ -244,10 +292,13 @@ export function createMcpConnection({ dataDir, demo, launcher, onActivityChange 
     if (!token || !input?.client || typeof input.client !== 'object' || Array.isArray(input.client)
         || input.client.probe === probeKey || !recordedTools.has(input.name)) return;
     const { name: tool } = input;
-    const name = mcpClientName(input.client.name);
-    const clientName = /^[\p{L}\p{M}\p{N} ._()+-]+$/u.test(name || '') && !/[a-f0-9]{32,}/i.test(name) ? name : undefined;
+    const clientName = safeAgentName(input.client.name);
+    const session = sessions.get(input.client.sessionId);
+    const query = ['search_library', 'search_source_books', 'list_download_jobs', 'list_conversion_jobs'].includes(tool)
+      ? input.arguments?.query : undefined;
     const started = performance.now();
     const id = ++activityId;
+    const startedAt = new Date().toISOString();
     const entries = agentActivity;
     let finished = false;
     const current = () => !finished && token && agentActivity === entries;
@@ -257,21 +308,26 @@ export function createMcpConnection({ dataDir, demo, launcher, onActivityChange 
         if (!current() || activeCalls.has(id)) return false;
         const at = new Date().toISOString();
         activeCalls.set(id, { id, ...callAt(at) });
+        log.begin(id, { ...callAt(at), subject: query });
         touchAgent(clientName, at).active++;
         onActivityChange();
         return true;
       },
-      finish(outcome, result) {
+      finish(outcome, result, code) {
         if (!current()) return false;
         finished = true;
         const at = new Date().toISOString();
         const call = callAt(at);
         const agent = touchAgent(clientName, at);
-        if (activeCalls.delete(id)) agent.active--;
+        const wasActive = activeCalls.delete(id);
+        if (wasActive) agent.active--;
+        if (session && session.clientName === clientName) session.calls++;
         agent.total++;
         agent[outcome]++;
         if (outcome === 'succeeded') lastAgentCall = call;
-        entries.unshift({ id, ...call, outcome, durationMs: Math.round(performance.now() - started), ...activitySubject(tool, result) });
+        const completed = { ...call, outcome, durationMs: Math.round(performance.now() - started), ...activitySubject(tool, result) };
+        log.finish(id, { ...completed, code, startedAt, total: result?.total, subject: completed.bookTitle ?? query }, wasActive);
+        entries.unshift({ id, ...completed });
         if (entries.length > activityLimit) entries.pop();
         if (agentCounts.size > activityLimit) {
           for (const [key, candidate] of agentCounts) {
@@ -298,6 +354,15 @@ export function createMcpConnection({ dataDir, demo, launcher, onActivityChange 
       throw error;
     }
   }
-  return { start, snapshot, activitySnapshot, clearActivity, save, authorized, observeCall, close, test,
+  return { start, snapshot, activitySnapshot, clearActivity, save, authorized, observeCall, connect, close, test,
+    logs: log.query, downloads: log.downloads, disconnectAll,
+    configureLog(input) {
+      if (!available || !origin) throw new Error('调用日志仅在桌面版提供。');
+      return change(async () => {
+        const result = await log.configure(input);
+        if (input.clear) clearActivity();
+        return result;
+      });
+    },
     get permissions() { return { ...permissions }; } };
 }
