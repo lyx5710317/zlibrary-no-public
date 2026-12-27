@@ -96,7 +96,7 @@ fun parseRegistry(bytes: ByteArray): SiteList {
     }
     val updatedAt = when {
         manifest.has("updatedAt") -> LocalDate.parse(manifest.getString("updatedAt")).toString()
-        version == 2L -> "2026-12-27"
+        version == 2L || version == 3L -> "2026-12-27"
         else -> "日期未知"
     }
     return SiteList(version, expires, sites, signature, updatedAt)

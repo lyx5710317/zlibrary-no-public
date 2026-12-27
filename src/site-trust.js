@@ -21,9 +21,9 @@ function normalizeOrigin(value) {
   return origin;
 }
 
-// The first migrated list predates the signed updatedAt field (sites.json commit 74b746c).
+// Lists 74b746c and 43c6876 both predate the signed updatedAt field.
 export function registryDate(manifest) {
-  return manifest.updatedAt ?? (manifest.version === 2 ? '2026-12-27' : '日期未知');
+  return manifest.updatedAt ?? ([2, 3].includes(manifest.version) ? '2026-12-27' : '日期未知');
 }
 
 export function signedRegistry(text, publicKey) {
