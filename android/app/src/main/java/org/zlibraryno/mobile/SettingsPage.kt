@@ -199,17 +199,6 @@ fun LoginPage(model: LibraryModel) {
     var navigation by remember { mutableIntStateOf(0) }
     val site = model.site
     var loading by remember { mutableStateOf(true) }
-    LaunchedEffect(web, navigation, loading) {
-        val current = web ?: return@LaunchedEffect
-        if (!loading) return@LaunchedEffect
-        kotlinx.coroutines.delay(30_000)
-        if (web === current && loading) {
-            val status = (current.webViewClient as? SiteClient)?.mainStatus ?: 0
-            current.stopLoading()
-            failure = if (status >= 400) "登录页返回 HTTP $status，等待 30 秒仍未加载完成，请稍后重试"
-                else "页面加载超过 30 秒，请检查网络后重新打开"
-        }
-    }
     val layoutScript = remember { model.app.assets.open("login-layout.js").bufferedReader().use { it.readText() } }
     fun arrange(view: WebView, open: Boolean) {
         if (web !== view || originOf(view.url.orEmpty()) != site || !model.app.permitted(site)) return
@@ -230,6 +219,27 @@ fun LoginPage(model: LibraryModel) {
                     else -> if (open) "" else message
                 }
             }
+        }
+    }
+    LaunchedEffect(web, navigation, loading) {
+        val current = web ?: return@LaunchedEffect
+        if (!loading) return@LaunchedEffect
+        val document = navigation
+        kotlinx.coroutines.delay(30_000)
+        if (web === current && loading) {
+            val status = (current.webViewClient as? SiteClient)?.mainStatus ?: 0
+            val rendered = try {
+                model.app.permitted(site) && originOf(current.url.orEmpty()) == site && current.hasLoginContent(site)
+            } catch (_: WebProblem) { false }
+            if (web !== current || navigation != document || !loading) return@LaunchedEffect
+            if (rendered && model.app.permitted(site) && originOf(current.url.orEmpty()) == site) {
+                loading = false
+                arrange(current, false)
+                return@LaunchedEffect
+            }
+            current.stopLoading()
+            failure = if (status >= 400) "登录页返回 HTTP $status，等待 30 秒仍未加载完成，请稍后重试"
+                else "页面加载超过 30 秒，请检查网络后重新打开"
         }
     }
     if (failure != null) {

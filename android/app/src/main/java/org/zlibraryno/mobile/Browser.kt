@@ -133,6 +133,19 @@ fun browser(context: Context, client: SiteClient): WebView = webComponent { WebV
     setDownloadListener { _, _, _, _, _ -> stopLoading() }
 }
 
+// A slow subresource can postpone onPageFinished even after the login page is usable.
+// Return only readiness, never form contents. This does not establish account status.
+internal suspend fun WebView.hasLoginContent(site: String): Boolean = withTimeoutOrNull(1500) {
+    inspect("""
+        (() => {
+          const body = document.body;
+          const ready = location.origin === ${JSONObject.quote(site)} && !!body &&
+            (body.innerText.trim().length > 0 || !!body.querySelector('input, button, iframe'));
+          return {ready};
+        })()
+    """)?.optBoolean("ready") == true
+} ?: false
+
 private suspend fun WebView.inspect(script: String): JSONObject? {
     val exit = (webViewClient as SiteClient).rendererExit
     val result = CompletableDeferred<String?>()
