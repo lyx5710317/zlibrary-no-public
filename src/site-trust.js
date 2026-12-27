@@ -4,11 +4,11 @@ import path from 'node:path';
 import { atomicJson, siteUrl } from './utils.js';
 
 export const defaultSite = 'https://zh.z-library.sk';
-const bundled = new URL('./site-registry.json', import.meta.url);
+const bundled = new URL('./sites.json', import.meta.url);
 export const registryVerificationKey = `-----BEGIN PUBLIC KEY-----
-MCowBQYDK2VwAyEAFlLtXqUM9t+zpi3YKcQ8wsk2WAgOot/Fh7UUpfrtjLo=
+MCowBQYDK2VwAyEAKOr9cIQoTlUtndthcHrRGRckcIUHWh5SYqGdnyl4ecI=
 -----END PUBLIC KEY-----`;
-const updateUrl = 'https://raw.githubusercontent.com/lyx5710317/zlibrary-no-public/main/src/site-registry.json';
+const updateUrl = 'https://raw.githubusercontent.com/lyx5710317/zlibraryno-sites/main/sites.json';
 const maximumBytes = 64 * 1024;
 const refreshTimeout = 6000;
 const date = /^\d{4}-\d{2}-\d{2}$/;
@@ -28,11 +28,11 @@ export function signedRegistry(text, publicKey) {
       || !verify(null, Buffer.from(JSON.stringify(manifest)), publicKey, Buffer.from(signature, 'base64'))) throw new Error('站点名单签名无效');
   const { version, expiresAt, sites } = manifest;
   if (!Number.isSafeInteger(version) || version < 1 || typeof expiresAt !== 'string' || !date.test(expiresAt)
-      || !Number.isFinite(Date.parse(expiresAt)) || !Array.isArray(sites) || sites.length > 256) throw new Error('站点名单格式无效');
+      || !Number.isFinite(Date.parse(expiresAt)) || !Array.isArray(sites) || !sites.length || sites.length > 256) throw new Error('站点名单格式无效');
   const entries = new Map();
   for (const site of sites) {
     if (!site || normalizeOrigin(site.origin) !== site.origin || entries.has(site.origin)
-        || !['verified', 'revoked'].includes(site.status) || !date.test(site.reviewedAt)
+        || !['verified', 'revoked', 'paused'].includes(site.status) || !date.test(site.reviewedAt)
         || !Number.isFinite(Date.parse(site.reviewedAt)) || site.reviewedAt >= expiresAt) throw new Error('站点名单包含无效记录');
     const source = new URL(site.source);
     if (source.protocol !== 'https:' || source.username || source.password) throw new Error('无效的站点核验来源');
@@ -70,11 +70,12 @@ export async function createSiteTrust({ dataDir, demo = false, fetchRegistry = f
     try { origin = normalizeOrigin(value); }
     catch { return { status: 'invalid', message: '请输入完整的 HTTPS 网站根地址。' }; }
     const entry = registry.entries.get(origin);
-    const details = entry ? { reviewedAt: entry.reviewedAt, source: entry.source } : {};
+    const details = entry ? { reviewedAt: entry.reviewedAt } : {};
+    if (entry?.status === 'paused') return { origin, status: 'paused', message: '此站点已暂停使用，请选择其他地址。' };
     if (entry?.status === 'revoked') return { origin, ...details, status: 'revoked', message: '此站点已从可信名单撤销。' };
     if (demo) return { origin, status: 'demo', message: '演示模式使用本地数据。' };
     if (now() >= Date.parse(registry.expiresAt)) return { origin, status: 'expired', message: '站点名单已过期，请更新名单。' };
-    if (entry) return { origin, ...details, status: 'verified', message: '已核验 · ZlibraryNo 可信名单' };
+    if (entry) return { origin, ...details, status: 'verified', message: '地址已核验' };
     if (new URL(origin).hostname.split('.').some(label => label.startsWith('xn--'))) {
       return { origin, status: 'suspicious', message: '域名包含国际化字符，可能与常用地址相似。此地址尚未核验。' };
     }
@@ -82,12 +83,12 @@ export async function createSiteTrust({ dataDir, demo = false, fetchRegistry = f
     if ([...registry.entries.keys()].some(key => host.includes(new URL(key).hostname + '.'))) {
       return { origin, status: 'suspicious', message: '高风险 · 可信域名后还有其他域名，已阻止使用。' };
     }
-    return { origin, status: 'unknown', message: '待核验 · 名单未收录，暂不可用。请更新名单或选择下方地址。' };
+    return { origin, status: 'unknown', message: '地址尚未收录，请选择已核验地址或申请核验。' };
   }
 
   function inspect(value) {
     const valid = !demo && now() < Date.parse(registry.expiresAt);
-    return { ...classify(value), version: registry.version, expiresAt: registry.expiresAt,
+    return { ...classify(value), version: registry.version, expiresAt: registry.expiresAt, checkedAt,
       alternatives: valid ? [...registry.entries.values()].filter(s => s.status === 'verified').map(s => s.origin) : [] };
   }
 
@@ -107,10 +108,17 @@ export async function createSiteTrust({ dataDir, demo = false, fetchRegistry = f
           same = target && target.origin === origin && !target.username && !target.password;
         } catch { /* Do not follow malformed destinations. */ }
         network = same ? 'HTTPS 正常 · 站内跳转' : '异常跳转 · 目标不明或跨站，已停止检测。';
-      } else network = response.ok ? 'HTTPS 连接正常' : 'HTTPS 已连接，站点返回 HTTP ' + code;
+      } else network = response.ok ? 'HTTPS 连接正常' : ({
+        401: '登录已过期或需要登录', 403: '访问受限，请在登录页检查网页验证', 517: '请完成网页验证',
+        429: '请求过于频繁，请稍后重试', 503: '站点暂时不可用'
+      })[code] || 'HTTPS 已连接，站点返回 HTTP ' + code;
     } catch (error) {
-      network = /CERT|TLS|SSL|SELF_SIGNED/.test(error.cause?.code || error.code || '')
-        ? '证书或安全连接校验失败，请勿登录。' : '连接失败，请检查网络或稍后重试。';
+      const code = error.cause?.code || error.code || '';
+      if (/CERT|TLS|SSL|SELF_SIGNED|UNABLE_TO_VERIFY/.test(code)) network = '证书或安全连接校验失败，请勿登录。';
+      else if (/ENOTFOUND|EAI_AGAIN/.test(code)) network = '无法解析站点地址，请检查 DNS';
+      else if (error.name === 'TimeoutError' || /TIMEDOUT|TIMEOUT/.test(code)) network = '站点连接超时，请稍后重试';
+      else if (/ENETUNREACH|ENETDOWN/.test(code)) network = '网络不可达，请检查设备连接';
+      else network = '连接失败，请检查网络或稍后重试。';
     }
     const result = inspect(value);
     return result.status === 'verified' ? { ...result, network } : result;
@@ -124,6 +132,14 @@ export async function createSiteTrust({ dataDir, demo = false, fetchRegistry = f
     return result.origin;
   }
 
+  const stamp = path.join(dataDir, 'sites-last-check.json');
+  let checkedAt = null;
+  if (!demo) {
+    try {
+      const record = JSON.parse(await readFile(stamp, 'utf8'));
+      if (record.signature === registry.envelope.signature && Number.isSafeInteger(record.time) && record.time > 0 && record.time <= now()) checkedAt = record.time;
+    } catch { /* No successful check for this version yet. */ }
+  }
   let updating;
   function refresh() {
     if (demo) return Promise.resolve();
@@ -134,10 +150,12 @@ export async function createSiteTrust({ dataDir, demo = false, fetchRegistry = f
       if (now() >= Date.parse(next.expiresAt)) throw new Error('站点名单已过期');
       if (next.version === registry.version) {
         if (next.envelope.signature !== registry.envelope.signature) throw new Error('同版本站点名单内容不同');
-        return;
+      } else {
+        await atomicJson(file, next.envelope);
+        registry = next;
       }
-      await atomicJson(file, next.envelope);
-      registry = next;
+      checkedAt = now();
+      await atomicJson(stamp, { signature: next.envelope.signature, time: checkedAt }).catch(() => {});
     })().finally(() => { updating = undefined; });
     return updating;
   }

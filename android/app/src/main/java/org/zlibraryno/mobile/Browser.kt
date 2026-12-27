@@ -29,6 +29,14 @@ internal inline fun <T> webComponent(block: () -> T): T = try {
     throw WebProblem(WEB_UNAVAILABLE)
 }
 
+internal fun networkFailure(t: Throwable) = when (t) {
+    is java.net.UnknownHostException -> "无法解析站点地址，请检查 DNS"
+    is java.io.InterruptedIOException -> "连接超时，请稍后重试"
+    is javax.net.ssl.SSLException -> "安全连接异常，请勿登录"
+    is java.net.ConnectException -> "站点连接失败，请检查网络"
+    else -> "无法连接站点，请检查网络后重试"
+}
+
 private fun denied() = WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(byteArrayOf()))
 
 open class SiteClient(private val app: LibraryApp, val site: String, private val error: (Problem) -> Unit) : WebViewClient() {
@@ -87,7 +95,12 @@ open class SiteClient(private val app: LibraryApp, val site: String, private val
     }
 
     override fun onReceivedError(view: WebView, request: WebResourceRequest, e: WebResourceError) {
-        if (request.isForMainFrame) error(Problem("无法连接站点，请检查网络后重试"))
+        if (request.isForMainFrame) error(Problem(when (e.errorCode) {
+            ERROR_HOST_LOOKUP -> "无法解析站点地址，请检查网络和 DNS"
+            ERROR_TIMEOUT -> "连接超时，请刷新重试"
+            ERROR_FAILED_SSL_HANDSHAKE -> "安全连接异常，请勿登录"
+            else -> "无法连接站点，请检查网络后重试"
+        }))
     }
 
     override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {

@@ -11,7 +11,7 @@ import java.net.SocketTimeoutException
 import javax.net.ssl.SSLHandshakeException
 
 class RegistryUpdateTest {
-    private val signed = File("../../src/site-registry.json").readBytes()
+    private val signed = File("../../src/sites.json").readBytes()
 
     private fun response(request: Request, status: Int, body: ByteArray = signed) =
         Response.Builder().request(request).code(status).protocol(Protocol.HTTP_1_1)
@@ -20,7 +20,7 @@ class RegistryUpdateTest {
     @Test fun successDoesNotCallBackup() {
         val result = fetchRegistry {
             assertEquals("raw.githubusercontent.com", it.url.host)
-            assertEquals("/lyx5710317/zlibrary-no-public/main/src/site-registry.json", it.url.encodedPath)
+            assertEquals("/lyx5710317/zlibraryno-sites/main/sites.json", it.url.encodedPath)
             response(it, 200)
         }
         assertArrayEquals(signed, result)
@@ -36,7 +36,7 @@ class RegistryUpdateTest {
                     if (code == -1) throw SocketTimeoutException()
                     response(it, code)
                 } else {
-                    assertEquals("https://api.github.com/repos/lyx5710317/zlibrary-no-public/contents/src/site-registry.json?ref=main",
+                    assertEquals("https://api.github.com/repos/lyx5710317/zlibraryno-sites/contents/sites.json?ref=main",
                         it.url.toString())
                     assertEquals("application/vnd.github.raw+json", it.header("Accept"))
                     response(it, 200)
@@ -65,5 +65,21 @@ class RegistryUpdateTest {
             assertEquals(if (code == 404) 2 else 1, attempts)
             assertTrue(error.hint.contains("保留本机名单"))
         }
+    }
+    @Test fun migratedKeyAndReviewStates() {
+        val list = parseRegistry(signed)
+        val day = list.expires.minusDays(1)
+        assertTrue(list.version >= 2L)
+        val real = list.sites.keys.first()
+        assertThrows(IllegalArgumentException::class.java) {
+            parseRegistry(File("../../src/site-registry.json").readBytes())
+        }
+        assertEquals(SiteState.UNKNOWN, list.check("https://request.example", day))
+        assertEquals(SiteState.SUSPICIOUS, list.check(real + ".invalid", day))
+        assertEquals(SiteState.PAUSED, list.copy(sites = mapOf(real to "paused")).check(real, day))
+        assertEquals(SiteState.INVALID, list.check("https://request.example/private?account=1", day))
+        assertTrue(networkFailure(java.net.UnknownHostException()).contains("DNS"))
+        assertTrue(networkFailure(SocketTimeoutException()).contains("超时"))
+        assertTrue(networkFailure(SSLHandshakeException("fixture")).contains("请勿登录"))
     }
 }

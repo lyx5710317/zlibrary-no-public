@@ -145,7 +145,7 @@ try {
     Start-Sleep -Milliseconds 650
     Invoke-TestTap '设置'
     if ([version]$version -ge [version]'0.4.3') { Invoke-TestTap '账号与站点' }
-    Invoke-TestTap '打开登录页'
+    if ([version]$version -ge [version]'0.4.4') { Invoke-TestTap '登录账号' } else { Invoke-TestTap '打开登录页' }
     [void](Assert-TestView '显示登录框')
     foreach ($r in 1,0,1,0) {
         [void](Invoke-TestShell "settings put system user_rotation $r")

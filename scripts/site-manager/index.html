@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ZlibraryNo · 站点管理</title>
+<link rel="stylesheet" href="/app.css">
+<main>
+<header><div><small>ZlibraryNo　/　本地管理</small><h1>站点管理</h1></div><button id="load">重新载入</button></header>
+<p role="status" id="notice">正在核验远端签名…</p>
+<section><header><h2>公开申请 <span id="total"></span></h2><div><a href="https://github.com/lyx5710317/zlibraryno-sites/issues" target="_blank" rel="noreferrer">GitHub Issues ↗</a> <button id="fetch">同步申请</button></div></header>
+<p>申请来自公众，仅供人工复核。请独立查证官方公告，勿在候选网站输入凭据。</p><div id="queue"></div></section>
+<section><header><h2>名单草稿 <span id="version"></span></h2><div><button id="probe">检测已发布站点</button> <button id="add">＋ 新增站点</button></div></header>
+<p>第一条启用的地址为推荐站点。更改状态或来源后请逐条复核。暂停、撤销时仍须保留历史记录。</p>
+<div id="sites"></div>
+<footer><label>名单到期日（UTC） <input id="expiry" type="date"></label><button id="save">保存本地备注</button><button id="review" class="primary">检查发布内容</button></footer>
+</section>
+<section><header><h2>发布历史</h2><button id="history">读取历史</button></header><p>恢复只生成草稿。历史版本没有的站点会被标为撤销，需重新确认。</p><div id="log"></div></section>
+<dialog id="preview"><h2>确认发布到公开仓库</h2><p>以下内容将公开。核对所有地址、来源链接和到期时间后再发布。备注不会上传。</p><pre id="payload"></pre><footer><button id="cancel">返回修改</button><button id="publish" class="primary">签名并发布</button></footer></dialog>
+</main><script type="module" src="/app.js"></script></html>

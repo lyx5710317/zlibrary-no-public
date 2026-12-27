@@ -6,7 +6,7 @@ import { atomicJson } from '../src/utils.js';
 
 const [draft, key] = process.argv.slice(2);
 if (!draft || !key) throw new Error('用法：node scripts/sign-site-registry.mjs <名单草稿.json> <私钥.pem>');
-const registryFile = fileURLToPath(new URL('../src/site-registry.json', import.meta.url));
+const registryFile = fileURLToPath(new URL('../src/sites.json', import.meta.url));
 const [current, candidate, privateKey] = await Promise.all([
   readFile(registryFile, 'utf8'), readFile(draft, 'utf8'), readFile(key),
 ]);

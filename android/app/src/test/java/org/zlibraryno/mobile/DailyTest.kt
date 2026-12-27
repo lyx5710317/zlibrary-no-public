@@ -78,7 +78,7 @@ class DailyTest {
 
     @Test fun boundedImportUsesSameSignatureAndExpiryRules() {
         assertThrows(Problem::class.java) { registryBytes(ByteArray(65537).inputStream()) }
-        val signed = registryBytes(File("../../src/site-registry.json").inputStream())
+        val signed = registryBytes(File("../../src/sites.json").inputStream())
         val list = parseRegistry(signed)
         assertTrue(list.accepts(list, list.expires.minusDays(1)))
         assertFalse(list.accepts(list, list.expires))

@@ -54,6 +54,20 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
     var site by mutableStateOf(app.site)
     var registry by mutableStateOf<SiteList?>(null)
     var checking by mutableStateOf(false)
+    var autoSites by mutableStateOf(app.prefs.getBoolean("autoSites", true))
+        private set
+    var sitesChecked by mutableLongStateOf(app.prefs.getLong("sitesChecked", 0))
+        private set
+    fun setSiteUpdates(enabled: Boolean) {
+        autoSites = enabled
+        app.prefs.edit { putBoolean("autoSites", enabled) }
+        if (enabled) checkSiteUpdates()
+    }
+
+    fun checkSiteUpdates() {
+        val now = System.currentTimeMillis()
+        if (registry != null && autoSites && (sitesChecked > now || now - sitesChecked >= 86_400_000L)) refresh()
+    }
     var registryNotice by mutableStateOf("")
         private set
     var input by mutableStateOf("")
@@ -124,6 +138,18 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             app.ready.await()
             registry = app.registry.current
+            if (!app.prefs.contains("site")) {
+                registry?.sites?.keys?.firstOrNull { registry?.check(it) == SiteState.VERIFIED }?.let {
+                    site = it
+                    app.prefs.edit { putString("site", it) }
+                }
+            }
+            viewModelScope.launch {
+                while (isActive) {
+                    checkSiteUpdates()
+                    delay(86_400_000L)
+                }
+            }
             val verified = site.takeIf { registry?.check(it) == SiteState.VERIFIED }
             val cached = if (restoringSearch) app.searchCache.read(verified) else null
             if (restoringSearch && cached != null && input.isEmpty() && query == null &&
@@ -190,7 +216,7 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
     fun restoreAccount(force: Boolean = false) {
         if (!firstFrame && !force) return
         val target = site
-        if (login || account == "正在清除会话…" || registry?.check(target) != SiteState.VERIFIED || session?.isActive == true) return
+        if (login || checking || account == "正在清除会话…" || registry?.check(target) != SiteState.VERIFIED || session?.isActive == true) return
         val now = android.os.SystemClock.elapsedRealtime()
         if (!force && checkedAt > 0 && now - checkedAt < 15 * 60_000L) return
         val hasSession = try {
@@ -512,8 +538,8 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
 
     fun refresh(local: Uri? = null) {
         if (checking) return
+        checking = true
         viewModelScope.launch {
-            checking = true
             registryNotice = ""
             val previousVersion = registry?.version
             try {
@@ -526,7 +552,11 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 registry = app.registry.current
+                sitesChecked = if (local == null) System.currentTimeMillis() else 0L
+                app.prefs.edit { putLong("sitesChecked", sitesChecked) }
                 if (registry?.check(site) != SiteState.VERIFIED) {
+                    check?.cancel()
+                    network = "未检测"
                     resetSearch()
                     login = false
                     session?.cancel()
@@ -549,6 +579,7 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
                 registryNotice = (e as? Problem)?.hint ?: "名单更新失败，已保留本机名单"
             } finally {
                 checking = false
+                if (isActive) restoreAccount()
             }
         }
     }
@@ -561,6 +592,8 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
         check = viewModelScope.launch {
             network = withContext(Dispatchers.IO) {
                 runCatching {
+                    val manager = app.getSystemService(android.net.ConnectivityManager::class.java)
+                    if (manager?.activeNetwork == null) return@runCatching "当前设备未连接网络"
                     val request = Request.Builder().url(target).head().build()
                     app.client.newCall(request).execute().use {
                         when (it.code) {
@@ -568,11 +601,12 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
                             401 -> "网站要求登录"
                             403, 517 -> "请在登录页检查网页验证"
                             429 -> "请求受限，请稍后再试"
+                            503 -> "站点暂时不可用，请稍后重试"
                             in 300..399 -> "站点有跳转，请在登录页确认"
                             else -> "站点响应异常（HTTP ${it.code}）"
                         }
                     }
-                }.getOrDefault("无法连接")
+                }.getOrElse { networkFailure(it) }
             }
         }
     }

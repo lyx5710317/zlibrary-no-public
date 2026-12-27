@@ -27,7 +27,7 @@ test('checks exact HTTPS origins offline and replaces the registry only after si
   let served = fixture.bootstrap, calls = 0;
   const options = { ...fixture, dataDir, fetchRegistry: async (url, options) => {
     calls++;
-    assert.equal(url, 'https://raw.githubusercontent.com/lyx5710317/zlibrary-no-public/main/src/site-registry.json');
+    assert.equal(url, 'https://raw.githubusercontent.com/lyx5710317/zlibraryno-sites/main/sites.json');
     assert.equal(options.redirect, 'error');
     return new Response(served);
   } };

@@ -118,10 +118,6 @@ macOS 验证构建对整个 `.app` 使用临时签名。验收从 DMG 复制应�
 
 ## 更新站点名单
 
-从已知发布渠道核验新增站点的完整 HTTPS 来源，记录复核日期和可追溯的地址来源。列入名单的站点由 ZlibraryNo 项目维护者复核。遇到已撤销的地址，保留记录并把状态改为 `revoked`。
+按[站点申请和维护](SITE_REVIEW.md)执行。新客户端内置 `src/sites.json`，在线核对 [zlibraryno-sites/main/sites.json](https://github.com/lyx5710317/zlibraryno-sites/blob/main/sites.json)。保留旧客户端使用的 `src/site-registry.json`，勿将新签名覆盖到旧路径。
 
-将 `src/site-registry.json` 复制到仓库外作为草稿。修改 `manifest.sites`，递增 `manifest.version`，并将 `manifest.expiresAt` 更新至适当的日期。从仓库根目录运行 `node scripts/sign-site-registry.mjs <名单草稿.json> <私钥.pem>`。脚本用应用内置的公钥核验新签名，再写回名单。私钥保存在仓库外的受控位置。
-
-提交签名后的名单并发布到 `main` 分支，用户可在应用里点「更新名单」获取它。客户端会核验签名、版本和有效期。发布前运行 `node --test test/site-trust.test.js` 和 `node scripts/check-site-navigation.mjs`。 [当前名单](../src/site-registry.json)
-
-发布后在仓库根目录执行 `node scripts/check-published-registry.mjs`。该命令分别读取 GitHub Raw 和 Contents API 的同一个 `main/src/site-registry.json`，检查 HTTP 200、大小、签名及其与本机名单的一致性。两个地址同时返回 404 时，先核对公开仓库的分支和文件路径。只有 Raw 返回 404 时，待缓存刷新后复查。Android 0.2.2 可在 Raw 暂时失效时改用 Contents API。
+发布前运行 `node --test test/site-trust.test.js test/site-manager.test.js`、`node scripts/check-site-navigation.mjs` 和 `node scripts/check-published-registry.mjs`。核对发布前后签名、版本、有效期和撤销状态。

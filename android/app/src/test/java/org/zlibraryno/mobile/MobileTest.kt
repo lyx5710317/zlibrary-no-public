@@ -319,12 +319,12 @@ class MobileTest {
     }
 
     @Test fun desktopSignatureAndExactOriginAreRequired() {
-        val original = File("../../src/site-registry.json").readText()
+        val original = File("../../src/sites.json").readText()
         val list = parseRegistry(original.toByteArray())
         val validDay = list.expires.minusDays(1)
         val site = list.sites.entries.first { it.value == "verified" }.key
         assertEquals(SiteState.VERIFIED, list.check(site.uppercase() + "/", validDay))
-        assertEquals(SiteState.UNKNOWN, list.check("$site.other.example", validDay))
+        assertEquals(SiteState.SUSPICIOUS, list.check("$site.other.example", validDay))
         assertEquals(SiteState.EXPIRED, list.check(site, list.expires))
         assertEquals(SiteState.REVOKED, list.copy(sites = mapOf(site to "revoked")).check(site, validDay))
         assertThrows(IllegalArgumentException::class.java) {

@@ -12,8 +12,8 @@ android {
         applicationId 'org.zlibraryno.mobile'
         minSdk 29
         targetSdk 35
-        versionCode 23
-        versionName '0.4.3'
+        versionCode 24
+        versionName '0.4.4'
     }
     buildFeatures { compose true; buildConfig true }
     buildTypes {
@@ -58,7 +58,7 @@ def adapter = tasks.register('compileAdapter', JavaExec) {
 }
 def siteAssets = tasks.register('siteAssets', Sync) {
     from('../../src/update-key.txt')
-    from('../../src/site-registry.json')
+    from('../../src/sites.json')
     from('../../src/site-access.js') {
         filteringCharset = 'UTF-8'
         filter { line -> line.replaceFirst('^export ', '') }

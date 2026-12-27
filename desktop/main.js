@@ -171,6 +171,7 @@ function startService() {
     const dataDir = desktopDataDirectory();
     if (!demo) await recoverInterruptedLegacyImport(dataDir);
     service = await startLibrary({
+      autoUpdateSitesByDefault: true,
       dataDir,
       version: app.getVersion(),
       defaultDirectory: defaultDownloadDirectory(),

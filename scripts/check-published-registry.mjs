@@ -2,9 +2,9 @@
 import { readFile } from 'node:fs/promises';
 import { registryVerificationKey, signedRegistry } from '../src/site-trust.js';
 
-const filename = 'src/site-registry.json';
-const repo = 'lyx5710317/zlibrary-no-public';
-const local = signedRegistry(await readFile(new URL('../' + filename, import.meta.url), 'utf8'), registryVerificationKey);
+const filename = 'sites.json';
+const repo = 'lyx5710317/zlibraryno-sites';
+const local = signedRegistry(await readFile(new URL('../src/' + filename, import.meta.url), 'utf8'), registryVerificationKey);
 if (Date.now() >= Date.parse(local.expiresAt)) throw new Error('本机签名名单已过期');
 const sources = [
   ['GitHub Raw', `https://raw.githubusercontent.com/${repo}/main/${filename}`, {}],

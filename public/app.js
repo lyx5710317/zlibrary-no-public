@@ -1830,39 +1830,41 @@ let siteCheckRevision = 0;
 function showSiteCheck(result) {
   lastSiteCheck = result;
   siteProbe.hidden = result?.status !== 'verified';
-  $('#site-network').textContent = result?.network || '';
-  $('#site-version').textContent = result?.version && result.status !== 'demo'
-    ? '名单 v' + result.version + ' · 到期日 ' + result.expiresAt : '';
-  const choices = result?.alternatives || [];
-  $('#site-alternatives').hidden = !choices.length || result.status === 'verified';
-  siteChoice.replaceChildren(new Option('选择地址…', ''), ...choices.map(url => new Option(url, url)));
+  $('#site-network').textContent = result?.network || (result?.status === 'verified' ? '网络连接未检测' : '');
+  if (result) {
+    const nearExpiry = Date.parse(result.expiresAt) - Date.now() <= 14 * 86400000;
+    $('#site-version').textContent = result.version && result.status !== 'demo'
+      ? ['名单 v' + result.version, result.checkedAt && '上次核对 ' + new Date(result.checkedAt).toLocaleString(),
+        nearExpiry && '到期日 ' + result.expiresAt + ' UTC，请更新名单'].filter(Boolean).join(' · ') : '';
+    siteChoice.replaceChildren(...(result.alternatives || []).map((url, i) => new Option(i ? url : '推荐 · ' + url, url)));
+  }
   const review = $('#site-review');
   review.hidden = result?.status !== 'unknown';
+  $('#site-application').hidden = review.hidden;
   review.removeAttribute('href');
   if (!review.hidden) {
-    const query = new URLSearchParams({ title: '申请核验站点 ' + result.origin,
+    const query = new URLSearchParams({ template: 'site-review.md', title: '申请核验站点 ' + result.origin,
       body: '站点首页 ' + result.origin + '\n\n请补充官方公告链接。此内容将公开，请勿填写账号、密码或私人链接。' });
-    review.href = 'https://github.com/lyx5710317/zlibrary-no-public/issues/new?' + query;
+    review.href = 'https://github.com/lyx5710317/zlibraryno-sites/issues/new?' + query;
   }
   const status = $('#site-check-result');
   status.dataset.status = result?.status || '';
   const normalizedOrigin = result?.status === 'suspicious' ? result.origin : '';
-  status.textContent = [result?.message, normalizedOrigin, result?.reviewedAt].filter(Boolean).join(' · ');
-  const source = $('#site-check-source');
-  source.hidden = !result?.source;
-  if (result?.source) source.href = result.source;
-  else source.removeAttribute('href');
+  status.textContent = [result?.message, normalizedOrigin].filter(Boolean).join(' · ');
 }
 
+let siteDebounce;
 siteInput.oninput = () => {
-  siteCheckRevision++;
+  const revision = ++siteCheckRevision;
   showSiteCheck();
-};
-siteChoice.onchange = () => {
-  if (!siteChoice.value) return;
-  siteInput.value = siteChoice.value;
-  siteInput.oninput();
-  siteCheck.click();
+  clearTimeout(siteDebounce);
+  if (siteInput.value.trim()) siteDebounce = setTimeout(async () => {
+    if (revision !== siteCheckRevision) return;
+    try {
+      const result = await api('site/check', { site: siteInput.value });
+      if (revision === siteCheckRevision) showSiteCheck(result);
+    } catch { /* Manual check surfaces service errors. */ }
+  }, 350);
 };
 for (const [button, route] of [[siteCheck, 'site/check'], [siteRegistryRefresh, 'site/refresh'], [siteProbe, 'site/probe']]) {
   button.onclick = () => task(button, async () => {
@@ -2023,7 +2025,7 @@ async function readState() {
     if (first) { $('#site-url').value = data.settings.site; $('#browser-choice').value = data.settings.browser || 'chrome'; $('#browser-mode').value = data.settings.browserMode || 'background'; $('#restore-session-on-start').value = data.settings.restoreSessionOnStart ? 'on' : 'off'; $('#download-directory-input').value = data.settings.downloadDirectory || data.directory; $('#download-concurrency').value = data.settings.downloadConcurrency || 2; }
     if (first) $('#site-auto').checked = !!data.settings.autoUpdateSites;
     if (siteInput.value === data.settings.site && (!lastSiteCheck || lastSiteCheck.origin !== data.siteTrust?.origin ||
-        lastSiteCheck.version !== data.siteTrust?.version || lastSiteCheck.status !== data.siteTrust?.status)) showSiteCheck(data.siteTrust);
+        lastSiteCheck.checkedAt !== data.siteTrust?.checkedAt || lastSiteCheck.version !== data.siteTrust?.version || lastSiteCheck.status !== data.siteTrust?.status)) showSiteCheck(data.siteTrust);
     else if (lastSiteCheck && data.siteTrust?.version && (lastSiteCheck.version !== data.siteTrust.version ||
         (data.siteTrust.status === 'expired' && lastSiteCheck.status !== 'expired'))) {
       siteCheck.click();

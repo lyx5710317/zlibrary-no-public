@@ -1599,11 +1599,9 @@ main > .settings-view {
 .site-check-feedback .text-button { padding: 0; }
 .site-check-feedback { overflow-wrap: anywhere; text-align: end; max-width: 100%; }
 .site-check-feedback p { flex-basis: 100%; }
-#site-network:empty, #site-alternatives[hidden] { display: none; }
-#site-alternatives { font-size: 13px; margin-top: 6px; }
-#site-choice { max-width: 100%; margin-inline-start: 6px; }
+#site-network:empty, #site-application[hidden] { display: none; }
 #site-check-result[data-status="verified"] { color: var(--success); }
-#site-check-result:is([data-status="revoked"], [data-status="invalid"], [data-status="suspicious"]) { color: var(--danger); }
+#site-check-result:is([data-status="paused"], [data-status="revoked"], [data-status="invalid"], [data-status="suspicious"]) { color: var(--danger); }
 #site-check-result:is([data-status="unknown"], [data-status="expired"]) { color: var(--warning); }
 .settings-content .settings-directory-picker { inline-size: 100%; gap: 8px; }
 .settings-content .settings-directory-picker input { min-inline-size: min(100%, 140px); }

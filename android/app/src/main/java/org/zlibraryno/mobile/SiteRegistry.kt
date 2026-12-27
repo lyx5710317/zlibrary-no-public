@@ -22,11 +22,11 @@ import java.util.concurrent.TimeUnit
 
 const val DEFAULT_SITE = "https://zh.z-library.sk"
 const val SAMPLE_SITE = "https://demo.example"
-private const val REGISTRY_REPO = "lyx5710317/zlibrary-no-public"
-private const val REGISTRY_PATH = "src/site-registry.json"
+private const val REGISTRY_REPO = "lyx5710317/zlibraryno-sites"
+private const val REGISTRY_PATH = "sites.json"
 private const val REGISTRY_URL = "https://raw.githubusercontent.com/$REGISTRY_REPO/main/$REGISTRY_PATH"
 private const val REGISTRY_API = "https://api.github.com/repos/$REGISTRY_REPO/contents/$REGISTRY_PATH?ref=main"
-private const val PUBLIC_KEY = "MCowBQYDK2VwAyEAFlLtXqUM9t+zpi3YKcQ8wsk2WAgOot/Fh7UUpfrtjLo="
+private const val PUBLIC_KEY = "MCowBQYDK2VwAyEAKOr9cIQoTlUtndthcHrRGRckcIUHWh5SYqGdnyl4ecI="
 private const val MAX_SIZE = 65536
 
 fun originOf(value: String): String? {
@@ -46,7 +46,7 @@ fun siteAddress(value: String): String? {
 }
 
 enum class SiteState(val label: String) {
-    VERIFIED("已核验"), INVALID("请输入 HTTPS 首页地址"), UNKNOWN("未收录此站点"),
+    VERIFIED("地址已核验"), PAUSED("站点已暂停"), SUSPICIOUS("疑似仿冒地址，已阻止使用"), INVALID("请输入 HTTPS 首页地址"), UNKNOWN("未收录此站点"),
     REVOKED("站点已撤销"), EXPIRED("名单已过期，请更新")
 }
 
@@ -54,8 +54,13 @@ data class SiteList(val version: Long, val expires: LocalDate, val sites: Map<St
     fun check(input: String, today: LocalDate = LocalDate.now(ZoneOffset.UTC)): SiteState {
         val site = siteAddress(input) ?: return SiteState.INVALID
         if (sites[site] == "revoked") return SiteState.REVOKED
+        if (sites[site] == "paused") return SiteState.PAUSED
         if (today >= expires) return SiteState.EXPIRED
-        return if (sites[site] == "verified") SiteState.VERIFIED else SiteState.UNKNOWN
+        if (sites[site] == "verified") return SiteState.VERIFIED
+        val host = site.removePrefix("https://")
+        if (host.split('.').any { it.startsWith("xn--") } ||
+            sites.keys.any { host.contains(it.removePrefix("https://") + ".") }) return SiteState.SUSPICIOUS
+        return SiteState.UNKNOWN
     }
 
     fun accepts(next: SiteList, today: LocalDate = LocalDate.now(ZoneOffset.UTC)) =
@@ -78,13 +83,13 @@ fun parseRegistry(bytes: ByteArray): SiteList {
     val expires = LocalDate.parse(manifest.getString("expiresAt"))
     val entries = manifest.getJSONArray("sites")
     require(version > 0 && entries.length() in 1..256)
-    val sites = mutableMapOf<String, String>()
+    val sites = linkedMapOf<String, String>()
     for (i in 0 until entries.length()) {
         val entry = entries.getJSONObject(i)
         val origin = entry.getString("origin")
         val status = entry.getString("status")
         require(siteAddress(origin) == origin && origin !in sites)
-        require(status == "verified" || status == "revoked")
+        require(status in setOf("verified", "revoked", "paused"))
         require(LocalDate.parse(entry.getString("reviewedAt")) < expires)
         require(originOf(entry.getString("source")) != null)
         sites[origin] = status
@@ -122,7 +127,7 @@ internal fun fetchRegistry(execute: (Request) -> Response): ByteArray {
 
 class SiteRegistry(context: Context) {
     private val cache = AtomicFile(File(context.filesDir, "sites.json"))
-    private val bundled = context.assets.open("site-registry.json").use { parseRegistry(it.readBytes()) }
+    private val bundled = context.assets.open("sites.json").use { parseRegistry(it.readBytes()) }
     @Volatile var current = runCatching { parseRegistry(cache.readFully()) }
         .getOrNull()?.takeIf { it.version > bundled.version } ?: bundled
         private set

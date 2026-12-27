@@ -73,7 +73,7 @@ export async function startLibrary({
   calibreNoHandoffDirectory,
   calibreNoHandoffPreferencesPath,
   calibreNoHandoffLegacyDirectory,
-  siteTrustOptions,
+  siteTrustOptions, autoUpdateSitesByDefault = false,
 } = {}) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('PORT 必须为 0–65535');
   let closing = null;
@@ -129,12 +129,14 @@ export async function startLibrary({
   } catch (e) { if (e.code !== 'ENOENT') throw e; }
   if (!demo && !hasSavedSettings) {
     settings.restoreSessionOnStart = true;
+    settings.autoUpdateSites = autoUpdateSitesByDefault;
   }
   // Validate saved paths when the user changes them or starts a download. An offline drive
   // must not prevent opening the library, changing settings, or converting local books.
   let directory = hasSavedSettings ? settings.downloadDirectory : await prepareDownloadDirectory(settings.downloadDirectory);
   const downloadNetwork = demo ? { active: false, source: 'demo', message: '演示模式无需外部下载网络。' } : await configureDownloadProxy();
   const siteTrust = await createSiteTrust({ ...siteTrustOptions, dataDir, demo });
+  if (!hasSavedSettings && !demo) settings.site = siteTrust.inspect(settings.site).alternatives[0] || settings.site;
   let registryTimer, backgroundUpdate;
   async function updateSites() {
     await siteTrust.refresh();
@@ -860,7 +862,8 @@ export async function startLibrary({
     mcp.downloads(queue.jobs);
     quotaRecovery.start();
     webdav.trigger('startup');
-    await scheduleSiteUpdate();
+    const initialUpdate = scheduleSiteUpdate();
+    if (hasSavedSettings) await initialUpdate;
     if (!demo && settings.restoreSessionOnStart && siteTrust.inspect(settings.site).status === 'verified'
         && (hasSavedSettings || (await stat(path.join(dataDir, 'browser-profile-chrome')).catch(() => null))?.isDirectory())
         && !accountCheckBusy() && !settingsDependentRequests) {
@@ -951,7 +954,7 @@ async function runCli() {
     if (error) console.error('Failed to finish safe shutdown:', error.message);
     process.exit(error ? 1 : 0);
   };
-  const service = await startLibrary({ demo, port, onShutdown: exit });
+  const service = await startLibrary({ demo, port, autoUpdateSitesByDefault: true, onShutdown: exit });
   if (service.reused) console.log(`\n  ZlibraryNo 已在运行，直接使用现有服务：${service.origin}\n`);
   else console.log(`\n  ZlibraryNo${demo ? ' · 演示模式' : ''}\n  ${service.origin}\n  下载目录: ${service.directory}\n  ${service.networkMessage}\n  按 Ctrl+C 停止\n`);
   if (process.env.OPEN_BROWSER === '1') openBrowser(service.origin);

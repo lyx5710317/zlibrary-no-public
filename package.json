@@ -1,6 +1,6 @@
 {
   "name": "zlibrary-local-library",
-  "version": "1.1.21",
+  "version": "1.1.22",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -21,6 +21,7 @@
   },
   "scripts": {
     "start": "node src/server.js",
+    "sites:manage": "node scripts/site-manager/server.mjs",
     "start:background": "node scripts/start-background.mjs",
     "stop:background": "node scripts/start-background.mjs --stop",
     "demo": "node src/server.js --demo",
