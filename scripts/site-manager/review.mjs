@@ -5,6 +5,28 @@ import { siteUrl } from '../../src/utils.js';
 
 export const repo = 'lyx5710317/zlibraryno-sites';
 export const day = () => new Date().toISOString().slice(0, 10);
+
+// Existing desktop and Android releases require an HTTPS source for every row.
+export const manualSource = 'https://github.com/'+repo+'/blob/main/README.md#manual-review';
+
+export function renderList(readme, manifest) {
+  const start = '<!-- verified-sites:start -->', end = '<!-- verified-sites:end -->';
+  const [before, rest, duplicate] = readme.split(start);
+  const parts = rest?.split(end);
+  if (duplicate !== undefined || parts?.length !== 2 || before.includes(end)) throw Error('README 名单区域标记异常，未发布');
+  const sites = manifest.sites.filter(row => row.status === 'verified');
+  const lines = [start, '', '## 已核验站点', '',
+    '名单 **v'+manifest.version+'** · 已核验 **'+sites.length+'** 个地址 · 有效期至 **'+manifest.expiresAt+' 00:00 UTC**', ''];
+  if (sites.length) {
+    lines.push('| 顺序 | 站点首页 | 最近复核日期 |','| --- | --- | --- |');
+    sites.forEach(({origin,reviewedAt}, i)=>{
+      if (candidate(origin)!==origin || !/^\d{4}-\d{2}-\d{2}$/.test(reviewedAt)) throw Error('地址或复核日期异常');
+      lines.push('| '+(i===0?'推荐':'备用 '+i)+' | ['+origin+']('+origin+') | '+reviewedAt+' |');
+    });
+  } else lines.push('暂无已核验且启用的站点。');
+  return before+lines.join('\n')+'\n\n'+end+parts[1];
+}
+
 export function candidate(raw) {
   if (typeof raw !== 'string' || raw.length > 265 || !/^https:\/\/[a-z0-9.-]+\/?$/i.test(raw.trim())) return null;
   try {
@@ -34,20 +56,36 @@ export function prepare(current, draft, today = day()) {
     if (!origin || seen.has(origin) || !['verified','paused','revoked'].includes(status)) throw Error('地址格式、状态或重复记录有误');
     seen.add(origin);
     const previous = current.entries.get(origin);
-    const source = row.source?.trim();
-    if (!source || source.length > 1024) throw Error('需要可公开查证的 HTTPS 公告链接');
-    const link = new URL(source);
-    if (!candidate(link.origin) || link.username || link.password || link.search || link.hash ||
-        !source.startsWith('https://') || source.includes('\\')) throw Error('请提供不含账号、参数和片段的公开 HTTPS 来源');
+    const entered = row.source?.trim() || '';
+    const source = entered || manualSource;
+    if (source !== manualSource) {
+      if (source.length > 1024 || !source.startsWith('https://') || /[?#\\\s]/.test(source))
+        throw Error('请填写公开 HTTPS 公告，或留空使用人工核验');
+      const link = new URL(source);
+      if (!candidate(link.origin) || link.username || link.password || source.split('/')[2].includes('@'))
+        throw Error('请提供不含账号、参数和片段的公开 HTTPS 来源');
+    }
     const changed = !previous || previous.status !== status || previous.source !== source;
     if (changed && row.reviewed !== true) throw Error('变更必须逐条人工复核');
     if (!previous && status === 'verified' && [...current.entries.keys(), ...seen].some(s => origin.includes(s.slice(8) + '.')))
       throw Error('疑似仿冒地址，禁止加入');
-    return {origin, status, source, reviewedAt: changed || row.reviewed ? today : previous.reviewedAt};
+    return {origin, status, source, ...(source === manualSource ? {reviewMethod:'manual'} : {}), reviewedAt: changed || row.reviewed ? today : previous.reviewedAt};
   });
   if ([...current.entries.keys()].some(k => !seen.has(k))) throw Error('必须保留历史地址，请改为暂停或撤销');
   if (!sites.length || sites.length > 256) throw Error('名单须包含 1 至 256 条记录');
   return {version:current.version + 1, expiresAt, sites};
+}
+
+export function publication(head,manifest,text,readme) {
+  return {
+    query: 'mutation Publish($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input:$input) { commit { oid } } }',
+    variables: {input:{
+      branch:{repositoryNameWithOwner:repo,branchName:'main'}, expectedHeadOid:head,
+      message:{headline:'发布经人工审核的站点名单 v'+manifest.version},
+      fileChanges:{additions:[['sites.json',text],['README.md',renderList(readme,manifest)]]
+        .map(([path,body])=>({path,contents:Buffer.from(body).toString('base64')}))}
+    }}
+  };
 }
 
 export function seal(manifest, key, publicKey = registryVerificationKey) {

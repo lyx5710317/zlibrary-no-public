@@ -56,7 +56,7 @@ try {
     await page.getByText('加入待审草稿').click();
     const last=page.locator('article').last();
     assert.equal(await last.locator('input').first().inputValue(),'https://review.example');
-    await last.locator('input').nth(1).fill('https://example.org/public');
+    assert.match(await last.locator('input').nth(1).getAttribute('placeholder'),/选填/);
     await page.locator('#review').click();
     await page.locator('#notice.error').waitFor();
     assert.match(await page.locator('#notice').innerText(),/逐条人工复核/);
@@ -64,6 +64,7 @@ try {
     await last.locator('input').last().fill('private fixture');
     await page.locator('#review').click();
     await page.locator('dialog[open]').waitFor();
+    assert.match(await page.locator('#payload').textContent(),/维护者人工核验/);
     assert.doesNotMatch(await page.locator('#payload').textContent(),/private fixture/);
     await page.locator('#cancel').click();
     await page.locator('#history').click();

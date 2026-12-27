@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { candidate, prepare, requests, seal } from '../scripts/site-manager/review.mjs';
+import { candidate, prepare, requests, seal, manualSource, publication, renderList } from '../scripts/site-manager/review.mjs';
 import { registryVerificationKey, signedRegistry, createSiteTrust } from '../src/site-trust.js';
 import { siteTrustFixture } from './fixtures/site-trust.js';
 
@@ -67,4 +67,39 @@ test('network diagnostics and suspended entries are distinct from login',async()
     }});
     assert.match((await trust.probe(origin)).network,new RegExp(hint));
   }
+});
+
+test('optional evidence still requires human approval and works with existing verifiers',()=>{
+  const draft=structuredClone(base.envelope.manifest);
+  draft.expiresAt='2027-06-01';
+  const row={origin:'https://pending.example',status:'verified',source:'  ',note:'NEVER_UPLOAD'};
+  draft.sites.push(row);
+  const build=()=>prepare(base,draft,'2027-01-01');
+  assert.throws(build,/人工复核/);
+  row.reviewed=true;
+  for (const value of ['http://example.org','https://example.org/?key=1','https://example.org/#fragment']) {
+    row.source=value;
+    assert.throws(build,/HTTPS/);
+  }
+  row.source='';
+  const manifest=build();
+  const pair=generateKeyPairSync('ed25519');
+  const text=seal(manifest,pair.privateKey,pair.publicKey);
+  const entry=signedRegistry(text,pair.publicKey).entries.get(row.origin);
+  assert.equal(entry.source,manualSource);
+  assert.equal(entry.reviewMethod,'manual');
+  assert.ok(!text.includes('NEVER_UPLOAD'));
+  const original='intro\n<!-- verified-sites:start -->\nold\n<!-- verified-sites:end -->\nfooter';
+  const input=publication('prior',manifest,text,original).variables.input;
+  assert.equal(input.expectedHeadOid,'prior');
+  const files=Object.fromEntries(input.fileChanges.additions.map(f=>[f.path,Buffer.from(f.contents,'base64').toString()]));
+  assert.equal(files['sites.json'],text);
+  const page=files['README.md'];
+  assert.ok(page.startsWith('intro') && page.endsWith('footer') && page.includes(row.origin));
+  assert.equal(renderList(page,manifest),page);
+  for (const status of ['paused','revoked']) {
+    manifest.sites.at(-1).status=status;
+    assert.ok(!renderList(page,manifest).includes(row.origin));
+  }
+  assert.throws(()=>renderList('bad',manifest),/标记/);
 });

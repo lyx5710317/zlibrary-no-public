@@ -62,6 +62,7 @@ function render() {
     reviewed.onchange=()=>{row.reviewed=reviewed.checked;dirty=true;};
     const change=(key,value)=>{
       row[key]=value;
+      if(key==='source') delete row.reviewMethod;
       reviewed.checked=row.reviewed=false;
       dirty=true;
     };
@@ -77,7 +78,7 @@ function render() {
     if (row.fresh) top.append(button('移除草稿',()=>{rows.splice(i,1);dirty=true;render();}));
     const check=element('label','已人工复核');
     check.prepend(reviewed);
-    sources.append(field('公开审核依据（HTTPS 公告）',row.source,v=>change('source',v)),check);
+    sources.append(field('公开审核依据（选填，可粘贴 HTTPS 公告）',row.reviewMethod === 'manual' ? '' : row.source,v=>change('source',v)),check);
     const memo=field('本地备注（不公开）',row.note,v=>{row.note=v;row.noteChanged=true;});
     memo.maxLength=500;
     bottom.append(memo,element('span',row.reviewedAt || '待复核'),element('span',row.network || ''));
@@ -163,7 +164,7 @@ const draft=()=>({sha:base.sha,version:base.manifest.version,expiresAt:$('expiry
 handle($('review'),async()=>{
   if (!base) return;
   preview=await api('preview',draft());
-  $('payload').textContent=JSON.stringify(preview,null,2);
+  $('payload').textContent=JSON.stringify(preview,(key,value)=>key==='reviewMethod' && value==='manual'?'维护者人工核验':value,2);
   $('preview').showModal();
 });
 handle($('cancel'),()=>$('preview').close());

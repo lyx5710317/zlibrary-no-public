@@ -7,16 +7,16 @@ import { execFile } from 'node:child_process';
 import { createSiteTrust, signedRegistry, registryVerificationKey } from '../../src/site-trust.js';
 import { atomicJson } from '../../src/utils.js';
 import { signingKey } from './key.mjs';
-import { prepare, requests, repo, seal } from './review.mjs';
+import { prepare, requests, repo, seal, publication } from './review.mjs';
 
 const root = join(process.env.LOCALAPPDATA, 'ZlibraryNo', 'SiteManager');
 const notes = join(root, 'notes.json');
 const keyFile = process.env.ZLIBRARYNO_SITE_KEY || 'D:/ZlibraryNo-Signing/sites-v2.pk8.dpapi';
 const token = randomBytes(32).toString('hex');
 const api = (route, payload, pages = false) => new Promise((resolve,reject) => {
-  const args = ['api','--hostname','github.com','repos/'+repo+'/'+route];
+  const args = ['api','--hostname','github.com',route === 'graphql' ? 'graphql' : 'repos/'+repo+'/'+route];
   if (pages) args.push('--paginate','--slurp');
-  if (payload) args.push('-X','PUT','--input','-');
+  if (payload) args.push('-X','POST','--input','-');
   const job = execFile('gh', args, {windowsHide:true, timeout:45000, maxBuffer:16*1024*1024}, (error, out) => {
     if (error) return reject(Error('GitHub 请求失败，请核对 gh 登录、网络或远端版本。发布失败请先重新读取名单。'));
     try { resolve(JSON.parse(out)); } catch { reject(Error('GitHub 返回格式错误')); }
@@ -70,19 +70,22 @@ async function handle(action, input) {
   if (busy) throw Error('发布中，请稍候');
   busy = true;
   try {
-    const {sha,registry} = await readList();
+    const head = (await api('git/ref/heads/main')).object.sha;
+    const {sha,registry} = await readList(head);
     if (input.sha !== sha) throw Error('远端版本有变化，请重新载入');
     const manifest = prepare(registry,input);
     if (action === 'preview') return manifest;
     if (input.confirmed !== JSON.stringify(manifest)) throw Error('预览内容已改变，请重新审核');
     const text = seal(manifest,signingKey(keyFile));
-    const result = await api('contents/sites.json',{
-      message:'发布经人工审核的站点名单 v'+manifest.version,branch:'main',sha,
-      content:Buffer.from(text).toString('base64')
-    });
-    const check = await readList(result.commit.sha);
-    if (check.text !== text) throw Error('已提交但回读不一致，请先核对 GitHub');
-    return {version:manifest.version, sha:result.commit.sha};
+    const readme = await api('contents/README.md?ref='+head);
+    const payload = publication(head,manifest,text,Buffer.from(readme.content,'base64').toString());
+    const result = await api('graphql',payload);
+    const oid = result.data?.createCommitOnBranch?.commit?.oid;
+    if (!oid) throw Error('无法确认发布结果，请先核对远端版本');
+    const [check, page] = await Promise.all([readList(oid),api('contents/README.md?ref='+oid)]);
+    if (check.text !== text || page.content.replace(/\s/g,'') !== payload.variables.input.fileChanges.additions[1].contents)
+      throw Error('已提交但回读不一致，请先核对 GitHub');
+    return {version:manifest.version, sha:oid};
   } finally {busy=false;}
 }
 
