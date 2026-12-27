@@ -79,6 +79,40 @@ export function adjacentSearchPages(links, landing, search, pageNumber) {
   return { hasNext: Boolean(nextPageUrl), ...(nextPageUrl ? { nextPageUrl } : {}), ...(previousPageUrl ? { previousPageUrl } : {}) };
 }
 
+// A transient 503 can be replaced by a real search document without user action.
+// Observe the original tab only. Never reload, or infer success from error-page text.
+export async function openSearchPage(page, target, signal, graceMs = 8000) {
+  const expected = new URL(target);
+  let latest, loaded;
+  const observe = response => {
+    if (response.request().isNavigationRequest() && response.frame() === page.mainFrame()) {
+      latest = response;
+      loaded = null;
+    }
+  };
+  const ready = () => { loaded = latest; };
+  page.on('response', observe);
+  page.on('domcontentloaded', ready);
+  try {
+    const first = await page.goto(target, { waitUntil: 'domcontentloaded', timeout: 45000 });
+    if (first?.status() !== 503) return first;
+    const deadline = performance.now() + graceMs;
+    while (performance.now() < deadline) {
+      signal?.throwIfAborted();
+      if (!sameSearchPath(new URL(page.url()), expected)) break;
+      if (loaded && loaded !== first && loaded.status() !== 503) {
+        if (!sameSearchPath(new URL(loaded.url()), expected)) break;
+        return loaded;
+      }
+      await delay(100, undefined, { signal });
+    }
+    return first;
+  } finally {
+    page.off('response', observe);
+    page.off('domcontentloaded', ready);
+  }
+}
+
 export async function readStableSearch(page, signal) {
   const deadline = Date.now() + 7000;
   let previous = '', unchangedSince = Date.now(), result;

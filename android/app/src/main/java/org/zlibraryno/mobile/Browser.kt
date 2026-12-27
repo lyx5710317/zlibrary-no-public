@@ -42,7 +42,8 @@ private fun denied() = WebResourceResponse("text/plain", "utf-8", 403, "Blocked"
 open class SiteClient(private val app: LibraryApp, val site: String, private val error: (Problem) -> Unit) : WebViewClient() {
     private var released = false
     private val accessScript by lazy { app.assets.open("site-access.js").bufferedReader().use { it.readText() } }
-    private var mainStatus = 0
+    internal var mainStatus = 0
+        private set
     protected open val inspectForbidden = true
     internal fun accessCheck() = """
         $accessScript

@@ -204,8 +204,10 @@ fun LoginPage(model: LibraryModel) {
         if (!loading) return@LaunchedEffect
         kotlinx.coroutines.delay(30_000)
         if (web === current && loading) {
+            val status = (current.webViewClient as? SiteClient)?.mainStatus ?: 0
             current.stopLoading()
-            failure = "页面加载超过 30 秒，请检查网络后重新打开"
+            failure = if (status >= 400) "登录页返回 HTTP $status，等待 30 秒仍未加载完成，请稍后重试"
+                else "页面加载超过 30 秒，请检查网络后重新打开"
         }
     }
     val layoutScript = remember { model.app.assets.open("login-layout.js").bufferedReader().use { it.readText() } }
@@ -280,6 +282,12 @@ fun LoginPage(model: LibraryModel) {
                     failure = it.hint
                 } else message = it.hint
             }) {
+                override fun onReceivedHttpError(view: WebView, request: android.webkit.WebResourceRequest, response: android.webkit.WebResourceResponse) {
+                    super.onReceivedHttpError(view, request, response)
+                    if (web === view && request.isForMainFrame && response.statusCode == 513) {
+                        message = "登录页返回 HTTP 513，请稍后重试或用系统浏览器对照"
+                    }
+                }
                 override fun onPageStarted(view: WebView, url: String, icon: android.graphics.Bitmap?) {
                     if (web === view) {
                         navigation++

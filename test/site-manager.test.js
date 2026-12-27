@@ -62,7 +62,7 @@ test('network diagnostics and suspended entries are distinct from login',async()
   const paused=await createSiteTrust({...options,bootstrap:fixture.registry({entries:[[origin,'paused']]})});
   assert.throws(()=>paused.requireVerified(origin),/暂停/);
   assert.deepEqual(paused.inspect(origin).alternatives,[]);
-  for(const [code, hint] of [[503,'暂时不可用'],[403,'访问受限'],[429,'频繁'],['ENOTFOUND','DNS'],['ETIMEDOUT','超时']]) {
+  for(const [code, hint] of [[503,'连接检测返回 503'],[403,'访问受限'],[429,'频繁'],['ENOTFOUND','DNS'],['ETIMEDOUT','超时']]) {
     const trust=await createSiteTrust({...options,fetchSite:async()=>{
       if(typeof code==='string')throw Object.assign(Error(),{code});
       return new Response(null,{status:code});

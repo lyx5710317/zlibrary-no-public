@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { adjacentSearchPages, searchPageUrl } from '../src/search-page.js';
+import { EventEmitter } from 'node:events';
+import { adjacentSearchPages, openSearchPage, searchPageUrl } from '../src/search-page.js';
 
 const first = new URL('https://fixture.example/s/Carroll?extensions[]=epub&languages[]=english&page=1');
 const page = n => new URL(`https://fixture.example/s/Carroll?extensions%5B0%5D=epub&languages%5B0%5D=english&page=${n}`);
@@ -35,4 +36,41 @@ test('unexpected, conflicting, duplicate and off-site filters are rejected', () 
   assert.equal(searchPageUrl(page(2).href, new URL('https://fixture.example/s/Carroll')), null);
   assert.equal(searchPageUrl(page(2).href.replace('fixture.example', 'other.example'), first), null);
   assert.equal(searchPageUrl(page(2).href.replace('Carroll', 'Other'), first), null);
+});
+
+test('transient search 503 waits for the matching document, without repeating the request', async () => {
+  const tab = new EventEmitter();
+  tab.mainFrame = () => tab;
+  tab.url = () => first.href;
+  const doc = (code, url = first.href, frame = tab) => ({
+    status: () => code, url: () => url, frame: () => frame,
+    request: () => ({ isNavigationRequest: () => true })
+  });
+  const unavailable = doc(503);
+  let calls = 0;
+  let next;
+  tab.goto = async () => {
+    calls++;
+    tab.emit('response', unavailable);
+    tab.emit('domcontentloaded');
+    if (next) {
+      tab.emit('response', next);
+      tab.emit('domcontentloaded');
+    }
+    return unavailable;
+  };
+  for (next of [null, doc(200, first.href, {}), doc(200, 'https://other.example/s/Carroll'), doc(200, 'https://fixture.example/s/Other')]) {
+    assert.equal(await openSearchPage(tab, first.href, undefined, 10), unavailable);
+  }
+  for (next of [doc(200), doc(403)]) {
+    assert.equal(await openSearchPage(tab, first.href), next);
+  }
+  assert.equal(calls, 6);
+  assert.deepEqual(tab.eventNames(), []);
+  const abort = new AbortController();
+  next = null;
+  const pending = openSearchPage(tab, first.href, abort.signal);
+  abort.abort();
+  await assert.rejects(pending, { name: 'AbortError' });
+  assert.deepEqual(tab.eventNames(), []);
 });

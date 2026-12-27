@@ -25,7 +25,7 @@ try {
   const input=page.locator('#site-url');
   assert.equal(await input.inputValue(),trusted);
   await page.locator('#site-probe').click();
-  await page.getByText('站点暂时不可用',{exact:true}).waitFor();
+  await page.getByText('连接检测返回 503，网页仍可能打开，请在登录页确认',{exact:true}).waitFor();
   assert.equal(await page.locator('#site-check-source').count(),0);
   await input.fill('https://review.example/');
   await page.locator('#site-review').waitFor();

@@ -118,7 +118,7 @@ export async function createSiteTrust({ dataDir, demo = false, fetchRegistry = f
         network = same ? 'HTTPS 正常 · 站内跳转' : '异常跳转 · 目标不明或跨站，已停止检测。';
       } else network = response.ok ? 'HTTPS 连接正常' : ({
         401: '登录已过期或需要登录', 403: '访问受限，请在登录页检查网页验证', 517: '请完成网页验证',
-        429: '请求过于频繁，请稍后重试', 503: '站点暂时不可用'
+        429: '请求过于频繁，请稍后重试', 503: '连接检测返回 503，网页仍可能打开，请在登录页确认'
       })[code] || 'HTTPS 已连接，站点返回 HTTP ' + code;
     } catch (error) {
       const code = error.cause?.code || error.code || '';

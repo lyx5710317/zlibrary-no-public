@@ -1,6 +1,6 @@
 import { extractBooksDom } from './book-extract.js';
 import { extractBookDetailsDom } from './book-details.js';
-import { adjacentSearchPages, readStableSearch, sameSearchPath, searchPageUrl } from './search-page.js';
+import { adjacentSearchPages, openSearchPage, readStableSearch, sameSearchPath, searchPageUrl } from './search-page.js';
 import { chromium } from 'playwright-core';
 import { mkdir, writeFile, stat, unlink } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -129,7 +129,13 @@ export class LibraryProvider {
       session = await this.context.newCDPSession(page);
       const { windowId } = await session.send('Browser.getWindowForTarget');
       await session.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } });
-      await session.send('Browser.setWindowBounds', { windowId, bounds: this.visibleBounds || { left: 100, top: 80, width: 1280, height: 900 } });
+      const fallback = { left: 60, top: 55, width: 1050, height: 760 };
+      await session.send('Browser.setWindowBounds', { windowId, bounds: this.visibleBounds || fallback });
+      const { bounds } = await session.send('Browser.getWindowBounds', { windowId });
+      if (bounds.windowState === 'minimized' || bounds.left <= -10000 || bounds.top <= -10000) {
+        await session.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } });
+        await session.send('Browser.setWindowBounds', { windowId, bounds: fallback });
+      }
       this.visible = true;
       return true;
     } catch { return false; }
@@ -239,6 +245,11 @@ export class LibraryProvider {
     let status;
     try {
       await this.siteNavigation?.protect(page);
+      // Restore the dedicated window during the user gesture, before a slow navigation.
+      if (!this.headless) {
+        await this.showWindow(page);
+        await page.bringToFront();
+      }
       // Only a user action may retry a failed document. Never reload a form,
       // a pending verification or the last search/download URL.
       if (existing) status = await this.accountPageStatus(page, site).catch(() => 'unconfirmed');
@@ -454,7 +465,7 @@ export class LibraryProvider {
         page = await this.operationPage(context);
       }
       signal?.throwIfAborted();
-      const response = navigate ? await page.goto(target, { waitUntil: 'domcontentloaded', timeout: 45000 }) : null;
+      const response = navigate ? await openSearchPage(page, target, signal) : null;
       if (new URL(page.url()).origin !== initial.origin) throw new Error('搜索页面跳转到了其他站点，请检查站点地址。');
       await this.checkPage(page, response?.status?.());
       if (!sameSearchPath(new URL(page.url()), initial)) throw new Error('搜索页面发生跳转，请重新搜索。');

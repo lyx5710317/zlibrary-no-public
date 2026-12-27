@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { EventEmitter } from 'node:events';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
@@ -150,7 +151,7 @@ test('a search landing on another site is closed before inspecting the page', as
   const library = provider();
   let closed = false;
   library.browser = async () => ({});
-  library.operationPage = async () => ({
+  library.operationPage = async () => Object.assign(new EventEmitter(), {
     url: () => 'https://other.example/s/Fixture?page=1',
     async goto() {},
     isClosed: () => closed,
@@ -166,7 +167,7 @@ test('a repeated search requests a new document after denial but preserves manua
   const library = provider();
   let title = 'Access Denied', visits = 0;
   const url = 'https://library.example/s/Fixture?page=1';
-  const page = {
+  const page = Object.assign(new EventEmitter(), {
     url: () => url, isClosed: () => false, title: async () => title,
     locator: () => ({ innerText: async () => '', evaluate: async () => ({ title, url, httpStatus: 403 }) }),
     goto: async target => {
@@ -174,7 +175,7 @@ test('a repeated search requests a new document after denial but preserves manua
       visits++;
       return { status: () => 403 };
     },
-  };
+  });
   library.browser = async () => ({});
   library.operationPage = async () => page;
   await assert.rejects(library.search('Fixture', {}), { code: 'SITE_ACCESS_DENIED' });

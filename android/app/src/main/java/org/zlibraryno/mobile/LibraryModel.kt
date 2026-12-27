@@ -601,7 +601,7 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
                             401 -> "网站要求登录"
                             403, 517 -> "请在登录页检查网页验证"
                             429 -> "请求受限，请稍后再试"
-                            503 -> "站点暂时不可用，请稍后重试"
+                            503 -> "连接检测返回 503，网页仍可能打开，请在登录页确认"
                             in 300..399 -> "站点有跳转，请在登录页确认"
                             else -> "站点响应异常（HTTP ${it.code}）"
                         }
