@@ -50,7 +50,7 @@ enum class SiteState(val label: String) {
     REVOKED("站点已撤销"), EXPIRED("名单已过期，请更新")
 }
 
-data class SiteList(val version: Long, val expires: LocalDate, val sites: Map<String, String>, val signature: String) {
+data class SiteList(val version: Long, val expires: LocalDate, val sites: Map<String, String>, val signature: String, val updatedAt: String = "日期未知") {
     fun check(input: String, today: LocalDate = LocalDate.now(ZoneOffset.UTC)): SiteState {
         val site = siteAddress(input) ?: return SiteState.INVALID
         if (sites[site] == "revoked") return SiteState.REVOKED
@@ -94,7 +94,12 @@ fun parseRegistry(bytes: ByteArray): SiteList {
         require(originOf(entry.getString("source")) != null)
         sites[origin] = status
     }
-    return SiteList(version, expires, sites, signature)
+    val updatedAt = when {
+        manifest.has("updatedAt") -> LocalDate.parse(manifest.getString("updatedAt")).toString()
+        version == 2L -> "2026-12-27"
+        else -> "日期未知"
+    }
+    return SiteList(version, expires, sites, signature, updatedAt)
 }
 
 internal fun registryBytes(input: InputStream): ByteArray = input.source().buffer().use { source ->

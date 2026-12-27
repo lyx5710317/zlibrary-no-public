@@ -1834,7 +1834,7 @@ function showSiteCheck(result) {
   if (result) {
     const nearExpiry = Date.parse(result.expiresAt) - Date.now() <= 14 * 86400000;
     $('#site-version').textContent = result.version && result.status !== 'demo'
-      ? ['名单 v' + result.version, result.checkedAt && '上次核对 ' + new Date(result.checkedAt).toLocaleString(),
+      ? ['名单更新于 ' + result.updatedAt, result.checkedAt && '上次核对 ' + new Date(result.checkedAt).toLocaleString(),
         nearExpiry && '到期日 ' + result.expiresAt + ' UTC，请更新名单'].filter(Boolean).join(' · ') : '';
     siteChoice.replaceChildren(...(result.alternatives || []).map((url, i) => new Option(i ? url : '推荐 · ' + url, url)));
   }
@@ -1880,7 +1880,7 @@ for (const [button, route] of [[siteCheck, 'site/check'], [siteRegistryRefresh, 
     if (response.active) {
       invalidateSessionStatus();
       await refresh();
-      toast('已检查站点名单 · v' + response.active.version);
+      toast('已检查站点名单 · ' + response.active.updatedAt);
     }
   });
 }

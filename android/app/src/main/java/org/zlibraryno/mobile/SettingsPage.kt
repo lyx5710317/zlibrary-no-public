@@ -104,7 +104,7 @@ private fun BrowserOptions(model: LibraryModel, active: Boolean) {
     TextButton({
         val info = listOf("ZlibraryNo Android " + BuildConfig.VERSION_NAME,
             "Android API " + android.os.Build.VERSION.SDK_INT, "WebView " + (engine ?: "不可用"),
-            "名单 v" + model.registry?.version, model.registry?.check(model.site)?.label.orEmpty(),
+            "名单更新于 " + model.registry?.updatedAt, model.registry?.check(model.site)?.label.orEmpty(),
             "网络 " + model.network, if (model.account == SIGNED_IN) "已登录" else "登录未确认")
         clipboard.setText(androidx.compose.ui.text.AnnotatedString(info.joinToString("\n")))
         model.message("已复制诊断，不含站点、账号或会话")
@@ -152,7 +152,7 @@ fun SettingsPage(model: LibraryModel) {
             if (registry != null) {
                 val last = if (model.sitesChecked > 0) " · 上次核对 " +
                     java.text.DateFormat.getDateTimeInstance(3, 3).format(java.util.Date(model.sitesChecked)) else ""
-                Muted("名单 v" + registry.version + last)
+                Muted("名单更新于 " + registry.updatedAt + last)
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("自动更新名单", Modifier.weight(1f))

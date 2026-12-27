@@ -1,6 +1,6 @@
 // Nothing from an Issue is accepted as a trust decision or fetched as a web address.
 import { sign } from 'node:crypto';
-import { signedRegistry, registryVerificationKey } from '../../src/site-trust.js';
+import { registryDate, signedRegistry, registryVerificationKey } from '../../src/site-trust.js';
 import { siteUrl } from '../../src/utils.js';
 
 export const repo = 'lyx5710317/zlibraryno-sites';
@@ -16,7 +16,7 @@ export function renderList(readme, manifest) {
   if (duplicate !== undefined || parts?.length !== 2 || before.includes(end)) throw Error('README 名单区域标记异常，未发布');
   const sites = manifest.sites.filter(row => row.status === 'verified');
   const lines = [start, '', '## 已核验站点', '',
-    '名单 **v'+manifest.version+'** · 已核验 **'+sites.length+'** 个地址 · 有效期至 **'+manifest.expiresAt+' 00:00 UTC**', ''];
+    '更新日期 **'+registryDate(manifest)+'** · 已核验 **'+sites.length+'** 个地址 · 有效期至 **'+manifest.expiresAt+' 00:00 UTC**', ''];
   if (sites.length) {
     lines.push('| 顺序 | 站点首页 | 最近复核日期 |','| --- | --- | --- |');
     sites.forEach(({origin,reviewedAt}, i)=>{
@@ -73,7 +73,7 @@ export function prepare(current, draft, today = day()) {
   });
   if ([...current.entries.keys()].some(k => !seen.has(k))) throw Error('必须保留历史地址，请改为暂停或撤销');
   if (!sites.length || sites.length > 256) throw Error('名单须包含 1 至 256 条记录');
-  return {version:current.version + 1, expiresAt, sites};
+  return {version:current.version + 1, updatedAt:today, expiresAt, sites};
 }
 
 export function publication(head,manifest,text,readme) {
@@ -81,7 +81,7 @@ export function publication(head,manifest,text,readme) {
     query: 'mutation Publish($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input:$input) { commit { oid } } }',
     variables: {input:{
       branch:{repositoryNameWithOwner:repo,branchName:'main'}, expectedHeadOid:head,
-      message:{headline:'发布经人工审核的站点名单 v'+manifest.version},
+      message:{headline:'发布经人工审核的站点名单 · '+registryDate(manifest)},
       fileChanges:{additions:[['sites.json',text],['README.md',renderList(readme,manifest)]]
         .map(([path,body])=>({path,contents:Buffer.from(body).toString('base64')}))}
     }}

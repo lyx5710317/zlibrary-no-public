@@ -569,9 +569,9 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
                     account = "请重新核验站点"
                 }
                 registryNotice = when {
-                    local != null -> "已核验本地签名文件 · 名单 v${registry?.version}"
-                    previousVersion == registry?.version -> "已在线核验 · 本机已是 v${registry?.version}"
-                    else -> "已在线更新至 v${registry?.version}"
+                    local != null -> "已核验本地签名文件 · 名单更新于 ${registry?.updatedAt}"
+                    previousVersion == registry?.version -> "已在线核验 · 已是最新名单（${registry?.updatedAt}）"
+                    else -> "已在线更新名单（${registry?.updatedAt}）"
                 }
             } catch (e: CancellationException) {
                 throw e

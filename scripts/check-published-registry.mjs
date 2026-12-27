@@ -1,6 +1,6 @@
 // Read-only release check. Do not write remote data to the app's registry cache.
 import { readFile } from 'node:fs/promises';
-import { registryVerificationKey, signedRegistry } from '../src/site-trust.js';
+import { registryDate, registryVerificationKey, signedRegistry } from '../src/site-trust.js';
 
 const filename = 'sites.json';
 const repo = 'lyx5710317/zlibraryno-sites';
@@ -28,7 +28,7 @@ for (const [name, url, headers] of sources) {
     }
     const remote = signedRegistry(Buffer.concat(data).toString('utf8'), registryVerificationKey);
     if (remote.envelope.signature !== local.envelope.signature) throw new Error('远端与本机签名不一致');
-    console.log(`${name} · HTTP 200 · v${remote.version} · ${remote.expiresAt} UTC · 签名一致`);
+    console.log(`${name} · HTTP 200 · ${registryDate(remote.envelope.manifest)} · ${remote.expiresAt} UTC · 签名一致`);
   } catch (error) {
     console.error(`${name} · ${error.message}`);
     process.exitCode = 1;

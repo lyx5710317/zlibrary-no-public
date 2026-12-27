@@ -21,12 +21,20 @@ function normalizeOrigin(value) {
   return origin;
 }
 
+// The first migrated list predates the signed updatedAt field (sites.json commit 74b746c).
+export function registryDate(manifest) {
+  return manifest.updatedAt ?? (manifest.version === 2 ? '2026-12-27' : '日期未知');
+}
+
 export function signedRegistry(text, publicKey) {
   if (Buffer.byteLength(text) > maximumBytes) throw new Error('站点名单过大');
   const { manifest, signature } = JSON.parse(text);
   if (!manifest || typeof signature !== 'string' || !/^[A-Za-z0-9+/]{86}==$/.test(signature)
       || !verify(null, Buffer.from(JSON.stringify(manifest)), publicKey, Buffer.from(signature, 'base64'))) throw new Error('站点名单签名无效');
-  const { version, expiresAt, sites } = manifest;
+  const { version, expiresAt, sites, updatedAt } = manifest;
+  if (updatedAt !== undefined && (typeof updatedAt !== 'string' || !date.test(updatedAt)
+      || !Number.isFinite(Date.parse(updatedAt)) || new Date(updatedAt).toISOString().slice(0,10) !== updatedAt))
+    throw new Error('名单更新日期无效');
   if (!Number.isSafeInteger(version) || version < 1 || typeof expiresAt !== 'string' || !date.test(expiresAt)
       || !Number.isFinite(Date.parse(expiresAt)) || !Array.isArray(sites) || !sites.length || sites.length > 256) throw new Error('站点名单格式无效');
   const entries = new Map();
@@ -88,7 +96,7 @@ export async function createSiteTrust({ dataDir, demo = false, fetchRegistry = f
 
   function inspect(value) {
     const valid = !demo && now() < Date.parse(registry.expiresAt);
-    return { ...classify(value), version: registry.version, expiresAt: registry.expiresAt, checkedAt,
+    return { ...classify(value), version: registry.version, updatedAt: registryDate(registry.envelope.manifest), expiresAt: registry.expiresAt, checkedAt,
       alternatives: valid ? [...registry.entries.values()].filter(s => s.status === 'verified').map(s => s.origin) : [] };
   }
 

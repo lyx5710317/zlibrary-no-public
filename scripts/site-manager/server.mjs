@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
-import { createSiteTrust, signedRegistry, registryVerificationKey } from '../../src/site-trust.js';
+import { registryDate, createSiteTrust, signedRegistry, registryVerificationKey } from '../../src/site-trust.js';
 import { atomicJson } from '../../src/utils.js';
 import { signingKey } from './key.mjs';
 import { prepare, requests, repo, seal, publication } from './review.mjs';
@@ -37,7 +37,7 @@ async function handle(action, input) {
     const [{sha,registry}, saved] = await Promise.all([readList(),readFile(notes,'utf8').catch(e=>{
       if(e.code==='ENOENT')return '{}'; throw e;
     })]);
-    return {sha, manifest:registry.envelope.manifest, notes:JSON.parse(saved)};
+    return {sha, updatedAt:registryDate(registry.envelope.manifest), manifest:registry.envelope.manifest, notes:JSON.parse(saved)};
   }
   if (action === 'requests') {
     const items = await api('issues?state=open&per_page=100',null,true);
@@ -49,7 +49,8 @@ async function handle(action, input) {
     }));
   }
   if (action === 'restore' && /^[0-9a-f]{40}$/.test(input.sha)) {
-    return (await readList(input.sha)).registry.envelope.manifest;
+    const manifest = (await readList(input.sha)).registry.envelope.manifest;
+    return {...manifest, updatedAt:registryDate(manifest)};
   }
   if (action === 'notes') {
     if (typeof input !== 'object' || Array.isArray(input) || Object.values(input).some(s=>typeof s!=='string'||s.length>500))
@@ -85,7 +86,7 @@ async function handle(action, input) {
     const [check, page] = await Promise.all([readList(oid),api('contents/README.md?ref='+oid)]);
     if (check.text !== text || page.content.replace(/\s/g,'') !== payload.variables.input.fileChanges.additions[1].contents)
       throw Error('已提交但回读不一致，请先核对 GitHub');
-    return {version:manifest.version, sha:oid};
+    return {updatedAt:manifest.updatedAt, sha:oid};
   } finally {busy=false;}
 }
 

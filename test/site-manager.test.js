@@ -47,6 +47,8 @@ test('review, sign, publish, revoke and rollback do not leak local metadata',()=
   assert.throws(()=>prepare(active,before,today),/复核/);
   before.sites.at(-1).reviewed=true;
   const revoked=prepare(active,before,today);
+  assert.equal(approved.updatedAt,today);
+  assert.equal(revoked.updatedAt,today);
   assert.equal(revoked.version,base.version+2);
   assert.throws(()=>prepare(active,draft,today),/版本/);
   before.sites.pop();
@@ -96,6 +98,8 @@ test('optional evidence still requires human approval and works with existing ve
   assert.equal(files['sites.json'],text);
   const page=files['README.md'];
   assert.ok(page.startsWith('intro') && page.endsWith('footer') && page.includes(row.origin));
+  assert.ok(page.includes('更新日期 **2027-01-01**'));
+  assert.doesNotMatch(page,/名单 \*\*v\d/);
   assert.equal(renderList(page,manifest),page);
   for (const status of ['paused','revoked']) {
     manifest.sites.at(-1).status=status;

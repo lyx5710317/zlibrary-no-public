@@ -312,7 +312,7 @@ try {
   await page.locator('#site-check').click();
   await page.waitForFunction(() => document.querySelector('#site-check-result').dataset.status === 'demo');
   await page.locator('#site-registry-refresh').click();
-  await page.getByText(/^已检查站点名单 · v\d+$/).waitFor();
+  await page.getByText(/^已检查站点名单 · \d{4}-\d{2}-\d{2}$/).waitFor();
   const advancedBrowser = page.getByText('高级浏览器设置', { exact: true });
   assert.equal(await advancedBrowser.evaluate(summary => summary.parentElement.open), false);
   await advancedBrowser.click();

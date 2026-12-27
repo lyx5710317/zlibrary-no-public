@@ -50,7 +50,7 @@ function add(origin='') {
 }
 function render() {
   $('sites').replaceChildren();
-  $('version').textContent='v'+base.manifest.version+' → v'+(base.manifest.version+1);
+  $('version').textContent='上次更新 '+base.updatedAt;
   rows.forEach((row,i)=>{
     const card=element('article');
     const top=element('div','','row');
@@ -98,7 +98,7 @@ async function load() {
   $('expiry').value=base.manifest.expiresAt;
   resetRows(base.manifest.sites);
   dirty=false;
-  notify('已验证公开名单 v'+base.manifest.version+' · 到期日 '+base.manifest.expiresAt+' UTC');
+  notify('已验证公开名单 · 更新于 '+base.updatedAt+' · 到期日 '+base.manifest.expiresAt+' UTC');
 }
 async function queue() {
   issues=await api('requests');
@@ -144,7 +144,7 @@ handle($('history'),async()=>{
   $('log').replaceChildren();
   for(const item of commits) {
     const el=element('div','','row request');
-    el.append(element('span',item.time.slice(0,10)+' · '+item.summary,'wide'),
+    el.append(element('span',item.time.slice(0,19).replace('T',' ')+' UTC · '+item.sha.slice(0,7),'wide'),
       button('恢复为草稿',async()=>{
         if (!base || !discard()) return;
         const old=await api('restore',{sha:item.sha});
@@ -154,7 +154,7 @@ handle($('history'),async()=>{
         }
         resetRows(list);
         dirty=true;
-        notify('已载入 v'+old.version+' 的地址和状态。请逐条复核变更并确认有效期');
+        notify('已载入 '+old.updatedAt+' 的地址和状态。请逐条复核变更并确认有效期');
       }));
     $('log').append(el);
   }
@@ -164,7 +164,7 @@ const draft=()=>({sha:base.sha,version:base.manifest.version,expiresAt:$('expiry
 handle($('review'),async()=>{
   if (!base) return;
   preview=await api('preview',draft());
-  $('payload').textContent=JSON.stringify(preview,(key,value)=>key==='reviewMethod' && value==='manual'?'维护者人工核验':value,2);
+  $('payload').textContent=JSON.stringify(preview,(key,value)=>key==='version'?undefined:key==='reviewMethod' && value==='manual'?'维护者人工核验':value,2);
   $('preview').showModal();
 });
 handle($('cancel'),()=>$('preview').close());
@@ -175,7 +175,7 @@ handle($('publish'),async()=>{
   const result=await api('publish',{...draft(),confirmed:JSON.stringify(preview)});
   dirty=false;
   await load();
-  notify('已发布并回读验证 v'+result.version+'。请在 GitHub 回复并关闭对应申请。');
+  notify('已发布并回读验证 · 更新于 '+result.updatedAt+'。请在 GitHub 回复并关闭对应申请。');
 });
 window.onbeforeunload=e=>{if(dirty||rows.some(row=>row.noteChanged)){e.preventDefault();e.returnValue=true;}};
 try { await load(); await queue(); } catch(e) { notify(e.message,true); }
