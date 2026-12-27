@@ -2,6 +2,12 @@
 
 ZlibraryNo 是开源电子书管理工具，提供 Windows、macOS 和 Android 验证版。可以批量导入本地书籍、整理书库、通过 WebDAV 同步到手机或 BOOX，也可以搜索第三方站点、导入书单并管理下载队列。Windows x64 版内置离线 PDF OCR、电子书格式转换和 Markdown、JSONL 导出工具。桌面版支持通过本机 MCP 按权限让 Agent 查询书库或处理转换任务。
 
+> **项目来源与致谢**
+>
+> ZlibraryNo 的早期下载引擎源自 [lcyy052/Zlib-downloader-public（Z-Library 本地书房）](https://github.com/lcyy052/Zlib-downloader-public) 的 [`7ab047e` 版本](https://github.com/lcyy052/Zlib-downloader-public/tree/7ab047e6436e9f61d8597823987aa5a6f44ed1f9)。感谢 [lcyy052](https://github.com/lcyy052) 和上游贡献者的开源工作。
+>
+> 本项目在此基础上独立开发了桌面客户端和 Android 应用，扩展了书库同步、格式转换和阅读器传书功能。项目沿用 [MIT 许可证](LICENSE)，保留上游版权声明。其他组件见[第三方依赖说明](THIRD_PARTY_NOTICES.md)。
+
 这是独立的非官方项目。请只获取你有权下载的书籍。
 
 **[桌面 1.1.21 · Android 0.4.3 验证版](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.21)**　2026 年 12 月 26 日
