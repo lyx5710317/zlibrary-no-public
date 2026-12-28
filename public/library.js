@@ -1,3 +1,4 @@
+import { serviceText, tr, locale } from './i18n.js';
 import { bindBookMenus, icon, moreButton } from './ui-controls.js';
 import { conversionOutputFormat, openConversion, supportsBookExport } from './conversion.js';
 import { sendToCalibreNo, supportsCalibreNoHandoff } from './calibreno-handoff.js';
@@ -22,12 +23,12 @@ const bookDetails = document.querySelector('#library-book-details');
 const bookNotice = document.querySelector('#library-book-notice');
 
 const labels = {
-  missing: '文件未找到',
-  unreadable: '暂时无法读取',
-  invalid: '文件格式待核对',
+  missing: tr('文件未找到'),
+  unreadable: tr('暂时无法读取'),
+  invalid: tr('文件格式待核对'),
 };
-const languages = { chinese: '中文', english: '英语', japanese: '日语', french: '法语', german: '德语', spanish: '西班牙语' };
-const libraryDates = new Intl.DateTimeFormat('zh-CN', {
+const languages = { chinese: tr('中文'), english: tr('英语'), japanese: tr('日语'), french: tr('法语'), german: tr('德语'), spanish: tr('西班牙语') };
+const libraryDates = new Intl.DateTimeFormat(locale, {
   year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 });
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, mark => ({
@@ -59,9 +60,9 @@ function notice(message, error = false, target = status) {
 }
 
 function formatLabel(item) {
-  const label = item.format === 'DEMO' ? '演示' : (item.format || '未知');
+  const label = item.format === 'DEMO' ? tr('演示') : (item.format || tr('未知'));
   if (item.source === 'webdav') return label + ' · WebDAV';
-  return item.derivedFrom || item.converted ? label + ' · 转换版' : label;
+  return item.derivedFrom || item.converted ? label + tr(' · 转换版') : label;
 }
 
 function metadata(item) {
@@ -69,10 +70,10 @@ function metadata(item) {
 }
 
 function libraryInfo(item) {
-  const origin = { local: item.mode === 'link' ? '本地关联' : '本地导入', download: '网站下载', webdav: 'WebDAV', conversion: '转换生成' };
+  const origin = { local: item.mode === 'link' ? tr('本地关联') : tr('本地导入'), download: tr('网站下载'), webdav: 'WebDAV', conversion: tr('转换生成') };
   const size = item.bytes && (item.bytes < 1024 ? item.bytes + ' B' : item.bytes < 1048576
     ? Math.ceil(item.bytes / 1024) + ' KB' : (item.bytes / 1048576).toFixed(1) + ' MB');
-  const state = { synced: '上次核对一致', changed: '本地有变化', pending: '同步队列中', failed: '同步失败' };
+  const state = { synced: tr('上次核对一致'), changed: tr('本地有变化'), pending: tr('同步队列中'), failed: tr('同步失败') };
   return [origin[item.source], size, state[item.syncStatus]].filter(Boolean).join(' · ');
 }
 
@@ -87,30 +88,30 @@ function coverArt(item) {
 
 function coverButton(item) {
   const title = escapeHtml(item.title);
-  return `<button type="button" class="library-cover-open" data-library-action="details"
+  return tr`<button type="button" class="library-cover-open" data-library-action="details"
     aria-label="查看《${title}》" title="${title}">${coverArt(item)}</button>`;
 }
 
 function bookActions(item) {
   const bridge = window.desktopLibrary;
-  const actions = [{ action: 'details', label: '查看详情', icon: 'bookopen' }];
+  const actions = [{ action: 'details', label: tr('查看详情'), icon: 'bookopen' }];
   if (item.availability === 'available') {
     actions.push(bridge?.openLibraryFile
-      ? { action: 'open', label: '打开文件', icon: 'bookopen', compact: true }
-      : { action: 'save', label: '保存副本', icon: 'download', compact: true });
+      ? { action: 'open', label: tr('打开文件'), icon: 'bookopen', compact: true }
+      : { action: 'save', label: tr('保存副本'), icon: 'download', compact: true });
     const ko = bridge?.koreader && item.format !== 'DEMO';
-    if (ko) actions.push({ action: 'ko-open', label: '用 KOReader 打开…', icon: 'bookopen' });
-    actions.push({ action: 'transfer', label: '发送到…', icon: 'send', compact: true });
-    if (item.format !== 'DEMO') actions.push({ action: 'webdav', label: '上传到 WebDAV', icon: 'upload' });
-    if (supportsCalibreNoHandoff(item.format)) actions.push({ action: 'calibreno', label: '送到 CalibreNo', icon: 'send' });
-    if (ko) actions.push({ action: 'ko-records', label: 'KOReader 阅读记录', icon: 'bookopen' });
-    if (conversionOutputFormat(item.format)) actions.push({ action: 'convert', label: '转换…', icon: 'replace' });
-    if (supportsBookExport(item.format)) actions.push({ action: 'export', label: '导出…', icon: 'upload' });
-    if (bridge?.revealLibraryFile) actions.push({ action: 'reveal', label: '打开所在目录', icon: 'folder' });
+    if (ko) actions.push({ action: 'ko-open', label: tr('用 KOReader 打开…'), icon: 'bookopen' });
+    actions.push({ action: 'transfer', label: tr('发送到…'), icon: 'send', compact: true });
+    if (item.format !== 'DEMO') actions.push({ action: 'webdav', label: tr('上传到 WebDAV'), icon: 'upload' });
+    if (supportsCalibreNoHandoff(item.format)) actions.push({ action: 'calibreno', label: tr('送到 CalibreNo'), icon: 'send' });
+    if (ko) actions.push({ action: 'ko-records', label: tr('KOReader 阅读记录'), icon: 'bookopen' });
+    if (conversionOutputFormat(item.format)) actions.push({ action: 'convert', label: tr('转换…'), icon: 'replace' });
+    if (supportsBookExport(item.format)) actions.push({ action: 'export', label: tr('导出…'), icon: 'upload' });
+    if (bridge?.revealLibraryFile) actions.push({ action: 'reveal', label: tr('打开所在目录'), icon: 'folder' });
   } else if (item.canRelink && bridge?.relinkLibraryFile) {
-    actions.push({ action: 'relink', label: '重新关联', icon: 'folder', compact: true });
+    actions.push({ action: 'relink', label: tr('重新关联'), icon: 'folder', compact: true });
   }
-  actions.push({ action: 'remove', label: '移出书库', icon: 'trash' });
+  actions.push({ action: 'remove', label: tr('移出书库'), icon: 'trash' });
   return actions;
 }
 
@@ -125,7 +126,7 @@ function fileActions(item, compact = false) {
 }
 
 function bookMenu(item) {
-  return moreButton('《' + escapeHtml(item.title) + '》的更多操作');
+  return moreButton('《' + escapeHtml(item.title) + tr('》的更多操作'));
 }
 
 function availability(item) {
@@ -140,14 +141,14 @@ function bookHeading(item) {
 
 function bookTime(value, estimated = false) {
   const time = typeof value === 'string' ? Date.parse(value) : NaN;
-  if (!Number.isFinite(time)) return '未记录';
-  return `<time datetime="${new Date(time).toISOString()}">${libraryDates.format(time)}</time>${estimated ? '（约）' : ''}`;
+  if (!Number.isFinite(time)) return tr('未记录');
+  return `<time datetime="${new Date(time).toISOString()}">${libraryDates.format(time)}</time>${estimated ? tr('（约）') : ''}`;
 }
 
 function row(item) {
   const details = metadata(item);
   const filename = escapeHtml(item.filename);
-  return `<article class="library-row" data-library-id="${escapeHtml(item.id)}">
+  return tr`<article class="library-row" data-library-id="${escapeHtml(item.id)}">
     ${coverButton(item)}<div class="library-book">${bookHeading(item)}
     ${details ? `<p title="${details}">${details}</p>` : ''}<p title="${filename}">${filename}</p>
     <p>${escapeHtml(libraryInfo(item))}</p>
@@ -174,7 +175,7 @@ const layouts = { cover: coverTile, grid: gridCard, list: row };
 
 function renderBooks() {
   const emptyMessage = ['query', 'format', 'source', 'version', 'language', 'availability', 'syncStatus'].some(key => criteria[key])
-    ? '没有符合条件的书籍' : '下载或导入的书籍会显示在这里';
+    ? tr('没有符合条件的书籍') : tr('下载或导入的书籍会显示在这里');
   results.dataset.display = layout;
   results.innerHTML = items.length ? items.map(layouts[layout]).join('') : `<p class="empty-inline">${emptyMessage}</p>`;
   renderChoices(items);
@@ -207,10 +208,10 @@ function saveLayout(nextLayout) {
       method: 'POST', headers: { 'content-type': 'application/json', 'x-local-client': '1' },
       body: JSON.stringify({ layout: nextLayout }),
     });
-    if (!response.ok) throw new Error('暂时无法保存书库显示方式');
+    if (!response.ok) throw new Error(tr('暂时无法保存书库显示方式'));
     savedLayout = nextLayout;
   }).catch(() => {
-    if (revision === layoutRevision) notice('暂时无法保存书库显示方式。', true);
+    if (revision === layoutRevision) notice(tr('暂时无法保存书库显示方式。'), true);
   });
 }
 
@@ -218,20 +219,20 @@ function renderDetails(item) {
   detailBook = item;
   const details = metadata(item);
   bookDetails.dataset.libraryId = item.id;
-  bookDetails.innerHTML = `<div class="library-book-summary">${coverArt(item)}<div class="library-book">
+  bookDetails.innerHTML = tr`<div class="library-book-summary">${coverArt(item)}<div class="library-book">
     <h2 id="library-book-title">${escapeHtml(item.title)}</h2>
     ${details ? `<p>${details}</p>` : ''}<p>${escapeHtml(item.filename)}</p>
     <p>${escapeHtml([item.publisher, item.isbn && 'ISBN ' + item.isbn].filter(Boolean).join(' · '))}</p>
     <p>${escapeHtml(libraryInfo(item))}</p>
     <p>添加时间 ${bookTime(item.addedAt, item.addedAtEstimated)}</p>
-    ${item.downloadedAt ? '<p>下载时间 ' + bookTime(item.downloadedAt) + '</p>' : ''}
-    ${item.openedAt ? '<p>最近打开 ' + bookTime(item.openedAt) + '</p>' : ''}
+    ${item.downloadedAt ? tr('<p>下载时间 ') + bookTime(item.downloadedAt) + '</p>' : ''}
+    ${item.openedAt ? tr('<p>最近打开 ') + bookTime(item.openedAt) + '</p>' : ''}
     <span class="format-tag" data-format="${escapeHtml(item.format)}">${escapeHtml(formatLabel(item))}</span>${availability(item)}</div></div>${fileActions(item)}`;
   if (item.editions?.length) {
     const editions = document.createElement('div');
     editions.className = 'library-editions';
-    editions.textContent = item.moreEditions ? '关联或相近版本' : '关联或相近版本 · ' + item.editions.length + ' 本';
-    const links = item.moreEditions ? [...item.editions, { id: item.id, filename: '查看全部版本…' }] : item.editions;
+    editions.textContent = item.moreEditions ? tr('关联或相近版本') : tr('关联或相近版本 · ') + item.editions.length + tr(' 本');
+    const links = item.moreEditions ? [...item.editions, { id: item.id, filename: tr('查看全部版本…') }] : item.editions;
     for (const edition of links) {
       const button = document.createElement('button');
       button.className = 'text-button';
@@ -241,9 +242,9 @@ function renderDetails(item) {
         try {
           const response = await fetch('/api/library?' + new URLSearchParams({ bookId: edition.id }));
           const result = await response.json();
-          if (!response.ok || result.items?.[0]?.id !== edition.id) throw new Error('找不到对应版本。');
+          if (!response.ok || result.items?.[0]?.id !== edition.id) throw new Error(tr('找不到对应版本。'));
           if (detailBook === item && bookDialog.open) renderDetails(result.items[0]);
-        } catch (error) { notice(error.message, true, bookNotice); }
+        } catch (error) { notice(serviceText(error.message), true, bookNotice); }
       };
       editions.append(button);
     }
@@ -267,20 +268,20 @@ async function loadLibrary(target = requestedPage, feedback = '') {
     const response = await fetch('/api/library?' + search, { signal: AbortSignal.any([current.signal, AbortSignal.timeout(timeout)]) });
     const data = await response.json();
     if (request !== current || current.signal.aborted) return;
-    if (!response.ok || !Array.isArray(data.items)) throw new Error(data.error || '暂时无法读取本地书库');
+    if (!response.ok || !Array.isArray(data.items)) throw new Error(serviceText(data.error) || tr('暂时无法读取本地书库'));
     page = requestedPage = data.page;
     pageCount = data.pages;
-    title.textContent = data.total + ' 本';
+    title.textContent = tr`${data.total} 本`;
     items = data.items;
     updateLanguages(data.languages);
     renderBooks();
     const openBook = bookDialog.open && items.find(item => item.id === bookDetails.dataset.libraryId);
     if (openBook) renderDetails(openBook);
     pagination.hidden = pageCount <= 1;
-    pageLabel.textContent = '第 ' + page + ' / ' + pageCount + ' 页';
-    notice([feedback, data.warning].filter(Boolean).join(' '));
+    pageLabel.textContent = tr`第 ${page} / ${pageCount} 页`;
+    notice([feedback, serviceText(data.warning)].filter(Boolean).join(' '));
   } catch (error) {
-    if (request === current && !current.signal.aborted) notice(error.message, true);
+    if (request === current && !current.signal.aborted) notice(serviceText(error.message), true);
   } finally {
     if (request === current) {
       results.removeAttribute('aria-busy');
@@ -356,7 +357,7 @@ function showKORecords(book) {
   function point(value) {
     compared = value;
     const p = value?.point;
-    current.textContent = value ? '网盘续读 · ' + (p ? [p.percent + '%', p.label].filter(Boolean).join(' · ') : '未设置') : '';
+    current.textContent = value ? tr('网盘续读 · ') + (p ? [p.percent + '%', p.label].filter(Boolean).join(' · ') : tr('未设置')) : '';
     publishRow.hidden = !value || !percent.options.length;
     updatePublish();
   }
@@ -371,31 +372,31 @@ function showKORecords(book) {
     busy(true);
     try {
       const saved = await window.desktopLibrary.koreader('export-markdown', book.id, { digest });
-      if (saved && load.onclick === choose) message('已导出 Markdown。');
-    } catch (error) { if (load.onclick === choose) message(error.message, true); }
+      if (saved && load.onclick === choose) message(tr('已导出 Markdown。'));
+    } catch (error) { if (load.onclick === choose) message(serviceText(error.message), true); }
     finally { if (load.onclick === choose) busy(false); }
   };
   async function exchange(action, extra = {}) {
     busy(true);
-    message('正在同步…');
+    message(tr('正在同步…'));
     try {
       const result = await window.desktopLibrary.koreader('exchange', book.id, { scope, digest, action, ...extra });
       if (load.onclick !== choose || !panel.open || !result) return;
       if (action === 'auto') {
         auto.checked = result.auto;
-        message(result.auto ? '已开启自动合并。' : '已关闭自动合并。');
+        message(result.auto ? tr('已开启自动合并。') : tr('已关闭自动合并。'));
         if (result.auto) await exchange('sync', { automatic: true });
         return;
       }
       if (result.data) render(result.data);
       point(result.position);
-      message(action === 'publish' ? '网盘进度已更新。' : action === 'read'
-        ? '已读取，未上传。' : result.sent ? '已双向合并。' : '记录已一致。');
+      message(action === 'publish' ? tr('网盘进度已更新。') : action === 'read'
+        ? tr('已读取，未上传。') : result.sent ? tr('已双向合并。') : tr('记录已一致。'));
     } catch (error) {
       if (load.onclick !== choose) return;
       if (action === 'auto') auto.checked = !extra.enabled;
       point(null);
-      message(error.message, true);
+      message(serviceText(error.message), true);
     } finally { if (load.onclick === choose) busy(false); }
   }
   sync.hidden = true;
@@ -410,8 +411,8 @@ function showKORecords(book) {
     const value = Number(percent.value);
     if (!compared || !percent.options.length) return;
     if (compared.point?.percent === value) return;
-    if (confirm('将网盘续读位置' + (compared.point ? '从 ' + compared.point.percent + '% ' : '') +
-      '设为 ' + value + '%？采用后按百分比定位。')) {
+    if (confirm(tr('将网盘续读位置') + (compared.point ? tr('从 ') + compared.point.percent + '% ' : '') +
+      tr('设为 ') + value + tr('%？采用后按百分比定位。'))) {
       void exchange('publish', { percent: value, compared });
     }
   };
@@ -420,7 +421,7 @@ function showKORecords(book) {
   panel.showModal();
   async function refresh(action) {
     const previous = summary.textContent;
-    summary.textContent = '正在核对原书…';
+    summary.textContent = tr('正在核对原书…');
     message();
     busy(true);
     try {
@@ -433,14 +434,14 @@ function showKORecords(book) {
       panel.querySelector('#ko-server').textContent = result.target?.label || '';
       auto.checked = result.auto;
       if (action === 'records') reload.hidden = !result.linked;
-      message(result.message, result.failed);
+      message(serviceText(result.message), result.failed);
       render(result.data);
       point(null);
       if (scope && result.auto && !result.failed) await exchange('sync', { automatic: true });
     } catch (error) {
       if (load.onclick === choose) {
         summary.textContent = previous;
-        message(error.message, true);
+        message(serviceText(error.message), true);
       }
     }
     finally { if (load.onclick === choose) busy(false); }
@@ -450,14 +451,14 @@ function showKORecords(book) {
       const selected = percent.value;
       percent.replaceChildren(...data.progress.map(p => new Option(p + '%', p)));
       if (selected && data.progress.includes(Number(selected))) percent.value = selected;
-      summary.textContent = data.notes.length + ' 条记录';
+      summary.textContent = data.notes.length + tr(' 条记录');
       if (data.progress.length) {
         const history = data.progress.map(p => p + '%').join(' / ');
-        if (data.progress.length <= 3) summary.append(' · 进度 ' + history);
+        if (data.progress.length <= 3) summary.append(tr(' · 进度 ') + history);
         else {
           const details = document.createElement('details');
           const heading = document.createElement('summary');
-          heading.textContent = '历史进度 ' + data.progress.length + ' 项';
+          heading.textContent = tr('历史进度 ') + data.progress.length + tr(' 项');
           details.append(heading, history);
           summary.append(details);
         }
@@ -472,7 +473,7 @@ function showKORecords(book) {
           line.className = 'ko-location';
           const kind = document.createElement('span');
           kind.textContent = item.kind;
-          line.append(kind, [item.chapter, item.page && '页 ' + item.page, item.time].filter(Boolean).join(' · '));
+          line.append(kind, [item.chapter, item.page && tr('页 ') + item.page, item.time].filter(Boolean).join(' · '));
           row.append(line);
           if (item.text) {
             const quote = document.createElement('div');
@@ -482,7 +483,7 @@ function showKORecords(book) {
           if (item.note) {
             const note = document.createElement('div');
             note.className = 'ko-comment';
-            note.textContent = '笔记 · ' + item.note;
+            note.textContent = tr('笔记 · ') + item.note;
             row.append(note);
           }
           notes.append(row);
@@ -491,7 +492,7 @@ function showKORecords(book) {
         if (index < data.notes.length) {
           const button = document.createElement('button');
           button.className = 'text-button';
-          button.textContent = '显示更多';
+          button.textContent = tr('显示更多');
           button.onclick = () => { button.remove(); more(); };
           notes.append(button);
         }
@@ -515,20 +516,20 @@ async function runBookAction(action, book, button, insideDialog = false) {
     button.disabled = true;
     try {
       await window.desktopLibrary.koreader('open', id);
-    } catch (error) { notice(error.message, true, target); }
+    } catch (error) { notice(serviceText(error.message), true, target); }
     finally { button.disabled = false; }
     return;
   }
   if (action === 'webdav') {
     const target = insideDialog ? bookNotice : status;
     button.disabled = true;
-    notice('正在提交 WebDAV 上传任务…', false, target);
+    notice(tr('正在提交 WebDAV 上传任务…'), false, target);
     target.dataset.webdav = id;
     try {
       await uploadToWebdav(id);
-      if (target.dataset.webdav === id) target.textContent = '已加入 WebDAV 上传队列，可在「设置 → 同步」查看进度。';
+      if (target.dataset.webdav === id) target.textContent = tr('已加入 WebDAV 上传队列，可在「设置 → 同步」查看进度。');
     } catch (error) {
-      if (target.dataset.webdav === id) notice(error.message, true, target);
+      if (target.dataset.webdav === id) notice(serviceText(error.message), true, target);
     }
     finally { button.disabled = false; }
     return;
@@ -562,9 +563,9 @@ async function runBookAction(action, book, button, insideDialog = false) {
   try {
     if (action === 'relink') {
       if (await bridge.relinkLibraryFile(id)) {
-        await loadLibrary(undefined, insideDialog ? '' : '已重新关联文件');
+        await loadLibrary(undefined, insideDialog ? '' : tr('已重新关联文件'));
         if (insideDialog && bookDialog.open) {
-          notice('已重新关联文件', false, bookNotice);
+          notice(tr('已重新关联文件'), false, bookNotice);
           bookDetails.querySelector('button')?.focus();
         } else {
           results.querySelector('[data-library-id="' + CSS.escape(id) + '"] button')?.focus();
@@ -576,10 +577,10 @@ async function runBookAction(action, book, button, insideDialog = false) {
       ? await bridge.openLibraryFile(id) : await bridge.revealLibraryFile(id);
     if (!opened) {
       await loadLibrary();
-      notice('无法打开此文件，请确认文件仍在原位置。', true, messageTarget);
+      notice(tr('无法打开此文件，请确认文件仍在原位置。'), true, messageTarget);
     }
   } catch (error) {
-    notice(error.message || '无法完成文件操作', true, messageTarget);
+    notice(serviceText(error.message) || tr('无法完成文件操作'), true, messageTarget);
   } finally {
     button.disabled = false;
   }
@@ -646,9 +647,9 @@ window.addEventListener('webdav:update', ({ detail: job }) => {
   if (job.direction !== 'upload') return;
   for (const target of [status, bookNotice]) {
     if (target.dataset.webdav !== job.libraryId) continue;
-    if (job.status === 'failed') notice(job.message, true, target);
-    else if (job.status === 'paused' || job.status === 'cancelled') notice(job.status === 'paused' ? '已暂停上传。' : '已取消上传。', false, target);
-    else if (target === bookNotice) notice((job.status === 'skipped' ? 'WebDAV 已有相同文件。' : '已上传到 WebDAV。') + (job.message || ''), false, target);
+    if (job.status === 'failed') notice(serviceText(job.message), true, target);
+    else if (job.status === 'paused' || job.status === 'cancelled') notice(job.status === 'paused' ? tr('已暂停上传。') : tr('已取消上传。'), false, target);
+    else if (target === bookNotice) notice((job.status === 'skipped' ? tr('WebDAV 已有相同文件。') : tr('已上传到 WebDAV。')) + (serviceText(job.message) || ''), false, target);
     else notice('');
   }
 });

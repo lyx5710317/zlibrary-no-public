@@ -1,3 +1,4 @@
+import { serviceText, tr, locale } from './i18n.js';
 import { mcpClients, configurationText } from './mcp-clients.js';
 import { setupMcpLog } from './mcp-log.js';
 import { openConversionTask } from './conversion.js';
@@ -56,31 +57,31 @@ const jupiterModelDownloadLabel = jupiterModelDownload.querySelector('span');
 const jupiterModelActions = modelPanel.querySelector('#jupiter-model-actions');
 const jupiterModelPause = modelPanel.querySelector('#jupiter-model-pause');
 const jupiterModelRemove = modelPanel.querySelector('#jupiter-model-remove');
-const megabytes = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 });
-const mcpTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium' });
+const megabytes = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
+const mcpTime = new Intl.DateTimeFormat(locale, { dateStyle: 'short', timeStyle: 'medium' });
 const mcpToolLabels = new Map([
-  ['get_app_capabilities', '查看可用功能'], ['search_library', '查询书库'], ['get_library_book', '查看书籍详情'],
-  ['preview_conversion', '提交试转'], ['submit_conversion', '提交转换'], ['cancel_conversion', '请求取消转换'],
-  ['get_conversion_job', '查询转换任务'], ['list_conversion_jobs', '查找转换任务'],
-  ['get_pdf_workspace', '查看 PDF 工作区'], ['get_pdf_page_text', '读取 PDF 页文字'],
-  ['rerun_pdf_pages', '重新识别 PDF 页'], ['apply_pdf_page_joins', '应用 PDF 合段'],
-  ['rebuild_pdf_epub', '重新生成 EPUB'], ['enhance_pdf_pages_with_api', '用 API 整理 PDF'],
-  ['list_download_jobs', '查找下载任务'], ['get_download_job', '查询下载任务'],
-  ['search_source_books', '联网找书'], ['get_source_search', '查看版本候选'], ['enqueue_download', '提交下载'],
-  ['list_calibreno_handoffs', '查看发送记录'], ['get_calibreno_handoff', '查询发送或回执'], ['send_to_calibreno', '发送到 CalibreNo'],
+  ['get_app_capabilities', tr('查看可用功能')], ['search_library', tr('查询书库')], ['get_library_book', tr('查看书籍详情')],
+  ['preview_conversion', tr('提交试转')], ['submit_conversion', tr('提交转换')], ['cancel_conversion', tr('请求取消转换')],
+  ['get_conversion_job', tr('查询转换任务')], ['list_conversion_jobs', tr('查找转换任务')],
+  ['get_pdf_workspace', tr('查看 PDF 工作区')], ['get_pdf_page_text', tr('读取 PDF 页文字')],
+  ['rerun_pdf_pages', tr('重新识别 PDF 页')], ['apply_pdf_page_joins', tr('应用 PDF 合段')],
+  ['rebuild_pdf_epub', tr('重新生成 EPUB')], ['enhance_pdf_pages_with_api', tr('用 API 整理 PDF')],
+  ['list_download_jobs', tr('查找下载任务')], ['get_download_job', tr('查询下载任务')],
+  ['search_source_books', tr('联网找书')], ['get_source_search', tr('查看版本候选')], ['enqueue_download', tr('提交下载')],
+  ['list_calibreno_handoffs', tr('查看发送记录')], ['get_calibreno_handoff', tr('查询发送或回执')], ['send_to_calibreno', tr('发送到 CalibreNo')],
 ]);
-const mcpOutcomes = new Map([['succeeded', '调用成功'], ['failed', '调用失败'], ['denied', '权限不足']]);
+const mcpOutcomes = new Map([['succeeded', tr('调用成功')], ['failed', tr('调用失败')], ['denied', tr('权限不足')]]);
 const conversionStatuses = new Map([
-  ['queued', '任务排队中'], ['running', '任务运行中'], ['completed', '任务已完成'],
-  ['failed', '任务失败'], ['cancelled', '任务已取消'], ['interrupted', '任务已中断'],
-  ['paused', '任务已暂停'],
+  ['queued', tr('任务排队中')], ['running', tr('任务运行中')], ['completed', tr('任务已完成')],
+  ['failed', tr('任务失败')], ['cancelled', tr('任务已取消')], ['interrupted', tr('任务已中断')],
+  ['paused', tr('任务已暂停')],
 ]);
 const handoffStatuses = new Map([
-  ['sending', '正在发送'], ['published', '已送达待整理'], ['waiting', '待入库'], ['added', '已入库'],
-  ['duplicate', '已存在'], ['review', '待复核'], ['failed', '处理失败'],
+  ['sending', tr('正在发送')], ['published', tr('已送达待整理')], ['waiting', tr('待入库')], ['added', tr('已入库')],
+  ['duplicate', tr('已存在')], ['review', tr('待复核')], ['failed', tr('处理失败')],
 ]);
 const mcpGroupIcons = { library: 'bookopen', conversion: 'replace', download: 'download', handoff: 'send' };
-const mcpAccessLabels = { available: '已授权', permission: '未授权', disabled: '暂不可用' };
+const mcpAccessLabels = { available: tr('已授权'), permission: tr('未授权'), disabled: tr('暂不可用') };
 let mcp;
 let mcpClientType = 'mcpServers';
 let jupiterModel, jupiterModelRead, jupiterModelTimer, jupiterModelAction;
@@ -101,7 +102,7 @@ async function request(url, payload, signal) {
     method: 'POST', headers: { 'content-type': 'application/json', 'x-local-client': '1' }, body: JSON.stringify(payload), signal: deadline,
   });
   const data = await result.json().catch(() => null);
-  if (!result.ok || !data) throw new Error(data?.error || '暂时无法连接本地服务。');
+  if (!result.ok || !data) throw new Error(serviceText(data?.error) || tr('暂时无法连接本地服务。'));
   return data;
 }
 
@@ -117,19 +118,19 @@ function renderToolCatalog() {
   const signature = JSON.stringify(catalog ?? null);
   if (signature === catalogSignature) return;
   catalogSignature = signature;
-  mcpToolCount.textContent = catalog ? `Agent 可用 ${catalog.availableCount}/${catalog.totalCount}` : '等待工具目录';
+  mcpToolCount.textContent = catalog ? tr`Agent 可用 ${catalog.availableCount}/${catalog.totalCount}` : tr('等待工具目录');
   mcpToolGroups.replaceChildren();
   for (const group of catalog?.groups ?? []) {
     const title = document.createElement('h4');
     title.id = `mcp-tool-group-${group.id}`;
-    title.textContent = group.label;
+    title.textContent = tr(group.label);
     const shell = document.createElement('div');
     shell.className = 'mcp-table-shell';
     const table = document.createElement('table');
     table.className = 'mcp-table mcp-tool-table';
     table.setAttribute('aria-labelledby', title.id);
     const head = table.createTHead().insertRow();
-    for (const title of ['工具名', '用途', '授权状态']) tableCell(head, 'th', title).scope = 'col';
+    for (const title of [tr('工具名'), tr('用途'), tr('授权状态')]) tableCell(head, 'th', title).scope = 'col';
     const body = table.createTBody();
     for (const tool of group.tools) {
       const row = body.insertRow();
@@ -147,15 +148,15 @@ function renderToolCatalog() {
       const code = document.createElement('code');
       code.textContent = tool.name;
       name.append(icon, code);
-      tableCell(row, 'td', tool.description);
+      tableCell(row, 'td', tr(tool.description));
       const access = tableCell(row, 'td');
       const status = document.createElement('span');
       status.className = 'mcp-access-status';
-      status.textContent = mcpAccessLabels[tool.status] || '状态待确认';
+      status.textContent = mcpAccessLabels[tool.status] || tr('状态待确认');
       access.append(status);
       for (const option of tool.options ?? []) {
         const scope = document.createElement('small');
-        scope.textContent = `${option.label} · ${mcpAccessLabels[option.status] || '状态待确认'}`;
+        scope.textContent = `${tr(option.label)} · ${mcpAccessLabels[option.status] || tr('状态待确认')}`;
         access.append(scope);
       }
     }
@@ -172,7 +173,7 @@ const mcpClientRows = Object.entries(mcpClients).map(([type, client]) => {
   const actions = tableCell(row, 'td');
   const buttons = document.createElement('div');
   buttons.className = 'settings-actions mcp-client-actions';
-  const configure = tableCell(buttons, 'button', '查看配置');
+  const configure = tableCell(buttons, 'button', tr('查看配置'));
   configure.type = 'button';
   configure.className = 'button small mcp-client-configure';
   configure.setAttribute('aria-controls', 'mcp-setup');
@@ -181,13 +182,13 @@ const mcpClientRows = Object.entries(mcpClients).map(([type, client]) => {
     renderConfiguration();
     mcpSetup.scrollIntoView({ block: 'nearest' });
   });
-  const copy = tableCell(buttons, 'button', '复制配置');
+  const copy = tableCell(buttons, 'button', tr('复制配置'));
   copy.type = 'button';
   copy.className = 'button small mcp-client-copy';
   copy.addEventListener('click', () => {
     mcpClientType = type;
     renderConfiguration();
-    void copyMcpText(mcpConfig, ` ${client.name} 配置`);
+    void copyMcpText(mcpConfig, tr` ${client.name} 配置`);
   });
   actions.append(buttons);
   return { type, configure, copy };
@@ -197,7 +198,7 @@ function renderConfiguration() {
   const server = mcp?.ready && mcp.configuration?.mcpServers?.zlibrary;
   const client = mcpClients[mcpClientType];
   const hint = client.hint + (server && mcpClientType === 'trae-cn' && /\s/u.test(server.command)
-    ? ' TRAE 的本地命令路径要求无空格，请使用安装路径无空格的桌面版配置。' : '');
+    ? tr(' TRAE 的本地命令路径要求无空格，请使用安装路径无空格的桌面版配置。') : '');
   mcpClientConfigTitle.textContent = client.name;
   mcpClientHint.textContent = hint;
   mcpClientHint.hidden = !hint;
@@ -216,15 +217,15 @@ function renderConfiguration() {
 function renderSamples() {
   const { libraryRead, taskRead, previewText, conversionWrite, downloadRead, handoffRead, sourceSearch, downloadWrite, handoffWrite } = mcp?.permissions || {};
   const prompts = {
-    capabilities: '请调用 ZlibraryNo 的 get_app_capabilities 工具，告诉我当前可以使用哪些书库和转换操作。',
-    search: libraryRead && '请在我的 ZlibraryNo 书库查找《论语》，列出匹配的书名、作者和格式。',
-    workflow: libraryRead && taskRead && conversionWrite && ('请在我的 ZlibraryNo 书库查找《论语》的 PDF。找到后按本地规则试转第 2 到 4 页，'
-      + (previewText ? '读出试转摘要，' : '告诉我任务状态和桌面上的查看位置，') + '等我确认后再转全书。'),
-    history: taskRead && '请找出 ZlibraryNo 最近的转换任务，告诉我书名、当前进度和桌面队列中的任务编号。任务完成后告诉我输出结果在哪里。',
-    'delivery-status': (downloadRead || handoffRead) && ['请在 ZlibraryNo 查询', downloadRead ? '最近的下载任务' : '',
-      downloadRead && handoffRead ? '和' : '', handoffRead ? 'CalibreNo 发送及入库回执' : '', '，告诉我当前状态。'].join(''),
+    capabilities: tr('请调用 ZlibraryNo 的 get_app_capabilities 工具，告诉我当前可以使用哪些书库和转换操作。'),
+    search: libraryRead && tr('请在我的 ZlibraryNo 书库查找《论语》，列出匹配的书名、作者和格式。'),
+    workflow: libraryRead && taskRead && conversionWrite && (tr('请在我的 ZlibraryNo 书库查找《论语》的 PDF。找到后按本地规则试转第 2 到 4 页，')
+      + (previewText ? tr('读出试转摘要，') : tr('告诉我任务状态和桌面上的查看位置，')) + tr('等我确认后再转全书。')),
+    history: taskRead && tr('请找出 ZlibraryNo 最近的转换任务，告诉我书名、当前进度和桌面队列中的任务编号。任务完成后告诉我输出结果在哪里。'),
+    'delivery-status': (downloadRead || handoffRead) && [tr('请在 ZlibraryNo 查询'), downloadRead ? tr('最近的下载任务') : '',
+      downloadRead && handoffRead ? tr('和') : '', handoffRead ? tr('CalibreNo 发送及入库回执') : '', tr('，告诉我当前状态。')].join(''),
     'delivery-workflow': sourceSearch && downloadRead && downloadWrite && handoffRead && handoffWrite
-      && '请在 ZlibraryNo 查找《论语》的中文 EPUB，列出可用版本供我选择。等我选定后再下载并发送到 CalibreNo，回报发送和入库状态。',
+      && tr('请在 ZlibraryNo 查找《论语》的中文 EPUB，列出可用版本供我选择。等我选定后再下载并发送到 CalibreNo，回报发送和入库状态。'),
   };
   for (const option of mcpSampleType.options) option.disabled = !prompts[option.value];
   if (!prompts[mcpSampleType.value]) mcpSampleType.value = 'capabilities';
@@ -256,7 +257,7 @@ function checkedTime(value) {
   return Number.isFinite(date.getTime()) ? ` · ${mcpTime.format(date)}` : '';
 }
 
-const agentName = entry => entry.clientName || '未识别客户端';
+const agentName = entry => entry.clientName || tr('未识别客户端');
 const taskState = entry => handoffStatuses.get(entry.handoffState) || conversionStatuses.get(entry.taskStatus);
 const mcpLog = setupMcpLog({
   request, labels: mcpToolLabels, locate: locateMcpActivity, taskState,
@@ -271,8 +272,8 @@ function activityLabel(entry) {
 
 function activityOutcome(entry) {
   if (entry.outcome === 'succeeded') {
-    if (entry.tool === 'enqueue_download' && entry.taskStatus === 'queued') return '已加入下载队列';
-    if (entry.tool === 'submit_conversion' && entry.taskStatus === 'queued') return '已加入转换队列';
+    if (entry.tool === 'enqueue_download' && entry.taskStatus === 'queued') return tr('已加入下载队列');
+    if (entry.tool === 'submit_conversion' && entry.taskStatus === 'queued') return tr('已加入转换队列');
   }
   return mcpOutcomes.get(entry.outcome);
 }
@@ -308,7 +309,7 @@ function renderMcpCallList(list, entries, compact = false) {
       const locate = document.createElement('button');
       locate.type = 'button';
       locate.className = 'button small';
-      locate.textContent = entry.taskId ? '定位任务' : entry.handoffId || entry.handoffAttemptId ? '查看回执' : '定位下载';
+      locate.textContent = entry.taskId ? tr('定位任务') : entry.handoffId || entry.handoffAttemptId ? tr('查看回执') : tr('定位下载');
       locate.addEventListener('click', () => locateMcpActivity(entry));
       row.append(locate);
     }
@@ -328,7 +329,7 @@ function avatar(name) {
 function updateElapsed() {
   for (const label of mcpRunning.querySelectorAll('time')) {
     const seconds = Math.max(0, Math.floor((Date.now() - Date.parse(label.dateTime)) / 1000));
-    label.textContent = '已用 ' + seconds + ' 秒';
+    label.textContent = tr('已用 ') + seconds + tr(' 秒');
   }
 }
 
@@ -343,11 +344,11 @@ function renderMcpActivity() {
   const agents = !activityUnavailable && activity?.ready ? activity.agents ?? [] : [];
   const busy = activeCalls.length > 0;
   const names = [...new Set(busy ? activeCalls.map(agentName) : agents.filter(agent => agent.connected).map(agentName))];
-  const who = names.length === 1 ? names[0] : names.length + ' 个 Agent';
-  const error = activityUnavailable || activity?.error || (activity?.enabled && !activity.ready);
+  const who = names.length === 1 ? names[0] : names.length + tr(' 个 Agent');
+  const error = activityUnavailable || serviceText(activity?.error) || (activity?.enabled && !activity.ready);
   const state = error ? 'error' : busy ? 'working' : names.length ? 'connected' : activity?.ready ? 'waiting' : 'off';
-  const status = { error: 'MCP 连接异常', working: who + ' 正在操作', connected: who + ' 已连接',
-    waiting: 'MCP 等待连接', off: 'MCP 已关闭' }[state];
+  const status = { error: tr('MCP 连接异常'), working: who + tr(' 正在操作'), connected: who + tr(' 已连接'),
+    waiting: tr('MCP 等待连接'), off: tr('MCP 已关闭') }[state];
   mcpActivityButton.hidden = !activity?.available;
   mcpShowActivity.disabled = !(activity?.available || mcp?.available);
   mcpActivityButton.dataset.active = String(busy);
@@ -366,7 +367,7 @@ function renderMcpActivity() {
   if (!mcpPopover.matches(':popover-open')) return;
   const catalog = mcp?.ready && mcp.toolCatalog;
   const summary = !error && activity?.ready && catalog
-    ? '运行中 · 已授权 ' + catalog.availableCount + '/' + catalog.totalCount + ' 个工具' : status;
+    ? tr('运行中 · 已授权 ') + catalog.availableCount + '/' + catalog.totalCount + tr(' 个工具') : status;
   if (mcpPopoverStatus.textContent !== summary) mcpPopoverStatus.textContent = summary;
   mcpPopoverToggle.checked = Boolean(activity?.enabled);
   mcpPopoverToggle.disabled = !activity?.available || testingMcp || Boolean(activityAction) || activityUnavailable;
@@ -382,8 +383,8 @@ function renderMcpActivity() {
     row.append(avatar(agentName(agent)));
     const text = tableCell(row, 'div');
     tableCell(text, 'strong', agentName(agent));
-    const description = tableCell(text, 'p', (agent.active ? '正在工作' : '已连接') + ' · ' + (agent.sessionCalls ?? agent.total) + ' 次调用');
-    if (agent.connectedAt) description.title = '连接时间' + checkedTime(agent.connectedAt);
+    const description = tableCell(text, 'p', (agent.active ? tr('正在工作') : tr('已连接')) + ' · ' + (agent.sessionCalls ?? agent.total) + tr(' 次调用'));
+    if (agent.connectedAt) description.title = tr('连接时间') + checkedTime(agent.connectedAt);
     tableCell(row, 'span').className = 'mcp-dot';
     return row;
   }));
@@ -404,10 +405,10 @@ function renderMcpActivity() {
 
 function renderMcp(message) {
   document.querySelector('#mcp-tabs').hidden = !mcp?.available;
-  mcpStatus.textContent = message || mcp?.error || (mcp?.ready
-    ? '本地 MCP 已启用。使用 Agent 时请保持本应用运行。'
-    : mcp?.available ? '启用后可让本机 Agent 使用已授权的书库和转换工具。' : '本地 MCP 由桌面版提供。');
-  mcpToggle.textContent = mcp?.enabled ? '关闭本地 MCP' : '启用本地 MCP';
+  mcpStatus.textContent = message || serviceText(mcp?.error) || (mcp?.ready
+    ? tr('本地 MCP 已启用。使用 Agent 时请保持本应用运行。')
+    : mcp?.available ? tr('启用后可让本机 Agent 使用已授权的书库和转换工具。') : tr('本地 MCP 由桌面版提供。'));
+  mcpToggle.textContent = mcp?.enabled ? tr('关闭本地 MCP') : tr('启用本地 MCP');
   mcpToggle.disabled = testingMcp || !mcp?.available;
   mcpTest.disabled = testingMcp || !mcp?.ready;
   mcpRefresh.disabled = testingMcp;
@@ -415,12 +416,12 @@ function renderMcp(message) {
   mcpSetup.hidden = !mcp?.ready;
   const bridge = mcp?.lastBridgeTest;
   mcpBridgeCheck.textContent = bridge
-    ? `${bridge.ok ? `本机桥接测试通过 · ${bridge.toolCount} 项工具` : '本机桥接测试失败'}${checkedTime(bridge.at)}`
-    : '本机桥接尚未测试。';
+    ? `${bridge.ok ? tr`本机桥接测试通过 · ${bridge.toolCount} 项工具` : tr('本机桥接测试失败')}${checkedTime(bridge.at)}`
+    : tr('本机桥接尚未测试。');
   const agent = mcp?.lastAgentCall;
   mcpAgentCheck.textContent = agent
-    ? `最近 Agent 调用成功 · ${agent.clientName || '未报告客户端名称'} · ${agent.tool}${checkedTime(agent.at)}`
-    : '本次启动尚未收到 Agent 调用。';
+    ? tr`最近 Agent 调用成功 · ${agent.clientName || tr('未报告客户端名称')} · ${agent.tool}${checkedTime(agent.at)}`
+    : tr('本次启动尚未收到 Agent 调用。');
   renderMcpActivity();
   renderPermissions();
   renderToolCatalog();
@@ -493,7 +494,7 @@ mcpPopoverToggle.addEventListener('change', async () => {
     mcp = await request('/api/mcp/settings', { enabled });
     activitySnapshot = mcp;
     renderMcp();
-  } catch (error) { popoverFeedback(error.message, true); }
+  } catch (error) { popoverFeedback(serviceText(error.message), true); }
   finally {
     activityAction = undefined;
     renderMcpActivity();
@@ -545,8 +546,8 @@ mcpPopoverClear.addEventListener('click', async () => {
   try {
     activitySnapshot = await request('/api/mcp/activity/clear', {});
     activityUnavailable = false;
-    popoverFeedback('已清除活动。');
-  } catch (error) { popoverFeedback(error.message, true); }
+    popoverFeedback(tr('已清除活动。'));
+  } catch (error) { popoverFeedback(serviceText(error.message), true); }
   finally {
     activityAction = undefined;
     renderMcpActivity();
@@ -562,11 +563,11 @@ mcpPopoverCopy.addEventListener('click', async () => {
   try {
     const snapshot = await request('/api/mcp');
     const server = snapshot.configuration?.mcpServers?.zlibrary;
-    if (!snapshot.ready || !server) throw new Error('请先启用本地 MCP。');
+    if (!snapshot.ready || !server) throw new Error(tr('请先启用本地 MCP。'));
     await navigator.clipboard.writeText(configurationText(server, mcpClients[mcpClientType]));
-    popoverFeedback(`已复制 ${mcpClients[mcpClientType].name} 配置。`);
+    popoverFeedback(tr`已复制 ${mcpClients[mcpClientType].name} 配置。`);
   } catch (error) {
-    popoverFeedback(error.name === 'NotAllowedError' ? '请前往 MCP 设置复制配置。' : error.message, true);
+    popoverFeedback(error.name === 'NotAllowedError' ? tr('请前往 MCP 设置复制配置。') : serviceText(error.message), true);
   } finally {
     activityAction = undefined;
     renderMcpActivity();
@@ -579,23 +580,23 @@ function renderJupiterModel(message, error = false) {
   const installed = state === 'installed';
   const size = bytes > 0 && `${megabytes.format(bytes / 1_000_000)} MB`;
   const received = `${megabytes.format(receivedBytes / 1_000_000)} MB`;
-  const downloadSize = bytes > 0 && `下载约 ${megabytes.format(Math.round(bytes / 1_000_000))} MB`;
-  const description = [downloadSize, version && `版本 ${version}`].filter(Boolean).join(' · ');
+  const downloadSize = bytes > 0 && tr`下载约 ${megabytes.format(Math.round(bytes / 1_000_000))} MB`;
+  const description = [downloadSize, version && tr`版本 ${version}`].filter(Boolean).join(' · ');
   if (jupiterModelDetails.textContent !== description) jupiterModelDetails.textContent = description;
   jupiterModelDetails.hidden = !description;
   const stateLabel = {
-    available: '尚未安装', installed: `已安装 · ${enabled ? '已启用' : '未启用'}`,
-    downloading: '下载中', paused: '已暂停', unavailable: '暂不可用', failed: '下载失败',
-  }[state] || '读取状态…';
+    available: tr('尚未安装'), installed: tr`已安装 · ${enabled ? tr('已启用') : tr('未启用')}`,
+    downloading: tr('下载中'), paused: tr('已暂停'), unavailable: tr('暂不可用'), failed: tr('下载失败'),
+  }[state] || tr('读取状态…');
   if (jupiterModelState.textContent !== stateLabel) jupiterModelState.textContent = stateLabel;
   jupiterModelEnabled.checked = Boolean(installed && enabled);
   jupiterModelEnabled.disabled = Boolean(jupiterModelAction || !installed || !jupiterModel?.available);
-  jupiterModelEnabled.title = installed ? (enabled ? '关闭 PDF 注释识别' : '启用 PDF 注释识别') : '安装模型后可启用';
+  jupiterModelEnabled.title = installed ? (enabled ? tr('关闭 PDF 注释识别') : tr('启用 PDF 注释识别')) : tr('安装模型后可启用');
 
   const status = {
-    downloading: `已下载 ${received}${size ? ` / ${size}` : ''}`, paused: `已暂停 · 已下载 ${received}`,
-    unavailable: jupiterModel?.error || '当前构建暂未提供此模型下载。',
-    failed: jupiterModel?.error || '模型下载失败，可以重试。',
+    downloading: tr`已下载 ${received}${size ? ` / ${size}` : ''}`, paused: tr`已暂停 · 已下载 ${received}`,
+    unavailable: serviceText(jupiterModel?.error) || tr('当前构建暂未提供此模型下载。'),
+    failed: serviceText(jupiterModel?.error) || tr('模型下载失败，可以重试。'),
   }[state] || '';
   jupiterModelStatus.hidden = !(message || status);
   if (jupiterModelStatus.textContent !== (message || status)) jupiterModelStatus.textContent = message || status;
@@ -608,12 +609,12 @@ function renderJupiterModel(message, error = false) {
 
   jupiterModelDownload.hidden = installed || downloading;
   jupiterModelDownload.disabled = Boolean(jupiterModelAction || !jupiterModel?.available || !['available', 'paused', 'failed'].includes(state));
-  jupiterModelDownloadLabel.textContent = state === 'paused' ? '继续下载' : state === 'failed' ? '重试下载' : '下载模型';
+  jupiterModelDownloadLabel.textContent = state === 'paused' ? tr('继续下载') : state === 'failed' ? tr('重试下载') : tr('下载模型');
   jupiterModelPause.hidden = !downloading;
   jupiterModelPause.disabled = Boolean(jupiterModelAction);
   jupiterModelRemove.hidden = !installed && !(receivedBytes > 0 && ['paused', 'failed'].includes(state));
   jupiterModelRemove.disabled = Boolean(jupiterModelAction);
-  jupiterModelRemove.textContent = installed ? '移除已下载模型' : '清除下载进度';
+  jupiterModelRemove.textContent = installed ? tr('移除已下载模型') : tr('清除下载进度');
   jupiterModelActions.hidden = jupiterModelRemove.hidden;
 }
 
@@ -641,7 +642,7 @@ async function refreshJupiterModel() {
     const result = await request('/api/jupiter/model', undefined, read.signal);
     if (!read.signal.aborted) { updateJupiterModel(result); renderJupiterModel(); }
   } catch (error) {
-    if (!read.signal.aborted) renderJupiterModel(error.message, true);
+    if (!read.signal.aborted) renderJupiterModel(serviceText(error.message), true);
   } finally {
     if (jupiterModelRead === read) {
       jupiterModelRead = undefined;
@@ -659,7 +660,7 @@ async function actJupiterModel(action, message, payload = {}) {
   let error;
   try { updateJupiterModel(await request(`/api/jupiter/model/${action}`, payload)); }
   catch (failure) {
-    error = failure.message;
+    error = serviceText(failure.message);
     if (action === 'enabled') {
       const saved = await request('/api/jupiter/model').catch(() => null);
       if (saved) {
@@ -687,7 +688,7 @@ async function refreshMcp() {
     const result = await request('/api/mcp', undefined, read.signal);
     if (!read.signal.aborted) { mcp = result; renderMcp(); }
   } catch (error) {
-    if (!read.signal.aborted) renderMcp(error.message);
+    if (!read.signal.aborted) renderMcp(serviceText(error.message));
   } finally {
     if (mcpReadRequest === read) {
       mcpReadRequest = null;
@@ -703,7 +704,7 @@ async function actMcp(message, action) {
   renderMcp(message);
   let nextMessage;
   try { nextMessage = await action(); }
-  catch (error) { nextMessage = error.message; }
+  catch (error) { nextMessage = serviceText(error.message); }
   finally {
     testingMcp = false;
     renderMcp(nextMessage);
@@ -736,13 +737,13 @@ document.addEventListener('visibilitychange', refreshVisibleAiPane);
 jupiterModelEnabled.addEventListener('change', () => {
   if (jupiterModelEnabled.disabled) return;
   const enabled = jupiterModelEnabled.checked;
-  void actJupiterModel('enabled', '正在保存启用状态…', { enabled });
+  void actJupiterModel('enabled', tr('正在保存启用状态…'), { enabled });
 });
-jupiterModelDownload.addEventListener('click', () => void actJupiterModel('download', '正在开始下载模型…'));
-jupiterModelPause.addEventListener('click', () => void actJupiterModel('pause', '正在暂停下载…'));
+jupiterModelDownload.addEventListener('click', () => void actJupiterModel('download', tr('正在开始下载模型…')));
+jupiterModelPause.addEventListener('click', () => void actJupiterModel('pause', tr('正在暂停下载…')));
 jupiterModelRemove.addEventListener('click', () => {
-  if (jupiterModel?.state === 'installed' && !confirm(`移除已下载的 ${jupiterModelName}？再次使用需要重新下载。`)) return;
-  void actJupiterModel('remove', '正在移除模型…');
+  if (jupiterModel?.state === 'installed' && !confirm(tr`移除已下载的 ${jupiterModelName}？再次使用需要重新下载。`)) return;
+  void actJupiterModel('remove', tr('正在移除模型…'));
 });
 window.addEventListener('mcp:activity', () => {
   scheduleMcpActivity();
@@ -758,7 +759,7 @@ mcpActivityButton.addEventListener('focus', scheduleMcpActivity);
 scheduleMcpActivity();
 mcpSampleType.addEventListener('change', renderSamples);
 mcpRefresh.addEventListener('click', () => void refreshMcp());
-mcpToggle.addEventListener('click', () => void actMcp('正在保存 MCP 设置…', async () => {
+mcpToggle.addEventListener('click', () => void actMcp(tr('正在保存 MCP 设置…'), async () => {
   const enabled = !mcp.enabled;
   const withPermissions = enabled && permissionsEdited;
   mcp = await request('/api/mcp/settings', { enabled, ...(withPermissions && { permissions: permissionsValue() }) });
@@ -771,27 +772,27 @@ mcpPermissions.addEventListener('change', () => {
 mcpPermissions.addEventListener('submit', event => {
   event.preventDefault();
   if (!permissionsEdited) return;
-  void actMcp('正在保存 Agent 权限…', async () => {
+  void actMcp(tr('正在保存 Agent 权限…'), async () => {
     mcp = await request('/api/mcp/settings', { enabled: mcp.enabled, permissions: permissionsValue() });
     permissionsEdited = false;
-    return '已保存 Agent 权限。需要时可在客户端刷新工具列表。';
+    return tr('已保存 Agent 权限。需要时可在客户端刷新工具列表。');
   });
 });
-mcpTest.addEventListener('click', () => void actMcp('正在测试本机桥接…', async () => {
+mcpTest.addEventListener('click', () => void actMcp(tr('正在测试本机桥接…'), async () => {
   try {
     const result = await request('/api/mcp/test', {});
-    return `本机桥接连接成功，已发现 ${result.toolCount} 项工具。`;
+    return tr`本机桥接连接成功，已发现 ${result.toolCount} 项工具。`;
   } finally { mcp = await request('/api/mcp').catch(() => mcp); }
 }));
 async function copyMcpText(field, label) {
   try {
     await navigator.clipboard.writeText(field.value);
-    mcpStatus.textContent = `已复制${label}。`;
+    mcpStatus.textContent = tr`已复制${label}。`;
   } catch {
     field.focus();
     field.select();
-    mcpStatus.textContent = `已选中${label}，可以直接复制。`;
+    mcpStatus.textContent = tr`已选中${label}，可以直接复制。`;
   }
 }
-mcpCopy.addEventListener('click', () => void copyMcpText(mcpConfig, ' MCP 配置'));
-mcpCopySample.addEventListener('click', () => void copyMcpText(mcpSample, '试用指令'));
+mcpCopy.addEventListener('click', () => void copyMcpText(mcpConfig, tr(' MCP 配置')));
+mcpCopySample.addEventListener('click', () => void copyMcpText(mcpSample, tr('试用指令')));

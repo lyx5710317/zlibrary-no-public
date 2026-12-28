@@ -1,5 +1,14 @@
 # GitHub 发布指南
 
+## Windows 自选安装目录（1.1.26 本地验证版）
+
+在「选择安装位置」页点击「浏览」，也可以直接输入 `D:\Apps\ZlibraryNo`。请选择本机可写的空文件夹。安装程序只为当前用户安装，默认使用 `%LOCALAPPDATA%\Programs\ZlibraryNo`。程序目录与书库、浏览器会话、模型、缓存及下载目录分开。要更改电子书保存位置，请另行调整应用里的下载目录。
+
+- 从旧版 Squirrel 切换时，先退出旧版和 MCP 客户端。新版会沿用原来的用户配置，旧程序仍保留在原处。确认新版的书库与设置正常后，可在 Windows「已安装的应用」中卸载旧的 **Z-Library**，保留 **ZlibraryNo**。请勿将新版装入旧程序目录。
+- 后续使用同系列安装包升级，默认沿用已登记的程序目录。若要换盘，备份重要文件后卸载 **ZlibraryNo**，再安装到新的空文件夹。卸载不清空书库和设置。不要把个人文件放在程序目录里。
+- Windows x64 未签名验证包使用锁文件固定的 Inno Setup 编译器。运行 `npm ci` 和 `npm run desktop:make -- --arch=x64`，产物为 `out/make/inno.windows/x64/Z-Library-Setup.exe`。旧版 Squirrel 的签名构建流程仍独立保留。正式签名前需要另行适配自选目录安装器。
+- 在独立 Windows 验收环境中检查中文及空格路径、重装沿用路径、迁移后书库数据、MCP 启动与卸载。发布时必须验证安装后 `program/resources/app.asar` 的摘要与构建记录一致。
+
 ## 当前验证版本
 
 [桌面 1.1.25 和 Android 0.4.5](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.25) 共用一份 [SHA-256 清单](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.25/SHA256SUMS.txt)。[本版主要更新](RELEASE_1.1.25.md)

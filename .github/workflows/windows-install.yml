@@ -7,7 +7,7 @@ on:
       baseline_commit:
         description: Full SHA of an earlier desktop release on this branch
         type: string
-        default: a6efe5286f070ec26a8a706d06d7f7d16d7f8e14
+        default: 05b5baf5517b658b7eefffdb1c9b3674276fb035
         required: true
       desktop_run_id:
         description: Optional successful Desktop validation builds run to test the same Windows installer bytes
@@ -93,12 +93,17 @@ jobs:
           $manifest = Get-Content -Raw -LiteralPath package.json | ConvertFrom-Json
           $hash = (Get-FileHash -LiteralPath $setup[0].FullName -Algorithm SHA256).Hash
           if ($record.commit -ne $run.head_sha -or $record.version -ne $manifest.version -or $record.installer.sha256 -ne $hash) { throw 'Installer hash, source commit or version does not match.' }
-          $target = 'out/make/squirrel.windows/x64'
+          if ($record.inno.appArchiveSha256 -notmatch '^[a-f0-9]{64}$') { throw 'Expected selectable installer evidence.' }
+          "ZLIB_EXPECTED_ASAR=$($record.inno.appArchiveSha256)" >> $env:GITHUB_ENV
+          $target = 'out/make/inno.windows/x64'
           New-Item -ItemType Directory -Force -Path $target | Out-Null
           Copy-Item -LiteralPath $setup[0].FullName -Destination $target
       - name: Install, upgrade and uninstall
         if: matrix.scenario == 'upgrade'
-        run: node scripts/check-windows-install.mjs installer-baseline/package.json installer-baseline/out/make/squirrel.windows/x64/Z-Library-Setup.exe package.json out/make/squirrel.windows/x64/Z-Library-Setup.exe --offline-conversion
+        run: |
+          $baseline = 'installer-baseline/out/make/inno.windows/x64/Z-Library-Setup.exe'
+          if (!(Test-Path -LiteralPath $baseline)) { $baseline = 'installer-baseline/out/make/squirrel.windows/x64/Z-Library-Setup.exe' }
+          node scripts/check-windows-install.mjs installer-baseline/package.json $baseline package.json out/make/inno.windows/x64/Z-Library-Setup.exe --offline-conversion
       - name: Verify a fresh candidate install
         if: matrix.scenario == 'fresh'
-        run: node scripts/check-windows-install.mjs --fresh-only - package.json out/make/squirrel.windows/x64/Z-Library-Setup.exe
+        run: node scripts/check-windows-install.mjs --fresh-only - package.json out/make/inno.windows/x64/Z-Library-Setup.exe

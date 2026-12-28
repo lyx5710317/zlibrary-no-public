@@ -1,5 +1,6 @@
 import { userFacingError } from './download-errors.js';
 import { createOpds } from './opds.js';
+import { englishPage } from '../public/i18n.js';
 import { rendererAssets } from './renderer-assets.js';
 import http from 'node:http';
 import path from 'node:path';
@@ -56,6 +57,7 @@ export async function startLibrary({
   onShutdown = () => {},
   onBooklistCompletion = () => {},
   onThemeChange = () => {},
+  onLanguageChange = () => {},
   transferCredentials,
   webdavCredentials,
   opdsCredentials,
@@ -83,9 +85,10 @@ export async function startLibrary({
   await mkdir(dataDir, { recursive: true });
   const configFile = path.join(dataDir, 'settings.json');
   const appearanceFile = path.join(dataDir, 'appearance.json');
-  let appearance = { theme: 'light', libraryLayout: 'cover' };
+  let appearance = { theme: 'light', language: 'zh-CN', libraryLayout: 'cover' };
   try {
     const saved = JSON.parse(await readFile(appearanceFile, 'utf8'));
+    if (saved?.language === 'en') appearance.language = 'en';
     if (appearanceThemes.has(saved?.theme)) appearance.theme = saved.theme;
     if (bookLayouts.has(saved?.libraryLayout)) appearance.libraryLayout = saved.libraryLayout;
     if (bookLayouts.has(saved?.searchLayout)) appearance.searchLayout = saved.searchLayout;
@@ -93,15 +96,18 @@ export async function startLibrary({
     if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) console.warn('无法读取外观设置：', error.code);
   }
   onThemeChange(appearance.theme);
+  onLanguageChange(appearance.language);
   let appearanceSaves = Promise.resolve();
 
   function saveAppearance(update) {
     const save = appearanceSaves.then(async () => {
       const next = { ...appearance, ...update };
+      const languageChanged = next.language !== appearance.language;
       const themeChanged = next.theme !== appearance.theme;
       if (Object.keys(update).some(key => next[key] !== appearance[key])) {
         await atomicJson(appearanceFile, next);
         appearance = next;
+        if (languageChanged) onLanguageChange(next.language);
         if (themeChanged) onThemeChange(next.theme);
       }
       return appearance;
@@ -551,6 +557,11 @@ export async function startLibrary({
             catch { return json(res, 503, { error: '站点名单更新失败。请检查网络或稍后重试。' }); }
             return json(res, 200, { active, result: siteTrust.inspect(input.site ?? settings.site) });
           }
+          case '/api/language': {
+            const { language } = input;
+            if (language !== 'zh-CN' && language !== 'en') throw new Error('请选择简体中文或英语');
+            return json(res, 200, { language: (await saveAppearance({ language })).language });
+          }
           case '/api/appearance': {
             const { theme } = input;
             if (!appearanceThemes.has(theme)) throw new Error('请选择明亮主题、暗色主题或跟随系统');
@@ -827,9 +838,10 @@ export async function startLibrary({
         const [file, type] = rendererAssets[url.pathname];
         const content = await readFile(path.join(root, 'public', file));
         res.writeHead(200, { 'Content-Type': type, 'Cache-Control': url.pathname === '/' ? 'no-store' : 'no-cache' });
-        res.end(url.pathname === '/' && appearance.theme !== 'light'
-          ? content.toString('utf8').replace('data-theme="light"', `data-theme="${appearance.theme}"`)
-          : content);
+        if (url.pathname === '/') {
+          const page = content.toString('utf8').replace('data-theme="light"', 'data-theme="' + appearance.theme + '"');
+          res.end(appearance.language === 'en' ? englishPage(page) : page);
+        } else res.end(content);
         return;
       }
       json(res, 404, { error: '未找到请求的资源' });

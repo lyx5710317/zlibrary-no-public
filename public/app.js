@@ -1,3 +1,4 @@
+import { serviceText, tr, locale } from './i18n.js';
 import { installTextBooklist } from './text-booklist.js';
 import { queueStatusCount, queueControlState, batchStatus, queueResumeState, batchResumeLabel, queuedJobMessage } from './queue-view.js';
 
@@ -46,8 +47,8 @@ try {
 state.layout = legacySearchLayout || 'grid';
 let searchLayoutRevision = 0, searchLayoutWrites = Promise.resolve();
 let toastTimer, queueSignature = '';
-const languages = { chinese: '中文', english: '英文', japanese: '日文', french: '法文', german: '德文', spanish: '西班牙文' };
-const statuses = { queued: '等待下载', running: '下载中', completed: '已完成', failed: '失败', cancelled: '已取消', pending: '等待匹配', searching: '匹配中', matched: '待确认', missing: '未找到' };
+const languages = { chinese: tr('中文'), english: tr('英文'), japanese: tr('日文'), french: tr('法文'), german: tr('德文'), spanish: tr('西班牙文') };
+const statuses = { queued: tr('等待下载'), running: tr('下载中'), completed: tr('已完成'), failed: tr('失败'), cancelled: tr('已取消'), pending: tr('等待匹配'), searching: tr('匹配中'), matched: tr('待确认'), missing: tr('未找到') };
 
 function toast(message, error = false) {
   $('#toast').textContent = message; $('#toast').className = error ? 'error' : ''; $('#toast').hidden = false;
@@ -59,14 +60,14 @@ async function api(route, input, signal) {
   const deadline = signal ?? AbortSignal.timeout(input === undefined || route === 'library/known' ? 12_000 : 120_000);
   const response = await fetch(`/api/${route}`, { ...options, signal: deadline });
   const data = await response.json();
-  if (!response.ok) throw Object.assign(new Error(data.error || '请求失败'), { needsUser: data.needsUser === true });
+  if (!response.ok) throw Object.assign(new Error(serviceText(data.error) || tr('请求失败')), { needsUser: data.needsUser === true });
   return data;
 }
 async function task(button, fn) {
   if (pendingButtons.has(button)) return;
   pendingButtons.add(button);
   button.disabled = true;
-  try { await fn(); } catch (e) { toast(e.message, true); } finally { pendingButtons.delete(button); button.disabled = false; syncControls(); }
+  try { await fn(); } catch (e) { toast(serviceText(e.message), true); } finally { pendingButtons.delete(button); button.disabled = false; syncControls(); }
 }
 function setDisabled(selector, disabled) {
   const button = $(selector);
@@ -175,8 +176,8 @@ if (desktop?.menuItems) {
     if (!items.length) return;
     trigger.hidden = false;
     trigger.onclick = () => openMenu(trigger, items.map(item => item && { ...item, icon: icons[item.id],
-      run: () => desktop.runMenuItem(item.id).catch(error => toast(error.message, true)) }));
-  }).catch(error => toast(error.message, true));
+      run: () => desktop.runMenuItem(item.id).catch(error => toast(serviceText(error.message), true)) }));
+  }).catch(error => toast(serviceText(error.message), true));
 }
 if (desktop?.importLegacy) $('#import-legacy').onclick = () => desktop.importLegacy();
 desktop?.onMenuCommand?.(async command => {
@@ -193,7 +194,7 @@ desktop?.onMenuCommand?.(async command => {
     try {
       const contents = await desktop.chooseBooklistText();
       if (typeof contents === 'string') textBooklist.replaceBooklistText(contents);
-    } catch (error) { toast(error.message, true); }
+    } catch (error) { toast(serviceText(error.message), true); }
   }
   if (command === 'convert') {
     try {
@@ -202,7 +203,7 @@ desktop?.onMenuCommand?.(async command => {
       view('library');
       const { openConversion } = await import('./conversion.js');
       openConversion(file);
-    } catch (error) { toast(error.message, true); }
+    } catch (error) { toast(serviceText(error.message), true); }
   }
 });
 
@@ -231,10 +232,55 @@ $('#appearance-options').addEventListener('change', event => {
     } catch (error) {
       if (themeRevision === revision) {
         applyTheme(savedTheme);
-        toast(`外观设置未保存：${error.message}`, true);
+        toast(tr`外观设置未保存：${serviceText(error.message)}`, true);
       }
     }
   });
+});
+
+const languageOptions = $('#language-options');
+const currentLanguage = document.documentElement.lang;
+function restoreLanguage() {
+  for (const option of languageOptions.querySelectorAll('input')) {
+    option.checked = option.value === currentLanguage;
+    option.disabled = false;
+  }
+}
+restoreLanguage();
+// Compare saved settings at reload time. Site and folder pickers change
+// values programmatically, so relying on input events alone loses drafts.
+const savedForms = new Map();
+function settingsSnapshot(form) {
+  return JSON.stringify(Array.from(form.querySelectorAll('input, select, textarea'),
+    field => field.type === 'checkbox' || field.type === 'radio' ? field.checked : field.value));
+}
+function rememberSettings(form) {
+  savedForms.set(form, settingsSnapshot(form));
+}
+let otherDraft = false;
+document.addEventListener('input', ({ target }) => {
+  if (!target.matches('textarea, input, select') || savedForms.has(target.form) ||
+      target.closest('#appearance-options, #language-options, #local-library-search')) return;
+  if (target.matches('[type=radio], [type=checkbox]') && !target.form) return;
+  otherDraft = true;
+});
+function hasDraft() {
+  return otherDraft || [...savedForms].some(([form, saved]) => settingsSnapshot(form) !== saved);
+}
+languageOptions.addEventListener('change', async event => {
+  const language = event.target.value;
+  if (language === currentLanguage) return;
+  if (hasDraft() && !confirm(tr('切换语言并重新加载？未保存的输入将丢失。'))) return restoreLanguage();
+  for (const option of languageOptions.querySelectorAll('input')) option.disabled = true;
+  try {
+    await themeWrite;
+    await api('language', { language });
+    history.replaceState(null, '', '/#general');
+    location.reload();
+  } catch (error) {
+    restoreLanguage();
+    toast(tr('语言设置未保存') + ' · ' + serviceText(error.message), true);
+  }
 });
 
 const listFilters = $('#search-filters').cloneNode(true);
@@ -251,11 +297,11 @@ function summarizeFilters() {
   const summary = $('#filter-summary');
   const buttons = [...searchFilters.querySelectorAll('[name]')].filter(el => el.value).map(el => {
     const button = document.createElement('button');
-    const prefix = { yearFrom: '从 ', yearTo: '至 ' }[el.name] || '';
+    const prefix = { yearFrom: tr('从 '), yearTo: tr('至 ') }[el.name] || '';
     const label = prefix + (el.selectedOptions?.[0]?.text || el.value);
     button.type = 'button';
     button.textContent = label + ' ×';
-    button.setAttribute('aria-label', '清除筛选 ' + label);
+    button.setAttribute('aria-label', tr('清除筛选 ') + label);
     button.onclick = () => { el.value = ''; summarizeFilters(); filterToggle.focus(); };
     return button;
   });
@@ -281,7 +327,7 @@ const editionKey = book => JSON.stringify([book.url, book.format || '']);
 const isKnownEdition = book => Boolean(book && knownLibraryBooks.get(editionKey(book))?.known);
 
 function localEditionBadge(book) {
-  return `<span class="local-edition" data-known-edition="${escapeHtml(editionKey(book))}" ${isKnownEdition(book) ? '' : 'hidden'}>本地已有</span>`;
+  return tr`<span class="local-edition" data-known-edition="${escapeHtml(editionKey(book))}" ${isKnownEdition(book) ? '' : 'hidden'}>本地已有</span>`;
 }
 
 async function checkKnownEditions(books) {
@@ -325,10 +371,10 @@ async function checkKnownEditions(books) {
 function workflowResultText(target, { added, reused = 0, skipped = 0 }) {
   const duplicates = Math.max(0, skipped - reused);
   const addedMessage = target === 'search-ready'
-    ? added && `已加入下载队列 · ${added} 本`
-    : `已加入 ${added} 本`;
-  const message = [addedMessage, reused && `本地已有 ${reused} 本，已复用`, duplicates && `${duplicates} 本已有任务或记录`].filter(Boolean).join(' · ');
-  return added && state.app?.queue?.paused ? message + ' · 总队列已暂停' : message;
+    ? added && tr`已加入下载队列 · ${added} 本`
+    : tr`已加入 ${added} 本`;
+  const message = [addedMessage, reused && tr`本地已有 ${reused} 本，已复用`, duplicates && tr`${duplicates} 本已有任务或记录`].filter(Boolean).join(' · ');
+  return added && state.app?.queue?.paused ? message + tr(' · 总队列已暂停') : message;
 }
 
 function showWorkflowResult(target, result) {
@@ -337,16 +383,16 @@ function showWorkflowResult(target, result) {
 }
 
 function editionMetadata(book) {
-  return [book.format, languages[book.language] || book.language, book.year, book.edition, book.size].filter(Boolean).join(' · ') || '版本信息未标注';
+  return [book.format, languages[book.language] || book.language, book.year, book.edition, book.size].filter(Boolean).join(' · ') || tr('版本信息未标注');
 }
 
 const unknownAuthor = /^(?:作者未知|未知作者|作者不详|未知|佚名|不详|匿名|unknown(?: author)?|anonymous|n\/a|[—–-])$/i;
 
 function authorSearchButton(value) {
   const author = String(value || '').trim();
-  const label = escapeHtml(author || '作者未知');
+  const label = escapeHtml(author || tr('作者未知'));
   if (!author || author.length > 300 || unknownAuthor.test(author.normalize('NFKC'))) return label;
-  return `<button class="search-author-link" type="button" data-author-query="${label}" title="搜索作者 ${label}">${label}</button>`;
+  return tr`<button class="search-author-link" type="button" data-author-query="${label}" title="搜索作者 ${label}">${label}</button>`;
 }
 
 function titleAuthorKey(book) {
@@ -394,7 +440,7 @@ function renderSearchCovers(grid) {
         image.remove();
       }, { once: true });
     }
-    image.alt = `${book.title} 的封面`;
+    image.alt = tr`${book.title} 的封面`;
     image.loading = index < eagerCount ? 'eager' : 'lazy';
     image.fetchPriority = index < highPriorityCount ? 'high' : 'auto';
     const link = grid.children[index].querySelector('.book-cover-link');
@@ -425,7 +471,7 @@ function saveSearchLayout(layout) {
   searchLayoutWrites = searchLayoutWrites
     .then(() => api('search/layout', { layout }))
     .catch(error => {
-      if (revision === searchLayoutRevision) toast(`搜索视图未保存：${error.message}`, true);
+      if (revision === searchLayoutRevision) toast(tr`搜索视图未保存：${serviceText(error.message)}`, true);
     });
 }
 
@@ -453,15 +499,15 @@ function renderBooks() {
   grid.innerHTML = state.books.map((book, index) => {
     const { id, author, language, year, edition, size, format } = book;
     const title = escapeHtml(book.title);
-    const authorLabel = escapeHtml(author || '作者未知');
+    const authorLabel = escapeHtml(author || tr('作者未知'));
     const selected = state.selected.has(id);
-    const metadata = [year, languages[language] || language, edition, size].filter(Boolean).map(escapeHtml).join(' · ') || '元数据待核对';
+    const metadata = [year, languages[language] || language, edition, size].filter(Boolean).map(escapeHtml).join(' · ') || tr('元数据待核对');
     const compare = state.editionGroups.get(titleAuthorKey(book))?.length > 1
-      ? `<button class="text-button" type="button" data-edition-group="${index}" aria-controls="edition-comparison" aria-expanded="${state.comparedEdition === index}">比较版本</button>`
+      ? tr`<button class="text-button" type="button" data-edition-group="${index}" aria-controls="edition-comparison" aria-expanded="${state.comparedEdition === index}">比较版本</button>`
       : '';
-    return `<article role="listitem" data-result-index="${index}" class="book-card tone-${index % 4}${selected ? ' selected' : ''}">
+    return tr`<article role="listitem" data-result-index="${index}" class="book-card tone-${index % 4}${selected ? ' selected' : ''}">
       <div class="cover">
-        ${moreButton('《' + title + '》的更多操作')}
+        ${moreButton('《' + title + tr('》的更多操作'))}
         <input type="checkbox" class="cover-check" data-book-index="${index}" aria-label="选择 ${title}" ${selected ? 'checked' : ''}>
         <div class="cover-book" aria-hidden="true"><strong>${title}</strong><small>暂无封面</small></div>
         <button class="book-cover-link" type="button" data-search-book-index="${index}" aria-label="查看《${title}》详情" title="${title}"></button>
@@ -471,7 +517,7 @@ function renderBooks() {
         <div class="book-author" title="${authorLabel}">${authorSearchButton(author)}</div>
         <div class="book-meta" title="${metadata}">${metadata}</div>
         <div class="book-bottom">
-          <div class="book-badges"><span class="format-tag" data-format="${escapeHtml(format)}">${escapeHtml(format || '未知格式')}</span>${localEditionBadge(book)}</div>
+          <div class="book-badges"><span class="format-tag" data-format="${escapeHtml(format)}">${escapeHtml(format || tr('未知格式'))}</span>${localEditionBadge(book)}</div>
           ${compare}
           <button class="text-button" type="button" data-download-index="${index}">${icon('download')}下载</button>
         </div>
@@ -489,7 +535,7 @@ function renderComparison(moveFocus = false) {
   $('#edition-comparison').hidden = !group;
   $$('[data-edition-group]').forEach(button => button.setAttribute('aria-expanded', String(Number(button.dataset.editionGroup) === comparedEdition)));
   if (!group) return;
-  $('#edition-comparison-title').textContent = book.title + ' · 版本比较';
+  $('#edition-comparison-title').textContent = book.title + tr(' · 版本比较');
   $('#edition-comparison-author').innerHTML = authorSearchButton(book.author);
   $('#edition-comparison-rows').innerHTML = group.map(index => {
     const version = state.books[index];
@@ -540,9 +586,9 @@ bindBookMenus($('#book-grid'), '[data-result-index]', card => {
   const download = card.querySelector('[data-download-index]');
   const compare = card.querySelector('[data-edition-group]');
   return [
-    { label: '下载', icon: 'download', disabled: download.disabled, run: () => download.click() },
-    { label: '查看详情', icon: 'bookopen', run: () => card.querySelector('.book-cover-link').click() },
-    ...(compare ? [{ label: '比较版本', icon: 'layers', run: () => compare.click() }] : []),
+    { label: tr('下载'), icon: 'download', disabled: download.disabled, run: () => download.click() },
+    { label: tr('查看详情'), icon: 'bookopen', run: () => card.querySelector('.book-cover-link').click() },
+    ...(compare ? [{ label: tr('比较版本'), icon: 'layers', run: () => compare.click() }] : []),
   ];
 });
 
@@ -561,9 +607,9 @@ function showSearchBookDetails(book) {
   const tab = activeSearchTab();
   searchBookDetail = { book, tab, revision: tab.revision };
   const cover = coverUrl(book.cover);
-  const format = escapeHtml(book.format || '未知格式');
+  const format = escapeHtml(book.format || tr('未知格式'));
   const metadata = [languages[book.language] || book.language, book.year, book.size].filter(Boolean).map(escapeHtml).join(' · ');
-  $('#search-book-details').innerHTML = `<div class="library-book-summary">
+  $('#search-book-details').innerHTML = tr`<div class="library-book-summary">
     <div class="library-cover-art"><span class="library-cover-placeholder">暂无封面</span>
       ${cover ? `<img class="library-cover-image" src="${escapeHtml(cover)}" alt="" referrerpolicy="no-referrer">` : ''}
     </div>
@@ -601,7 +647,7 @@ async function loadSearchBookDetails() {
   const request = new AbortController();
   detail.request = request;
   $('#search-book-retry').hidden = true;
-  notice('#search-book-request-status', '正在读取书籍资料…');
+  notice('#search-book-request-status', tr('正在读取书籍资料…'));
   try {
     const { details } = await api('search/book-details', { url: detail.book.url }, AbortSignal.any([request.signal, AbortSignal.timeout(45_000)]));
     if (!isCurrentSearchBookDetail(detail)) return;
@@ -613,7 +659,7 @@ async function loadSearchBookDetails() {
     }
     const publisher = $('#search-book-publisher');
     const isbn = $('#search-book-isbn');
-    publisher.textContent = details.publisher ? `出版社 ${details.publisher}` : '';
+    publisher.textContent = details.publisher ? tr`出版社 ${details.publisher}` : '';
     isbn.textContent = details.isbn ? `ISBN ${details.isbn}` : '';
     publisher.hidden = !details.publisher;
     isbn.hidden = !details.isbn;
@@ -622,7 +668,7 @@ async function loadSearchBookDetails() {
     notice('#search-book-request-status', '');
   } catch {
     if (!isCurrentSearchBookDetail(detail)) return;
-    notice('#search-book-request-status', '暂时无法读取补充资料。', true);
+    notice('#search-book-request-status', tr('暂时无法读取补充资料。'), true);
     $('#search-book-retry').hidden = false;
   } finally {
     detail.request = undefined;
@@ -644,7 +690,7 @@ $('#search-book-download').onclick = event => {
       await refresh();
     } catch (error) {
       if (!isCurrentSearchBookDetail(detail)) throw error;
-      notice('#search-book-download-status', error.message, true);
+      notice('#search-book-download-status', serviceText(error.message), true);
     }
   });
 };
@@ -681,8 +727,8 @@ function renderSearchTabs(focus = false) {
   const active = activeSearchTab();
   searchTabList.innerHTML = searchTabs.map(tab => {
     const selected = tab === active;
-    const title = escapeHtml(tab.lastAttempt?.request.query || tab.draft.query.trim() || '新搜索');
-    return `<div class="search-tab-item" role="presentation">
+    const title = escapeHtml(tab.lastAttempt?.request.query || tab.draft.query.trim() || tr('新搜索'));
+    return tr`<div class="search-tab-item" role="presentation">
       <button type="button" class="search-tab" id="search-tab-${tab.id}" role="tab" aria-selected="${selected}" aria-controls="search-tab-panel" tabindex="${selected ? 0 : -1}" data-search-tab="${tab.id}" title="${title}">${title}</button>
       <button type="button" class="search-tab-close" data-close-search-tab="${tab.id}" tabindex="-1" aria-label="关闭搜索页签：${title}" title="关闭页签">×</button>
     </div>`;
@@ -700,18 +746,18 @@ function renderSearchStatus(tab) {
   const { search: request, searching, books, selected, page, hasNext, error, warning, ready } = tab;
   $('#results-toolbar').hidden = !request;
   $('#results-toolbar .result-actions').hidden = !books.length && !selected.size;
-  $('#results-title').textContent = request ? `“${request.query}” 的搜索结果` : '搜索结果';
-  $('#results-meta').textContent = request ? `本页 ${books.length} 个版本` : '';
+  $('#results-title').textContent = request ? tr`“${request.query}” 的搜索结果` : tr('搜索结果');
+  $('#results-meta').textContent = request ? tr`本页 ${books.length} 个版本` : '';
   $('#search-empty').hidden = !request || searching || !!error || !!books.length;
   $('#pagination').hidden = !request || (!books.length && page === 1 && !hasNext);
-  $('#page-number').textContent = request ? `第 ${page} 页` : '';
+  $('#page-number').textContent = request ? tr`第 ${page} 页` : '';
   $('#search-submit').disabled = searching;
-  $('#search-submit').textContent = searching ? '正在搜索…' : '搜索';
+  $('#search-submit').textContent = searching ? tr('正在搜索…') : tr('搜索');
   $('#prev-page').disabled = searching || page <= 1;
   $('#next-page').disabled = searching || !hasNext;
   $('#search-recovery').hidden = searching || !(error || warning);
   $('#search-open-login').hidden = !tab.needsUser;
-  const progress = state.app?.demo ? '正在查找示例书籍…' : '正在查找书籍…';
+  const progress = state.app?.demo ? tr('正在查找示例书籍…') : tr('正在查找书籍…');
   notice('#search-message', searching ? progress : error || warning, !!error);
   if (ready) showWorkflowResult('search-ready', ready);
   else $('#search-ready').hidden = true;
@@ -858,7 +904,7 @@ async function search(page = 1, fresh = false, previousRequest) {
     if (result.previousPageUrl && tab.page > 1) tab.pageUrls.set(tab.page - 1, result.previousPageUrl);
     if (result.nextPageUrl) tab.pageUrls.set(tab.page + 1, result.nextPageUrl);
     else tab.pageUrls.delete(tab.page + 1);
-    tab.warning = result.warning || '';
+    tab.warning = serviceText(result.warning) || '';
     tab.editionGroups.clear();
     tab.books.forEach((book, index) => {
       const key = titleAuthorKey(book);
@@ -869,7 +915,7 @@ async function search(page = 1, fresh = false, previousRequest) {
     booksUpdated = true;
   } catch (error) {
     if (tab.revision === revision) {
-      tab.error = error.message;
+      tab.error = serviceText(error.message);
       tab.needsUser = error.needsUser === true;
     }
   } finally {
@@ -924,7 +970,7 @@ $('#download-selected').onclick = async () => {
     }
     await refresh();
   } catch (error) {
-    if (tab === activeSearchTab() && tab.revision === revision) toast(error.message, true);
+    if (tab === activeSearchTab() && tab.revision === revision) toast(serviceText(error.message), true);
   } finally {
     if (tab.revision === revision) {
       tab.addingSelection = false;
@@ -939,20 +985,20 @@ const [loginButton] = loginButtons;
 const checkSessionButtons = [$('#settings-recheck')];
 const settingsAccountStatus = $('#settings-account-status');
 const sessionLabels = {
-  checking: { label: '正在检查账号', tone: 'neutral', detail: '正在检查已保存的登录会话。' },
-  saved: { label: '上次已登录', tone: 'neutral', detail: '浏览器已关闭。点「检查登录状态」重新核验。' },
-  unreachable: { label: '连接检查失败', tone: 'attention', detail: '登录页暂时无法打开。请检查网络，或到「诊断」检查站点连接。', reconnect: true },
-  'logged-in': { label: '正常运行', tone: 'ok', detail: '本地服务已连接，账号已确认登录。' },
-  'login-required': { label: '请登录账号', tone: 'login', detail: '点击打开专用浏览器并登录账号。', action: 'login' },
-  verification: { label: '请完成验证', tone: 'attention', detail: '点击打开专用浏览器，按网站提示完成验证。', action: 'login' },
-  denied: { label: '站点拒绝访问', tone: 'attention', detail: '请用普通浏览器打开同一站点首页对照。若能打开，稍后点「重新连接」。若仍被拒，请保留页面参考编号并联系站点。', reconnect: true },
-  'rate-limited': { label: '访问频率受限', tone: 'attention', detail: '站点返回 HTTP 429。请稍后再连接，避免连续刷新。', reconnect: true },
-  'not-open': { label: '待检查账号', tone: 'neutral', detail: '请先打开专用浏览器，完成登录后返回这里。' },
-  busy: { label: '待检查账号', tone: 'neutral', detail: '专用浏览器正在处理任务，稍后会重新检查。' },
-  unconfirmed: { label: '待检查账号', tone: 'neutral', detail: '在专用浏览器中登录后返回应用，可在账号设置中检查登录状态。' },
-  'site-unverified': { label: '站点待核验', tone: 'attention', detail: '请在「账号」核对当前地址。' },
-  demo: { label: '演示模式', tone: 'neutral', detail: '演示模式可直接体验界面。' },
-  disconnected: { label: '服务连接异常', tone: 'error', detail: '无法连接本地服务，请重新打开应用。' },
+  checking: { label: tr('正在检查账号'), tone: 'neutral', detail: tr('正在检查已保存的登录会话。') },
+  saved: { label: tr('上次已登录'), tone: 'neutral', detail: tr('浏览器已关闭。点「检查登录状态」重新核验。') },
+  unreachable: { label: tr('连接检查失败'), tone: 'attention', detail: tr('登录页暂时无法打开。请检查网络，或到「诊断」检查站点连接。'), reconnect: true },
+  'logged-in': { label: tr('正常运行'), tone: 'ok', detail: tr('本地服务已连接，账号已确认登录。') },
+  'login-required': { label: tr('请登录账号'), tone: 'login', detail: tr('点击打开专用浏览器并登录账号。'), action: 'login' },
+  verification: { label: tr('请完成验证'), tone: 'attention', detail: tr('点击打开专用浏览器，按网站提示完成验证。'), action: 'login' },
+  denied: { label: tr('站点拒绝访问'), tone: 'attention', detail: tr('请用普通浏览器打开同一站点首页对照。若能打开，稍后点「重新连接」。若仍被拒，请保留页面参考编号并联系站点。'), reconnect: true },
+  'rate-limited': { label: tr('访问频率受限'), tone: 'attention', detail: tr('站点返回 HTTP 429。请稍后再连接，避免连续刷新。'), reconnect: true },
+  'not-open': { label: tr('待检查账号'), tone: 'neutral', detail: tr('请先打开专用浏览器，完成登录后返回这里。') },
+  busy: { label: tr('待检查账号'), tone: 'neutral', detail: tr('专用浏览器正在处理任务，稍后会重新检查。') },
+  unconfirmed: { label: tr('待检查账号'), tone: 'neutral', detail: tr('在专用浏览器中登录后返回应用，可在账号设置中检查登录状态。') },
+  'site-unverified': { label: tr('站点待核验'), tone: 'attention', detail: tr('请在「账号」核对当前地址。') },
+  demo: { label: tr('演示模式'), tone: 'neutral', detail: tr('演示模式可直接体验界面。') },
+  disconnected: { label: tr('服务连接异常'), tone: 'error', detail: tr('无法连接本地服务，请重新打开应用。') },
 };
 let serviceConnected;
 let sessionStatus = 'unconfirmed';
@@ -971,18 +1017,18 @@ function renderSidebarStatus() {
   const needsLogin = reconnect || action === 'login' || key === 'not-open' || key === 'unconfirmed';
   loginButton.hidden = !needsLogin;
   if (!pendingButtons.has(loginButton)) {
-    const prompt = reconnect ? '重新连接' : key === 'verification' ? '前往验证' : '';
-    loginButton.textContent = prompt || '登录账号';
-    $('#settings-login').textContent = prompt || '打开登录浏览器 ↗';
+    const prompt = reconnect ? tr('重新连接') : key === 'verification' ? tr('前往验证') : '';
+    loginButton.textContent = prompt || tr('登录账号');
+    $('#settings-login').textContent = prompt || tr('打开登录浏览器 ↗');
   }
-  sidebarStatus.title = detail + ' 查看账号';
-  const accountLabel = key === 'logged-in' ? '已登录' : label;
-  const accountText = `账号状态 · ${accountLabel}`;
+  sidebarStatus.title = detail + tr(' 查看账号');
+  const accountLabel = key === 'logged-in' ? tr('已登录') : label;
+  const accountText = tr`账号状态 · ${accountLabel}`;
   if (settingsAccountStatus.textContent !== accountText) settingsAccountStatus.textContent = accountText;
   settingsAccountStatus.dataset.tone = tone;
   const browser = state.app?.browserSession;
   const browserState = browser && ['saved', 'not-open', 'unconfirmed'].includes(key)
-    ? `${browser.browser || '浏览器'} · ${browser.open ? '已打开' : '未打开'}。` : '';
+    ? `${browser.browser || tr('浏览器')} · ${browser.open ? tr('已打开') : tr('未打开')}。` : '';
   $('#browser-session').textContent = browserState + detail;
   $('#account-diagnostics').hidden = !reconnect;
   setDisabled('#settings-login', key === 'site-unverified' || pendingButtons.has(loginButton));
@@ -1051,12 +1097,12 @@ async function openLoginBrowser() {
     invalidateSessionStatus();
     const revision = sessionRevision;
     for (const button of loginButtons) {
-      button.textContent = '正在打开…';
+      button.textContent = tr('正在打开…');
       button.disabled = true;
     }
     try {
       const result = await api('login', {});
-      toast(result.message, !!sessionLabels[result.status]?.reconnect);
+      toast(serviceText(result.message), !!sessionLabels[result.status]?.reconnect);
       await refresh();
       if (sessionStatus === 'unconfirmed' && Object.hasOwn(sessionLabels, result.status)) sessionStatus = result.status;
     } catch (error) {
@@ -1084,7 +1130,7 @@ sidebarStatus.onclick = () => {
     $('#settings-recheck').focus();
   }
 };
-$('#check-browser').onclick = () => task($('#check-browser'), async () => { const result = await api('browser/check', {}); toast(result.message); await refresh(); });
+$('#check-browser').onclick = () => task($('#check-browser'), async () => { const result = await api('browser/check', {}); toast(serviceText(result.message)); await refresh(); });
 
 const textBooklist = installTextBooklist({
   current: () => state.app?.matching,
@@ -1102,12 +1148,12 @@ function fileProgress(job) {
   if (job.status !== 'running') return '';
   const p = job.progress;
   const percent = Number.isFinite(p?.percent) ? Math.max(0, Math.min(100, p.percent)) : null;
-  const text = p?.transferStarted && !p.receivedBytes ? '文件传输已开始，等待 Chrome 报告完成…' : p ? `${bytes(p.receivedBytes || 0)}${p.totalBytes ? ` / ${bytes(p.totalBytes)}` : ' · 总大小未知'}${percent === null ? '' : ` · ${percent}%`}` : '等待文件传输…';
-  return `<div class="file-progress"><progress max="100" ${percent === null ? '' : `value="${percent}"`} aria-label="当前文件下载进度"></progress><span>${escapeHtml(text)}</span></div>`;
+  const text = p?.transferStarted && !p.receivedBytes ? tr('文件传输已开始，等待 Chrome 报告完成…') : p ? `${bytes(p.receivedBytes || 0)}${p.totalBytes ? ` / ${bytes(p.totalBytes)}` : tr(' · 总大小未知')}${percent === null ? '' : ` · ${percent}%`}` : tr('等待文件传输…');
+  return tr`<div class="file-progress"><progress max="100" ${percent === null ? '' : `value="${percent}"`} aria-label="当前文件下载进度"></progress><span>${escapeHtml(text)}</span></div>`;
 }
 function overallProgress(summary, title) {
   if (!summary?.total) return '';
-  return `<div class="progress-panel"><div class="progress-heading"><strong>${escapeHtml(title)}</strong><span>已处理 ${summary.finished} / ${summary.total} · ${summary.percent}%</span></div><progress max="${summary.total}" value="${summary.finished}" aria-label="${escapeHtml(title)}处理进度"></progress><p>成功 ${summary.completed} · 失败 ${summary.failed} · 等待 ${summary.queued} · 正在下载 ${summary.running}${summary.cancelled ? ` · 已取消 ${summary.cancelled}` : ''}</p></div>`;
+  return tr`<div class="progress-panel"><div class="progress-heading"><strong>${escapeHtml(title)}</strong><span>已处理 ${summary.finished} / ${summary.total} · ${summary.percent}%</span></div><progress max="${summary.total}" value="${summary.finished}" aria-label="${escapeHtml(title)}处理进度"></progress><p>成功 ${summary.completed} · 失败 ${summary.failed} · 等待 ${summary.queued} · 正在下载 ${summary.running}${summary.cancelled ? tr` · 已取消 ${summary.cancelled}` : ''}</p></div>`;
 }
 function websiteControls() {
   const job = state.app?.websiteBooklist;
@@ -1119,13 +1165,13 @@ function websiteControls() {
   $('#stop-website-booklist').hidden = !job?.running;
   $('#pause-website-downloads').hidden = !pending || batch?.state !== 'active';
   $('#resume-website-downloads').hidden = batch?.state !== 'paused';
-  $('#resume-website-downloads').textContent = queue ? batchResumeLabel(queue) : '继续本书单';
+  $('#resume-website-downloads').textContent = queue ? batchResumeLabel(queue) : tr('继续本书单');
   $('#website-download-gate').hidden = !queue?.paused || !pending;
-  $('#website-download-gate span').textContent = queue?.autoPause?.message || '总队列已暂停：登录验证不会自动开始下载。请到下载管理顶部开启总队列。';
+  $('#website-download-gate span').textContent = serviceText(queue?.autoPause?.message) || tr('总队列已暂停：登录验证不会自动开始下载。请到下载管理顶部开启总队列。');
   $('#cancel-website-downloads').hidden = !pending || batch?.state === 'cancelled';
   setDisabled('#download-website-all', linkStale || !job?.books.length || job.running || pendingButtons.has($('#download-website-selected')));
   setDisabled('#download-website-selected', linkStale || !state.websiteSelected.size || !!job?.running || pendingButtons.has($('#download-website-all')));
-  $('#download-website-selected').textContent = `下载所选（${state.websiteSelected.size}）`;
+  $('#download-website-selected').textContent = tr`下载所选（${state.websiteSelected.size}）`;
   $('#website-booklist-select-all').disabled = !job?.books.length;
   $('#website-booklist-select-all').checked = !!job?.books.length && state.websiteSelected.size === job.books.length;
   $('#website-booklist-select-all').indeterminate = !!state.websiteSelected.size && state.websiteSelected.size < (job?.books.length || 0);
@@ -1133,8 +1179,8 @@ function websiteControls() {
 function updateWebsiteSummary(job) {
   const start = (state.websitePage - 1) * 50;
   const known = job.books.slice(start, start + 50).filter(isKnownEdition).length;
-  const label = job.running ? '正在读取' : job.complete ? '读取完成' : job.books.length ? '已保留部分结果' : '未读到书籍';
-  $('#website-booklist-meta').textContent = [label, `${job.books.length} 本`, `已加载 ${job.pages} 批`, known && `本页 ${known} 本本地已有`].filter(Boolean).join(' · ');
+  const label = job.running ? tr('正在读取') : job.complete ? tr('读取完成') : job.books.length ? tr('已保留部分结果') : tr('未读到书籍');
+  $('#website-booklist-meta').textContent = [label, tr`${job.books.length} 本`, tr`已加载 ${job.pages} 批`, known && tr`本页 ${known} 本本地已有`].filter(Boolean).join(' · ');
 }
 function renderWebsiteBooklist(job) {
   if ($('#view-booklist').hidden) return;
@@ -1147,8 +1193,8 @@ function renderWebsiteBooklist(job) {
     for (const book of job.books) if (!state.websiteKnown.has(book.id)) { state.websiteKnown.add(book.id); state.websiteSelected.add(book.id); }
   }
   $('#website-booklist-title').textContent = job.title;
-  const recovery = !job.running && !job.complete && job.books.length ? '可以确认已读取的书籍。' : '';
-  notice('#website-booklist-message', [job.error || job.warning || (job.running ? job.message : ''), recovery].filter(Boolean).join(' '), !!job.error);
+  const recovery = !job.running && !job.complete && job.books.length ? tr('可以确认已读取的书籍。') : '';
+  notice('#website-booklist-message', [serviceText(job.error) || serviceText(job.warning) || (job.running ? serviceText(job.message) : ''), recovery].filter(Boolean).join(' '), !!job.error);
   const pages = Math.max(1, Math.ceil(job.books.length / 50));
   state.websitePage = Math.min(state.websitePage, pages);
   updateWebsiteSummary(job);
@@ -1160,18 +1206,18 @@ function renderWebsiteBooklist(job) {
   for (const item of jobs) if (item.sources?.some(source => source.id === job.id)) relevant.set(item.book.url, item);
   const signature = JSON.stringify([job.id, queue?.paused, batch?.state, state.websitePage, current.map(book => {
     const item = relevant.get(book.url);
-    return [book, state.websiteSelected.has(book.id), item?.id, item?.status, item?.message, item?.progress];
+    return [book, state.websiteSelected.has(book.id), item?.id, item?.status, serviceText(item?.message), item?.progress];
   })]);
   if (signature !== websiteSignature) {
     websiteSignature = signature;
     $('#website-booklist-books').innerHTML = current.length ? current.map((book, i) => {
       const task = relevant.get(book.url);
-      return `<article class="website-book-row"${task ? ` data-queue-job="${escapeHtml(task.id)}"` : ''}><input type="checkbox" data-website-book="${escapeHtml(book.id)}" aria-label="选择 ${escapeHtml(book.title)}" ${state.websiteSelected.has(book.id) ? 'checked' : ''}><span class="row-number">${(state.websitePage - 1) * 50 + i + 1}</span><div class="row-body"><h3><a href="${escapeHtml(book.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(book.title)}</a></h3><p>${escapeHtml([book.author, editionMetadata(book)].filter(Boolean).join(' · '))}</p>${localEditionBadge(book)}${task ? `<div class="queue-transfer">${websiteTaskDetails(task, batch, queue)}</div>` : ''}</div><span class="status-pill status-${task?.status || 'pending'}">${task ? task.status === 'queued' ? batchStatus({ ...batch, queued: 1, running: 0 }, queue) : statuses[task.status] : '未加入队列'}</span></article>`;
-    }).join('') : '<div class="empty-inline">尚未读取到书籍</div>';
+      return tr`<article class="website-book-row"${task ? ` data-queue-job="${escapeHtml(task.id)}"` : ''}><input type="checkbox" data-website-book="${escapeHtml(book.id)}" aria-label="选择 ${escapeHtml(book.title)}" ${state.websiteSelected.has(book.id) ? 'checked' : ''}><span class="row-number">${(state.websitePage - 1) * 50 + i + 1}</span><div class="row-body"><h3><a href="${escapeHtml(book.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(book.title)}</a></h3><p>${escapeHtml([book.author, editionMetadata(book)].filter(Boolean).join(' · '))}</p>${localEditionBadge(book)}${task ? `<div class="queue-transfer">${websiteTaskDetails(task, batch, queue)}</div>` : ''}</div><span class="status-pill status-${task?.status || 'pending'}">${task ? task.status === 'queued' ? batchStatus({ ...batch, queued: 1, running: 0 }, queue) : statuses[task.status] : tr('未加入队列')}</span></article>`;
+    }).join('') : tr('<div class="empty-inline">尚未读取到书籍</div>');
   }
-  $('#website-booklist-progress').innerHTML = overallProgress(batch, '本书单下载进度');
+  $('#website-booklist-progress').innerHTML = overallProgress(batch, tr('本书单下载进度'));
   $('#website-booklist-pagination').hidden = pages <= 1;
-  $('#website-booklist-page').textContent = `${state.websitePage} / ${pages} 页`;
+  $('#website-booklist-page').textContent = tr`${state.websitePage} / ${pages} 页`;
   $('#website-booklist-prev').disabled = state.websitePage <= 1; $('#website-booklist-next').disabled = state.websitePage >= pages;
   websiteControls();
   void checkKnownEditions(current);
@@ -1214,7 +1260,7 @@ $('#website-booklist-form').onsubmit = event => { event.preventDefault(); task($
     if (draft === linkRevision) requestedLink = undefined;
   }
 }); };
-$('#stop-website-booklist').onclick = () => task($('#stop-website-booklist'), async () => { const result = await api('booklist/import-stop', {}); toast(result.message); });
+$('#stop-website-booklist').onclick = () => task($('#stop-website-booklist'), async () => { const result = await api('booklist/import-stop', {}); toast(serviceText(result.message)); });
 $('#website-booklist-books').onchange = event => {
   const id = event.target.dataset.websiteBook; if (!id) return;
   if (event.target.checked) state.websiteSelected.add(id); else state.websiteSelected.delete(id);
@@ -1238,14 +1284,14 @@ $('#download-website-all').onclick = () => task($('#download-website-all'), () =
 $('#download-website-selected').onclick = () => task($('#download-website-selected'), () => downloadWebsiteBooks(false));
 $('#pause-website-downloads').onclick = () => task($('#pause-website-downloads'), async () => { await queueAction('batch-pause', state.app.websiteBooklist.id); toast(batchActionMessage('batch-pause')); });
 $('#resume-website-downloads').onclick = () => task($('#resume-website-downloads'), async () => { await queueAction('batch-resume', state.app.websiteBooklist.id); toast(batchActionMessage('batch-resume')); });
-$('#cancel-website-downloads').onclick = () => task($('#cancel-website-downloads'), async () => { await queueAction('batch-cancel', state.app.websiteBooklist.id); toast('已取消当前书单，下载记录仍保留'); });
+$('#cancel-website-downloads').onclick = () => task($('#cancel-website-downloads'), async () => { await queueAction('batch-cancel', state.app.websiteBooklist.id); toast(tr('已取消当前书单，下载记录仍保留')); });
 
 $('#go-download-controls').onclick = () => { view('queue'); $('#queue-control-panel').scrollIntoView({ block: 'start' }); };
 
 function batchActionMessage(action) {
-  if (action === 'batch-resume') return state.app.queue.paused ? '已解除本书单暂停。总队列仍暂停，请点击顶部“继续全部下载”。' : '已继续本书单，其他暂停书单不受影响。';
-  if (action === 'batch-pause') return '仅本书单已暂停，其他书单状态不变。';
-  return '书单状态已更新';
+  if (action === 'batch-resume') return state.app.queue.paused ? tr('已解除本书单暂停。总队列仍暂停，请点击顶部“继续全部下载”。') : tr('已继续本书单，其他暂停书单不受影响。');
+  if (action === 'batch-pause') return tr('仅本书单已暂停，其他书单状态不变。');
+  return tr('书单状态已更新');
 }
 const queuePageSize = 100;
 const queuePages = new Map();
@@ -1257,14 +1303,14 @@ let completionSignature = '';
 
 function queuePage(jobs, key, renderRow, filter = queueFilter) {
   const filtered = filter === 'all' ? jobs : jobs.filter(job => job.status === filter);
-  if (!filtered.length) return '<div class="empty-inline">没有符合当前条件的任务</div>';
+  if (!filtered.length) return tr('<div class="empty-inline">没有符合当前条件的任务</div>');
   const total = Math.ceil(filtered.length / queuePageSize);
   const page = Math.min(queuePages.get(key) || 1, total);
   const start = (page - 1) * queuePageSize;
   const rows = filtered.slice(start, start + queuePageSize).map((job, index) => renderRow(job, start + index)).join('');
   if (total <= 1) return rows;
   const pageKey = escapeHtml(key);
-  return rows + `<div class="queue-pagination">
+  return rows + tr`<div class="queue-pagination">
     <button type="button" class="button" data-queue-page="${pageKey}" data-page="${page - 1}" ${page === 1 ? 'disabled' : ''}>上一页</button>
     <span>第 ${page} / ${total} 页 · ${filtered.length} 本</span>
     <button type="button" class="button" data-queue-page="${pageKey}" data-page="${page + 1}" ${page === total ? 'disabled' : ''}>下一页</button>
@@ -1273,10 +1319,10 @@ function queuePage(jobs, key, renderRow, filter = queueFilter) {
 
 function currentJobMessage(job, batch, queue) {
   if (job.status !== 'queued') return queuedJobMessage(job, batch, queue);
-  if (batch?.state === 'paused') return '本书单已暂停';
-  if (queue.autoPause?.kind === 'quota') return '等待额度恢复';
-  if (queue.autoPause) return '等待网站限制解除';
-  return queue.paused ? '随总队列暂停' : '已加入队列，等待下载';
+  if (batch?.state === 'paused') return tr('本书单已暂停');
+  if (queue.autoPause?.kind === 'quota') return tr('等待额度恢复');
+  if (queue.autoPause) return tr('等待网站限制解除');
+  return queue.paused ? tr('随总队列暂停') : tr('已加入队列，等待下载');
 }
 
 function transferDetails(job, batch, queue, compact = false) {
@@ -1330,19 +1376,19 @@ function queueJobButton(job, action, label) {
 }
 
 function jobControls(job, batch) {
-  if (job.status === 'completed' && job.foreignDownloadRoot) return '<span>文件保存在原系统</span>';
+  if (job.status === 'completed' && job.foreignDownloadRoot) return tr('<span>文件保存在原系统</span>');
   if (job.status === 'completed') {
     const reveal = window.desktopLibrary?.revealDownloadedFile
-      ? queueJobButton(job, 'reveal-file', '在文件夹中显示')
+      ? queueJobButton(job, 'reveal-file', tr('在文件夹中显示'))
       : '';
     const handoff = supportsCalibreNoHandoff(job.book.format)
-      ? `<button type="button" class="text-button" data-calibreno-job="${escapeHtml(job.id)}">送到 CalibreNo</button>`
+      ? tr`<button type="button" class="text-button" data-calibreno-job="${escapeHtml(job.id)}">送到 CalibreNo</button>`
       : '';
-    return `<a class="text-button" href="/api/files/${job.id}">另存文件 ↗</a>${reveal}<button type="button" class="text-button" data-transfer-job="${escapeHtml(job.id)}">发送到…</button>${handoff}`;
+    return tr`<a class="text-button" href="/api/files/${job.id}">另存文件 ↗</a>${reveal}<button type="button" class="text-button" data-transfer-job="${escapeHtml(job.id)}">发送到…</button>${handoff}`;
   }
-  if (['queued', 'running'].includes(job.status)) return queueJobButton(job, 'cancel', '取消本书');
-  const retry = batch.state === 'active' ? queueJobButton(job, 'retry', '重试') : '';
-  return `<a class="text-button" href="${escapeHtml(job.book.url)}" target="_blank" rel="noopener noreferrer">查看原页面 ↗</a><button class="text-button" data-search-title="${escapeHtml(job.book.title)}">搜索同名</button>${retry}`;
+  if (['queued', 'running'].includes(job.status)) return queueJobButton(job, 'cancel', tr('取消本书'));
+  const retry = batch.state === 'active' ? queueJobButton(job, 'retry', tr('重试')) : '';
+  return tr`<a class="text-button" href="${escapeHtml(job.book.url)}" target="_blank" rel="noopener noreferrer">查看原页面 ↗</a><button class="text-button" data-search-title="${escapeHtml(job.book.title)}">搜索同名</button>${retry}`;
 }
 
 window.addEventListener('calibreno:availability', () => {
@@ -1377,13 +1423,13 @@ function renderDownloadOverview(queue, batchesById, summary) {
   const rows = [...attention.running, ...attention.failed.slice(0, 2), ...attention.queued].slice(0, 5);
   const remaining = summary.queued - rows.filter(({ job }) => job.status === 'queued').length;
   $('#queue-progress').innerHTML = summary.total
-    ? `<div class="download-overall"><span>已完成 <strong>${summary.completed}</strong> / ${summary.total} 本</span><span>成功 ${summary.completed} · 失败 ${summary.failed}</span></div><progress class="download-overall-meter" max="${summary.total}" value="${summary.completed}" aria-label="已完成的下载任务"></progress>`
+    ? tr`<div class="download-overall"><span>已完成 <strong>${summary.completed}</strong> / ${tr`${summary.total} 本`}</span><span>成功 ${summary.completed} · 失败 ${summary.failed}</span></div><progress class="download-overall-meter" max="${summary.total}" value="${summary.completed}" aria-label="已完成的下载任务"></progress>`
     : '';
-  $('#queue-stats').innerHTML = [['running', '下载中'], ['queued', '排队或暂停'], ['failed', '失败']].map(([status, label]) =>
+  $('#queue-stats').innerHTML = [['running', tr('下载中')], ['queued', tr('排队或暂停')], ['failed', tr('失败')]].map(([status, label]) =>
     `<span class="download-stat" data-job-status="${status}"><strong>${summary[status]}</strong> ${label}</span>`).join('');
   current.innerHTML = rows.length
-    ? `<ul class="download-current-list">${rows.map(({ job, batch }) => `<li class="download-current-row" data-queue-job="${escapeHtml(job.id)}" data-attention-batch="${escapeHtml(batch?.id)}" data-job-status="${job.status}"><span class="format-tag" data-format="${escapeHtml(job.book.format)}">${escapeHtml(job.book.format || 'FILE')}</span><div class="row-body"><h3>${escapeHtml(job.book.title)}</h3>${batch ? `<p class="download-job-source">${escapeHtml(batch.title)}</p>` : ''}<div class="queue-transfer">${transferDetails(job, batch, queue, true)}</div></div><div class="queue-controls">${jobControls(job, batch || { state: 'active' })}</div></li>`).join('')}</ul>${remaining > 0 ? `<p class="download-more">另有 ${remaining} 本等待，可在下方查看完整列表。</p>` : ''}`
-    : '<p class="download-current-empty">暂无排队或下载中的任务</p>';
+    ? `<ul class="download-current-list">${rows.map(({ job, batch }) => `<li class="download-current-row" data-queue-job="${escapeHtml(job.id)}" data-attention-batch="${escapeHtml(batch?.id)}" data-job-status="${job.status}"><span class="format-tag" data-format="${escapeHtml(job.book.format)}">${escapeHtml(job.book.format || 'FILE')}</span><div class="row-body"><h3>${escapeHtml(job.book.title)}</h3>${batch ? `<p class="download-job-source">${escapeHtml(batch.title)}</p>` : ''}<div class="queue-transfer">${transferDetails(job, batch, queue, true)}</div></div><div class="queue-controls">${jobControls(job, batch || { state: 'active' })}</div></li>`).join('')}</ul>${remaining > 0 ? tr`<p class="download-more">另有 ${remaining} 本等待，可在下方查看完整列表。</p>` : ''}`
+    : tr('<p class="download-current-empty">暂无排队或下载中的任务</p>');
   if (focused && !focused.isConnected) {
     const row = current.querySelector('[data-queue-job="' + CSS.escape(focused.dataset.queueJob) + '"]');
     const action = focusedAction && row?.querySelector('[data-action="' + CSS.escape(focusedAction) + '"]');
@@ -1403,20 +1449,20 @@ function renderCompletionNotices(queue) {
   const unread = records.filter(record => record.unread).length;
   $('#completion-unread').textContent = unread;
   $('#completion-unread').hidden = unread === 0;
-  $('#completion-notices-button').setAttribute('aria-label', unread ? `书单提醒，${unread} 条未读` : '书单提醒');
+  $('#completion-notices-button').setAttribute('aria-label', unread ? tr`书单提醒，${unread} 条未读` : tr('书单提醒'));
   $('#completion-system-setting').hidden = !completions || typeof window.desktopLibrary?.onShowCompletion !== 'function';
   $('#completion-system-enabled').checked = completions?.systemEnabled === true;
   const batchById = new Map(batches.map(batch => [batch.id, batch]));
   const card = (record, compact = false) => {
-    const counts = [['completed', '完成'], ['failed', '失败'], ['existing', '已存在'], ['cancelled', '已取消']];
+    const counts = [['completed', tr('完成')], ['failed', tr('失败')], ['existing', tr('已存在')], ['cancelled', tr('已取消')]];
     const time = new Date(record.finishedAt);
-    const formattedTime = Number.isFinite(time.getTime()) ? time.toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+    const formattedTime = Number.isFinite(time.getTime()) ? time.toLocaleString(locale, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
     const batch = batchById.get(record.batchId);
-    const action = batch?.failed > 0 ? `查看 ${batch.failed} 个失败项` : '查看处理详情';
-    return `<article class="completion-card${compact ? ' completion-card-compact' : ''}"><div class="completion-card-meta"><span>${record.unread ? '<span class="completion-dot" aria-label="未读"></span>' : ''}${icon('checkcircle')} 书单已结束</span>${formattedTime ? `<time datetime="${escapeHtml(record.finishedAt)}">${escapeHtml(formattedTime)}</time>` : ''}</div><h3>${escapeHtml(record.title)}</h3><dl class="completion-counts">${counts.map(([key, label]) => `<div data-summary-count="${key}"><dt>${label}</dt><dd>${escapeHtml(record[key] ?? 0)}</dd></div>`).join('')}</dl>${batch ? `<button type="button" class="button small" data-completion-id="${escapeHtml(record.id)}">${action}</button>` : record.unread ? `<button type="button" class="button small" data-completion-id="${escapeHtml(record.id)}">标为已读</button>` : ''}</article>`;
+    const action = batch?.failed > 0 ? tr`查看 ${batch.failed} 个失败项` : tr('查看处理详情');
+    return tr`<article class="completion-card${compact ? ' completion-card-compact' : ''}"><div class="completion-card-meta"><span>${record.unread ? tr('<span class="completion-dot" aria-label="未读"></span>') : ''}${icon('checkcircle')} 书单已结束</span>${formattedTime ? `<time datetime="${escapeHtml(record.finishedAt)}">${escapeHtml(formattedTime)}</time>` : ''}</div><h3>${escapeHtml(record.title)}</h3><dl class="completion-counts">${counts.map(([key, label]) => `<div data-summary-count="${key}"><dt>${label}</dt><dd>${escapeHtml(record[key] ?? 0)}</dd></div>`).join('')}</dl>${batch ? `<button type="button" class="button small" data-completion-id="${escapeHtml(record.id)}">${action}</button>` : record.unread ? tr`<button type="button" class="button small" data-completion-id="${escapeHtml(record.id)}">标为已读</button>` : ''}</article>`;
   };
   $('#queue-recent').innerHTML = records.length ? card(records[0]) : '';
-  $('#completion-notice-list').innerHTML = records.length ? records.map(record => card(record, true)).join('') : '<p>暂无书单提醒</p>';
+  $('#completion-notice-list').innerHTML = records.length ? records.map(record => card(record, true)).join('') : tr('<p>暂无书单提醒</p>');
   if (focusScope) {
     const selector = '[data-completion-id="' + CSS.escape(focused.dataset.completionId) + '"]';
     (focusScope.querySelector(selector) || $('#completion-notices-button')).focus({ preventScroll: true });
@@ -1460,7 +1506,7 @@ function openCompletion(id) {
   if (!record) return;
   const batch = state.app.queue.batches?.find(item => item.id === record.batchId);
   if (batch) showBatchResult(batch);
-  if (record.unread) void api('booklist/completion/read', { id }).then(updateCompletionNotices).catch(error => toast(error.message, true));
+  if (record.unread) void api('booklist/completion/read', { id }).then(updateCompletionNotices).catch(error => toast(serviceText(error.message), true));
 }
 
 function showBatchResult(batch) {
@@ -1490,7 +1536,7 @@ document.addEventListener('zlib:locate-download', async event => {
   const queue = state.app?.queue;
   const job = queueJobsById.get(id);
   if (!job) {
-    toast('找不到这条下载记录。');
+    toast(tr('找不到这条下载记录。'));
     return;
   }
   const batchId = job.sources?.find(source => queue.batches?.some(batch => batch.id === source.id))?.id;
@@ -1510,7 +1556,7 @@ document.addEventListener('zlib:locate-download', async event => {
   const selector = `[data-queue-job="${CSS.escape(id)}"]`;
   const row = scope?.querySelector(selector) || queueView.querySelector(selector);
   if (!row) {
-    toast('找不到这条下载记录。');
+    toast(tr('找不到这条下载记录。'));
     return;
   }
   row.tabIndex = -1;
@@ -1521,14 +1567,14 @@ document.addEventListener('zlib:locate-download', async event => {
 function renderBatchBooks(batch, queue, jobs) {
   const reviewing = completionReviewBatch === batch.id;
   const rows = queuePage(jobs, `batch:${batch.id}`, (job, index) => `<div class="batch-book-row" data-queue-job="${escapeHtml(job.id)}"><span class="row-number">${index + 1}</span><span class="format-tag" data-format="${escapeHtml(job.book.format)}">${escapeHtml(job.book.format || 'FILE')}</span><div class="row-body"><h3>${escapeHtml(job.book.title)}</h3><div class="queue-transfer">${transferDetails(job, batch, queue)}</div></div><div class="queue-controls"><span class="status-pill status-${job.status}">${job.status === 'queued' ? batchStatus({ ...batch, running: 0, queued: 1 }, queue) : statuses[job.status]}</span>${jobControls(job, batch)}</div></div>`, reviewing ? 'failed' : queueFilter);
-  return (reviewing ? '<div class="completion-review"><strong>仅显示失败项</strong><button type="button" class="button small" data-completion-review-clear>查看全部任务</button></div>' : '') + rows;
+  return (reviewing ? tr('<div class="completion-review"><strong>仅显示失败项</strong><button type="button" class="button small" data-completion-review-clear>查看全部任务</button></div>') : '') + rows;
 }
 
 function updateBatchSelection() {
   const selected = state.batchSelected;
   const batches = state.app?.queue.batches || [];
   const active = batches.some(batch => selected.has(batch.id) && (batch.queued || batch.running));
-  $('#batch-delete-label').textContent = active ? '取消并移除所选' : '清除所选记录';
+  $('#batch-delete-label').textContent = active ? tr('取消并移除所选') : tr('清除所选记录');
   $('#batch-selected-count').textContent = selected.size;
   setDisabled('#delete-selected-batches', !selected.size);
   $('#select-all-batches').disabled = !batches.length;
@@ -1557,23 +1603,23 @@ async function removeBatches(ids) {
   const selected = new Set(ids);
   const pending = state.app.queue.jobs.filter(job => ['queued', 'running'].includes(job.status)
     && job.sources?.some(source => selected.has(source.id))).length;
-  if (pending && !confirm('移除 ' + ids.length + ' 个书单，其中有 ' + pending + ' 本未完成。没有其他有效来源的任务将取消，已下载文件会保留。确认继续？')) return;
+  if (pending && !confirm(tr('移除 ') + ids.length + tr(' 个书单，其中有 ') + pending + tr(' 本未完成。没有其他有效来源的任务将取消，已下载文件会保留。确认继续？'))) return;
   await saveQueueAction({ action: pending ? 'batch-cancel-delete' : 'batch-delete-selected', ids });
   for (const id of ids) state.batchSelected.delete(id);
   await refresh();
-  toast('已移除 ' + ids.length + ' 条书单记录，已下载文件仍保留');
+  toast(tr('已移除 ') + ids.length + tr(' 条书单记录，已下载文件仍保留'));
 }
 
 function renderBatch(batch, queue, jobs) {
   const pending = batch.queued + batch.running;
   const actions = [
-    batch.state === 'active' && pending ? `<button class="text-button" data-batch-action="batch-pause" data-batch-id="${batch.id}">暂停本书单</button>` : '',
+    batch.state === 'active' && pending ? tr`<button class="text-button" data-batch-action="batch-pause" data-batch-id="${batch.id}">暂停本书单</button>` : '',
     batch.state === 'paused' ? `<button class="text-button" data-batch-action="batch-resume" data-batch-id="${batch.id}">${batchResumeLabel(queue)}</button>` : '',
-    batch.state !== 'cancelled' && pending ? `<button class="text-button danger-text" data-batch-action="batch-cancel" data-batch-id="${batch.id}">取消本书单</button>` : '',
-    `<button class="text-button danger-text" data-batch-action="batch-delete" data-batch-id="${batch.id}">${pending ? '取消并移除' : '删除记录'}</button>`,
+    batch.state !== 'cancelled' && pending ? tr`<button class="text-button danger-text" data-batch-action="batch-cancel" data-batch-id="${batch.id}">取消本书单</button>` : '',
+    `<button class="text-button danger-text" data-batch-action="batch-delete" data-batch-id="${batch.id}">${pending ? tr('取消并移除') : tr('删除记录')}</button>`,
   ].join('');
   const expanded = state.batchExpanded.has(batch.id);
-  return `<details class="batch-record" data-batch-details="${escapeHtml(batch.id)}" ${expanded ? 'open' : ''}><summary><input type="checkbox" data-batch-select="${escapeHtml(batch.id)}" aria-label="选择书单 ${escapeHtml(batch.title)}" ${state.batchSelected.has(batch.id) ? 'checked' : ''}><div class="batch-summary-main"><strong>${escapeHtml(batch.title)}</strong><span>${batch.completed} / ${batch.total} 本成功 · ${batch.failed ? `<button type="button" class="inline-failure" data-review-failures="${escapeHtml(batch.id)}" aria-label="查看 ${batch.failed} 个失败项">失败 ${batch.failed}</button> · ` : ''}已处理 ${batch.percent}%</span>${pending && queue.paused && batch.state === 'active' ? '<span class="batch-scope-hint">本书单已就绪，请在顶部开启总队列。</span>' : ''}</div><span class="status-pill batch-state-${batch.state}">${batchStatus(batch, queue)}</span><div class="batch-actions">${actions}</div></summary><div class="batch-progress"><progress max="${batch.total}" value="${batch.finished}" aria-label="${escapeHtml(batch.title)}处理进度"></progress></div><div class="batch-books">${expanded ? renderBatchBooks(batch, queue, jobs) : ''}</div></details>`;
+  return tr`<details class="batch-record" data-batch-details="${escapeHtml(batch.id)}" ${expanded ? 'open' : ''}><summary><input type="checkbox" data-batch-select="${escapeHtml(batch.id)}" aria-label="选择书单 ${escapeHtml(batch.title)}" ${state.batchSelected.has(batch.id) ? 'checked' : ''}><div class="batch-summary-main"><strong>${escapeHtml(batch.title)}</strong><span>${batch.completed} / ${batch.total} 本成功 · ${batch.failed ? tr`<button type="button" class="inline-failure" data-review-failures="${escapeHtml(batch.id)}" aria-label="查看 ${batch.failed} 个失败项">失败 ${batch.failed}</button> · ` : ''}已处理 ${batch.percent}%</span>${pending && queue.paused && batch.state === 'active' ? tr('<span class="batch-scope-hint">本书单已就绪，请在顶部开启总队列。</span>') : ''}</div><span class="status-pill batch-state-${batch.state}">${batchStatus(batch, queue)}</span><div class="batch-actions">${actions}</div></summary><div class="batch-progress"><progress max="${batch.total}" value="${batch.finished}" aria-label="${escapeHtml(batch.title)}处理进度"></progress></div><div class="batch-books">${expanded ? renderBatchBooks(batch, queue, jobs) : ''}</div></details>`;
 }
 function renderQueue(queue) {
   queueJobsById = new Map(queue.jobs.map(job => [job.id, job]));
@@ -1583,7 +1629,7 @@ function renderQueue(queue) {
   if ($('#queue-count').textContent !== String(activeCount)) $('#queue-count').textContent = activeCount;
   $('#queue-count').hidden = activeCount === 0;
   const recovery = queue.quotaRecovery;
-  const recoveryStatus = recovery ? recovery.message + (recovery.nextCheckAt ? ' · 下次检查：' + new Date(recovery.nextCheckAt).toLocaleString() : '') : '新功能需要重启服务后生效';
+  const recoveryStatus = recovery ? serviceText(recovery.message) + (recovery.nextCheckAt ? tr(' · 下次检查：') + new Date(recovery.nextCheckAt).toLocaleString(locale) : '') : tr('新功能需要重启服务后生效');
   if ($('#quota-recovery-status').textContent !== recoveryStatus) $('#quota-recovery-status').textContent = recoveryStatus;
   if ($('#view-queue').hidden) return;
   const batches = queue.batches || [];
@@ -1628,7 +1674,7 @@ function renderQueue(queue) {
   $('#queue-control-description').textContent = controls.description;
   const panel = $('#queue-control-panel');
   panel.dataset.paused = queue.paused;
-  panel.dataset.tone = queue.autoPause || queue.recovery || queue.error ? 'attention' : queue.paused ? 'paused' : controls.pending ? 'active' : 'idle';
+  panel.dataset.tone = queue.autoPause || queue.recovery || serviceText(queue.error) ? 'attention' : queue.paused ? 'paused' : controls.pending ? 'active' : 'idle';
   const checkQuota = queue.autoPause?.kind === 'quota';
   $('#check-queue-quota').hidden = !checkQuota;
   $('#resume-queue').classList.toggle('primary', !checkQuota);
@@ -1637,11 +1683,11 @@ function renderQueue(queue) {
   $('#resume-queue').hidden = !queue.paused;
   $('#resume-queue span').textContent = resume.label;
   $('#pause-queue').hidden = queue.paused && !count('running') && !canHold;
-  $('#pause-queue span').textContent = canHold ? '保持暂停（不自动恢复）' : queue.paused && count('running') ? '暂停剩余传输' : '暂停全部下载';
-  $('#queue-meta').textContent = `${standalone.length} 个单本任务`;
+  $('#pause-queue span').textContent = canHold ? tr('保持暂停（不自动恢复）') : queue.paused && count('running') ? tr('暂停剩余传输') : tr('暂停全部下载');
+  $('#queue-meta').textContent = tr`${standalone.length} 个单本任务`;
   setDisabled('#pause-queue', queue.paused && !count('running') && !canHold);
   setDisabled('#resume-queue', resume.disabled);
-  notice('#queue-error', queue.error && !queue.autoPause && queue.error !== queue.recovery?.message ? queue.error : '', true);
+  notice('#queue-error', queue.error && !queue.autoPause && queue.error !== queue.recovery?.message ? serviceText(queue.error) : '', true);
   renderDownloadOverview(queue, batchesById, {
     total: queue.jobs.length, running: count('running'), queued: count('queued'), failed: count('failed'), completed: count('completed'),
   });
@@ -1650,7 +1696,7 @@ function renderQueue(queue) {
     for (const job of queue.jobs) for (const source of job.sources || []) jobsByBatch.get(source.id)?.push(job);
   }
   $('#booklist-queue-list').innerHTML = batches.length ? [...batches].reverse().map(batch => renderBatch(batch, queue, jobsByBatch.get(batch.id))).join('') : '';
-  $('#queue-list').innerHTML = standalone.length ? queuePage(standalone.reverse(), 'standalone', job => `<div class="queue-row" data-queue-job="${escapeHtml(job.id)}">${clearable.has(job.id) ? `<input class="queue-history-check" type="checkbox" data-queue-select="${escapeHtml(job.id)}" aria-label="选择 ${escapeHtml(job.book.title)}" ${state.queueSelected.has(job.id) ? 'checked' : ''}>` : '<span class="queue-history-check-spacer"></span>'}<span class="format-tag" data-format="${escapeHtml(job.book.format)}">${escapeHtml(job.book.format || 'FILE')}</span><div class="row-body"><h3>${escapeHtml(job.book.title)}</h3><div class="queue-transfer">${transferDetails(job, null, queue)}</div></div><div class="queue-controls"><span class="status-pill status-${job.status}">${statuses[job.status]}</span>${jobControls(job, { state: 'active' })}</div></div>`) : '';
+  $('#queue-list').innerHTML = standalone.length ? queuePage(standalone.reverse(), 'standalone', job => `<div class="queue-row" data-queue-job="${escapeHtml(job.id)}">${clearable.has(job.id) ? tr`<input class="queue-history-check" type="checkbox" data-queue-select="${escapeHtml(job.id)}" aria-label="选择 ${escapeHtml(job.book.title)}" ${state.queueSelected.has(job.id) ? 'checked' : ''}>` : '<span class="queue-history-check-spacer"></span>'}<span class="format-tag" data-format="${escapeHtml(job.book.format)}">${escapeHtml(job.book.format || 'FILE')}</span><div class="row-body"><h3>${escapeHtml(job.book.title)}</h3><div class="queue-transfer">${transferDetails(job, null, queue)}</div></div><div class="queue-controls"><span class="status-pill status-${job.status}">${statuses[job.status]}</span>${jobControls(job, { state: 'active' })}</div></div>`) : '';
 }
 $('#queue-status-filter').onchange = event => {
   queueFilter = event.target.value;
@@ -1719,7 +1765,7 @@ if (typeof window.desktopLibrary?.onShowCompletion === 'function') {
 }
 async function queueAction(action, id) {
   if (action === 'reveal-file') {
-    if (!await window.desktopLibrary?.revealDownloadedFile(id)) throw new Error('无法找到此下载文件，请检查文件是否已移动。');
+    if (!await window.desktopLibrary?.revealDownloadedFile(id)) throw new Error(tr('无法找到此下载文件，请检查文件是否已移动。'));
     return;
   }
   await saveQueueAction({ action, id });
@@ -1790,26 +1836,26 @@ $('#select-all-batches').onchange = event => {
   updateBatchSelection();
 };
 $('#delete-selected-batches').onclick = () => task($('#delete-selected-batches'), () => removeBatches([...state.batchSelected]));
-$('#pause-queue').onclick = () => task($('#pause-queue'), async () => { await queueAction('pause'); toast('总队列已暂停；可在下载管理中继续全部下载。'); });
+$('#pause-queue').onclick = () => task($('#pause-queue'), async () => { await queueAction('pause'); toast(tr('总队列已暂停；可在下载管理中继续全部下载。')); });
 $('#resume-queue').onclick = () => {
-  if (state.app.queue.autoPause && !confirm('队列因下载额度或网站请求限制自动暂停。请先确认网站额度已恢复或限制已解除。\n\n现在继续下载吗？若仍受限制，会再次自动暂停。')) return;
-  task($('#resume-queue'), async () => { await queueAction('resume'); toast('总队列已开启；单独暂停的书单仍保持暂停。'); });
+  if (state.app.queue.autoPause && !confirm(tr('队列因下载额度或网站请求限制自动暂停。请先确认网站额度已恢复或限制已解除。\n\n现在继续下载吗？若仍受限制，会再次自动暂停。'))) return;
+  task($('#resume-queue'), async () => { await queueAction('resume'); toast(tr('总队列已开启；单独暂停的书单仍保持暂停。')); });
 };
 $('#clear-selected-queue').onclick = () => task($('#clear-selected-queue'), async () => {
   const ids = [...state.queueSelected];
   await saveQueueAction({ action: 'clear-selected', ids });
   for (const id of ids) state.queueSelected.delete(id);
   await refresh();
-  toast(`已清理 ${ids.length} 条所选单本记录，本地文件仍保留`);
+  toast(tr`已清理 ${ids.length} 条所选单本记录，本地文件仍保留`);
 });
-$('#clear-queue').onclick = () => task($('#clear-queue'), async () => { await queueAction('clear'); toast('已清理全部结束的单本记录，书单记录和本地文件仍保留'); });
+$('#clear-queue').onclick = () => task($('#clear-queue'), async () => { await queueAction('clear'); toast(tr('已清理全部结束的单本记录，书单记录和本地文件仍保留')); });
 function bindSettingsForm(selector, readValues, applySaved, message) {
   const form = $(selector);
   const button = form.querySelector('button[type="submit"]');
   form.onsubmit = event => {
     event.preventDefault();
     void task(button, async () => {
-      if (pendingQueueWrites) throw new Error('正在保存下载记录，请稍后重试。');
+      if (pendingQueueWrites) throw new Error(tr('正在保存下载记录，请稍后重试。'));
       const values = readValues();
       if (selector === '#settings-form') {
         const current = await api('site/check', { site: values.site });
@@ -1817,12 +1863,13 @@ function bindSettingsForm(selector, readValues, applySaved, message) {
         showSiteCheck(current);
         if (!['verified', 'demo'].includes(current.status)) return;
         if (current.origin !== state.app.settings.site && previouslyLoggedIn(sessionStatus) &&
-            !confirm('切换到 ' + current.origin + ' 后可能需要重新登录。确认切换？')) return;
+            !confirm(tr('切换到 ') + current.origin + tr(' 后可能需要重新登录。确认切换？'))) return;
         values.site = current.origin || values.site;
       }
       const { settings } = await api('settings', values);
       invalidateSessionStatus();
       applySaved(settings);
+      rememberSettings(form);
       clearDiagnostics();
       toast(message);
       await refresh();
@@ -1855,7 +1902,7 @@ function renderDirectory(result) {
       const label = document.createElement('span');
       label.textContent = url;
       const tags = document.createElement('small');
-      tags.textContent = [url === active && '✓ 当前', !i && '推荐'].filter(Boolean).join(' · ');
+      tags.textContent = [url === active && tr('✓ 当前'), !i && tr('推荐')].filter(Boolean).join(' · ');
       const note = document.createElement('small');
       note.className = 'site-result';
       note.hidden = true;
@@ -1868,7 +1915,7 @@ function renderDirectory(result) {
       };
       siteChoice.append(button);
     });
-    if (!choices.length) siteChoice.textContent = '暂无可选地址，请更新名单';
+    if (!choices.length) siteChoice.textContent = tr('暂无可选地址，请更新名单');
   }
   for (const row of siteChoice.querySelectorAll('button')) {
     row.setAttribute('aria-pressed', String(row.dataset.url === result.origin));
@@ -1947,29 +1994,29 @@ siteBatch.onclick = async () => {
   const key = directoryKey;
   const rows = [...siteChoice.querySelectorAll('button')];
   batchRunning = siteBatch.disabled = true;
-  siteBatch.textContent = '检测中…';
+  siteBatch.textContent = tr('检测中…');
   for (const note of siteChoice.querySelectorAll('.site-result')) {
     note.hidden = false;
     note.dataset.ok = 'false';
-    note.textContent = '等待检测';
+    note.textContent = tr('等待检测');
   }
   try {
     // Each probe is checked against the active signed list again by the local service.
     while (rows.length && key === directoryKey) {
       await Promise.all(rows.splice(0, 3).map(async row => {
         const note = row.querySelector('.site-result');
-        note.textContent = '检测中…';
+        note.textContent = tr('检测中…');
         try {
           const result = await api('site/probe', { site: row.dataset.url });
-          note.textContent = result.network || result.message;
-          note.dataset.ok = String(result.network?.startsWith('HTTPS 连接正常') === true);
-        } catch { note.textContent = '检测失败，请稍后重试'; }
+          note.textContent = serviceText(result.network) || serviceText(result.message);
+          note.dataset.ok = String(result.networkOk === true);
+        } catch { note.textContent = tr('检测失败，请稍后重试'); }
       }));
     }
   } finally {
     batchRunning = false;
     siteBatch.disabled = !siteChoice.querySelector('button');
-    siteBatch.textContent = '检测全部站点';
+    siteBatch.textContent = tr('检测全部站点');
   }
 };
 let lastDirectoryAttempt = 0;
@@ -1988,12 +2035,12 @@ function showSiteCheck(result) {
   syncSettingsButtons();
   siteProbe.style.visibility = '';
   siteProbe.hidden = result?.status !== 'verified';
-  $('#site-network').textContent = result?.network || (result?.status === 'verified' ? '网络连接未检测' : '');
+  $('#site-network').textContent = serviceText(result?.network) || (result?.status === 'verified' ? tr('网络连接未检测') : '');
   if (result) {
     const nearExpiry = Date.parse(result.expiresAt) - Date.now() <= 14 * 86400000;
     $('#site-version').textContent = result.version && result.status !== 'demo'
-      ? ['名单更新于 ' + result.updatedAt, result.checkedAt && '上次核对 ' + new Date(result.checkedAt).toLocaleString(),
-        nearExpiry && '到期日 ' + result.expiresAt + ' UTC，请更新名单'].filter(Boolean).join(' · ') : '';
+      ? [tr('名单更新于 ') + result.updatedAt, result.checkedAt && tr('上次核对 ') + new Date(result.checkedAt).toLocaleString(locale),
+        nearExpiry && tr('到期日 ') + result.expiresAt + tr(' UTC，请更新名单')].filter(Boolean).join(' · ') : '';
     renderDirectory(result);
   }
   const review = $('#site-review');
@@ -2001,14 +2048,14 @@ function showSiteCheck(result) {
   $('#site-application').hidden = review.hidden;
   review.removeAttribute('href');
   if (!review.hidden) {
-    const query = new URLSearchParams({ template: 'site-review.md', title: '申请核验站点 ' + result.origin,
-      body: '站点首页 ' + result.origin + '\n\n公开公告链接（选填）。此内容将公开，请勿填写账号、密码或私人链接。' });
+    const query = new URLSearchParams({ template: 'site-review.md', title: tr('申请核验站点 ') + result.origin,
+      body: tr('站点首页 ') + result.origin + tr('\n\n公开公告链接（选填）。此内容将公开，请勿填写账号、密码或私人链接。') });
     review.href = 'https://github.com/lyx5710317/zlibraryno-sites/issues/new?' + query;
   }
   const status = $('#site-check-result');
   status.dataset.status = result?.status || '';
   const normalizedOrigin = result?.status === 'suspicious' ? result.origin : '';
-  status.textContent = [result?.message, normalizedOrigin].filter(Boolean).join(' · ');
+  status.textContent = [serviceText(result?.message), normalizedOrigin].filter(Boolean).join(' · ');
 }
 
 let siteDebounce;
@@ -2021,8 +2068,8 @@ function checkDraft(delay = 0, selecting = false) {
     // Keep the layout stable without showing the previous site's trust or probe action.
     siteProbe.style.visibility = 'hidden';
     $('#site-check-result').dataset.status = '';
-    $('#site-check-result').textContent = '正在核对站点…';
-    $('#site-network').textContent = '网络连接未检测';
+    $('#site-check-result').textContent = tr('正在核对站点…');
+    $('#site-network').textContent = tr('网络连接未检测');
   } else showSiteCheck();
   if (!siteInput.value.trim()) return;
   siteDebounce = setTimeout(async () => {
@@ -2033,7 +2080,7 @@ function checkDraft(delay = 0, selecting = false) {
     } catch {
       if (revision === siteCheckRevision) {
         showSiteCheck();
-        $('#site-check-result').textContent = '暂时无法核验，请检查本地服务';
+        $('#site-check-result').textContent = tr('暂时无法核验，请检查本地服务');
       }
     }
   }, delay);
@@ -2046,14 +2093,14 @@ for (const [button, route] of [[siteRegistryRefresh, 'site/refresh'], [siteProbe
     try {
       response = await api(route, { site: siteInput.value });
     } catch (error) {
-      if (revision === siteCheckRevision) { $('#site-network').textContent = error.message; if (!lastSiteCheck) checkDraft(); }
+      if (revision === siteCheckRevision) { $('#site-network').textContent = serviceText(error.message); if (!lastSiteCheck) checkDraft(); }
       throw error;
     }
     if (revision === siteCheckRevision) showSiteCheck(response.result || response);
     if (response.active) {
       invalidateSessionStatus();
       await refresh();
-      toast('已检查站点名单 · ' + response.active.updatedAt);
+      toast(tr('已检查站点名单 · ') + response.active.updatedAt);
     }
   });
 }
@@ -2073,7 +2120,7 @@ bindSettingsForm('#settings-form', () => ({
   $('#browser-mode').value = settings.browserMode;
   $('#restore-session-on-start').value = settings.restoreSessionOnStart ? 'on' : 'off';
   resetAllSearchResults();
-}, '账号设置已保存');
+}, tr('账号设置已保存'));
 
 bindSettingsForm('#download-settings-form', () => ({
   downloadDirectory: $('#download-directory-input').value,
@@ -2081,7 +2128,7 @@ bindSettingsForm('#download-settings-form', () => ({
 }), settings => {
   $('#download-directory-input').value = settings.downloadDirectory;
   $('#download-concurrency').value = settings.downloadConcurrency;
-}, '下载设置已保存');
+}, tr('下载设置已保存'));
 
 const directoryPicker = $('#choose-download-directory');
 if (typeof window.desktopLibrary?.chooseDownloadDirectory === 'function') {
@@ -2108,7 +2155,7 @@ checkEnvironmentButton.onclick = () => task(checkEnvironmentButton, async () => 
   clearDiagnostics();
   const run = diagnosticsRun;
   const status = $('#diagnostics-status');
-  status.textContent = '正在检查运行环境…';
+  status.textContent = tr('正在检查运行环境…');
   status.hidden = false;
   try {
     const { checks, report } = await api('diagnostics', {});
@@ -2117,23 +2164,25 @@ checkEnvironmentButton.onclick = () => task(checkEnvironmentButton, async () => 
     list.replaceChildren(...checks.map(check => {
       const item = document.createElement('li');
       const label = document.createElement('strong');
-      label.textContent = check.label;
+      label.textContent = tr(check.label);
       const badge = document.createElement('span');
       badge.className = 'diagnostics-status';
       badge.dataset.status = check.status;
-      badge.textContent = check.statusLabel;
+      badge.textContent = tr(check.statusLabel);
       const detail = document.createElement('p');
-      detail.textContent = [check.detail, check.action].filter(Boolean).join(' ');
+      detail.textContent = [check.detail, check.action].filter(Boolean).map(serviceText).join(' ');
       item.append(label, badge, detail);
       return item;
     }));
     list.hidden = false;
-    $('#diagnostics-report').value = report;
+    $('#diagnostics-report').value = locale === 'en'
+      ? report.split('\n').map(line => line.split(' · ').map(part => part.split('、').map(serviceText).join(', ')).join(' · ')).join('\n')
+      : report;
     $('#copy-diagnostics').hidden = false;
-    status.textContent = '运行环境检查已完成。';
+    status.textContent = tr('运行环境检查已完成。');
   } catch (error) {
     if (run !== diagnosticsRun) return;
-    status.textContent = '运行环境检查失败，请重试。';
+    status.textContent = tr('运行环境检查失败，请重试。');
     throw error;
   }
 });
@@ -2143,24 +2192,24 @@ $('#copy-diagnostics').onclick = async () => {
   if (!report.value) return;
   try {
     await navigator.clipboard.writeText(report.value);
-    toast('已复制脱敏诊断信息');
+    toast(tr('已复制脱敏诊断信息'));
   } catch {
     report.hidden = false;
     report.focus();
     report.select();
-    toast('已选中脱敏诊断信息，可使用系统复制快捷键');
+    toast(tr('已选中脱敏诊断信息，可使用系统复制快捷键'));
   }
 };
 
-$('#quota-recovery-form').onsubmit = event => { event.preventDefault(); task($('#quota-recovery-form button'), async () => { await api('quota-recovery', { quotaAutoResume: $('#quota-auto-resume').value === 'on', quotaCheckMinutes: Number($('#quota-check-minutes').value) }); await refresh(); toast('额度自动恢复设置已保存；手动暂停不会被自动解除'); }); };
+$('#quota-recovery-form').onsubmit = event => { event.preventDefault(); task($('#quota-recovery-form button'), async () => { await api('quota-recovery', { quotaAutoResume: $('#quota-auto-resume').value === 'on', quotaCheckMinutes: Number($('#quota-check-minutes').value) }); await refresh(); toast(tr('额度自动恢复设置已保存；手动暂停不会被自动解除')); }); };
 async function checkQueueQuota(resultSelector) {
   const result = await api('quota/check', {});
-  const count = result.quota ? `已用 ${result.quota.used} / 每日限额 ${result.quota.limit}。` : '';
-  notice(resultSelector, `${count}${result.message}。本次检查保留当前队列状态。`);
+  const count = result.quota ? tr`已用 ${result.quota.used} / 每日限额 ${result.quota.limit}。` : '';
+  notice(resultSelector, tr`${count}${serviceText(result.message)}。本次检查保留当前队列状态。`);
 }
 $('#quota-check-now').onclick = () => task($('#quota-check-now'), () => checkQueueQuota('#quota-check-result'));
 $('#check-queue-quota').onclick = () => task($('#check-queue-quota'), () => checkQueueQuota('#queue-quota-result'));
-$('#quota-wait-current').onclick = () => { if (!confirm('确认将当前队列设为等待额度恢复，并开启定时检查？\n\n读取到每日额度恢复后会自动继续；单独暂停的书单不变。')) return; task($('#quota-wait-current'), async () => { const result = await api('quota-recovery/wait', { quotaCheckMinutes: Number($('#quota-check-minutes').value) }); $('#quota-auto-resume').value = result.settings.quotaAutoResume ? 'on' : 'off'; await refresh(); toast('当前队列已等待额度恢复，定时检查已开启'); }); };
+$('#quota-wait-current').onclick = () => { if (!confirm(tr('确认将当前队列设为等待额度恢复，并开启定时检查？\n\n读取到每日额度恢复后会自动继续；单独暂停的书单不变。'))) return; task($('#quota-wait-current'), async () => { const result = await api('quota-recovery/wait', { quotaCheckMinutes: Number($('#quota-check-minutes').value) }); $('#quota-auto-resume').value = result.settings.quotaAutoResume ? 'on' : 'off'; await refresh(); toast(tr('当前队列已等待额度恢复，定时检查已开启')); }); };
 
 async function readState() {
   const queueAtStart = queueRevision, websiteAtStart = websiteRevision, matchingAtStart = matchingRevision;
@@ -2172,7 +2221,7 @@ async function readState() {
     if (previous && matchingAtStart !== matchingRevision) data.matching = previous.matching;
     const first = !previous; state.app = data;
     $('#app-version-panel').hidden = !data.version;
-    $('#app-version').textContent = data.version ? `当前版本 ${data.version}` : '';
+    $('#app-version').textContent = data.version ? tr`当前版本 ${data.version}` : '';
     $('#import-legacy').hidden = !desktop?.importLegacy || data.demo;
     $('#library-import').hidden = !desktop?.importLibraryBooks || data.demo;
     if (first && themeRevision === 0 && isTheme(data.appearance?.theme)) {
@@ -2196,7 +2245,11 @@ async function readState() {
       if (closedAfterLogin) { sessionStatus = 'saved'; renderSidebarStatus(); }
     }
     if (first) { $('#site-url').value = data.settings.site; $('#browser-choice').value = data.settings.browser || 'chrome'; $('#browser-mode').value = data.settings.browserMode || 'background'; $('#restore-session-on-start').value = data.settings.restoreSessionOnStart ? 'on' : 'off'; $('#download-directory-input').value = data.settings.downloadDirectory || data.directory; $('#download-concurrency').value = data.settings.downloadConcurrency || 2; }
-    if (first) $('#site-auto').checked = !!data.settings.autoUpdateSites;
+    if (first) {
+      $('#site-auto').checked = !!data.settings.autoUpdateSites;
+      rememberSettings($('#settings-form'));
+      rememberSettings($('#download-settings-form'));
+    }
     const directoryChanged = data.siteTrust && (previous?.siteTrust?.version !== data.siteTrust.version ||
       previous?.siteTrust?.alternatives?.length !== data.siteTrust.alternatives?.length);
     if (directoryChanged) renderDirectory(data.siteTrust);
@@ -2217,7 +2270,7 @@ async function readState() {
       serviceConnected = false;
       invalidateSessionStatus();
     }
-    notice('#connection-error', `无法连接本地服务：${e.message}。请确认服务仍在运行，或重新打开 ZlibraryNo。`, true);
+    notice('#connection-error', tr`无法连接本地服务：${serviceText(e.message)}。请确认服务仍在运行，或重新打开 ZlibraryNo。`, true);
   }
 }
 
@@ -2257,7 +2310,7 @@ events.addEventListener('webdav', event => {
   const job = JSON.parse(event.data);
   window.dispatchEvent(new CustomEvent('webdav:update', { detail: job }));
   if (job.direction === 'upload' && ['failed', 'skipped', 'completed'].includes(job.status)) {
-    const result = job.status === 'failed' ? job.message : [job.status === 'skipped' ? '相同文件已跳过' : '上传完成', job.message].filter(Boolean).join(' · ');
+    const result = job.status === 'failed' ? serviceText(job.message) : [job.status === 'skipped' ? tr('相同文件已跳过') : tr('上传完成'), serviceText(job.message)].filter(Boolean).join(' · ');
     toast('WebDAV · ' + job.name + ' · ' + result, job.status === 'failed');
   }
 });
@@ -2274,6 +2327,12 @@ function checkOnReturn() {
 window.addEventListener('focus', checkOnReturn);
 events.addEventListener('account-session', checkOnReturn);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkOnReturn(); });
+if (location.hash === '#general') {
+  history.replaceState(null, '', '/');
+  view('settings');
+  $('[data-settings="appearance-title"]').click();
+  languageOptions.querySelector(':checked').focus();
+}
 let refreshTicks = 0;
 setInterval(() => {
   if (!document.hidden && (!eventsConnected || ++refreshTicks % 7 === 0)) void refresh(false);

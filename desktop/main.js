@@ -1,3 +1,4 @@
+import { serviceText, tr, setLanguage } from '../public/i18n.js';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, safeStorage, shell, Tray } from 'electron';
 import { registerKOReader } from './koreader.js';
 import squirrelStartup from 'electron-squirrel-startup';
@@ -44,6 +45,8 @@ let importing = false;
 function windowsInstallRoot() {
   const executableDirectory = path.dirname(process.execPath);
   const root = path.dirname(executableDirectory);
+  if (windows && app.isPackaged && path.basename(executableDirectory) === 'program'
+    && existsSync(path.join(root, 'unins000.exe')) && existsSync(path.join(root, 'unins000.dat'))) return root;
   if (windows && app.isPackaged && /^app-\d/.test(path.basename(executableDirectory))
     && existsSync(path.join(root, 'Update.exe'))) return root;
 }
@@ -105,7 +108,7 @@ function prepareProfile() {
     app.setPath('sessionData', userData);
     return app.requestSingleInstanceLock();
   } catch (error) {
-    dialog.showErrorBox('无法打开应用数据目录', error.message);
+    dialog.showErrorBox(tr('无法打开应用数据目录'), serviceText(error.message));
     return false;
   }
 }
@@ -154,14 +157,14 @@ const desktopCredentials = {
       if (!await safeStorage.isAsyncEncryptionAvailable()) throw new Error();
       return (await safeStorage.encryptStringAsync(secret)).toString('base64');
     } catch {
-      throw new Error('系统凭证存储暂不可用，请检查系统密钥服务后重试');
+      throw new Error(tr('系统凭证存储暂不可用，请检查系统密钥服务后重试'));
     }
   },
   async open(secret) {
     try {
       return (await safeStorage.decryptStringAsync(Buffer.from(secret, 'base64'))).result;
     } catch {
-      throw new Error('无法读取保存的凭证，请重新配置');
+      throw new Error(tr('无法读取保存的凭证，请重新配置'));
     }
   },
 };
@@ -194,11 +197,15 @@ function startService() {
       aiCredentials: desktopCredentials,
       mcpLauncher: desktopMcpLauncher(),
       onBooklistCompletion: showCompletionNotification,
+      onLanguageChange(language) {
+        setLanguage(language);
+        installMenu();
+      },
       onThemeChange(theme) {
         nativeTheme.themeSource = theme;
       },
       onShutdown(error) {
-        if (error) dialog.showErrorBox('停止服务时遇到问题', error.message);
+        if (error) dialog.showErrorBox(tr('停止服务时遇到问题'), serviceText(error.message));
         void quit('desktop-api-shutdown', true);
       },
     });
@@ -214,7 +221,7 @@ async function quit(reason, serviceAlreadyClosed = false) {
     updater?.close();
     if (!serviceAlreadyClosed) await service?.close(reason);
   } catch (error) {
-    dialog.showErrorBox('停止服务时遇到问题', error.message);
+    dialog.showErrorBox(tr('停止服务时遇到问题'), serviceText(error.message));
   } finally {
     await pendingReader?.();
     tray?.destroy();
@@ -235,8 +242,8 @@ function restoreWindow() {
 function showCompletionNotification(record) {
   if (!Notification.isSupported() || !mainWindow || quitting || importing) return;
   const notification = new Notification({
-    title: '书单已处理完毕',
-    body: `${record.title.slice(0, 100)} · 完成 ${record.completed} 本 · 失败 ${record.failed} 本 · 已存在 ${record.existing} 本${record.cancelled ? ` · 已取消 ${record.cancelled} 本` : ''}`,
+    title: tr('书单已处理完毕'),
+    body: tr`${record.title.slice(0, 100)} · 完成 ${record.completed} 本 · 失败 ${record.failed} 本 · 已存在 ${record.existing} 本${record.cancelled ? tr` · 已取消 ${record.cancelled} 本` : ''}`,
   });
   visibleNotifications.add(notification);
   notification.once('close', () => visibleNotifications.delete(notification));
@@ -256,8 +263,8 @@ function hideForBackground() {
     tray = new Tray(icon);
     tray.setToolTip(displayName);
     tray.setContextMenu(Menu.buildFromTemplate([
-      { label: '显示主窗口', click: restoreWindow },
-      { label: '暂停并退出', click: () => void quit('desktop-tray-quit') },
+      { label: tr('显示主窗口'), click: restoreWindow },
+      { label: tr('暂停并退出'), click: () => void quit('desktop-tray-quit') },
     ]));
     tray.on('double-click', restoreWindow);
   }
@@ -274,17 +281,17 @@ async function requestWindowClose() {
   try {
     const { response } = await dialog.showMessageBox(mainWindow, {
       type: 'question',
-      message: service?.opds?.isRunning() ? 'OPDS 书库仍在共享' : '任务仍在运行',
-      detail: service?.opds?.isRunning() ? '后台运行将继续共享书库。暂停并退出会停止共享并中断取书。'
-        : '可关闭窗口并继续处理任务，或保存任务状态后退出。',
-      buttons: ['继续后台运行', '暂停并退出', '取消'],
+      message: service?.opds?.isRunning() ? tr('OPDS 书库仍在共享') : tr('任务仍在运行'),
+      detail: service?.opds?.isRunning() ? tr('后台运行将继续共享书库。暂停并退出会停止共享并中断取书。')
+        : tr('可关闭窗口并继续处理任务，或保存任务状态后退出。'),
+      buttons: [tr('继续后台运行'), tr('暂停并退出'), tr('取消')],
       defaultId: 0,
       cancelId: 2,
     });
     if (response === 0) hideForBackground();
     if (response === 1) await quit('desktop-window-close');
   } catch (error) {
-    dialog.showErrorBox('关闭窗口时遇到问题', error.message);
+    dialog.showErrorBox(tr('关闭窗口时遇到问题'), serviceText(error.message));
   } finally {
     confirmingClose = false;
   }
@@ -307,7 +314,7 @@ function setupWindowAccess(window) {
   contents.setWindowOpenHandler(({ url }) => {
     const target = parseUrl(url);
     if (isAppPage(parseUrl(contents.getURL())) && target?.protocol === 'https:' && !target.username && !target.password) {
-      void shell.openExternal(target.href).catch(error => dialog.showErrorBox('无法打开链接', error.message));
+      void shell.openExternal(target.href).catch(error => dialog.showErrorBox(tr('无法打开链接'), error.message));
     }
     return { action: 'deny' };
   });
@@ -342,28 +349,28 @@ function trustedRenderer(event) {
 
 async function confirmUpdate(item) {
   const { response } = await dialog.showMessageBox(mainWindow, {
-    type: 'question', message: '安装 ZlibraryNo ' + item.version + '？',
-    detail: windows ? '校验成功后，应用将退出并打开安装程序。' : '打开磁盘映像后，退出应用并将新版拖入“应用程序”。',
-    buttons: [windows ? '退出并安装' : '打开安装包', '稍后'], defaultId: 1, cancelId: 1,
+    type: 'question', message: tr('安装 ZlibraryNo ') + item.version + '？',
+    detail: windows ? tr('校验成功后，应用将退出并打开安装程序。') : tr('打开磁盘映像后，退出应用并将新版拖入“应用程序”。'),
+    buttons: [windows ? tr('退出并安装') : tr('打开安装包'), tr('稍后')], defaultId: 1, cancelId: 1,
   });
   return response === 0 && !quitting;
 }
 
 async function launchUpdate(file) {
   if (quitting || importing || pendingReader?.() || service?.isWorking()) return service?.opds?.isRunning()
-    ? '请先关闭 OPDS 共享，再安装更新' : '请等待当前任务结束，再安装更新';
+    ? tr('请先关闭 OPDS 共享，再安装更新') : tr('请等待当前任务结束，再安装更新');
   if (windows && !windowsInstallRoot()) {
     shell.showItemInFolder(file);
-    return '当前为免安装版本，请退出应用后手动安装';
+    return tr('当前为免安装版本，请退出应用后手动安装');
   }
   if (windows) {
     quitting = true;
     try {
       await service.close('desktop-update');
-      if (await shell.openPath(file)) throw Error('未能启动安装器');
+      if (await shell.openPath(file)) throw Error(tr('未能启动安装器'));
     } catch {
       shell.showItemInFolder(file);
-      dialog.showErrorBox('安装未启动', '请在退出后手动打开已下载的安装包。');
+      dialog.showErrorBox(tr('安装未启动'), tr('请在退出后手动打开已下载的安装包。'));
     } finally {
       tray?.destroy();
       allowQuit = true;
@@ -371,8 +378,8 @@ async function launchUpdate(file) {
     }
     return '';
   }
-  if (await shell.openPath(file)) throw Error('未能打开安装包');
-  return '请退出应用并将新版拖入“应用程序”';
+  if (await shell.openPath(file)) throw Error(tr('未能打开安装包'));
+  return tr('请退出应用并将新版拖入“应用程序”');
 }
 
 function registerUpdates() {
@@ -430,15 +437,15 @@ function installDirectoryActions() {
   ipcMain.handle('desktop-library:choose-booklist', async event => {
     if (!trustedRenderer(event) || importing || quitting) return null;
     const result = await dialog.showOpenDialog(mainWindow, {
-      title: '从文件导入书单', properties: ['openFile'],
-      filters: [{ name: 'TXT / CSV 书单', extensions: ['txt', 'csv'] }],
+      title: tr('从文件导入书单'), properties: ['openFile'],
+      filters: [{ name: tr('TXT / CSV 书单'), extensions: ['txt', 'csv'] }],
     });
     if (result.canceled || !result.filePaths[0] || importing || quitting || !trustedRenderer(event)) return null;
     const handle = await open(result.filePaths[0], constants.O_RDONLY | constants.O_NONBLOCK);
     try {
       const metadata = await handle.stat();
-      if (!metadata.isFile()) throw new Error('请选择书单文件');
-      if (metadata.size > maxBooklistBytes) throw new Error('书单不能超过 1 MB');
+      if (!metadata.isFile()) throw new Error(tr('请选择书单文件'));
+      if (metadata.size > maxBooklistBytes) throw new Error(tr('书单不能超过 1 MB'));
       const bytes = Buffer.allocUnsafe(maxBooklistBytes + 1);
       let length = 0;
       while (length < bytes.length) {
@@ -446,7 +453,7 @@ function installDirectoryActions() {
         if (!bytesRead) break;
         length += bytesRead;
       }
-      if (length > maxBooklistBytes) throw new Error('书单不能超过 1 MB');
+      if (length > maxBooklistBytes) throw new Error(tr('书单不能超过 1 MB'));
       return bytes.toString('utf8', 0, length);
     } finally { await handle.close(); }
   });
@@ -463,7 +470,7 @@ function installDirectoryActions() {
     if (!canUseCalibreNo(event)) return null;
     const defaultPath = await service.getCalibreNoHandoffDirectory().catch(() => null);
     const result = await dialog.showOpenDialog(mainWindow, {
-      title: '选择 CalibreNo 待整理文件夹',
+      title: tr('选择 CalibreNo 待整理文件夹'),
       defaultPath: defaultPath || app.getPath('documents'),
       properties: ['openDirectory', 'createDirectory'],
     });
@@ -476,7 +483,7 @@ function installDirectoryActions() {
     const current = service;
     const inbox = await current.getCalibreNoHandoffDirectory(handoffId);
     if (!inbox || service !== current || !canUseCalibreNo(event)) return false;
-    if (await shell.openPath(inbox)) throw new Error('无法打开待整理文件夹。');
+    if (await shell.openPath(inbox)) throw new Error(tr('无法打开待整理文件夹。'));
     return true;
   });
   ipcMain.handle('desktop-library:receive-with-calibreno', async event => {
@@ -484,7 +491,7 @@ function installDirectoryActions() {
     const current = service;
     if (!await current.getCalibreNoHandoffDirectory() || service !== current || !canUseCalibreNo(event)) return false;
     try { await shell.openExternal('dalibre://inbox'); }
-    catch { throw new Error('请在 CalibreNo 的「待整理」中选择该文件夹。'); }
+    catch { throw new Error(tr('请在 CalibreNo 的「待整理」中选择该文件夹。')); }
     return true;
   });
   ipcMain.handle('desktop-library:open-calibreno-book', async (event, libraryId, bookId) => {
@@ -527,7 +534,7 @@ function installDirectoryActions() {
     const file = entry.file.toLowerCase();
     if (!file.endsWith(extension) && !(entry.format === 'DJVU' && file.endsWith('.djv'))) return false;
     const error = await shell.openPath(entry.file);
-    if (error) throw new Error('系统无法打开此文件，请先确认已安装适合该格式的阅读器。');
+    if (error) throw new Error(tr('系统无法打开此文件，请先确认已安装适合该格式的阅读器。'));
     await current.markLibraryOpened(id).catch(() => {});
     return true;
   });
@@ -542,10 +549,10 @@ function installDirectoryActions() {
   ipcMain.handle('desktop-library:relink-library-file', async (event, id) => {
     if (!libraryRequest(event, id)) return false;
     const result = await dialog.showOpenDialog(mainWindow, {
-      title: '选择书籍移动后的文件',
+      title: tr('选择书籍移动后的文件'),
       properties: ['openFile'],
       filters: [{
-        name: demo ? '演示文件' : '电子书',
+        name: demo ? tr('演示文件') : tr('电子书'),
         extensions: demo ? ['txt'] : [...libraryFormats.values()].filter(value => value !== '.demo.txt').map(value => value.slice(1)).concat('djv'),
       }],
     });
@@ -559,10 +566,10 @@ function installDirectoryActions() {
     if (!canSelectConversionFile(event) || !['files', 'folder', 'koreader'].includes(kind) || !['copy', 'link'].includes(mode)) return null;
     const current = service;
     const selection = await dialog.showOpenDialog(mainWindow, kind !== 'files' ? {
-      title: kind === 'koreader' ? '选择包含原书和 .sdr 阅读记录的目录' : '选择要导入的文件夹（包含子目录）', properties: ['openDirectory'],
+      title: kind === 'koreader' ? tr('选择包含原书和 .sdr 阅读记录的目录') : tr('选择要导入的文件夹（包含子目录）'), properties: ['openDirectory'],
     } : {
-      title: '导入本地电子书', properties: ['openFile', 'multiSelections'],
-      filters: [{ name: '电子书', extensions: ['epub', 'pdf', 'txt', 'fb2', 'mobi', 'azw3', 'djvu', 'djv'] }],
+      title: tr('导入本地电子书'), properties: ['openFile', 'multiSelections'],
+      filters: [{ name: tr('电子书'), extensions: ['epub', 'pdf', 'txt', 'fb2', 'mobi', 'azw3', 'djvu', 'djv'] }],
     });
     if (selection.canceled || !selection.filePaths.length || current !== service || !canSelectConversionFile(event)) return null;
     let last = 0;
@@ -581,11 +588,11 @@ function installDirectoryActions() {
         || !ids.every(id => libraryRequest(event, id)) || new Set(ids).size !== ids.length) return null;
     const current = service;
     const files = await Promise.all(ids.map(id => current.resolveTrashableLibraryFile(id)));
-    if (files.some(file => !file)) throw new Error('部分文件正在使用、无法读取或不是本机副本，未移入回收站。');
+    if (files.some(file => !file)) throw new Error(tr('部分文件正在使用、无法读取或不是本机副本，未移入回收站。'));
     const answer = await dialog.showMessageBox(mainWindow, {
-      type: 'warning', message: '同时将 ' + ids.length + ' 本书的磁盘文件移入回收站？',
-      detail: '仅移走下列本机下载文件或导入副本。保留云端副本和下载记录。\n\n' + files.map(item => item.file).join('\n'),
-      buttons: ['取消', '移入回收站'], defaultId: 0, cancelId: 0,
+      type: 'warning', message: tr('同时将 ') + ids.length + tr(' 本书的磁盘文件移入回收站？'),
+      detail: tr('仅移走下列本机下载文件或导入副本。保留云端副本和下载记录。\n\n') + files.map(item => item.file).join('\n'),
+      buttons: [tr('取消'), tr('移入回收站')], defaultId: 0, cancelId: 0,
     });
     if (answer.response !== 1 || current !== service || !canSelectConversionFile(event)) return null;
     const removed = [];
@@ -603,9 +610,9 @@ function installDirectoryActions() {
   ipcMain.handle('desktop-library:choose-conversion-file', async event => {
     if (!canSelectConversionFile(event)) return null;
     const result = await dialog.showOpenDialog(mainWindow, {
-      title: '选择要转换的本地文件',
+      title: tr('选择要转换的本地文件'),
       properties: ['openFile'],
-      filters: [{ name: '可转换的书籍', extensions: ['txt', 'epub', 'pdf', 'fb2', 'mobi', 'azw3'] }],
+      filters: [{ name: tr('可转换的书籍'), extensions: ['txt', 'epub', 'pdf', 'fb2', 'mobi', 'azw3'] }],
     });
     if (result.canceled || !result.filePaths[0] || !canSelectConversionFile(event)) return null;
     return service.selectLocalConversionFile(result.filePaths[0]);
@@ -614,18 +621,18 @@ function installDirectoryActions() {
     if (!canSelectConversionFile(event) || !filter || typeof filter !== 'object') return false;
     const current = service;
     const result = await dialog.showSaveDialog(mainWindow, {
-      title: '导出脱敏日志', defaultPath: 'ZlibraryNo-MCP-' + new Date().toISOString().slice(0, 10) + '.jsonl',
+      title: tr('导出脱敏日志'), defaultPath: 'ZlibraryNo-MCP-' + new Date().toISOString().slice(0, 10) + '.jsonl',
       filters: [{ name: 'JSON Lines', extensions: ['jsonl'] }], properties: ['showOverwriteConfirmation'],
     });
     if (result.canceled || !result.filePath || service !== current || !canSelectConversionFile(event)) return false;
-    if (path.extname(result.filePath).toLowerCase() !== '.jsonl') throw new Error('请使用 .jsonl 扩展名。');
+    if (path.extname(result.filePath).toLowerCase() !== '.jsonl') throw new Error(tr('请使用 .jsonl 扩展名。'));
     await writeFile(result.filePath, current.exportMcpLog(filter), { mode: 0o600 });
     return true;
   });
   ipcMain.handle('desktop-library:choose-export-directory', async event => {
     if (!canSelectConversionFile(event)) return null;
     const result = await dialog.showOpenDialog(mainWindow, {
-      title: '选择导出目录',
+      title: tr('选择导出目录'),
       properties: ['openDirectory', 'createDirectory'],
     });
     if (result.canceled || !result.filePaths[0] || !canSelectConversionFile(event)) return null;
@@ -646,7 +653,7 @@ async function openDownloads() {
     const error = await shell.openPath(service.directory);
     if (error) throw new Error(error);
   } catch (error) {
-    dialog.showErrorBox('无法打开下载文件夹', error.message);
+    dialog.showErrorBox(tr('无法打开下载文件夹'), serviceText(error.message));
   }
 }
 
@@ -656,15 +663,15 @@ async function importLegacyData() {
   let result;
   try {
     const selection = await dialog.showOpenDialog(mainWindow, {
-      title: '选择旧版本的项目文件夹',
+      title: tr('选择旧版本的项目文件夹'),
       properties: ['openDirectory'],
     });
     if (selection.canceled) return;
     const confirmation = await dialog.showMessageBox(mainWindow, {
       type: 'question',
-      message: '导入旧版设置和任务记录？',
-      detail: '请先退出旧版程序。当前任务将在导入时暂停，已保存的书籍保留原位置。导入后请在桌面版重新登录。',
-      buttons: ['取消', '继续导入'],
+      message: tr('导入旧版设置和任务记录？'),
+      detail: tr('请先退出旧版程序。当前任务将在导入时暂停，已保存的书籍保留原位置。导入后请在桌面版重新登录。'),
+      buttons: [tr('取消'), tr('继续导入')],
       defaultId: 0,
       cancelId: 0,
     });
@@ -683,9 +690,9 @@ async function importLegacyData() {
       if (error.code !== 'MIGRATION_DESTINATION_NOT_EMPTY') throw error;
       const replacement = await dialog.showMessageBox(mainWindow, {
         type: 'warning',
-        message: '桌面版已有设置或任务',
-        detail: '替换前会备份现有记录。已下载的书籍仍保留在原文件夹。',
-        buttons: ['保留现有数据', '备份并替换'],
+        message: tr('桌面版已有设置或任务'),
+        detail: tr('替换前会备份现有记录。已下载的书籍仍保留在原文件夹。'),
+        buttons: [tr('保留现有数据'), tr('备份并替换')],
         defaultId: 0,
         cancelId: 0,
       });
@@ -693,14 +700,14 @@ async function importLegacyData() {
       result = await migrateLegacyData({ ...options, replaceExisting: true });
     }
   } catch (error) {
-    dialog.showErrorBox('无法导入旧版数据', error.message);
+    dialog.showErrorBox(tr('无法导入旧版数据'), serviceText(error.message));
   } finally {
     if (!service) {
       try {
         await startService();
         await mainWindow.loadURL(service.origin);
       } catch (error) {
-        dialog.showErrorBox(`无法重新启动 ${displayName}`, error.message);
+        dialog.showErrorBox(tr`无法重新启动 ${displayName}`, serviceText(error.message));
         importing = false;
         void quit('desktop-restart-failed');
       }
@@ -709,13 +716,13 @@ async function importLegacyData() {
   }
   if (result && !quitting) {
     const details = [];
-    if (result.unavailableHistory) details.push(`有 ${result.unavailableHistory} 条历史路径目前不可用。`);
-    if (result.downloadDirectoryChanged) details.push('后续下载将使用桌面版默认文件夹。');
-    if (result.recoveredFromBackup) details.push('部分任务记录来自旧版备份。');
-    if (result.backupDirectory) details.push(`原桌面版记录的备份位于 ${result.backupDirectory}`);
+    if (result.unavailableHistory) details.push(tr`有 ${result.unavailableHistory} 条历史路径目前不可用。`);
+    if (result.downloadDirectoryChanged) details.push(tr('后续下载将使用桌面版默认文件夹。'));
+    if (result.recoveredFromBackup) details.push(tr('部分任务记录来自旧版备份。'));
+    if (result.backupDirectory) details.push(tr`原桌面版记录的备份位于 ${result.backupDirectory}`);
     await dialog.showMessageBox(mainWindow, {
       type: 'info',
-      message: result.status === 'already-imported' ? '这些旧版记录已经导入' : '已导入旧版记录',
+      message: result.status === 'already-imported' ? tr('这些旧版记录已经导入') : tr('已导入旧版记录'),
       detail: details.join('\n'),
     });
   }
@@ -731,13 +738,13 @@ function menuCommand(name) {
 
 function fileCommands() {
   return [
-    { id: 'booklist', label: '从文件导入书单…', click: () => menuCommand('booklist') },
-    { id: 'convert', label: '转换本地电子书…', enabled: !demo, click: () => menuCommand('convert') },
-    { id: 'folder', label: '打开下载文件夹', click: () => void openDownloads() },
+    { id: 'booklist', label: tr('从文件导入书单…'), click: () => menuCommand('booklist') },
+    { id: 'convert', label: tr('转换本地电子书…'), enabled: !demo, click: () => menuCommand('convert') },
+    { id: 'folder', label: tr('打开下载文件夹'), click: () => void openDownloads() },
     { type: 'separator' },
-    ...(process.platform === 'darwin' ? [{ label: '关闭窗口', role: 'close' }] : [
-      { id: 'settings', label: '设置…', click: () => menuCommand('settings') },
-      { id: 'quit', label: '退出 ' + displayName, click: () => void quit('desktop-menu-quit') },
+    ...(process.platform === 'darwin' ? [{ label: tr('关闭窗口'), role: 'close' }] : [
+      { id: 'settings', label: tr('设置…'), click: () => menuCommand('settings') },
+      { id: 'quit', label: tr('退出 ') + displayName, click: () => void quit('desktop-menu-quit') },
     ]),
   ];
 }
@@ -747,39 +754,39 @@ function installMenu() {
     Menu.setHighlightColors({ light: { background: '#eaf4f9', foreground: '#346b89' }, dark: { background: '#1b3544', foreground: '#92c6e1' } });
   }
   const template = [
-    { label: '文件', submenu: fileCommands() },
-    { role: 'editMenu', label: '编辑' },
-    { role: 'windowMenu', label: '窗口' },
+    { label: tr('文件'), submenu: fileCommands() },
+    { role: 'editMenu', label: tr('编辑') },
+    { role: 'windowMenu', label: tr('窗口') },
   ];
   if (process.platform === 'darwin') template.unshift({ label: displayName, submenu: [
-    { role: 'about', label: '关于 ' + displayName }, { type: 'separator' },
-    { label: '设置…', accelerator: 'Command+,', click: () => menuCommand('settings') },
-    { type: 'separator' }, { role: 'services', label: '服务' }, { type: 'separator' },
-    { role: 'hide', label: '隐藏 ' + displayName }, { role: 'hideOthers', label: '隐藏其他应用' },
-    { role: 'unhide', label: '显示全部' }, { type: 'separator' }, { role: 'quit', label: '退出 ' + displayName },
+    { role: 'about', label: tr('关于 ') + displayName }, { type: 'separator' },
+    { label: tr('设置…'), accelerator: 'Command+,', click: () => menuCommand('settings') },
+    { type: 'separator' }, { role: 'services', label: tr('服务') }, { type: 'separator' },
+    { role: 'hide', label: tr('隐藏 ') + displayName }, { role: 'hideOthers', label: tr('隐藏其他应用') },
+    { role: 'unhide', label: tr('显示全部') }, { type: 'separator' }, { role: 'quit', label: tr('退出 ') + displayName },
   ] });
   const menu = Menu.buildFromTemplate(template);
   const labels = new Map([
-    ['undo', '撤销'],
-    ['redo', '重做'],
-    ['cut', '剪切'],
-    ['copy', '复制'],
-    ['paste', '粘贴'],
-    ['pasteandmatchstyle', '粘贴并匹配样式'],
-    ['delete', '删除'],
-    ['selectall', '全选'],
-    ['Substitutions', '替换'],
-    ['showsubstitutions', '显示替换选项'],
-    ['togglesmartquotes', '智能引号'],
-    ['togglesmartdashes', '智能破折号'],
-    ['toggletextreplacement', '文本替换'],
-    ['Speech', '朗读'],
-    ['startspeaking', '开始朗读'],
-    ['stopspeaking', '停止朗读'],
-    ['minimize', '最小化'],
-    ['zoom', '缩放窗口'],
-    ['close', '关闭窗口'],
-    ['front', '全部置于前台'],
+    ['undo', tr('撤销')],
+    ['redo', tr('重做')],
+    ['cut', tr('剪切')],
+    ['copy', tr('复制')],
+    ['paste', tr('粘贴')],
+    ['pasteandmatchstyle', tr('粘贴并匹配样式')],
+    ['delete', tr('删除')],
+    ['selectall', tr('全选')],
+    ['Substitutions', tr('替换')],
+    ['showsubstitutions', tr('显示替换选项')],
+    ['togglesmartquotes', tr('智能引号')],
+    ['togglesmartdashes', tr('智能破折号')],
+    ['toggletextreplacement', tr('文本替换')],
+    ['Speech', tr('朗读')],
+    ['startspeaking', tr('开始朗读')],
+    ['stopspeaking', tr('停止朗读')],
+    ['minimize', tr('最小化')],
+    ['zoom', tr('缩放窗口')],
+    ['close', tr('关闭窗口')],
+    ['front', tr('全部置于前台')],
   ]);
   function translate(item) {
     const label = labels.get(item.role || item.label);
@@ -845,16 +852,16 @@ async function openWindow(appId) {
         try { await window.loadURL(service.origin); return; } catch { if (!canRecover()) return; }
       }
       const { response } = await dialog.showMessageBox(window, {
-        type: 'warning', message: '界面进程已退出',
-        detail: '后台服务仍在运行。可以重新加载界面，继续查询下载和转换任务。',
-        buttons: ['重新加载', '关闭提示'], defaultId: 0, cancelId: 1,
+        type: 'warning', message: tr('界面进程已退出'),
+        detail: tr('后台服务仍在运行。可以重新加载界面，继续查询下载和转换任务。'),
+        buttons: [tr('重新加载'), tr('关闭提示')], defaultId: 0, cancelId: 1,
       });
       if (response === 0 && canRecover()) {
         lastRecovery = performance.now();
         await window.loadURL(service.origin);
       }
     } catch (error) {
-      if (canRecover()) dialog.showErrorBox('无法恢复界面', error.message);
+      if (canRecover()) dialog.showErrorBox(tr('无法恢复界面'), serviceText(error.message));
     } finally {
       recovering = false;
     }
@@ -882,12 +889,11 @@ else if (!squirrelStartup) {
     if (!app.isPackaged) app.dock?.setIcon(appIconPath);
     app.setAboutPanelOptions({ applicationName: displayName, applicationVersion: app.getVersion(), iconPath: appIconPath });
     installDirectoryActions();
-    installMenu();
     await startService();
     if (!quitting) await openWindow(appId);
   }).catch(error => {
     if (quitting) return;
-    dialog.showErrorBox(`无法启动 ${displayName}`, error.message);
+    dialog.showErrorBox(tr`无法启动 ${displayName}`, serviceText(error.message));
     void quit('desktop-start-failed');
   });
 }

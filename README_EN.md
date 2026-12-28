@@ -1,0 +1,99 @@
+# ZlibraryNo
+
+[简体中文](README.md) · **English**
+
+ZlibraryNo is an open-source ebook manager for Windows, macOS and Android. Bring your own books, organize them by title or author, and send them to a reader. On desktop, you can also turn an EPUB into a folder of Markdown chapters or extract text from a scanned PDF.
+
+**You can start with a single local ebook.** Importing and browsing your own files requires no account.
+
+![My library in the English desktop app, showing 20 English books in Covers view](docs/images/readme-en-library.png)
+
+*The [20-book reading list](examples/english-classics.csv) links to the [Project Gutenberg](https://www.gutenberg.org/) editions shown above.*
+
+## Get the app
+
+**Want the English interface?** The screenshots show the desktop development build. [Run it from source](#run-from-source) and [switch to English](#switch-to-english). The [desktop 1.1.25 and Android 0.4.5 installers](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.25) below have a Chinese interface.
+
+| Platform | Download | Installation |
+| --- | --- | --- |
+| Windows x64 | [1.1.25 EXE](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.25/ZlibraryNo-1.1.25-windows-x64-setup.exe) | Close the app and any connected MCP clients first. The installer is unsigned. |
+| macOS on Apple Silicon | [1.1.25 DMG](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.25/ZlibraryNo-1.1.25-macos-arm64.dmg) | Drag the app into Applications. The app is ad hoc signed and has not been notarized by Apple. |
+| Android 10+ and compatible BOOX readers | [0.4.5 APK](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.25/ZlibraryNo-0.4.5-android-validation.apk) | If Android reports a signature mismatch, keep your existing installation and data. |
+
+Check the downloaded file against [SHA256SUMS.txt](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.25/SHA256SUMS.txt). Back up important books and reading records before upgrading.
+
+### Switch to English
+
+In the desktop app, open **设置 → 通用 → 界面语言 → English**. Save any unfinished edits first. The interface reloads and remembers your choice on this device. Book titles, authors and text stay in their original languages.
+
+![General settings with the light theme and English selected](docs/images/readme-en-language.png)
+
+To switch back, choose **Settings → General → Display language → 简体中文**.
+
+## Build your first shelf
+
+1. Download the EPUB edition of Jane Austen’s [*Pride and Prejudice*](https://www.gutenberg.org/ebooks/1342), or use a book you already own.
+2. Open **My library → Import**. Select **Copy to library** to keep a separate copy, or **Link original files** to leave the book where it is. If you move a linked file, you’ll need to link it again.
+3. Click **Choose files…** for individual books or **Choose folder…** for a collection. Folder imports include subfolders and skip identical files.
+4. Add [*Emma*](https://www.gutenberg.org/ebooks/158), then search for `Austen` to see both books. Switch between **Covers**, **Grid** and **List** to compare the views.
+
+### Three more books to try
+
+| Book | Try this |
+| --- | --- |
+| [*The Time Machine*](https://www.gutenberg.org/ebooks/35) by H. G. Wells | Transfer a short novel to your phone over your local network. |
+| [*The Adventures of Sherlock Holmes*](https://www.gutenberg.org/ebooks/1661) by Arthur Conan Doyle | Export the collection as separate Markdown files for your reading notes. |
+| [*Alice’s Adventures in Wonderland*](https://www.gutenberg.org/ebooks/11) by Lewis Carroll | Open the EPUB in your reader and compare it with a plain-text conversion. |
+
+## Export a book for your notes
+
+Open **Convert → Export documents → Choose from library** and select *Pride and Prejudice*. Choose **Markdown** for readable notes, **JSONL** for structured text with source locations, or both.
+
+![Dark theme showing Pride and Prejudice ready to export as Markdown chapters and JSONL](docs/images/readme-en-export.png)
+
+Set **Markdown files** to **Split by chapter**, click **Choose output folder…**, then **Start export**. When the task finishes, open **Task history → Open output folder**. Start with `index.md` to browse the chapters. If you selected JSONL, the records are in `corpus.jsonl`.
+
+For scanned PDFs, use **Convert files** and review individual pages in **Task history**. You can retry a page without processing the whole book again. Bundled offline OCR, some Kindle conversions and the local AI runtime are available on Windows x64. [Conversion and export guide in Chinese](docs/CONVERSION_AI_MCP_DEVELOPMENT.md)
+
+## Read on another device
+
+| Goal | How to do it |
+| --- | --- |
+| Pick books from your computer on a phone | Enable **OPDS** in **Settings → Sync**. On the same trusted network, open **书库 → OPDS** on Android and scan the QR code or enter the address. Use the sharing credentials set on the computer. [OPDS guide](docs/OPDS_ANDROID.md) |
+| Keep books and reading progress in sync | Configure **WebDAV** on both devices. Choose which books to sync and review the proposed changes. |
+| Copy files to KOReader | Mount the device as a writable folder. In **My library**, select up to 50 books and choose **Send… → KOReader**. Identical files are skipped. Different files with the same name get separate names. |
+| Send to Kindle | In **Settings → Send books**, enter the Kindle address and your mail provider’s SMTP settings. Add the sender to your approved list in Amazon’s personal document settings. |
+
+## Search and manage downloads
+
+Online search is optional. ZlibraryNo is an independent project with no affiliation to Z-Library. Only use material you have permission to access and download.
+
+1. On desktop, install Chrome or Edge. Open **Settings → Account → Choose site** and select a [reviewed address](https://github.com/lyx5710317/zlibraryno-sites). Use **Check connection**, then **Save account settings**. A reviewed address may still be unreachable on your network.
+2. Choose **Open sign-in browser**, sign in there, then return to the app and select **Check sign-in**.
+3. Open **Search books** to compare editions by language, format and year. For a list, open **Book lists → Paste or import → Choose TXT / CSV** and load the [English classics CSV](examples/english-classics.csv). Click **Find editions** and review the matches before queuing anything.
+4. Open **Downloads** to see progress, pause reasons and failed tasks. You can pause a single list or the whole queue. If you reach a quota, the queue keeps your remaining tasks.
+
+The CSV contains book information and links. To get the exact editions pictured above, open the Project Gutenberg links and import the EPUB files. **Find editions** searches the configured site and may return other editions.
+
+## Privacy and optional tools
+
+The desktop app keeps its library index, settings and browser session in the system application data folder under `Z-Library Local Library/live`. Keep your downloaded books and this data folder in your backup plan.
+
+**AI settings** lets you configure a local model, an API provider or an MCP client. Review the permissions before connecting a client. API processing can send selected text to the provider. Never post credentials, cookies, private URLs or sign-in screenshots in a public issue.
+
+[Security policy](SECURITY.md) · [Report an issue](https://github.com/lyx5710317/zlibrary-no-public/issues) · [Chinese documentation](README.md)
+
+## Run from source
+
+Use Node.js 24 and npm 10.9 or later. In a checkout that includes the English interface, run these commands from the project root.
+
+```sh
+npm ci
+npm run desktop
+```
+
+For an isolated demo with sample data, use `npm run desktop:demo`. To check a change, run `npm run check`, `npm test` and `npm run release:check`. See [Contributing](CONTRIBUTING.md) and the [desktop development guide](docs/DESKTOP_DEVELOPMENT.md).
+
+## Credits and license
+
+The original download engine came from [lcyy052/Zlib-downloader-public](https://github.com/lcyy052/Zlib-downloader-public/tree/7ab047e6436e9f61d8597823987aa5a6f44ed1f9). Thank you to its author and contributors. ZlibraryNo continues under the [MIT License](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for the components it uses.

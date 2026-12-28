@@ -1,3 +1,4 @@
+import { serviceText, tr } from './i18n.js';
 import './ai-local.js';
 import { unavailablePdfModelReason } from './conversion.js';
 
@@ -37,7 +38,7 @@ async function request(action = '', input) {
   const signal = AbortSignal.timeout(action === '/test' ? 135_000 : input === undefined ? 12_000 : 75_000);
   const response = await fetch('/api/ai' + action, { ...options, signal });
   const data = await response.json().catch(() => null);
-  if (!response.ok || !data) throw new Error(data?.error || '无法读取 AI 服务，请稍后重试。');
+  if (!response.ok || !data) throw new Error(serviceText(data?.error) || tr('无法读取 AI 服务，请稍后重试。'));
   return data;
 }
 
@@ -54,29 +55,29 @@ function syncPreference() {
     const info = preference?.sources[option.value];
     option.disabled = option.value !== 'rules' && !info?.available;
     const model = info?.model ? `（${info.model}）` : '';
-    const reason = option.value === 'model' ? unavailablePdfModelReason(info) : '暂不可用';
+    const reason = option.value === 'model' ? unavailablePdfModelReason(info) : tr('暂不可用');
     option.textContent = preferenceLabels.get(option.value) + model + (option.disabled ? ` · ${reason}` : '');
   }
   preferenceSource.disabled = preferenceBusy || preference?.available !== true;
   preferenceSave.disabled = preferenceSource.disabled || !selected?.available || source === preference.source;
   if (!preference) return;
   if (!preference.available) {
-    preferenceStatus.textContent = '当前运行环境暂无法处理 PDF。';
+    preferenceStatus.textContent = tr('当前运行环境暂无法处理 PDF。');
     return;
   }
   const label = preferenceLabels.get(source);
   const model = selected?.model ? ` · ${selected.model}` : '';
-  const context = source === preference.source ? '已保存的默认方式' : '保存后新建任务将使用';
+  const context = source === preference.source ? tr('已保存的默认方式') : tr('保存后新建任务将使用');
   let detail;
   if (source === 'model') {
-    detail = selected?.available ? '在本机识别横排扫描 PDF 的脚注、尾注及引用。'
-      : `本地小模型${unavailablePdfModelReason(selected)}。`;
+    detail = selected?.available ? tr('在本机识别横排扫描 PDF 的脚注、尾注及引用。')
+      : tr`本地小模型${unavailablePdfModelReason(selected)}。`;
   } else {
     detail = selected?.available ? (selected.location === 'remote'
-      ? '分段所需的书页文字会发送给已配置的服务。' : '在本机处理。')
-      : '请先配置自定义 API，或选择本地规则。';
+      ? tr('分段所需的书页文字会发送给已配置的服务。') : tr('在本机处理。'))
+      : tr('请先配置自定义 API，或选择本地规则。');
   }
-  preferenceStatus.textContent = `${context}为${label}${model}。${detail}每次转换仍可单独选择。`;
+  preferenceStatus.textContent = tr`${context}为${label}${model}。${detail}每次转换仍可单独选择。`;
 }
 
 async function refreshPreference() {
@@ -91,7 +92,7 @@ async function refreshPreference() {
     preferenceSource.value = draft;
     syncPreference();
   } catch (error) {
-    if (version === preferenceRequest) showPreferenceNotice(error.message, true);
+    if (version === preferenceRequest) showPreferenceNotice(serviceText(error.message), true);
   }
 }
 
@@ -105,15 +106,15 @@ preferenceForm.addEventListener('submit', async event => {
   const version = ++preferenceRequest;
   preferenceBusy = true;
   syncPreference();
-  showPreferenceNotice('正在保存默认处理方式…');
+  showPreferenceNotice(tr('正在保存默认处理方式…'));
   try {
     const latest = await request('/preference', { source: preferenceSource.value });
     if (version !== preferenceRequest) return;
     preference = latest;
     preferenceSource.value = preference.source;
-    showPreferenceNotice('已保存。此设置适用于新建 PDF 任务。');
+    showPreferenceNotice(tr('已保存。此设置适用于新建 PDF 任务。'));
   } catch (error) {
-    showPreferenceNotice(error.message, true);
+    showPreferenceNotice(serviceText(error.message), true);
   } finally {
     preferenceBusy = false;
     syncPreference();
@@ -130,13 +131,13 @@ function syncControls() {
   test.disabled = busy || !saved?.available || !baseUrl.value.trim() || !model.value.trim();
   const changedService = baseUrl.value.trim() !== saved?.baseUrl;
   keyHelp.textContent = saved?.hasApiKey && !changedService
-    ? '密钥已加密保存在本机。使用同一服务时，留空可保留已有密钥。'
-    : '如需密钥，请填写 API Key。更换服务地址不会沿用原密钥。';
+    ? tr('密钥已加密保存在本机。使用同一服务时，留空可保留已有密钥。')
+    : tr('如需密钥，请填写 API Key。更换服务地址不会沿用原密钥。');
 }
 
 function renderSettings(settings) {
   saved = settings;
-  document.querySelector('[data-summary="ai-api-title"]').textContent = saved.configured ? '已配置 · ' + saved.model : '未配置';
+  document.querySelector('[data-summary="ai-api-title"]').textContent = saved.configured ? tr('已配置 · ') + saved.model : tr('未配置');
   baseUrl.value = saved.baseUrl ?? '';
   model.value = saved.model ?? '';
   apiKey.value = '';
@@ -153,7 +154,7 @@ async function run(pendingMessage, action) {
   try {
     await action();
   } catch (error) {
-    showNotice(error.message, true);
+    showNotice(serviceText(error.message), true);
   } finally {
     busy = false;
     syncControls();
@@ -163,9 +164,9 @@ async function run(pendingMessage, action) {
 document.addEventListener('zlib:ai-settings-change', ({ detail: { section } }) => {
   if (section === 'preference') void refreshPreference();
   if (section !== 'api' || saved) return;
-  void run('正在读取 API 配置…', async () => {
+  void run(tr('正在读取 API 配置…'), async () => {
     renderSettings(await request());
-    showNotice(saved.available ? '' : '当前运行模式无法保存 API 配置。');
+    showNotice(saved.available ? '' : tr('当前运行模式无法保存 API 配置。'));
   });
 });
 document.addEventListener('zlib:jupiter-model-change', () => void refreshPreference());
@@ -188,10 +189,10 @@ form.addEventListener('submit', event => {
   event.preventDefault();
   if (!saved?.available) return;
   const input = draftSettings();
-  void run('正在保存 API 配置…', async () => {
+  void run(tr('正在保存 API 配置…'), async () => {
     renderSettings(await request('/settings', input));
     void refreshPreference();
-    showNotice(saved.configured ? '已保存 API 配置，可以测试连接。' : '已保存 API 配置。填写服务要求的密钥后可测试连接。');
+    showNotice(saved.configured ? tr('已保存 API 配置，可以测试连接。') : tr('已保存 API 配置。填写服务要求的密钥后可测试连接。'));
   });
 });
 
@@ -199,9 +200,9 @@ test.addEventListener('click', () => {
   if (test.disabled || !form.reportValidity()) return;
   const draft = draftSettings();
   const changed = hasDraft();
-  void run('正在测试 API 连接…', async () => {
+  void run(tr('正在测试 API 连接…'), async () => {
     const response = await request('/test', { draft });
-    if (response.ok !== true) throw new Error('API 连接测试失败。');
-    showNotice(changed ? '测试通过。当前配置尚未保存。' : 'API 连接成功。');
+    if (response.ok !== true) throw new Error(tr('API 连接测试失败。'));
+    showNotice(changed ? tr('测试通过。当前配置尚未保存。') : tr('API 连接成功。'));
   });
 });

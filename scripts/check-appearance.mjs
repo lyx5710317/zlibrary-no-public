@@ -227,7 +227,7 @@ try {
   assert.match(await page.locator('nav [data-view="settings"]').textContent(), /设置\s*$/);
   assert.doesNotMatch(await page.locator('nav [data-view="settings"]').textContent(), /站点设置/);
   await page.getByRole('region', { name: '设置', exact: true }).waitFor();
-  for (const name of ['账号', '下载', '传书', '外观', '同步', '诊断']) {
+  for (const name of ['账号', '下载', '传书', '通用', '同步', '诊断']) {
     await page.locator('[data-settings]').filter({ hasText: new RegExp('^' + name + '$') }).click();
     await page.getByRole('heading', { name, exact: true }).waitFor();
   }
@@ -273,6 +273,25 @@ try {
   await reopened.emulateMedia({ colorScheme: 'light' });
   await checkPalette(reopened, 'light');
   assert.ok(await reopened.getByRole('radio', { name: '跟随系统' }).isChecked());
+  const english = reopened.getByRole('radio', { name: 'English' });
+  for (const selector of ['#site-auto', '#download-directory-input']) {
+    const toggle = () => reopened.locator(selector).evaluate(field => {
+      if (field.type === 'checkbox') field.click();
+      else field.value = field.value.endsWith('-draft') ? field.value.slice(0, -6) : field.value + '-draft';
+    });
+    await toggle();
+    let prompt;
+    reopened.once('dialog', async dialog => { prompt = dialog.message(); await dialog.dismiss(); });
+    await english.click();
+    assert.match(prompt, /未保存/);
+    assert.ok(await reopened.getByRole('radio', { name: '简体中文' }).isChecked());
+    await toggle();
+  }
+  await english.check();
+  await reopened.locator('html[lang="en"] #appearance-title:visible').waitFor();
+  assert.equal(await reopened.locator('#appearance-title').textContent(), 'General');
+  assert.ok(await reopened.getByRole('radio', { name: 'System' }).isChecked());
+  assert.ok(await reopened.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await reopened.close();
   await service.close();
 
@@ -281,7 +300,15 @@ try {
   systemPage.on('pageerror', error => pageErrors.push(error.message));
   await systemPage.goto(service.origin);
   await systemPage.locator('#demo-banner:not([hidden])').waitFor();
-  await appearance(systemPage, 'system');
+  assert.equal((await appearance(systemPage, 'system')).appearance.language, 'en');
+  assert.equal(await systemPage.locator('html').getAttribute('lang'), 'en');
+  assert.equal(await systemPage.locator('nav [data-view="library"]').textContent(), 'My library');
+  await openView(systemPage, 'settings');
+  await systemPage.locator('[data-settings="appearance-title"]').click();
+  await systemPage.getByRole('radio', { name: '简体中文' }).check();
+  await systemPage.locator('html[lang="zh-CN"] #appearance-title:visible').waitFor();
+  assert.equal(await systemPage.locator('#appearance-title').textContent(), '通用');
+  assert.equal((await appearance(systemPage, 'system')).appearance.language, 'zh-CN');
   await checkPalette(systemPage, 'dark');
   await openView(systemPage, 'settings');
   await selectTheme(systemPage, 'light');

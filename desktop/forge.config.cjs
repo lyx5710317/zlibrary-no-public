@@ -3,6 +3,7 @@ const { realpathSync, statSync } = require('node:fs');
 const path = require('node:path');
 const { promisify } = require('node:util');
 const MakerDMG = require('./maker-dmg.cjs');
+const MakerWindows = require('./maker-windows.cjs');
 
 const packagedFiles = new Set([
   'desktop', 'src', 'public', 'node_modules', 'package.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md',
@@ -123,7 +124,7 @@ module.exports = {
     ignore: ignorePackagedFile,
   },
   makers: [
-    {
+    windowsSign ? {
       name: '@electron-forge/maker-squirrel',
       platforms: ['win32'],
       config: {
@@ -133,7 +134,7 @@ module.exports = {
         iconUrl: 'https://raw.githubusercontent.com/lyx5710317/zlibrary-no-public/main/desktop/app-icon.ico',
         ...(windowsSign ? { windowsSign } : {}),
       },
-    },
+    } : new MakerWindows(),
     new MakerDMG(),
   ],
   hooks: {

@@ -303,7 +303,7 @@ try {
   await page.screenshot({ path: 'test-results/queue-desktop.png', fullPage: true });
   await page.locator('.nav[data-view="settings"]').click();
   await page.waitForSelector('#view-settings:not([hidden])');
-  assert.deepEqual(await page.locator('#view-settings .settings-section-title').allTextContents(), ['账号', '下载', '传书', '外观', '同步', '诊断']);
+  assert.deepEqual(await page.locator('#view-settings .settings-section-title').allTextContents(), ['账号', '下载', '传书', '通用', '同步', '诊断']);
   assert.deepEqual(await page.locator('[data-ai-settings="preference"], #ai-preference-title').allTextContents(), ['PDF处理方式', 'PDF处理方式']);
   assert.equal(await page.locator('#quota-recovery-options').evaluate(element => element.open), false);
   const priorSettings = await (await context.request.get(`${origin}/api/state`)).json();

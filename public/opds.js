@@ -1,3 +1,4 @@
+import { serviceText, tr } from './i18n.js';
 const bridge = window.desktopLibrary?.opds;
 const el = key => document.getElementById('opds-' + key);
 const panel = el('panel');
@@ -9,7 +10,7 @@ let running = false, pending = false, hideTimer, refreshTimer;
 function hideSecret() {
   clearTimeout(hideTimer);
   el('password').textContent = '••••••••';
-  el('reveal').textContent = '显示密码';
+  el('reveal').textContent = tr('显示密码');
   hideTimer = null;
 }
 function message(value, problem = false) {
@@ -22,14 +23,14 @@ function update(data, action) {
   running = data.running;
   const address = el('address');
   const previous = address.value;
-  const choices = data.choices.map(item => new Option(item.name + ' · ' + item.address, item.address));
+  const choices = data.choices.map(item => new Option(tr(item.name) + ' · ' + item.address, item.address));
   if (!running || changed) address.replaceChildren(...choices);
   const selected = data.address || previous;
   if (selected && data.choices.some(item => item.address === selected)) address.value = selected;
   if (running || changed) el('port').value = data.port;
-  el('status').textContent = running ? '共享中' : '已关闭';
+  el('status').textContent = running ? tr('共享中') : tr('已关闭');
   el('status').classList.toggle('active', running);
-  el('toggle').textContent = running ? '关闭共享' : '开启共享';
+  el('toggle').textContent = running ? tr('关闭共享') : tr('开启共享');
   el('connection').hidden = !running;
   if (changed || action === 'reset') hideSecret();
   if (running) {
@@ -40,10 +41,10 @@ function update(data, action) {
     el('qr').removeAttribute('src');
     el('url').textContent = '';
   }
-  if (data.error) message(data.error, true);
-  else if (action === 'reset') message('已重置密码，请在阅读器中更新。');
+  if (data.error) message(serviceText(data.error), true);
+  else if (action === 'reset') message(tr('已重置密码，请在阅读器中更新。'));
   else if (action !== 'status' || changed || !running) message(running ?
-    (data.address === '127.0.0.1' ? '仅允许本机访问。' : '已开启，请在同一局域网连接。') : '开启后显示地址和专用密码。');
+    (data.address === '127.0.0.1' ? tr('仅允许本机访问。') : tr('已开启，请在同一局域网连接。')) : tr('开启后显示地址和专用密码。'));
 }
 
 async function control(action) {
@@ -57,11 +58,11 @@ async function control(action) {
     if (action === 'reveal') {
       if (visible() && !panel.hidden && document.hasFocus()) {
         el('password').textContent = result;
-        el('reveal').textContent = '隐藏密码';
+        el('reveal').textContent = tr('隐藏密码');
         hideTimer = setTimeout(hideSecret, 30000);
       }
     } else update(result, action);
-  } catch (error) { message(error.message, true); }
+  } catch (error) { message(serviceText(error.message), true); }
   finally {
     el('address').disabled = el('port').disabled = running;
     el('toggle').disabled = el('reset').disabled = el('reveal').disabled = pending = false;
@@ -79,12 +80,12 @@ function refresh() {
 if (bridge) {
   el('toggle').onclick = () => control(running ? 'stop' : 'start');
   el('reset').onclick = () => {
-    if (confirm('重置 OPDS 专用密码？已连接的阅读器需要重新输入密码。')) void control('reset');
+    if (confirm(tr('重置 OPDS 专用密码？已连接的阅读器需要重新输入密码。'))) void control('reset');
   };
   el('reveal').onclick = () => hideTimer ? hideSecret() : control('reveal');
   el('copy').onclick = async () => {
-    try { await navigator.clipboard.writeText(el('url').textContent); message('地址已复制。'); }
-    catch { message('请选中地址后手动复制。', true); }
+    try { await navigator.clipboard.writeText(el('url').textContent); message(tr('地址已复制。')); }
+    catch { message(tr('请选中地址后手动复制。'), true); }
   };
   const dav = document.getElementById('webdav-panel');
   const davButton = document.getElementById('webdav-method');

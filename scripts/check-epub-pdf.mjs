@@ -12,9 +12,12 @@ import { _electron as electron } from 'playwright-core';
 import yazl from 'yazl';
 
 const [exe, evidenceDir] = process.argv.slice(2);
-assert.ok(exe, 'Supply the packaged Windows executable and optionally a directory to save the sample PDF.');
-const executablePath = path.resolve(exe);
-const worker = path.join(path.dirname(executablePath), 'resources', 'pdf-ocr', 'pdf-ocr.exe');
+assert.ok(exe, 'Supply --source or the packaged Windows executable and optionally a directory to save the sample PDF.');
+const fromSource = exe === '--source';
+const executablePath = fromSource ? undefined : path.resolve(exe);
+const project = path.resolve(import.meta.dirname, '..');
+const resources = fromSource ? path.join(project, '.local', 'pdf-runtime', 'dist') : path.join(path.dirname(executablePath), 'resources');
+const worker = path.join(resources, 'pdf-ocr', 'pdf-ocr.exe');
 const temp = await realpath(tmpdir());
 const profile = await mkdtemp(path.join(temp, 'EPUB 到 PDF '));
 const live = path.join(profile, 'live');
@@ -92,7 +95,7 @@ try {
     HTTP_PROXY: proxy, HTTPS_PROXY: proxy, ALL_PROXY: proxy, NO_PROXY: '127.0.0.1,localhost' });
   async function launch() {
     app = await electron.launch({ executablePath, env, args: [
-      '--user-data-dir=' + profile, '--disable-background-networking', '--proxy-server=' + proxy,
+      ...(fromSource ? [project] : []), '--user-data-dir=' + profile, '--disable-background-networking', '--proxy-server=' + proxy,
     ] });
     const page = await app.firstWindow();
     await page.locator('.nav[data-view="library"]').click();

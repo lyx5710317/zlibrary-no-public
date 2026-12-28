@@ -44,7 +44,11 @@ test('native macOS validation builds seal the app with an ad hoc signature witho
       assert.equal(config.packagerConfig.windowsSign, undefined);
       assert.equal(config.packagerConfig.osxSign, undefined);
       assert.equal(config.packagerConfig.osxNotarize, undefined);
-      assert.equal(config.makers[0].config.windowsSign, undefined);
+      const installer = config.makers[0];
+      assert.equal(installer.name, 'inno');
+      assert.deepEqual(installer.defaultPlatforms, ['win32']);
+      assert.equal(installer.isSupportedOnCurrentPlatform(), process.platform === 'win32');
+      assert.equal(installer.config?.windowsSign, undefined);
       assert.equal(config.hooks.postMake, undefined);
       await config.hooks.prePackage(config, process.platform);
       if (process.platform === 'darwin') {

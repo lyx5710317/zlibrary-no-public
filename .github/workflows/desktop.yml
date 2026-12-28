@@ -20,7 +20,7 @@ jobs:
             platform: win32
             arch: x64
             app: out/Z-Library-win32-x64/Z-Library.exe
-            installer: out/make/squirrel.windows/x64/Z-Library-Setup.exe
+            installer: out/make/inno.windows/x64/Z-Library-Setup.exe
           - target: macos-arm64
             os: macos-15
             platform: darwin

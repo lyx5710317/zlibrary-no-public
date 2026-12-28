@@ -105,7 +105,7 @@ export async function createSiteTrust({ dataDir, demo = false, fetchRegistry = f
   async function probe(value) {
     const origin = requireVerified(value);
     if (demo) return inspect(value);
-    let network;
+    let network, networkOk = false;
     try {
       const response = await fetchSite(origin, { method: 'HEAD', redirect: 'manual', credentials: 'omit',
         signal: AbortSignal.timeout(5000) });
@@ -117,11 +117,15 @@ export async function createSiteTrust({ dataDir, demo = false, fetchRegistry = f
           const target = location && new URL(location, origin);
           same = target && target.origin === origin && !target.username && !target.password;
         } catch { /* Do not follow malformed destinations. */ }
+        networkOk = !!same;
         network = same ? 'HTTPS 正常 · 站内跳转' : '异常跳转 · 目标不明或跨站，已停止检测。';
-      } else network = response.ok ? 'HTTPS 连接正常' : ({
-        401: '登录已过期或需要登录', 403: '访问受限，请在登录页检查网页验证', 517: '请完成网页验证',
-        429: '请求过于频繁，请稍后重试', 503: '连接检测返回 503，网页仍可能打开，请在登录页确认'
-      })[code] || 'HTTPS 已连接，站点返回 HTTP ' + code;
+      } else {
+        networkOk = response.ok;
+        network = response.ok ? 'HTTPS 连接正常' : ({
+          401: '登录已过期或需要登录', 403: '访问受限，请在登录页检查网页验证', 517: '请完成网页验证',
+          429: '请求过于频繁，请稍后重试', 503: '连接检测返回 503，网页仍可能打开，请在登录页确认'
+        })[code] || 'HTTPS 已连接，站点返回 HTTP ' + code;
+      }
     } catch (error) {
       const code = error.cause?.code || error.code || '';
       if (/CERT|TLS|SSL|SELF_SIGNED|UNABLE_TO_VERIFY/.test(code)) network = '证书或安全连接校验失败，请勿登录。';
@@ -131,7 +135,7 @@ export async function createSiteTrust({ dataDir, demo = false, fetchRegistry = f
       else network = '连接失败，请检查网络或稍后重试。';
     }
     const result = inspect(value);
-    return result.status === 'verified' ? { ...result, network } : result;
+    return result.status === 'verified' ? { ...result, network, networkOk } : result;
   }
 
   function requireVerified(value) {

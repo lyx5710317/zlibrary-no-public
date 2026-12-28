@@ -11,8 +11,9 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { _electron as electron } from 'playwright-core';
 import { defaultMcpPermissions } from '../src/mcp-tool-access.js';
 
-const executable = process.argv[2] && path.resolve(process.argv[2]);
-assert.ok(executable, 'Supply the packaged Windows executable and optionally a MOBI sample.');
+const fromSource = process.argv[2] === '--source';
+const executable = !fromSource && process.argv[2] ? path.resolve(process.argv[2]) : undefined;
+assert.ok(fromSource || executable, 'Supply --source or the packaged Windows executable and optionally a MOBI sample.');
 const mobi = process.argv[3] && path.resolve(process.argv[3]);
 const temp = await realpath(tmpdir());
 const fixture = await mkdtemp(path.join(temp, 'zlib-ai-agent-测试 '));
@@ -90,7 +91,7 @@ async function launch() {
   app = await electron.launch({
     executablePath: executable,
     env: { ...process.env, PATH: path.join(process.env.SystemRoot, 'System32'), NO_PROXY: '127.0.0.1,localhost' },
-    args: [`--user-data-dir=${profile}`, '--disable-background-networking', '--proxy-server=http://127.0.0.1:1'],
+    args: [...(fromSource ? [path.resolve(import.meta.dirname, '..')] : []), `--user-data-dir=${profile}`, '--disable-background-networking', '--proxy-server=http://127.0.0.1:1'],
   });
   page = await app.firstWindow();
   await app.evaluate(({ dialog }, file) => {
@@ -371,7 +372,7 @@ try {
   assert.equal(called.length, apiCallsBeforeMcp);
   await stopBridge();
 
-  console.log('PASS packaged API-only enhancement and EPUB rebuild, Agent-only enhancement without an app API key, MCP scopes and restart recovery.');
+  console.log('PASS', fromSource ? 'source' : 'packaged', 'API-only enhancement and EPUB rebuild, Agent-only enhancement without an app API key, MCP scopes and restart recovery.');
 } finally {
   await stopBridge();
   await app?.close();

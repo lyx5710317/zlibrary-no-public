@@ -1,3 +1,4 @@
+import { tr } from '../public/i18n.js';
 import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { mkdir, readFile, writeFile, rename, rm, readdir, lstat, statfs } from 'node:fs/promises';
@@ -161,8 +162,8 @@ export async function createUpdater({ directory, platform, current, request, con
         await refresh(await fetchManifest(request, timeout));
         last = Date.now();
         if (!silent) ignored = undefined;
-        message = item ? '' : '已是最新版本';
-      } else if (item && action === 'ignore') { ignored = item.version; message = '已关闭本版本提醒'; }
+        message = item ? '' : tr('已是最新版本');
+      } else if (item && action === 'ignore') { ignored = item.version; message = tr('已关闭本版本提醒'); }
       else if (item && action === 'download' && !ready) {
         let tick = 0;
         await downloadUpdate({ request, item, file: file(), signal: AbortSignal.any([signal, AbortSignal.timeout(3600000)]),
@@ -180,15 +181,15 @@ export async function createUpdater({ directory, platform, current, request, con
         message = await install(file(), item);
       }
     } catch (err) {
-      if (!silent) message = signal.aborted ? '已暂停，可继续下载'
-        : err.message === 'digest' ? '安装包校验失败，请重新下载'
-        : err.message === 'space' ? '可用空间不足'
-        : action === 'check' ? '未能获取或验证更新，请重试或查看发布页'
-        : action === 'install' ? '无法启动安装，请前往发布页'
-        : '下载中断，请重试或使用备用入口';
+      if (!silent) message = signal.aborted ? tr('已暂停，可继续下载')
+        : err.message === 'digest' ? tr('安装包校验失败，请重新下载')
+        : err.message === 'space' ? tr('可用空间不足')
+        : action === 'check' ? tr('未能获取或验证更新，请重试或查看发布页')
+        : action === 'install' ? tr('无法启动安装，请前往发布页')
+        : tr('下载中断，请重试或使用备用入口');
       if (item && !ready) bytes = await resumableBytes(file(), item.size).catch(() => 0);
     } finally {
-      try { await persist(); } catch { if (!silent) message = '更新设置未保存，请检查磁盘空间'; }
+      try { await persist(); } catch { if (!silent) message = tr('更新设置未保存，请检查磁盘空间'); }
       task = '';
       notify(state());
     }

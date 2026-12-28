@@ -78,13 +78,16 @@ test('connection checks contact only signed origins, omit credentials and stop o
       assert.equal(options.redirect, 'manual');
       if (calls === 1) return Response.redirect('https://other.example/');
       if (calls === 2) return new Response(null, { status: 200 });
+      if (calls === 3) return Response.redirect(site + '/home');
       throw Object.assign(new Error(), { code: 'CERT_HAS_EXPIRED' });
     } });
   await assert.rejects(trust.probe('https://other.example'), { code: 'SITE_NOT_VERIFIED' });
   assert.equal(calls, 0);
-  assert.match((await trust.probe(site)).network, /异常跳转/);
-  assert.match((await trust.probe(site)).network, /正常/);
-  assert.match((await trust.probe(site)).network, /证书/);
+  for (const [message, ok] of [[/异常跳转/, false], [/正常/, true], [/站内跳转/, true], [/证书/, false]]) {
+    const result = await trust.probe(site);
+    assert.match(result.network, message);
+    assert.equal(result.networkOk, ok);
+  }
 });
 
 test('opted-in startup checks revocation before restoring the saved session', async t => {

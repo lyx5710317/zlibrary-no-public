@@ -1869,3 +1869,12 @@ main > .settings-view {
 #update-notes { white-space:pre-line; overflow-wrap:anywhere; margin:8px 0 14px; }
 #update-progress { width:100%; height:8px; margin-bottom:12px; accent-color:var(--accent); }
 #app-version-panel .settings-actions { display:flex; align-items:center; flex-wrap:wrap; gap:12px; }
+
+/* Allow translated controls to wrap without pushing actions off screen. */
+html:lang(en) .library-search { gap: 8px; }
+html:lang(en) .library-search > label:first-child { flex-basis: 180px; }
+html:lang(en) .settings-content :is(.setting-copy, .setting-title, .setting-description) { overflow-wrap: anywhere; }
+html:lang(en) .settings-content .button { white-space: normal; height: auto; }
+html:lang(en) .sync-methods button { flex-wrap: wrap; }
+html:lang(en) .sync-methods button > span:first-of-type { flex: 1 1 145px; }
+html:lang(en) .library-toolbar-actions { flex-wrap: wrap; }

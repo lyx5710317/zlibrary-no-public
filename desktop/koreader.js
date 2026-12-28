@@ -1,3 +1,4 @@
+import { tr } from '../public/i18n.js';
 import { lstat, mkdtemp, open, readFile, realpath, rm, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -9,8 +10,8 @@ import { readKOFile, koMarkdown } from '../src/koreader.js';
 import { publish } from '../src/library-import.js';
 
 export async function sendBook(book, folder, signal = new AbortController().signal) {
-  if (!book || path.basename(book.file) !== book.filename) throw new Error('请重新关联原书。');
-  if (await realpath(folder) !== folder || !(await lstat(folder)).isDirectory()) throw new Error('请重新选择目录。');
+  if (!book || path.basename(book.file) !== book.filename) throw new Error(tr('请重新关联原书。'));
+  if (await realpath(folder) !== folder || !(await lstat(folder)).isDirectory()) throw new Error(tr('请重新选择目录。'));
   const stage = await mkdtemp(path.join(folder, '.zlibraryno-'));
   try {
     const temp = path.join(stage, 'book.part');
@@ -34,18 +35,18 @@ export function registerKOReader({ ipcMain, dialog, window, valid, current, data
     const service = current();
     const active = () => current() === service && valid(event);
     if (action === 'folder') return folder();
-    if (pending) throw new Error('KOReader 正在处理书籍，请稍后再试。');
+    if (pending) throw new Error(tr('KOReader 正在处理书籍，请稍后再试。'));
     const { promise, resolve } = Promise.withResolvers();
     pending = promise;
     try {
       if (action === 'choose' || action === 'send') {
         if (action === 'send' && (!Array.isArray(ids) || !ids.length || ids.length > 50)) {
-          throw new Error('每批请选择 1 至 50 本书。');
+          throw new Error(tr('每批请选择 1 至 50 本书。'));
         }
         let dir = await folder();
         if (!dir || action === 'choose') {
           const selection = await dialog.showOpenDialog(window(), {
-            title: '选择 KOReader 书籍目录', properties: ['openDirectory', 'createDirectory'],
+            title: tr('选择 KOReader 书籍目录'), properties: ['openDirectory', 'createDirectory'],
           });
           if (selection.canceled || !active()) return null;
           dir = await realpath(selection.filePaths[0]);
@@ -57,31 +58,31 @@ export function registerKOReader({ ipcMain, dialog, window, valid, current, data
           try {
             await service.koRecords.rememberSource(digest, path.join(dir, filename));
           } catch {
-            return { filename, skipped, warning: '未能记住阅读记录位置，请手动导入。' };
+            return { filename, skipped, warning: tr('未能记住阅读记录位置，请手动导入。') };
           }
           return { filename, skipped };
         }, active);
       }
       if (typeof ids !== 'string') return null;
       const book = await service.resolveLibraryFile(ids);
-      if (!book || !active()) throw new Error('请重新关联原书。');
+      if (!book || !active()) throw new Error(tr('请重新关联原书。'));
       if (action === 'export-markdown') {
         if (lastBook?.stamp !== fileStamp(book) || request?.digest !== lastBook.digest) {
-          throw new Error('原书已变化，请重新打开阅读记录。');
+          throw new Error(tr('原书已变化，请重新打开阅读记录。'));
         }
         const { book: meta } = await service.koBook(ids);
         const data = await service.koRecords.load(lastBook.digest);
-        if (!data.progress.length && !data.notes.length) throw new Error('暂无可导出的阅读记录。');
+        if (!data.progress.length && !data.notes.length) throw new Error(tr('暂无可导出的阅读记录。'));
         const result = await dialog.showSaveDialog(window(), {
-          title: '导出 KOReader 阅读记录', defaultPath: safeFilename(meta.title || path.parse(book.filename).name) + ' - KOReader.md',
+          title: tr('导出 KOReader 阅读记录'), defaultPath: safeFilename(meta.title || path.parse(book.filename).name) + ' - KOReader.md',
           filters: [{ name: 'Markdown', extensions: ['md'] }],
         });
         if (result.canceled || !result.filePath || !active()) return null;
         const file = result.filePath;
-        if (path.extname(file).toLowerCase() !== '.md') throw new Error('请使用 .md 扩展名。');
+        if (path.extname(file).toLowerCase() !== '.md') throw new Error(tr('请使用 .md 扩展名。'));
         const md = koMarkdown({ title: meta.title || book.filename, author: meta.author }, data);
         const handle = await open(file, 'wx', 0o600).catch(error => {
-          if (error.code === 'EEXIST') throw new Error('已存在同名文件，请换一个文件名。');
+          if (error.code === 'EEXIST') throw new Error(tr('已存在同名文件，请换一个文件名。'));
           throw error;
         });
         try {
@@ -94,16 +95,16 @@ export function registerKOReader({ ipcMain, dialog, window, valid, current, data
         let record;
         if (action === 'import-records') {
           const result = await dialog.showOpenDialog(window(), {
-            title: '为《' + book.filename + '》选择 KOReader 记录',
+            title: tr('为《') + book.filename + tr('》选择 KOReader 记录'),
             properties: ['openFile'], filters: [{ name: 'KOReader', extensions: ['json', 'lua'] }],
           });
           if (result.canceled || !active()) return null;
           record = await readKOFile(result.filePaths[0], book.filename);
           const answer = await dialog.showMessageBox(window(), {
-            message: '合并到《' + book.filename + '》？',
-            detail: path.basename(result.filePaths[0]) + ' · ' + record.notes.length + ' 条摘录或书签' +
-              (record.progress === null ? '' : ' · 进度 ' + record.progress + '%') + '。请核对版本，已有进度会保留。',
-            buttons: ['取消', '合并'], defaultId: 0, cancelId: 0,
+            message: tr('合并到《') + book.filename + '》？',
+            detail: path.basename(result.filePaths[0]) + ' · ' + record.notes.length + tr(' 条摘录或书签') +
+              (record.progress === null ? '' : tr(' · 进度 ') + record.progress + '%') + tr('。请核对版本，已有进度会保留。'),
+            buttons: [tr('取消'), tr('合并')], defaultId: 0, cancelId: 0,
           });
           if (answer.response !== 1 || !active()) return null;
         }
@@ -122,17 +123,17 @@ export function registerKOReader({ ipcMain, dialog, window, valid, current, data
         let command = '/usr/bin/open', args = ['-a', 'KOReader', book.file];
         if (process.platform !== 'darwin') {
           const selection = await dialog.showOpenDialog(window(), {
-            title: '选择已安装的 KOReader 启动程序', properties: ['openFile'],
+            title: tr('选择已安装的 KOReader 启动程序'), properties: ['openFile'],
             filters: process.platform === 'win32' ? [{ name: 'KOReader', extensions: ['exe'] }] : [],
           });
           if (selection.canceled || !active()) return null;
           command = selection.filePaths[0];
-          if (!/^koreader(?:\.exe|\.AppImage)?$/i.test(path.basename(command))) throw new Error('请选择 KOReader 程序。');
+          if (!/^koreader(?:\.exe|\.AppImage)?$/i.test(path.basename(command))) throw new Error(tr('请选择 KOReader 程序。'));
           args = [book.file];
         }
         const child = spawn(command, args, { detached: true, stdio: 'ignore', shell: false });
         await once(child, 'spawn');
-        if (process.platform === 'darwin' && (await once(child, 'exit'))[0]) throw new Error('请检查 KOReader 是否已安装。');
+        if (process.platform === 'darwin' && (await once(child, 'exit'))[0]) throw new Error(tr('请检查 KOReader 是否已安装。'));
         child.unref();
         await service.markLibraryOpened(ids);
         return true;

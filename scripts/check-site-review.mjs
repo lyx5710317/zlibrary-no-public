@@ -24,7 +24,7 @@ try {
   service=await startLibrary({dataDir:root,defaultDirectory:path.join(root,'books'),
     siteTrustOptions:{...fixture,bootstrap:fixture.registry({entries}),
       fetchRegistry:async()=>new Response(fixture.registry({version:2,entries:[[trusted,'verified'],['https://added.example','verified']]})),
-      fetchSite:async(url,init)=>{requests.push([url,init.credentials,init.redirect]);return new Response(null,{status:503})}}});
+      fetchSite:async(url,init)=>{requests.push([url,init.credentials,init.redirect]);return new Response(null,{status:url===other?200:503})}}});
   await page.goto(service.origin);
   await page.locator('.nav[data-view="settings"]').click();
   await page.locator('[data-settings="site-settings-title"]').click();
@@ -58,6 +58,7 @@ try {
   await toggle.click();
   await page.locator('#site-batch').click();
   await page.locator('#site-batch:enabled').waitFor();
+  assert.deepEqual(await choices.locator('.site-result').evaluateAll(rows => rows.map(row => row.dataset.ok)), ['false','true']);
   assert.deepEqual(await positions(), initial);
   assert.deepEqual(requests,entries.slice(0,2).map(([url])=>[url,'omit','manual']));
   await choices.first().click();
@@ -118,6 +119,18 @@ try {
   await page.locator('.nav[data-view="settings"]').click();
   await page.locator('[data-settings="site-settings-title"]').click();
   assert.equal(await input.inputValue(),'https://added.example');
+  await page.locator('[data-settings="appearance-title"]').click();
+  await page.getByRole('radio', { name: 'English' }).check();
+  await page.locator('html[lang="en"] #appearance-title:visible').waitFor();
+  await page.locator('[data-settings="site-settings-title"]').click();
+  await page.route('**/api/site/probe', route => route.fulfill({ json: {
+    status: 'verified', network: 'HTTPS 连接正常', networkOk: true,
+  } }));
+  await toggle.click();
+  await page.locator('#site-batch').click();
+  await page.locator('#site-batch:enabled').waitFor();
+  assert.equal(await choices.locator('.site-result[data-ok="true"]').count(), 2);
+  assert.equal(await choices.first().locator('.site-result').textContent(), 'HTTPS connected');
   console.log('PASS desktop: offline address, public disclosure, verified-only probe, no private query in link');
   if(process.argv.includes('--manager')) {
     manager=spawn(process.execPath,['scripts/site-manager/server.mjs','--no-open'],{windowsHide:true,stdio:['ignore','pipe','inherit']});

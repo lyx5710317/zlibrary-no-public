@@ -154,7 +154,7 @@ async function checkWindows(options, expected) {
   await checkBundle(archive, expected, 'win32');
   if (await readPeArchitecture(app) !== arch) throw new Error(`Windows application is not ${arch}`);
   const installerArch = await readPeArchitecture(installer);
-  // The Squirrel bootstrap is commonly 32-bit even when its Electron payload is x64.
+  // Setup can have a 32-bit bootstrap even when its Electron payload is x64.
   if (installerArch !== 'ia32' && installerArch !== arch) throw new Error('Unexpected Windows setup bootstrap architecture');
   const appInfo = JSON.parse(await powershell(windowsMetadata, app));
   if (appInfo.ProductVersion !== expected.version) throw new Error('Windows file version differs from package metadata');
@@ -163,9 +163,12 @@ async function checkWindows(options, expected) {
     app: windowsSignatureStatus(appInfo.Status, requireSigned),
     installer: windowsSignatureStatus(installerInfo.Status, requireSigned),
   };
-  const squirrel = await checkSquirrel(installer, archive, expected.version);
+  const inno = path.basename(path.dirname(path.dirname(installer))) === 'inno.windows';
+  if (inno && installerInfo.ProductVersion?.trim() !== expected.version) throw new Error('Unexpected installer version');
+  const payload = inno ? { inno: { appArchiveSha256: await digest(archive) } }
+    : { squirrel: await checkSquirrel(installer, archive, expected.version) };
   if (smoke) await smokeTest(app);
-  return { installerArch, appVersion: appInfo.ProductVersion, signatures, squirrel };
+  return { installerArch, appVersion: appInfo.ProductVersion, signatures, ...payload };
 }
 
 async function macSignature(file, requireSigned, diskImage = false) {
@@ -254,7 +257,7 @@ async function main(argv) {
   const requireSigned = values['require-signed'] === true;
   const smoke = values.smoke === true;
   const artifact = await selectInstaller(installer, platform === 'win32' ? '.exe' : '.dmg');
-  if (platform === 'win32' && path.basename(artifact) !== 'Z-Library-Setup.exe') throw new Error('Unexpected Squirrel setup filename');
+  if (platform === 'win32' && path.basename(artifact) !== 'Z-Library-Setup.exe') throw new Error('Unexpected setup filename');
   const inputs = { app: path.resolve(app), installer: artifact, arch, requireSigned, smoke };
   const result = await (platform === 'win32' ? checkWindows(inputs, expected) : checkMac(inputs, expected));
   const evidence = path.resolve(output);

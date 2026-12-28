@@ -1,3 +1,4 @@
+import { serviceText, tr } from './i18n.js';
 const $ = selector => document.querySelector(selector);
 const bridge = window.desktopLibrary;
 const dialog = $('#calibreno-handoff-dialog');
@@ -11,7 +12,7 @@ const refresh = $('#calibreno-handoff-refresh');
 const receive = $('#calibreno-handoff-receive');
 const folder = $('#calibreno-handoff-open-inbox');
 const details = $('#calibreno-handoff-help');
-const labels = { waiting: '待入库', added: '已入库', duplicate: '已存在', review: '待复核', failed: '入库失败' };
+const labels = { waiting: tr('待入库'), added: tr('已入库'), duplicate: tr('已存在'), review: tr('待复核'), failed: tr('入库失败') };
 let formats = new Set();
 let current;
 let sending = false;
@@ -22,7 +23,7 @@ async function api(action = '', input) {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Local-Client': '1' }, body: JSON.stringify(input),
   });
   const data = await response.json();
-  if (!response.ok) throw new Error(data.error || '无法访问 CalibreNo 发送记录。');
+  if (!response.ok) throw new Error(serviceText(data.error) || tr('无法访问 CalibreNo 发送记录。'));
   return data;
 }
 
@@ -51,7 +52,7 @@ export function supportsCalibreNoHandoff(format) {
 }
 
 function recordLabel(item) {
-  return item.retryable ? '发送失败' : labels[item.state] || labels.waiting;
+  return item.retryable ? tr('发送失败') : labels[item.state] || labels.waiting;
 }
 
 function showRecordStatus(item, title = item.title) {
@@ -78,7 +79,7 @@ function recordRow(item, directory, busy) {
     const retry = document.createElement('button');
     retry.type = 'button';
     retry.className = 'button small';
-    retry.textContent = '重试发送';
+    retry.textContent = tr('重试发送');
     retry.disabled = busy || sending;
     retry.addEventListener('click', () => void sendToCalibreNo({ libraryId: item.libraryId }, item.title));
     row.append(retry);
@@ -87,13 +88,13 @@ function recordRow(item, directory, busy) {
   let label, action, failure;
   if (['added', 'duplicate'].includes(item.state) && typeof item.targetLibraryId === 'string'
       && Number.isSafeInteger(item.targetBookId) && item.targetBookId > 0 && bridge?.openCalibreNoBook) {
-    label = '在 CalibreNo 中查看';
+    label = tr('在 CalibreNo 中查看');
     action = () => bridge.openCalibreNoBook(item.targetLibraryId, item.targetBookId);
-    failure = '无法打开书籍。';
+    failure = tr('无法打开书籍。');
   } else if (previousFolder && bridge?.openCalibreNoInbox) {
-    label = '打开文件夹';
+    label = tr('打开文件夹');
     action = () => bridge.openCalibreNoInbox(item.id);
-    failure = '无法打开文件夹。';
+    failure = tr('无法打开文件夹。');
   }
   if (action) {
     const button = document.createElement('button');
@@ -115,7 +116,7 @@ function render(view) {
   const processing = items.some(item => item.state === 'review' || (item.state === 'failed' && !item.retryable));
   selectedDirectory.textContent = directory || '';
   selectedDirectory.hidden = !directory;
-  choose.textContent = directory ? '更换文件夹' : '选择文件夹';
+  choose.textContent = directory ? tr('更换文件夹') : tr('选择文件夹');
   choose.classList.toggle('primary', !directory);
   choose.hidden = !available || !bridge?.chooseCalibreNoInbox;
   choose.disabled = busy || sending;
@@ -125,12 +126,12 @@ function render(view) {
   receive.disabled = busy;
   folder.hidden = !available || !directory || !waiting;
   folder.disabled = busy;
-  details.textContent = !directory ? '选择待整理文件夹。' : processing ? '到 CalibreNo「待整理」处理。' : '';
+  details.textContent = !directory ? tr('选择待整理文件夹。') : processing ? tr('到 CalibreNo「待整理」处理。') : '';
   details.hidden = !available || !details.textContent;
   let rows = items.map(item => recordRow(item, directory, busy));
   if (available && !rows.length && !busy) {
     const empty = document.createElement('li');
-    empty.textContent = '暂无发送记录。';
+    empty.textContent = tr('暂无发送记录。');
     rows = [empty];
   }
   list.replaceChildren(...rows);
@@ -145,7 +146,7 @@ async function loadRecords(view, chooseDirectory = false) {
     return;
   }
   view.busy = true;
-  showNotice(chooseDirectory ? '' : '正在读取…');
+  showNotice(chooseDirectory ? '' : tr('正在读取…'));
   render(view);
   const location = view.location;
   let focusId;
@@ -167,16 +168,16 @@ async function loadRecords(view, chooseDirectory = false) {
     });
     const latest = statusRecordId && view.items.find(item => item.id === statusRecordId);
     if (latest) showRecordStatus(latest);
-    if (!view.available) showNotice('CalibreNo 发送记录暂不可用。', true);
+    if (!view.available) showNotice(tr('CalibreNo 发送记录暂不可用。'), true);
     else if (!location || view.location !== location) showNotice('');
     else if (snapshot.focus?.id) {
       if (!location.located) focusId = snapshot.focus.id;
       showNotice('');
-    } else if (snapshot.focus?.state === 'sending') showNotice('正在发送，稍后可刷新查看结果。');
-    else if (snapshot.focus?.state === 'failed') showNotice(snapshot.focus.error || '发送失败。', true);
-    else showNotice('找不到这条 CalibreNo 发送记录。');
+    } else if (snapshot.focus?.state === 'sending') showNotice(tr('正在发送，稍后可刷新查看结果。'));
+    else if (snapshot.focus?.state === 'failed') showNotice(serviceText(snapshot.focus.error) || tr('发送失败。'), true);
+    else showNotice(tr('找不到这条 CalibreNo 发送记录。'));
   } catch (error) {
-    if (current === view) showNotice(error.message, true);
+    if (current === view) showNotice(serviceText(error.message), true);
   } finally {
     view.busy = false;
     if (current === view) {
@@ -198,20 +199,20 @@ async function loadRecords(view, chooseDirectory = false) {
 }
 
 export async function sendCalibreBatch(books, progress) {
-  if (sending) throw new Error('正在发送其他书籍，请稍后再试。');
+  if (sending) throw new Error(tr('正在发送其他书籍，请稍后再试。'));
   sending = true;
   try {
     const snapshot = await api();
-    if (!snapshot.available) throw new Error('CalibreNo 发送暂不可用。');
+    if (!snapshot.available) throw new Error(tr('CalibreNo 发送暂不可用。'));
     if (!snapshot.configured && !(await bridge?.chooseCalibreNoInbox?.())?.directory) return null;
     const results = [];
     for (const book of books) {
       progress(book, results.length + 1);
       try {
         const { item } = await api('/send', { libraryId: book.id });
-        if (!item || item.state === 'failed') throw new Error('未能发送到待整理目录。');
+        if (!item || item.state === 'failed') throw new Error(tr('未能发送到待整理目录。'));
         results.push({ id: book.id });
-      } catch (error) { results.push({ id: book.id, error: error.message }); }
+      } catch (error) { results.push({ id: book.id, error: serviceText(error.message) }); }
     }
     return results;
   } finally { sending = false; }
@@ -220,35 +221,35 @@ export async function sendCalibreBatch(books, progress) {
 export async function sendToCalibreNo(source, title) {
   if (!formats.size) return;
   if (sending) {
-    showSendStatus('另一册正在发送，请稍候。');
+    showSendStatus(tr('另一册正在发送，请稍候。'));
     return;
   }
   sending = true;
   statusRecordId = undefined;
   let failure;
-  showSendStatus(`${title} · 正在发送…`);
+  showSendStatus(tr`${title} · 正在发送…`);
   if (current) {
-    showNotice('正在发送…');
+    showNotice(tr('正在发送…'));
     render(current);
   }
   try {
     const snapshot = await api('?' + new URLSearchParams(source));
-    if (!snapshot.available) throw new Error('CalibreNo 发送暂不可用。');
+    if (!snapshot.available) throw new Error(tr('CalibreNo 发送暂不可用。'));
     if (!snapshot.configured) {
-      if (!bridge?.chooseCalibreNoInbox) throw new Error('请在桌面版选择待整理文件夹。');
-      showSendStatus(`${title} · 选择待整理文件夹`);
+      if (!bridge?.chooseCalibreNoInbox) throw new Error(tr('请在桌面版选择待整理文件夹。'));
+      showSendStatus(tr`${title} · 选择待整理文件夹`);
       const selection = await bridge.chooseCalibreNoInbox();
       if (!selection?.directory) {
-        showSendStatus(`${title} · 已取消发送`);
+        showSendStatus(tr`${title} · 已取消发送`);
         return;
       }
-      showSendStatus(`${title} · 正在发送…`);
+      showSendStatus(tr`${title} · 正在发送…`);
     }
     const { item } = await api('/send', source);
-    if (!item) throw new Error('无法读取发送结果。');
+    if (!item) throw new Error(tr('无法读取发送结果。'));
     showRecordStatus(item, title);
   } catch (error) {
-    failure = error.message;
+    failure = serviceText(error.message);
     showSendStatus(`${title} · ${failure}`, true);
   } finally {
     sending = false;
@@ -291,8 +292,8 @@ document.addEventListener('zlib:locate-calibreno-handoff', event => {
 choose.addEventListener('click', () => void loadRecords(current, true));
 refresh.addEventListener('click', () => void loadRecords(current));
 receive.addEventListener('click', () => void openInDesktop(() => bridge.receiveWithCalibreNo(),
-  '在 CalibreNo「待整理」添加文件夹。'));
-folder.addEventListener('click', () => void openInDesktop(() => bridge.openCalibreNoInbox(), '无法打开文件夹。'));
+  tr('在 CalibreNo「待整理」添加文件夹。')));
+folder.addEventListener('click', () => void openInDesktop(() => bridge.openCalibreNoInbox(), tr('无法打开文件夹。')));
 dialog.addEventListener('close', () => { if (!dialog.open) current = undefined; });
 
 if (bridge?.openCalibreNoInbox) void api('?capability=1').then(setAvailability).catch(() => {});

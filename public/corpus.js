@@ -1,3 +1,4 @@
+import { serviceText, tr } from './i18n.js';
 const minSources = 2;
 const maxSources = 20;
 const pdfPageSize = 20;
@@ -36,12 +37,12 @@ export function createCorpusPicker({ dialog, getView, renderView, request, submi
     form.hidden = !state;
     if (!state) return;
     const blocked = view.busy || !view.exportAvailable;
-    const countText = `已选 ${state.selected.size} / ${maxSources} 本`;
+    const countText = tr`已选 ${state.selected.size} / ${maxSources} 本`;
     if (count.textContent !== countText) count.textContent = countText;
     chosenList.hidden = state.selected.size === 0;
     const isPdf = kind.value === 'pdf';
     formatLabel.hidden = isPdf;
-    const queryTitle = isPdf ? 'PDF 标题' : '书名或作者';
+    const queryTitle = isPdf ? tr('PDF 标题') : tr('书名或作者');
     if (queryLabel.textContent !== queryTitle) queryLabel.textContent = queryTitle;
     for (const control of [back, kind, format, query, search, excludeReview, deduplicate, validation, directory, ...chosenList.querySelectorAll('button')]) {
       control.disabled = blocked;
@@ -53,10 +54,10 @@ export function createCorpusPicker({ dialog, getView, renderView, request, submi
     previous.disabled = blocked || state.loading || state.page <= 1;
     next.disabled = blocked || state.loading || state.page >= state.pages;
     navigation.hidden = state.pages <= 1;
-    const pageText = `第 ${state.page} / ${state.pages} 页`;
+    const pageText = tr`第 ${state.page} / ${state.pages} 页`;
     if (pageNumber.textContent !== pageText) pageNumber.textContent = pageText;
-    directory.textContent = state.destination ? '更改保存目录…' : '选择保存目录…';
-    destination.textContent = state.destination?.label || '请选择保存目录';
+    directory.textContent = state.destination ? tr('更改保存目录…') : tr('选择保存目录…');
+    destination.textContent = state.destination?.label || tr('请选择保存目录');
     submitButton.disabled = blocked || state.selected.size < minSources || !state.destination;
   }
 
@@ -74,9 +75,9 @@ export function createCorpusPicker({ dialog, getView, renderView, request, submi
     }
     chosenList.replaceChildren(...[...state.selected.values()].map(item => {
       const row = createNode('li', '');
-      const remove = createNode('button', 'button small', '移除');
+      const remove = createNode('button', 'button small', tr('移除'));
       remove.type = 'button';
-      remove.setAttribute('aria-label', `移除 ${item.title}`);
+      remove.setAttribute('aria-label', tr`移除 ${item.title}`);
       remove.addEventListener('click', () => {
         const index = [...state.selected.keys()].indexOf(item.key);
         state.selected.delete(item.key);
@@ -124,35 +125,35 @@ export function createCorpusPicker({ dialog, getView, renderView, request, submi
     const isCurrent = () => getView() === view && view.corpus === state && !read.signal.aborted;
     const { kind, format, query } = state;
     sourceList.replaceChildren();
-    notice(sourceStatus, '正在读取来源…');
+    notice(sourceStatus, tr('正在读取来源…'));
     renderView(view);
     try {
       let items;
       if (kind === 'pdf') {
         const sources = await request('/corpus-pdfs', undefined, read.signal);
-        if (!Array.isArray(sources.items)) throw new Error('暂时无法读取已处理的 PDF。');
+        if (!Array.isArray(sources.items)) throw new Error(tr('暂时无法读取已处理的 PDF。'));
         const term = query.normalize('NFKC').toLowerCase();
         const matching = sources.items.filter(item => item?.title?.normalize('NFKC').toLowerCase().includes(term));
         if (!isCurrent()) return;
         state.pages = Math.max(1, Math.ceil(matching.length / pdfPageSize));
         state.page = Math.min(target, state.pages);
         items = matching.slice((state.page - 1) * pdfPageSize, state.page * pdfPageSize)
-          .map(item => ({ id: item.id, title: item.title, detail: `PDF · ${item.pageCount} 页` }));
+          .map(item => ({ id: item.id, title: item.title, detail: tr`PDF · ${item.pageCount} 页` }));
       } else {
         const parameters = new URLSearchParams({ query, format, page: target });
         const response = await fetch('/api/library?' + parameters, { signal: read.signal });
         const result = await response.json();
         if (!isCurrent()) return;
-        if (!response.ok || !Array.isArray(result?.items)) throw new Error(result?.error || '暂时无法读取本地书库。');
+        if (!response.ok || !Array.isArray(result?.items)) throw new Error(serviceText(result?.error) || tr('暂时无法读取本地书库。'));
         state.page = result.page;
         state.pages = result.pages;
         items = result.items.filter(item => item.availability === 'available' && ebookFormats.has(item.format))
           .map(item => ({ id: item.id, title: item.title, detail: [item.format, item.author].filter(Boolean).join(' · ') }));
       }
       showSources(view, state, items);
-      notice(sourceStatus, items.length ? '' : (kind === 'pdf' ? '没有符合条件的已处理 PDF。' : '本页没有可导出的书籍。'));
+      notice(sourceStatus, items.length ? '' : (kind === 'pdf' ? tr('没有符合条件的已处理 PDF。') : tr('本页没有可导出的书籍。')));
     } catch (error) {
-      if (isCurrent()) notice(sourceStatus, error.message, true);
+      if (isCurrent()) notice(sourceStatus, serviceText(error.message), true);
     } finally {
       if (isCurrent()) {
         state.loading = false;

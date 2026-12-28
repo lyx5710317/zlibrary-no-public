@@ -1,3 +1,4 @@
+import { serviceText, tr } from './i18n.js';
 // Keep input revisions, selected editions and preview state local to the text importer.
 export function installTextBooklist({
   current, commit, showQueue, refresh, api, task, setDisabled, notice, toast, filters, escapeHtml,
@@ -35,15 +36,15 @@ export function installTextBooklist({
   $('#booklist-file').onchange = async event => {
     const file = event.target.files[0]; if (!file) return;
     event.target.value = '';
-    if (file.size > 1024 * 1024) return toast('书单不能超过 1 MB', true);
+    if (file.size > 1024 * 1024) return toast(tr('书单不能超过 1 MB'), true);
     invalidateMatches();
     const revision = textRevision;
     try {
       const contents = await file.text();
       if (revision !== textRevision) return;
       replaceBooklistText(contents);
-      toast('已读取书单，点击预览或匹配候选版本');
-    } catch (e) { toast(e.message, true); }
+      toast(tr('已读取书单，点击预览或匹配候选版本'));
+    } catch (e) { toast(serviceText(e.message), true); }
   };
   $('#parse-list').onclick = () => task($('#parse-list'), async () => {
     invalidateMatches();
@@ -52,10 +53,10 @@ export function installTextBooklist({
     if (revision !== textRevision) return;
     $('#text-changed').hidden = true;
     preview = true;
-    notice('#match-message', `已识别 ${data.entries.length} 本（已去重）。点击「匹配候选版本」开始查找。`);
-    $('#match-meta').textContent = `已导入 ${data.entries.length} 本，等待匹配`;
+    notice('#match-message', tr`已识别 ${data.entries.length} 本（已去重）。点击「匹配候选版本」开始查找。`);
+    $('#match-meta').textContent = tr`已导入 ${data.entries.length} 本，等待匹配`;
     $('#text-results').hidden = false;
-    $('#match-results').innerHTML = data.entries.map((entry, i) => `<div class="match-row"><span class="row-number">${String(i + 1).padStart(2, '0')}</span><div class="row-body"><h3>${escapeHtml(entry.title || entry.isbn)}</h3><p>${escapeHtml([entry.author, entry.isbn].filter(Boolean).join(' · '))}</p></div><span class="status-pill">待匹配</span></div>`).join('');
+    $('#match-results').innerHTML = data.entries.map((entry, i) => tr`<div class="match-row"><span class="row-number">${String(i + 1).padStart(2, '0')}</span><div class="row-body"><h3>${escapeHtml(entry.title || entry.isbn)}</h3><p>${escapeHtml([entry.author, entry.isbn].filter(Boolean).join(' · '))}</p></div><span class="status-pill">待匹配</span></div>`).join('');
   });
   $('#match-list').onclick = () => task($('#match-list'), async () => {
     invalidateMatches();
@@ -69,7 +70,7 @@ export function installTextBooklist({
     renderMatching(result);
     await refresh();
   });
-  $('#stop-match').onclick = () => task($('#stop-match'), async () => { const result = await api('booklist/stop', {}); toast(result.message); });
+  $('#stop-match').onclick = () => task($('#stop-match'), async () => { const result = await api('booklist/stop', {}); toast(serviceText(result.message)); });
 
   const matchingRowSignatures = new Map();
   function matchingBooks() {
@@ -83,11 +84,11 @@ export function installTextBooklist({
       return accumulator;
     }, { ambiguous: 0, missing: 0, local: 0 });
     const selected = matchingBooks().length;
-    const status = job.running ? '正在匹配' : job.cancelled ? '匹配已停止' : job.error ? '已保留部分结果' : '本轮匹配结束';
-    $('#match-meta').textContent = [status, `${job.done} / ${job.entries.length} 本`, counts.ambiguous && `${counts.ambiguous} 条有多个候选`, counts.missing && `${counts.missing} 条未匹配`, counts.local && `${counts.local} 条有本地版本`, `已确认 ${selected} 个版本`].filter(Boolean).join(' · ');
+    const status = job.running ? tr('正在匹配') : job.cancelled ? tr('匹配已停止') : job.error ? tr('已保留部分结果') : tr('本轮匹配结束');
+    $('#match-meta').textContent = [status, tr`${job.done} / ${job.entries.length} 本`, counts.ambiguous && tr`${counts.ambiguous} 条有多个候选`, counts.missing && tr`${counts.missing} 条未匹配`, counts.local && tr`${counts.local} 条有本地版本`, tr`已确认 ${selected} 个版本`].filter(Boolean).join(' · ');
     const submit = $('#download-matches');
     setDisabled('#download-matches', !selected || job.running);
-    submit.textContent = selected ? `下载所选（${selected}）` : '下载所选版本';
+    submit.textContent = selected ? tr`下载所选（${selected}）` : tr('下载所选版本');
   }
 
   function renderMatching(job) {
@@ -104,7 +105,7 @@ export function installTextBooklist({
       container.replaceChildren();
     }
     updateMatchingSummary(job);
-    notice('#match-message', job.error ? `${job.error}。可以确认已找到的版本。` : job.cancelled ? '已停止后续匹配，可以确认已找到的版本。' : '', !!job.error);
+    notice('#match-message', job.error ? tr`${serviceText(job.error)}。可以确认已找到的版本。` : job.cancelled ? tr('已停止后续匹配，可以确认已找到的版本。') : '', !!job.error);
     const signature = JSON.stringify(job);
     if (signature === matchSignature) return;
     matchSignature = signature;
@@ -112,13 +113,13 @@ export function installTextBooklist({
       const rowSignature = JSON.stringify([entry, entry.status === 'pending' && job.running]);
       if (matchingRowSignatures.get(entry.id) === rowSignature) return;
       matchingRowSignatures.set(entry.id, rowSignature);
-      const label = entry.candidates.length > 1 ? `${entry.candidates.length} 个候选 · 可多选`
-        : entry.status === 'missing' ? '未匹配'
-        : entry.status === 'pending' && !job.running ? '本轮未匹配'
+      const label = entry.candidates.length > 1 ? tr`${entry.candidates.length} 个候选 · 可多选`
+        : entry.status === 'missing' ? tr('未匹配')
+        : entry.status === 'pending' && !job.running ? tr('本轮未匹配')
         : statuses[entry.status];
       const selected = choices.get(String(entry.id));
       const options = entry.candidates.map((book, candidate) => `<label class="edition-option"><input type="checkbox" data-match-id="${escapeHtml(entry.id)}" data-match-index="${candidate}" ${selected?.has(editionKey(book)) ? 'checked' : ''}><span><strong>${escapeHtml(book.title)}</strong><small>${escapeHtml([book.author, editionMetadata(book)].filter(Boolean).join(' · '))}</small></span>${localEditionBadge(book)}</label>`).join('');
-      const row = `<div class="match-row match-review-row"><div class="match-entry"><div class="row-body"><h3>${escapeHtml(entry.title || entry.isbn)}</h3><p>${escapeHtml(entry.error || [entry.author, entry.isbn].filter(Boolean).join(' · '))}</p></div><span class="status-pill status-${escapeHtml(entry.status)}">${escapeHtml(label)}</span></div>${options ? `<fieldset class="edition-options"><legend>选择 ${escapeHtml(entry.title || entry.isbn)} 的版本</legend>${options}</fieldset>` : ''}</div>`;
+      const row = `<div class="match-row match-review-row"><div class="match-entry"><div class="row-body"><h3>${escapeHtml(entry.title || entry.isbn)}</h3><p>${escapeHtml(serviceText(entry.error) || [entry.author, entry.isbn].filter(Boolean).join(' · '))}</p></div><span class="status-pill status-${escapeHtml(entry.status)}">${escapeHtml(label)}</span></div>${options ? tr`<fieldset class="edition-options"><legend>选择 ${escapeHtml(entry.title || entry.isbn)} 的版本</legend>${options}</fieldset>` : ''}</div>`;
       const previous = container.children[index];
       if (previous) previous.outerHTML = row;
       else container.insertAdjacentHTML('beforeend', row);
@@ -142,7 +143,7 @@ export function installTextBooklist({
     if (textStale || preview || !job || job.id !== matchingId || job.running || !books.length) return;
     const revision = textRevision;
     const { added, skipped, reused = 0 } = await api('booklist/match-download', { matchId: job.id, books: books.map(book => ({ url: book.url })) });
-    toast(`已加入 ${added} 本${reused ? ` · 已复用 ${reused} 本本地书籍` : ''}${skipped > reused ? ` · ${skipped - reused} 本已有任务或记录` : ''}`);
+    toast(tr`已加入 ${added} 本${reused ? tr` · 已复用 ${reused} 本本地书籍` : ''}${skipped > reused ? tr` · ${skipped - reused} 本已有任务或记录` : ''}`);
     if (revision !== textRevision || current()?.id !== job.id) return;
     choices.clear();
     $('#match-results [data-match-id]').forEach(input => { input.checked = false; });

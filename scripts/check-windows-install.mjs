@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
 import { lstat, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
@@ -16,11 +17,11 @@ if (process.platform !== 'win32' || env.GITHUB_ACTIONS !== 'true' || env.RUNNER_
 const { _electron: electron } = await import('playwright-core');
 const exec = promisify(execFile);
 const appId = 'zlibrary_local_library';
-const uninstallKey = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\' + appId;
-const installRoot = path.join(path.resolve(env.LOCALAPPDATA), appId);
-const updater = path.join(installRoot, 'Update.exe');
+const uninstallKey = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\';
+const legacyRoot = path.join(path.resolve(env.LOCALAPPDATA), appId);
 const productionProfile = path.join(path.resolve(env.APPDATA), 'Z-Library Local Library');
 const tempRoot = await realpath(env.RUNNER_TEMP);
+const installRoot = path.join(tempRoot, '阅读工具 ZlibraryNo');
 
 async function exists(file) {
   try {
@@ -39,14 +40,17 @@ async function readBuild(manifest, installer) {
   const setupPath = await realpath(installer);
   assert.equal(path.basename(setupPath), 'Z-Library-Setup.exe');
   assert.ok((await lstat(setupPath)).isFile());
-  return { version, setupPath, executable: path.join(installRoot, 'app-' + version, 'Z-Library.exe') };
+  const legacy = path.basename(path.dirname(path.dirname(setupPath))) === 'squirrel.windows';
+  const root = legacy ? legacyRoot : installRoot;
+  return { version, setupPath, legacy, root, executable: path.join(root, legacy ? 'app-' + version : 'program', 'Z-Library.exe') };
 }
 
-async function registryVersion() {
+async function registryVersion(legacy = false) {
   try {
-    const { stdout } = await exec('reg.exe', ['query', uninstallKey, '/v', 'DisplayVersion'], { windowsHide: true, timeout: 10000 });
+    const key = uninstallKey + (legacy ? appId : 'ZlibraryNo.Desktop_is1');
+    const { stdout } = await exec('reg.exe', ['query', key, '/v', 'DisplayVersion'], { windowsHide: true, timeout: 10000 });
     const value = stdout.match(/DisplayVersion\s+REG_SZ\s+([^\r\n]+)/)?.[1];
-    assert.ok(value, 'Squirrel registry entry has no DisplayVersion');
+    assert.ok(value, 'Uninstall entry has no DisplayVersion');
     return value.trim();
   } catch (error) {
     if (error.code === 1) return null;
@@ -64,12 +68,22 @@ async function waitFor(description, predicate, timeout = 30000) {
   throw new Error('Timed out waiting for ' + description);
 }
 
-async function install({ version, setupPath, executable }) {
+async function install({ version, setupPath, executable, root, legacy }, choosePath = true) {
   console.log('Running Windows Setup for ' + version);
-  await exec(setupPath, ['--silent'], { timeout: 180000, windowsHide: true });
-  await waitFor('Squirrel install ' + version, async () => (
-    await exists(updater) && await exists(executable) && await registryVersion() === version
+  const args = legacy ? ['--silent'] : ['/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ...(choosePath ? ['/DIR=' + root] : [])];
+  await exec(setupPath, args, { timeout: 180000, windowsHide: true });
+  await waitFor('Windows install ' + version, async () => (
+    await exists(path.join(root, legacy ? 'Update.exe' : 'unins000.exe')) && await exists(executable) && await registryVersion(legacy) === version
   ));
+  if (!legacy) {
+    // Verify before first launch, when the app could otherwise repair a missing icon.
+    assert.deepEqual(await readFile(path.join(root, 'app.ico')),
+      await readFile(path.join(path.dirname(executable), 'resources', 'app-icon.ico')));
+  }
+  if (version === candidate.version && env.ZLIB_EXPECTED_ASAR) {
+    const bytes = await readFile(path.join(path.dirname(executable), 'resources', 'app.asar'));
+    assert.equal(createHash('sha256').update(bytes).digest('hex'), env.ZLIB_EXPECTED_ASAR);
+  }
 }
 
 async function openInstalled(build, profile, operation, { demo = true } = {}) {
@@ -120,7 +134,10 @@ const fresh = baselineManifest === '--fresh-only';
 const baseline = fresh ? null : await readBuild(baselineManifest, baselineSetup);
 const candidate = await readBuild(candidateManifest, candidateSetup);
 if (baseline) assert.ok(baseline.version.localeCompare(candidate.version, 'en', { numeric: true }) < 0, 'The candidate should be newer than the baseline.');
-assert.equal(await exists(installRoot), false, 'The runner already contains a Squirrel install or uninstall marker.');
+assert.equal(candidate.legacy, false);
+assert.equal(await exists(installRoot), false);
+assert.equal(await exists(legacyRoot), false);
+assert.equal(await registryVersion(true), null);
 assert.equal(await registryVersion(), null, 'The runner already has a Windows uninstall entry.');
 assert.equal(await exists(productionProfile), false, 'The runner already has a desktop app profile.');
 
@@ -128,7 +145,16 @@ const profile = await mkdtemp(path.join(tempRoot, 'zlibrary-install-smoke-'));
 assert.equal(path.dirname(profile), tempRoot, 'The temporary profile must stay inside the runner temp directory.');
 
 async function checkFreshInstall() {
+  const occupied = await mkdtemp(path.join(tempRoot, 'zlibrary-occupied-'));
+  const marker = path.join(occupied, 'existing.txt');
+  await writeFile(marker, 'retain');
+  await assert.rejects(exec(candidate.setupPath, ['/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/DIR=' + occupied],
+    { timeout: 60000, windowsHide: true }), error => error.code === 7);
+  assert.equal(await readFile(marker, 'utf8'), 'retain');
+  assert.equal(await registryVersion(), null);
+  await rm(occupied, { recursive: true });
   await install(candidate);
+  await install(candidate, false); // Reinstall must remember the custom path.
   await openInstalled(candidate, profile, async origin => {
     const state = await api(origin, 'state');
     assert.equal(state.version, candidate.version);
@@ -161,12 +187,18 @@ async function checkUpgrade() {
   });
   assert.ok(original.contents.length > 0, 'Baseline demo download must include an actual file.');
 
-  const installedIcon = path.join(installRoot, 'app.ico');
+  const installedIcon = path.join(baseline.root, 'app.ico');
   const staleIcon = Buffer.concat([await readFile(new URL('../desktop/app-icon.ico', import.meta.url)), Buffer.from('stale')]);
   await writeFile(installedIcon, staleIcon);
-  await install(candidate);
+  await install(candidate, baseline.legacy);
+  if (baseline.legacy) {
+    // The old application is kept until the user explicitly uninstalls it.
+    assert.ok(await exists(baseline.executable));
+    await exec(path.join(legacyRoot, 'Update.exe'), ['--uninstall', '--silent'], { timeout: 120000, windowsHide: true });
+    await waitFor('legacy uninstall', async () => !await exists(baseline.executable) && await registryVersion(true) === null);
+  }
   const bundledIcon = await readFile(path.join(path.dirname(candidate.executable), 'resources', 'app-icon.ico'));
-  assert.deepEqual(await readFile(installedIcon), bundledIcon, 'Setup must replace a cached icon before the first launch.');
+  assert.deepEqual(await readFile(path.join(installRoot, 'app.ico')), bundledIcon, 'Setup must install the bundled icon.');
   await openInstalled(candidate, profile, async origin => {
     const { settings, queue } = await api(origin, 'state');
     assert.equal(await realpath(settings.downloadDirectory), await realpath(downloads));
@@ -204,7 +236,7 @@ async function checkUpgrade() {
     console.log(stdout.trim());
   }
 
-  await exec(updater, ['--uninstall', '--silent'], { timeout: 120000, windowsHide: true });
+  await exec(path.join(installRoot, 'unins000.exe'), ['/VERYSILENT', '/NORESTART', '/SUPPRESSMSGBOXES'], { timeout: 120000, windowsHide: true });
   await waitFor('removal of installed application and Windows uninstall entry', async () => (
     !await exists(candidate.executable) && !await exists(baseline.executable) && await registryVersion() === null
   ));

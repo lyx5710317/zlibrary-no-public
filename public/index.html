@@ -852,7 +852,7 @@
           <button type="button" data-settings="site-settings-title" aria-controls="group-site-settings-title" aria-pressed="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#globe"></use></svg>账号</button>
           <button type="button" data-settings="download-settings-title" aria-controls="group-download-settings-title" aria-pressed="false"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#download"></use></svg>下载</button>
           <button type="button" data-settings="transfer-settings-title" aria-controls="transfer-settings" aria-pressed="false"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#send"></use></svg>传书</button>
-          <button type="button" data-settings="appearance-title" aria-controls="group-appearance-title" aria-pressed="false"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#image"></use></svg>外观</button>
+          <button type="button" data-settings="appearance-title" aria-controls="group-appearance-title" aria-pressed="false"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#sliders"></use></svg>通用</button>
           <button type="button" data-settings="sync-title" aria-controls="group-sync-title" aria-pressed="false"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#refresh"></use></svg>同步</button>
           <button type="button" data-settings="diagnostics-title" aria-controls="group-diagnostics-title" aria-pressed="false"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#bug"></use></svg>诊断</button>
         </div>
@@ -1082,7 +1082,7 @@
             </details>
           </section>
           <section class="settings-group" id="group-appearance-title" hidden aria-labelledby="appearance-title">
-            <h2 id="appearance-title" class="settings-section-title">外观</h2>
+            <h2 id="appearance-title" class="settings-section-title">通用</h2>
             <div class="panel settings-panel">
               <div class="setting-row">
                 <div class="setting-copy"><p class="setting-title" id="appearance-theme-title">界面主题</p></div>
@@ -1091,6 +1091,18 @@
                     <label class="theme-option"><input type="radio" name="appearance-theme" value="light" checked><span>明亮主题</span></label>
                     <label class="theme-option"><input type="radio" name="appearance-theme" value="dark"><span>暗色主题</span></label>
                     <label class="theme-option"><input type="radio" name="appearance-theme" value="system"><span>跟随系统</span></label>
+                  </div>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-copy">
+                  <p class="setting-title" id="language-title">界面语言</p>
+                  <p class="setting-description" id="language-hint">更改语言会重新加载界面，未保存的输入将丢失。</p>
+                </div>
+                <div class="setting-control">
+                  <div id="language-options" class="theme-options" role="radiogroup" aria-labelledby="language-title" aria-describedby="language-hint">
+                    <label class="theme-option"><input type="radio" name="interface-language" value="zh-CN"><span lang="zh-CN">简体中文</span></label>
+                    <label class="theme-option"><input type="radio" name="interface-language" value="en"><span lang="en">English</span></label>
                   </div>
                 </div>
               </div>
