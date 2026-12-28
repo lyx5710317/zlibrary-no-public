@@ -2,13 +2,15 @@
 
 ## 当前验证版本
 
-[桌面 1.1.21 和 Android 0.4.3](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.21) 共用一份 [SHA-256 清单](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.21/SHA256SUMS.txt)。[本版主要更新](RELEASE_1.1.21.md) · [构建源码 4b27bc2](https://github.com/lyx5710317/zlibrary-no-public/commit/4b27bc23acb9c48e550ce6fbd3cedb26e1ad7221) · [自动化检查](https://github.com/lyx5710317/zlibrary-no-public/actions/runs/51949714779)
+[桌面 1.1.25 和 Android 0.4.5](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.25) 共用一份 [SHA-256 清单](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.25/SHA256SUMS.txt)。[本版主要更新](RELEASE_1.1.25.md)
 
-| 验证包 | 发布检查 |
-| --- | --- |
-| Windows x64 | EXE 未签名。483 项单测通过。使用同一份 EXE 通过[全新安装和从 1.1.20 升级验收](https://github.com/lyx5710317/zlibrary-no-public/actions/runs/51951535769)。 |
-| macOS Apple Silicon | 应用使用临时签名，DMG 未签名，未经公证。482 项单测通过，跳过 1 项 Windows 专用用例。[双平台构建和启动测试](https://github.com/lyx5710317/zlibrary-no-public/actions/runs/51949715681) |
-| Android 10+ | 版本代码 23。130 项单测通过。与 0.4.2 验证包签名一致，通过 Android 15 模拟器覆盖升级。[升级与测试范围](RELEASE_1.1.21.md#android-升级) |
+[构建提交 05b5baf](https://github.com/lyx5710317/zlibrary-no-public/commit/05b5baf5517b658b7eefffdb1c9b3674276fb035) · [双平台构建与启动测试](https://github.com/lyx5710317/zlibrary-no-public/actions/runs/52278064240) · [Windows 安装与升级](https://github.com/lyx5710317/zlibrary-no-public/actions/runs/52280783169) · [附件校验](https://github.com/lyx5710317/zlibrary-no-public/actions/runs/52281737825)
+
+| 平台 | 安装包大小 | 验收结果 |
+| --- | ---: | --- |
+| Windows x64 | 299,321,856 字节 | 同一安装包通过全新安装、从 1.1.21 升级和卸载测试。通过离线转换、EPUB 打印、Kindle 格式转换及 AI 配置与 Agent 工作流检查。 |
+| macOS Apple Silicon | 139,721,195 字节 | 通过构建、DMG 检查和隔离环境启动测试。未进行实体 Mac 手动安装验收。 |
+| Android 10+ | 5,543,695 字节 | 133 项单元测试通过。Lint 为 0 个错误、12 个警告。使用 Android 12L 模拟器验证升级，未在手机或 BOOX 真机覆盖安装。 |
 
 发布后还需生成、校验并推送签名清单。见[应用内更新和维护者步骤](APP_UPDATES.md)。
 

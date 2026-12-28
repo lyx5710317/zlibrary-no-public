@@ -10,24 +10,26 @@ ZlibraryNo 是开源电子书管理工具，提供 Windows、macOS 和 Android �
 
 这是独立的非官方项目。请只获取你有权下载的书籍。
 
-**[桌面 1.1.21 · Android 0.4.3 验证版](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.21)**　2026 年 12 月 26 日
+**[桌面 1.1.25 · Android 0.4.5 验证版](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.25)**　2026 年 12 月 28 日
 
-| [Windows x64 · EXE](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.21/ZlibraryNo-1.1.21-windows-x64-setup.exe) | [macOS Apple Silicon · DMG](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.21/ZlibraryNo-1.1.21-macos-arm64.dmg) | [Android 10+ · APK](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.21/ZlibraryNo-0.4.3-android-validation.apk) |
+| [Windows x64 · EXE](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.25/ZlibraryNo-1.1.25-windows-x64-setup.exe) | [macOS Apple Silicon · DMG](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.25/ZlibraryNo-1.1.25-macos-arm64.dmg) | [Android 10+ · APK](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.25/ZlibraryNo-0.4.5-android-validation.apk) |
 | :---: | :---: | :---: |
 | 约 299 MB | 约 140 MB | 约 5.5 MB |
 
-[SHA-256 校验文件](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.21/SHA256SUMS.txt) · [安装与升级](#安装与启动) · [首次使用](#首次使用) · [Android 截图与传书](#手机与-boox) · [转换与导出](#离线转换与导出) · [配置 MCP](#配置本机-mcp)
+[SHA-256 校验文件](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.25/SHA256SUMS.txt) · [安装与升级](#安装与启动) · [首次使用](#首次使用) · [Android 截图与传书](#手机与-boox) · [转换与导出](#离线转换与导出) · [配置 MCP](#配置本机-mcp)
 
 ![ZlibraryNo 桌面书库的网格视图，显示 17 本藏书、格式筛选和传书入口](docs/images/readme-library.png)
 
 **这版更新**
 
-- **应用内更新**　桌面到「设置 → 诊断」，Android 到「设置 → 版本更新」。默认每天检查一次，点击后才下载安装包，可暂停和继续。旧版用户需先手动覆盖安装本版。
-- **手机直连电脑书库**　在电脑打开 OPDS 共享，手机可拍摄二维码连接，搜索、批量下载，离线打开。需要同步书籍和阅读记录时选 WebDAV。
-- **MCP 活动与日志**　从桌面顶栏查看连接中的 Agent 和当前操作，按时间和结果查记录。日志保存在本机，默认不保存书名和搜索词。
-- **界面与稳定性**　桌面切换页面时记住滚动位置。Android 书库按来源分栏，改进下载中断提示。修复导入失败时误删同名替换文件的风险。
+- **选择已核验站点**　打开「设置 → 账号」（Android 为「账号与站点」），直接选择已核验地址，或输入其他首页申请核验。桌面下拉列表悬浮在地址栏旁，展开时不再推移下方设置。点「检测全部站点」可对比连接情况，应用不会自动切换地址。
+- **登录与搜索**　区分地址已核验、网络可达和账号已登录。改进桌面搜索跳转时的等待逻辑。Android 登录页已经可以操作时，后台资源加载慢不再导致整页被超时提示覆盖。
+- **KOReader 目录传书**　桌面和 Android 的「传书」入口支持批量发送到指定目录，每批最多 50 本。同名同内容自动跳过，内容不同则另存。传书记录可查看每本书的结果。
+- **可靠性**　修复切换地址后仍显示旧核验结果的问题。统一日期与版本校验，修复历史记录轮换时可能丢失进行中任务的问题。
 
-[三端更新和验收记录](docs/RELEASE_1.1.21.md) · [应用内更新](docs/APP_UPDATES.md) · [手机连接 OPDS](docs/OPDS_ANDROID.md) · [KOReader 导入与同步](#koreader-双向导入)
+[查看已核验站点](https://github.com/lyx5710317/zlibraryno-sites#已核验站点) · [申请核验](https://github.com/lyx5710317/zlibraryno-sites/issues/new?template=site-review.md)。申请内容公开，只填写站点首页和可选的公开公告。审核通常约 3 天，通过并发布后点「更新名单」获取。地址已核验不保证所在网络可以访问。
+
+[三端更新和验收记录](docs/RELEASE_1.1.25.md) · [应用内更新](docs/APP_UPDATES.md) · [手机连接 OPDS](docs/OPDS_ANDROID.md) · [KOReader 导入与同步](#koreader-双向导入)
 
 ## 首次使用
 
@@ -35,12 +37,12 @@ ZlibraryNo 是开源电子书管理工具，提供 Windows、macOS 和 Android �
 
 **需要联网搜书时**，桌面端先安装 Google Chrome 或 Microsoft Edge。首次登录或网站更换域名后，按下面的步骤操作。
 
-1. **填写并检测 Z-Library 地址。** 打开「设置 → 账号」，填写 `https://域名/` 格式的首页地址，点「核验地址」。显示「地址已核验」后，点「保存账号设置」。更换域名后可能需要重新登录。
+1. **选择站点。** 打开「设置 → 账号」，点「选择站点」或直接输入 HTTPS 首页地址。应用会自动核对名单。显示「地址已核验」后，可点「检查连接」，再点「保存账号设置」。更换域名后可能需要重新登录。
 2. **登录 Z-Library。** 在同一页点「打开登录浏览器」，在弹出的专用浏览器里登录你的 Z-Library 账号，按网站提示完成验证。回到应用点「检查登录状态」。搜索页显示「登录账号」时，也可以从那里打开登录浏览器。
 3. **下载第一本书。** 打开「搜索书籍」，输入书名或作者，选好版本后点「下载」。如果总队列暂停，到「下载管理」点「继续全部下载」。下载完成后可在「我的书库」打开书籍。
 4. **下次打开时恢复会话。** 在「账号」查看「启动时恢复登录会话」。新版首次配置默认开启，已保存的选择保留。专用浏览器关闭后，「上次已登录」仅表示上一次检查结果。点「检查登录状态」可重新核验，过期或需要验证时再打开登录浏览器。
 
-桌面 1.1.22 和 Android 0.4.4 起支持手动输入或选择推荐站点。桌面进入「设置 → 账号」，安卓进入「设置 → 账号与站点」。地址未收录时请先更新名单，仍未收录可[在 GitHub 申请核验](https://github.com/lyx5710317/zlibraryno-sites/issues/new?template=site-review.md)。**申请会公开**，只提供公开首页与公告，切勿提交账号、私人链接或登录截图。人工审核并签名发布后，点「更新名单」即可获取。[申请与审核说明](docs/SITE_REVIEW.md)
+桌面进入「设置 → 账号」，安卓进入「设置 → 账号与站点」。地址未收录时请先更新名单，仍未收录可[在 GitHub 申请核验](https://github.com/lyx5710317/zlibraryno-sites/issues/new?template=site-review.md)。**申请会公开**，只提供公开首页与公告，切勿提交账号、私人链接或登录截图。人工审核并签名发布后，点「更新名单」即可获取。[申请与审核说明](docs/SITE_REVIEW.md)
 
 新版新安装默认自动更新，保留桌面端已保存的选择。桌面启动时及运行期间每 24 小时检查，Android 启动或回到前台时检查是否已满 24 小时。地址核验只表示列入有效签名名单。另点「检查连接」确认网络，登录请使用应用内的账号入口。旧版需升级才能接收[新名单](https://github.com/lyx5710317/zlibraryno-sites)。
 
@@ -59,11 +61,11 @@ ZlibraryNo 是开源电子书管理工具，提供 Windows、macOS 和 Android �
 
 桌面 1.1.20、Android 0.4.2 及更早版本请手动覆盖安装一次。升级前备份重要书籍和记录，无需先卸载。
 
-从[本次发布页](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.21)下载对应文件和同页的 `SHA256SUMS.txt`。Windows 用 `Get-FileHash 文件名 -Algorithm SHA256`，macOS 用 `shasum -a 256 文件名`。与清单中同名文件的摘要一致后再安装。
+从[本次发布页](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.25)下载对应文件和同页的 `SHA256SUMS.txt`。Windows 用 `Get-FileHash 文件名 -Algorithm SHA256`，macOS 用 `shasum -a 256 文件名`。与清单中同名文件的摘要一致后再安装。
 
 - **Windows x64**　运行 `.exe`。安装包未签名。使用过 MCP 的用户请先退出桌面应用和相关客户端。从 1.1.16 之前的版本升级后，打开「AI 配置 → MCP 连接」重新复制一次配置。旧版升级若提示目录占用，请查阅[升级说明](docs/RELEASING.md#当前验证版本)。
 - **macOS Apple Silicon**　打开 `.dmg`，将应用拖到「应用程序」。应用使用临时签名，未公证。下载、书库、WebDAV 和 MCP 可用。随包 OCR、部分 Kindle 格式转换和本地语义模型以 Windows x64 版为准。
-- **Android 10 及以上**　在手机或兼容的 BOOX 上打开 APK。版本代码 23，验证签名与 0.4.2 一致。若签名不一致，请保留原应用和数据。
+- **Android 10 及以上**　在手机或兼容的 BOOX 上打开 APK。版本代码 25，验证签名与 0.4.3 一致。若签名不一致，请保留原应用和数据。
 
 **以后如何更新**　桌面打开「设置 → 诊断 → 关于 ZlibraryNo → 检查更新」。Android 打开「设置 → 版本更新」。应用先核验更新清单签名，下载后校验安装包，再由你确认安装。可关闭自动检查，随时手动检查。[各平台操作说明](docs/APP_UPDATES.md)
 
@@ -89,12 +91,12 @@ npm run start:background
 
 将下面这段交给能操作你电脑或本地终端的 Agent。安装与 MCP 配置是两步，先确认应用能够打开。
 
-> 请帮我安装 ZlibraryNo 桌面验证版。先确认本机系统和架构，从 GitHub 仓库 `lyx5710317/zlibrary-no-public` 的 v1.1.21 发布页下载对应的 EXE 或 DMG，以及同一版本的 `SHA256SUMS.txt`。告诉我签名情况，核对同名文件的 SHA-256。校验通过后打开安装器，遇到系统确认时由我处理。装好后启动应用，打开「AI 配置 → MCP 连接」，先等我确认授权范围。
+> 请帮我安装 ZlibraryNo 桌面验证版。先确认本机系统和架构，从 GitHub 仓库 `lyx5710317/zlibrary-no-public` 的 v1.1.25 发布页下载对应的 EXE 或 DMG，以及同一版本的 `SHA256SUMS.txt`。告诉我签名情况，核对同名文件的 SHA-256。校验通过后打开安装器，遇到系统确认时由我处理。装好后启动应用，打开「AI 配置 → MCP 连接」，先等我确认授权范围。
 
 使用 GitHub CLI 下载 Windows 安装包和校验文件时，可执行下面的命令。macOS 将文件名后缀 `windows-x64-setup.exe` 换为 `macos-arm64.dmg`。
 
 ```sh
-gh release download v1.1.21 --repo lyx5710317/zlibrary-no-public --pattern ZlibraryNo-1.1.21-windows-x64-setup.exe --pattern SHA256SUMS.txt --dir zlibraryno-setup
+gh release download v1.1.25 --repo lyx5710317/zlibrary-no-public --pattern ZlibraryNo-1.1.25-windows-x64-setup.exe --pattern SHA256SUMS.txt --dir zlibraryno-setup
 ```
 
 进入 `zlibraryno-setup` 目录，按[安装说明](#安装与启动)核对摘要。校验不符时停止安装。 [从源码构建](#开发与测试)
@@ -197,11 +199,11 @@ MCP 通过本机 `stdio` 把 Agent 接到桌面应用。ZlibraryNo 和客户端�
 
 ### 手机与 BOOX
 
-**Android 0.4.3** 的书库分为「本机」「WebDAV」「OPDS」。在「设置 → 同步与书库」管理两种连接，可单独使用其中一种。
+**Android 0.4.5** 的书库分为「本机」「WebDAV」「OPDS」。在「设置 → 同步与书库」管理两种连接，可单独使用其中一种。
 
 **从电脑取几本书**　电脑在「设置 → 同步 → OPDS」开启共享。手机连接同一可信局域网，在「书库 → OPDS → 添加 OPDS 书库」拍摄二维码或输入地址，再填写共享账号和专用密码。可以单本下载、多选或本页全选。二维码只包含地址。[连接教程](docs/OPDS_ANDROID.md)
 
-[下载 Android 0.4.3 验证包](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.21/ZlibraryNo-0.4.3-android-validation.apk)。点「书库 → 本机 → ＋ 导入」可添加手机已有的电子书。点封面进入详情，可以打开阅读器、传书，或对 TXT 和 EPUB 使用纯文字阅读。
+[下载 Android 0.4.5 验证包](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.25/ZlibraryNo-0.4.5-android-validation.apk)。点「书库 → 本机 → ＋ 导入」可添加手机已有的电子书。点封面进入详情，可以打开阅读器、传书，或对 TXT 和 EPUB 使用纯文字阅读。
 
 以下为早期版本的操作示例，当前导航以文中路径为准。
 
@@ -223,7 +225,7 @@ MCP 通过本机 `stdio` 把 Agent 接到桌面应用。ZlibraryNo 和客户端�
 
 运行 Android 10 及以上系统的 BOOX 可安装同一验证包，按手机步骤连接 WebDAV。在「设置 → 阅读与显示 → 显示模式」选择墨水屏后，可分别开启方向键和音量键翻页，或反转按键方向。BOOX 支持手动清屏，也可每 5、10 或 20 屏自动清屏。
 
-断开 WebDAV 会清除连接和云端书目缓存，已下载文件、本机进度和网盘原件都会保留。 [Android 连接 OPDS](docs/OPDS_ANDROID.md) · [0.4.3 更新记录](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.21)
+断开 WebDAV 会清除连接和云端书目缓存，已下载文件、本机进度和网盘原件都会保留。 [Android 连接 OPDS](docs/OPDS_ANDROID.md) · [0.4.5 更新记录](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.25)
 
 ### 离线转换与导出
 
@@ -255,7 +257,7 @@ MCP 通过本机 `stdio` 把 Agent 接到桌面应用。ZlibraryNo 和客户端�
 - **Kindle**。在「设置 → 传书」填写已授权的发件邮箱、SMTP 和 Kindle 收件地址。邮件支持 EPUB、PDF、TXT。转换得到的 AZW3 可通过 USB 复制到兼容设备。
 - **微信读书**。通过专用浏览器扫码登录后发送 EPUB。在手机确认书已出现后，可在「最近传书记录」点「确认已导入」。
 - **BOOX**。电脑和阅读器在同一网络时，使用 BOOXDrop 显示的设备地址。也可打开相应的官方传书网页。
-- **KOReader**。开发版在「传书」中选择 KOReader，将原书复制到指定目录。可离线传书，不需要开启 OPDS 或 WebDAV。
+- **KOReader**。在「传书」中选择 KOReader，将原书复制到指定目录。可离线传书，不需要开启 OPDS 或 WebDAV。
 - **CalibreNo**。第一次点「送到 CalibreNo」时手动选它的待整理目录。以后点击即发送，副本以原文件名保存。「发送记录」可查看待入库或已入库状态。
 
 ![桌面传书设置，包含 Kindle 邮件传书、微信读书和 BOOXDrop](docs/images/readme-transfer-settings.png)
@@ -264,7 +266,7 @@ MCP 通过本机 `stdio` 把 Agent 接到桌面应用。ZlibraryNo 和客户端�
 
 **发送与阅读**
 
-以下是开发版的入口。已发布的桌面 1.1.21 和 Android 0.4.3 仍可从原有「发送到 KOReader」或「KOReader」菜单传书。
+桌面 1.1.25 和 Android 0.4.5 已将目录传书整合到「传书」面板。
 
 - **桌面**　在书库或已完成的下载中点「发送到… → KOReader」。首次发送选择本机或已挂载设备的可写目录，可在传书面板或「设置 → 传书 → KOReader」更换。
 - **Android**　在本机书籍详情点「传书 → KOReader · 目录传书」，首次使用授权书籍目录。可在「设置 → 同步与书库 → KOReader」更换。详情中的「KOReader」保留阅读、默认阅读器和阅读记录选项。
