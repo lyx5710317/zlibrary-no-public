@@ -14,6 +14,9 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -24,36 +27,80 @@ import androidx.core.net.toUri
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
+private const val SITE_DIRECTORY = "https://github.com/lyx5710317/zlibraryno-sites"
+
 @Composable
-private fun AddressPicker(value: String, registry: SiteList?, setValue: (String) -> Unit) {
-    var expanded by remember { mutableStateOf(false) }
+private fun SiteLink(model: LibraryModel, label: String, url: String) {
+    val context = LocalContext.current
+    TextButton({
+        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }
+            .onFailure { model.message("未能打开 GitHub，请检查系统浏览器") }
+    }) { Text("$label ↗") }
+}
+
+@Composable
+private fun siteColor(model: LibraryModel, state: SiteState?): Color {
+    if (model.paper) return palette.onSurface
+    val light = palette.surface.luminance() > 0.5f
+    return when (state) {
+        SiteState.VERIFIED -> if (light) Color(0xFF12683B) else Color(0xFF80DBA5)
+        SiteState.UNKNOWN, SiteState.EXPIRED -> if (light) Color(0xFF905000) else Color(0xFFFFC176)
+        null -> palette.onSurface
+        else -> palette.error
+    }
+}
+
+@Composable
+private fun AddressPicker(value: String, model: LibraryModel, setValue: (String) -> Unit) {
+    val registry = model.registry
+    var expanded by remember(registry?.signature) { mutableStateOf(false) }
     val choices = registry?.sites?.keys.orEmpty().filter { registry?.check(it) == SiteState.VERIFIED }
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    val success = siteColor(model, SiteState.VERIFIED)
     Box {
-        OutlinedTextField(value, { setValue(it.take(512)) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+        OutlinedTextField(value, { setValue(it.take(512)) }, singleLine = true,
+            modifier = Modifier.fillMaxWidth().focusRequester(focus),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), shape = panelShape,
-            trailingIcon = { if (choices.isNotEmpty()) TextButton({ expanded = true }) { Text("选择") } })
-        DropdownMenu(expanded, { expanded = false }) {
+            trailingIcon = { if (choices.isNotEmpty()) TextButton({ expanded = true }) { Text("选择 ▾") } })
+        DropdownMenu(expanded, { expanded = false }, modifier = Modifier.heightIn(max = 400.dp)) {
             choices.forEachIndexed { i, url ->
-                DropdownMenuItem(text = { Text(if (i == 0) "推荐 · $url" else url) },
-                    onClick = { expanded = false; setValue(url) })
+                DropdownMenuItem(text = {
+                    Column {
+                        Text(url, fontWeight = if (url == model.site) FontWeight.Bold else FontWeight.Normal)
+                        val info = listOfNotNull(if (url == model.site) "✓ 当前" else null,
+                            if (i == 0) "推荐" else null).joinToString(" · ")
+                        if (info.isNotEmpty()) Text(info, color = palette.primary, style = MaterialTheme.typography.bodySmall)
+                        model.siteResults[url]?.let { result ->
+                            Text(result, style = MaterialTheme.typography.bodySmall,
+                                color = if (result == "连接正常") success else palette.onSurface)
+                        }
+                    }
+                }, onClick = { expanded = false; setValue(url) })
             }
+            HorizontalDivider()
+            DropdownMenuItem(text = { Text(if (model.testingSites) "检测中…" else "检测全部站点") },
+                enabled = !model.testingSites, onClick = model::testSites)
+            DropdownMenuItem(text = { Text("输入其他站点地址") }, onClick = {
+                expanded = false
+                setValue("")
+                focus.requestFocus()
+            })
         }
     }
 }
 
 @Composable
 private fun RequestReview(model: LibraryModel, origin: String) {
-    val context = LocalContext.current
-    Muted("GitHub 申请将公开。只提交公开首页和公告，勿填写个人链接或账号信息。经人工审核和签名发布后才能使用。")
-    OutlinedButton({
-        val link = "https://github.com/lyx5710317/zlibraryno-sites/issues/new".toUri().buildUpon()
-            .appendQueryParameter("template", "site-review.md")
-            .appendQueryParameter("title", "申请核验站点 $origin")
-            .appendQueryParameter("body", "站点首页 $origin\n\n请补充公开的官方公告链接。此申请公开，请勿填写个人信息。")
-            .build()
-        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, link)) }
-            .onFailure { model.message("请使用浏览器访问 GitHub 提交申请") }
-    }) { Text("申请核验地址 ↗") }
+    Muted("请在 GitHub 提交公开首页，公告链接选填。申请内容公开，请勿填写账号、密码或私人链接。审核通常需要约 3 天，核验通过并发布后，下次更新名单即可选择。")
+    val link = "$SITE_DIRECTORY/issues/new".toUri().buildUpon()
+        .appendQueryParameter("template", "site-review.md")
+        .appendQueryParameter("title", "申请核验站点 $origin")
+        .appendQueryParameter("body", "站点首页 $origin\n\n公开公告链接（选填）。申请将公开，请勿填写个人信息。")
+        .build()
+    Row {
+        SiteLink(model, "申请核验", link.toString())
+        SiteLink(model, "查看申请进度", "$SITE_DIRECTORY/issues")
+    }
 }
 
 @Composable
@@ -117,6 +164,8 @@ fun SettingsPage(model: LibraryModel) {
         "" -> return SettingsHome(model)
         "版本更新" -> return UpdatePage(model)
         "OPDS" -> return OpdsSettings(model)
+        "KOReader" -> return Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) { KODirectory(model, transfer = false) }
         "阅读与显示" -> return Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) { DisplaySettings(model) }
     }
     val registryPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -129,7 +178,15 @@ fun SettingsPage(model: LibraryModel) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
         if (model.settingsPage == "账号与站点") {
-        Notice("站点账号", if (active) model.account else "请检查站点地址") {
+        LaunchedEffect(Unit) { model.checkSiteUpdates() }
+        var switchTo by remember { mutableStateOf<String?>(null) }
+        switchTo?.let { target ->
+            AlertDialog(onDismissRequest = { switchTo = null }, title = { Text("切换站点？") },
+                text = { Text("切换到 $target 后可能需要重新登录。") },
+                confirmButton = { TextButton({ switchTo = null; model.saveSite(target) }) { Text("切换") } },
+                dismissButton = { TextButton({ switchTo = null }) { Text("取消") } })
+        }
+        Notice("站点账号", if (active) model.account else if (state == SiteState.VERIFIED) "请先保存新地址" else "请检查站点地址") {
             Button(onClick = model::openLogin, enabled = active) { Text("登录账号") }
             TextButton(onClick = { model.restoreAccount(true) }, enabled = active && model.account != "检查登录中…") {
                 Text("检查")
@@ -140,9 +197,13 @@ fun SettingsPage(model: LibraryModel) {
         }
         Column(Modifier.fillMaxWidth().background(palette.surface, panelShape).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("站点地址", fontWeight = FontWeight.Bold)
-            AddressPicker(draft, registry) { draft = it }
-            Text(state?.label ?: "正在核验…", color = if (state == SiteState.VERIFIED) palette.primary else palette.error)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("站点地址", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                SiteLink(model, "已核验站点", "$SITE_DIRECTORY#已核验站点")
+            }
+            AddressPicker(draft, model) { draft = it }
+            if (state != SiteState.UNKNOWN) Muted("可选择已核验站点，或输入 HTTPS 首页申请核验。")
+            Text("● " + (state?.label ?: "正在核验…"), color = siteColor(model, state))
             if (state == SiteState.UNKNOWN) siteAddress(draft)?.let { RequestReview(model, it) }
             if (active) TextButton(onClick = model::testNetwork, enabled = model.network != "检测中…") { Text("检查连接 · " + model.network) }
             if (registry != null && registry.expires <= java.time.LocalDate.now(java.time.ZoneOffset.UTC).plusDays(14)) {
@@ -159,7 +220,9 @@ fun SettingsPage(model: LibraryModel) {
                 Switch(model.autoSites, model::setSiteUpdates)
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                FilledTonalButton(onClick = { model.saveSite(draft) },
+                FilledTonalButton(onClick = {
+                    if (model.account == SIGNED_IN) switchTo = siteAddress(draft) else model.saveSite(draft)
+                },
                     enabled = !active && state == SiteState.VERIFIED) { Text("保存地址") }
                 TextButton(onClick = { model.refresh() }, enabled = !model.checking) {
                     Text(if (model.checking) "更新中…" else "更新名单")
@@ -378,6 +441,7 @@ private fun SettingsHome(model: LibraryModel) {
         heading("同步与书库")
         option("WebDAV", if (model.cloud.saved != null) "已配置" else "未配置") { model.cloud.settings = true }
         option("OPDS", if (model.opds.saved.isEmpty()) "未添加" else "已保存 " + model.opds.saved.size + " 个")
+        option("KOReader", if (model.app.prefs.contains("ko.folder")) "更换传书目录" else "选择传书目录")
         heading("偏好")
         option("阅读与显示", model.app.displayMode.label)
         heading("其他")

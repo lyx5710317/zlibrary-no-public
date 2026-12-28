@@ -754,6 +754,7 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
     }));
   }
   return { sync, list, opdsCatalog, bookDetails, known, findExisting, resolve, resolveTrashable, trash, cover, idForJob, relink, conversionSource, conversionWorkKey,
+    recordedFilename: id => lookup.byId.get(id)?.filename,
     addDerived, derivedIdForJob, webdavCandidates, addWebdav, sharedMetadata, mergeWebdav, register, markOpened, remove, syncCandidates,
     indexedFiles: () => entries.filter(entry => !entry.removedAt && nativePath(entry.file)).map(entry => entry.file) };
 }

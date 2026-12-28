@@ -3,8 +3,17 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { createTransfers } from '../src/transfers.js';
+import { createTransfers, prependTransfer } from '../src/transfers.js';
 import { startLibrary } from '../src/server.js';
+
+test('history rotation keeps a pending transfer even when it is the oldest', () => {
+  const history = Array.from({length: 499}, (_, id) => ({id, status: 'sent'}));
+  const pending = {id: 499, status: 'sending'};
+  const next = prependTransfer({id: 500, status: 'sending'}, [...history, pending]);
+  assert.equal(next.length, 500);
+  assert.equal(next.at(-1), pending);
+  assert.equal(next.at(-2).id, 497);
+});
 
 async function fixture(t) {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), 'library-transfers-'));
@@ -17,6 +26,44 @@ async function fixture(t) {
   };
   return { dataDir, library };
 }
+
+test('KOReader uses trusted directory copies, locks the whole selection and restores per-book outcomes', async t => {
+  const base = await fixture(t);
+  const transfers = createTransfers(base);
+  const entered = Promise.withResolvers(), resume = Promise.withResolvers();
+  const copy = async (_file, signal) => {
+    assert.equal(signal.aborted, false);
+    entered.resolve();
+    await resume.promise;
+    return { filename: 'book (2).epub', skipped: false };
+  };
+  const active = () => true;
+  await assert.rejects(transfers.send({ target: 'koreader', libraryId: 'book' }), /请选择传书目标/);
+  await assert.rejects(transfers.sendKOReader(Array(51).fill('book'), copy, active), /50/);
+  assert.equal(await transfers.sendKOReader(['book'], copy, () => false), null);
+  assert.deepEqual((await transfers.snapshot()).history, []);
+  const sending = transfers.sendKOReader(['book', 'missing', 'book'], copy, active);
+  await entered.promise;
+  assert.equal(transfers.usesBooks(new Set(['missing'])), true);
+  assert.equal((await transfers.snapshot()).history[0].status, 'sending');
+  await assert.rejects(transfers.sendKOReader(['book'], copy, active), /正在传书/);
+  const [interrupted] = (await createTransfers(base).snapshot()).history;
+  assert.equal(interrupted.status, 'interrupted');
+  resume.resolve();
+  const results = await sending;
+  assert.equal(results.length, 2);
+  const [sent, failed] = results;
+  assert.equal(sent.filename, 'book (2).epub');
+  assert.match(failed.error, /关联/);
+  assert.equal(transfers.usesBooks(new Set(['book', 'missing'])), false);
+  await transfers.sendKOReader(['book'], async file => ({ filename: file.filename, skipped: true }), active);
+  await transfers.sendKOReader(['duplicate'], async () => { throw new Error(base.dataDir); }, active);
+  const { history } = await createTransfers(base).snapshot();
+  assert.deepEqual(history.map(row => row.status), ['failed', 'skipped', 'failed', 'sent']);
+  assert.ok(history.every(row => row.target === 'koreader'));
+  assert.ok(!JSON.stringify(history).includes(path.basename(base.dataDir)));
+  await assert.rejects(transfers.confirmImport(history[0].id), /微信读书/);
+});
 
 test('shares a local file between entry points, blocks concurrent and duplicate sends, and persists results', async t => {
   const base = await fixture(t);

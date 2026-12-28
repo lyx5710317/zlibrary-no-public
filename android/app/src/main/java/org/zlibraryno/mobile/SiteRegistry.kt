@@ -50,6 +50,12 @@ enum class SiteState(val label: String) {
     REVOKED("站点已撤销"), EXPIRED("名单已过期，请更新")
 }
 
+// Use the same integer range as the desktop registry, without JSONObject.getLong coercion.
+internal fun registryVersion(value: Any): Long {
+    require(value is Int || value is Long)
+    return (value as Number).toLong().also { require(it in 1L..9_007_199_254_740_991L) }
+}
+
 data class SiteList(val version: Long, val expires: LocalDate, val sites: Map<String, String>, val signature: String, val updatedAt: String = "日期未知") {
     fun check(input: String, today: LocalDate = LocalDate.now(ZoneOffset.UTC)): SiteState {
         val site = siteAddress(input) ?: return SiteState.INVALID
@@ -79,10 +85,10 @@ fun parseRegistry(bytes: ByteArray): SiteList {
     verifier.update(canonical, 0, canonical.size)
     require(verifier.verifySignature(Base64.getDecoder().decode(signature)))
     val manifest = JSONObject(canonical.decodeToString())
-    val version = manifest.getLong("version")
+    val version = registryVersion(manifest.get("version"))
     val expires = LocalDate.parse(manifest.getString("expiresAt"))
     val entries = manifest.getJSONArray("sites")
-    require(version > 0 && entries.length() in 1..256)
+    require(entries.length() in 1..256)
     val sites = linkedMapOf<String, String>()
     for (i in 0 until entries.length()) {
         val entry = entries.getJSONObject(i)

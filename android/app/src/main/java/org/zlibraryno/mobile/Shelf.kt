@@ -323,7 +323,10 @@ fun ShelfPage(model: LibraryModel, records: List<Entry>, importFile: () -> Unit,
             }, enabled = picked.isNotEmpty() && !cloud.busy) { Text("下载所选") }
             else {
                 val selectedBooks = remember(entries, chosen) { entries.filter { it.book.id in chosen } }
-                KOActions(model, selectedBooks, batch = true)
+                TextButton({
+                    if (selectedBooks.size > 50) model.message("传书每批最多选择 50 本")
+                    else model.sharing.showBatch(selectedBooks)
+                }, enabled = selectedBooks.isNotEmpty() && model.canManageBooks && !model.sharing.busy) { Text("传书") }
                 RemovalButtons(model, selectedBooks, compact = true) { choosing = false }
             }
         }

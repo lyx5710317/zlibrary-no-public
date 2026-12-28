@@ -15,6 +15,17 @@ const targets = {
 const outcomes = new Set(['sent', 'imported', 'submitted', 'unconfirmed']);
 const historyLimit = 500;
 
+// A long send may still be pending while other targets fill the history.
+export function prependTransfer(record, history) {
+  const retained = [record, ...history];
+  while (retained.length > historyLimit) {
+    const index = retained.findLastIndex(item => item.status !== 'sending');
+    if (index < 0) break;
+    retained.splice(index, 1);
+  }
+  return retained;
+}
+
 function targetType(value) {
   if (typeof value !== 'string' || !Object.hasOwn(targets, value)) throw new Error('请选择传书目标');
   return value;
@@ -53,8 +64,11 @@ export function createTransfers({ dataDir, demo, library, getBrowser, credential
     try {
       const saved = JSON.parse(await readFile(storage, 'utf8'));
       if (saved?.version !== 1 || !saved.settings || !Array.isArray(saved.history)) throw new Error();
-      state ??= { ...saved, history: saved.history.map(record => record.status === 'sending'
-        ? { ...record, status: 'unconfirmed', message: '上次传书中断。请先检查目标，再决定是否重新发送。' } : record) };
+      state ??= { ...saved, history: saved.history.map(record => {
+        if (record.status !== 'sending') return record;
+        if (record.target === 'koreader') return { ...record, status: 'interrupted', message: '传书中断，可重新发送。相同文件会自动跳过。' };
+        return { ...record, status: 'unconfirmed', message: '上次传书中断。请先检查目标，再决定是否重新发送。' };
+      }) };
     } catch (error) {
       if (error.code !== 'ENOENT') throw new Error('传书记录无法读取，请检查数据目录中的 transfers.json');
       state ??= { version: 1, settings: {}, history: [] };
@@ -93,7 +107,7 @@ export function createTransfers({ dataDir, demo, library, getBrowser, credential
         id, ...details, settings: config(data, id) || null,
         ready: Boolean(demo || (config(data, id) && (id !== 'kindle' || hasKindleSecret))),
       })),
-      history: data.history.slice(0, 30).map(present),
+      history: data.history.slice(0, 50).map(present),
     };
   }
 
@@ -162,6 +176,56 @@ export function createTransfers({ dataDir, demo, library, getBrowser, credential
     return { libraryId, filename: file.filename, format: file.format, bytes: file.bytes };
   }
 
+  async function begin(fields) {
+    const record = { ...fields, id: randomUUID(), time: new Date().toISOString(), status: 'sending', message: '正在传书' };
+    await change(current => ({ ...current, history: prependTransfer(record, current.history) }));
+    return record;
+  }
+
+  async function finish(record, result) {
+    const completed = { ...record, ...result };
+    try {
+      await change(current => ({ ...current, history: current.history.map(item => item.id === record.id ? completed : item) }), { keepOnError: true });
+    } catch {
+      completed.message += ' 本地传书记录暂时无法保存。';
+    }
+    return present(completed);
+  }
+
+  // Desktop IPC supplies the copy operation. The HTTP API never accepts a directory or a KOReader target.
+  const directoryBooks = new Set();
+  async function sendKOReader(ids, copy, activeWindow) {
+    if (demo || !Array.isArray(ids) || !ids.length || ids.length > 50 || ids.some(id => typeof id !== 'string' || !id)) {
+      throw new Error('每批请选择 1 至 50 本本地书籍。');
+    }
+    if (directoryBooks.size) throw new Error('KOReader 正在传书。');
+    for (const id of ids) directoryBooks.add(id);
+    const results = [];
+    try {
+      for (const id of directoryBooks) {
+        if (!activeWindow() || controller.signal.aborted) return null;
+        const file = await library.resolve(id).catch(() => null);
+        const record = await begin({ libraryId: id, target: 'koreader',
+          filename: file?.filename || library.recordedFilename?.(id) || '原文件不可用' });
+        let outcome;
+        try {
+          if (!file) throw new Error();
+          const { filename, skipped, warning } = await copy(file, controller.signal);
+          outcome = { filename, status: skipped ? 'skipped' : 'sent',
+            message: (skipped ? '目录中已有相同文件。' : '已写入 KOReader 目录。') + (warning || '') };
+        } catch {
+          outcome = { status: 'failed', message: file ? '请检查目录写入权限和剩余空间，或更换目录。' : '请重新关联原文件。' };
+        }
+        const completed = await finish(record, outcome);
+        results.push({ id, filename: completed.filename, skipped: completed.status === 'skipped',
+          message: completed.message, ...(completed.status === 'failed' && { error: completed.message }) });
+      }
+      return results;
+    } finally {
+      directoryBooks.clear();
+    }
+  }
+
   async function send(input) {
     const type = targetType(input.target);
     return withTarget(type, async target => {
@@ -183,9 +247,7 @@ export function createTransfers({ dataDir, demo, library, getBrowser, credential
       const previous = data.history.find(item => item.target === type && item.destination === destination && item.digest === digest && outcomes.has(item.status));
       if (previous && input.resend !== true) return { ...present(previous), duplicate: true };
       if (controller.signal.aborted) throw new Error('程序正在退出');
-      const record = { id: randomUUID(), libraryId, target: type, destination, digest, filename: file.filename,
-        time: new Date().toISOString(), status: 'sending', message: '正在传书' };
-      await change(current => ({ ...current, history: [record, ...current.history].slice(0, historyLimit) }));
+      const record = await begin({ libraryId, target: type, destination, digest, filename: file.filename });
       let result;
       try {
         result = demo ? { status: 'sent', message: '演示传书完成，未连接外部服务' }
@@ -195,14 +257,7 @@ export function createTransfers({ dataDir, demo, library, getBrowser, credential
           ? { status: 'unconfirmed', message: '传书已中断。请先检查目标，再决定是否重新发送。' }
           : { status: 'failed', message: error.message || '传书失败' };
       }
-      const completed = { ...record, status: result?.status || 'unconfirmed',
-        message: result?.message || '传书结果待确认，请检查目标后再重试' };
-      try {
-        await change(current => ({ ...current, history: current.history.map(item => item.id === completed.id ? completed : item) }), { keepOnError: true });
-      } catch {
-        return { ...present(completed), message: `${completed.message} 本地传书记录暂时无法保存。` };
-      }
-      return present(completed);
+      return finish(record, { status: result?.status || 'unconfirmed', message: result?.message || '传书结果待确认，请检查目标后再重试' });
     });
   }
 
@@ -236,5 +291,6 @@ export function createTransfers({ dataDir, demo, library, getBrowser, credential
     return { record: present(confirmed), message: confirmed.message };
   }
 
-  return { usesBooks: ids => [...sending.values()].some(id => ids.has(id)), snapshot, save, test, preview, send, close, booxPage, confirmImport };
+  return { usesBooks: ids => [...sending.values(), ...directoryBooks].some(id => ids.has(id)),
+    snapshot, save, test, preview, send, sendKOReader, close, booxPage, confirmImport };
 }

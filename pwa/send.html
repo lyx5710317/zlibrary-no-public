@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#f5f7f3">
+  <meta name="referrer" content="no-referrer">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="ZlibraryNo">
+  <title>下载与传书 · ZlibraryNo</title>
+  <link rel="icon" href="./icon-192.png">
+  <link rel="apple-touch-icon" href="./icon-180.png">
+  <link rel="manifest" href="./manifest.json">
+  <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./send.css">
+  <script type="module" src="./send.js"></script>
+</head>
+<body class="send-page">
+  <header>
+    <img src="./icon-192.png" width="34" height="34" alt="">
+    <strong>ZlibraryNo</strong>
+    <a id="pair-link" href="./index.html?phone" hidden>电脑配对 ›</a>
+  </header>
+  <main>
+    <h1>下载与传书</h1>
+    <p class="lead">用 Safari 搜书和下载，不用连接电脑账号。</p>
+    <section aria-labelledby="download-heading">
+      <div class="step-heading">
+        <span>1</span><h2 id="download-heading">网站登录与搜书</h2>
+      </div>
+      <div id="site-entry" hidden>
+        <a id="site-login" class="button" rel="noreferrer" hidden>打开网站登录 / 下载</a>
+        <button id="copy-site" type="button" class="secondary">复制网址</button>
+      </div>
+      <p id="source-note" class="source-note" role="status">正在核对站点地址…</p>
+      <p id="same-tab" hidden>已登录可直接搜书，优先选择 EPUB。</p>
+      <div id="quick-search" hidden>
+        <form id="find-book" autocomplete="off">
+        <div class="find-row">
+          <input type="search" id="keywords" maxlength="100" enterkeyhint="search" placeholder="书名、作者或 ISBN" aria-label="书名、作者或 ISBN" required>
+          <a id="search-site" class="button" rel="noreferrer" tabindex="0">搜索 ↗</a>
+        </div>
+        <div class="formats" role="group" aria-label="搜索格式">
+          <button type="button" data-format="epub" aria-pressed="true">EPUB</button>
+          <button type="button" data-format="pdf" aria-pressed="false">PDF</button>
+          <button type="button" data-format="txt" aria-pressed="false">TXT</button>
+          <button type="button" data-format="" aria-pressed="false">全部</button>
+        </div>
+        </form>
+      </div>
+      <details id="check-access">
+        <summary>登录或下载遇到问题？</summary>
+        <p>从主屏幕打开时，如果网站又要求登录，可复制首页网址，在 Safari 粘贴并在站内完成操作。若提示拒绝访问，请暂停，在站点核对访问权限。</p>
+        <p>已登录但下不了书？先看站点的额度和该版本的下载权限。再用下面的公开 EPUB 测试浏览器能否保存文件。</p>
+        <a id="test-download" href="https://www.gutenberg.org/ebooks/11.epub3.images" rel="noreferrer">下载《爱丽丝漫游奇境》英文 EPUB ↗</a>
+        <p>来自 Project Gutenberg，无需登录。成功只表示浏览器可以下载这份文件。</p>
+      </details>
+    </section>
+    <section aria-labelledby="transfer-heading">
+      <div class="step-heading">
+        <span>2</span><h2 id="transfer-heading">下载后传书</h2>
+        <button type="button" class="quiet" id="use-sample">试用 EPUB 样书</button>
+      </div>
+      <p class="direct-share">在「文件 → 下载」长按书籍，点「共享」。也可以在这里选一次书，分别共享给微信读书和 Kindle。</p>
+      <div id="delivery" class="delivery"></div>
+    </section>
+    <footer>
+      <span id="install-hint">常用网站可加入 Safari 个人收藏</span>
+      <span id="ready" role="status"></span>
+    </footer>
+  </main>
+</body>
+</html>

@@ -1541,7 +1541,8 @@ function updateBatchSelection() {
 let pendingQueueWrites = 0;
 function syncSettingsButtons() {
   for (const selector of ['#settings-form', '#download-settings-form']) {
-    setDisabled(selector + ' button[type="submit"]', pendingQueueWrites > 0);
+    const invalid = selector === '#settings-form' && !['verified', 'demo'].includes(lastSiteCheck?.status);
+    setDisabled(selector + ' button[type="submit"]', pendingQueueWrites > 0 || invalid);
   }
 }
 
@@ -1809,7 +1810,17 @@ function bindSettingsForm(selector, readValues, applySaved, message) {
     event.preventDefault();
     void task(button, async () => {
       if (pendingQueueWrites) throw new Error('正在保存下载记录，请稍后重试。');
-      const { settings } = await api('settings', readValues());
+      const values = readValues();
+      if (selector === '#settings-form') {
+        const current = await api('site/check', { site: values.site });
+        if (siteInput.value !== values.site) return;
+        showSiteCheck(current);
+        if (!['verified', 'demo'].includes(current.status)) return;
+        if (current.origin !== state.app.settings.site && previouslyLoggedIn(sessionStatus) &&
+            !confirm('切换到 ' + current.origin + ' 后可能需要重新登录。确认切换？')) return;
+        values.site = current.origin || values.site;
+      }
+      const { settings } = await api('settings', values);
       invalidateSessionStatus();
       applySaved(settings);
       clearDiagnostics();
@@ -1820,15 +1831,162 @@ function bindSettingsForm(selector, readValues, applySaved, message) {
 }
 
 const siteInput = $('#site-url');
-const siteCheck = $('#site-check');
 const siteRegistryRefresh = $('#site-registry-refresh');
 const siteProbe = $('#site-probe');
 const siteChoice = $('#site-choice');
 let lastSiteCheck;
 let siteCheckRevision = 0;
+const sitePicker = $('#site-picker');
+const siteToggle = $('#site-toggle');
+const siteMenu = $('#site-menu');
+const siteBatch = $('#site-batch');
+let directoryKey, batchRunning = false;
+function renderDirectory(result) {
+  const choices = result.alternatives || [];
+  const active = state.app?.settings.site;
+  const key = JSON.stringify([active, result.version, choices]);
+  if (directoryKey !== key) {
+    directoryKey = key;
+    siteChoice.replaceChildren();
+    choices.forEach((url, i) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.url = url;
+      const label = document.createElement('span');
+      label.textContent = url;
+      const tags = document.createElement('small');
+      tags.textContent = [url === active && '✓ 当前', !i && '推荐'].filter(Boolean).join(' · ');
+      const note = document.createElement('small');
+      note.className = 'site-result';
+      note.hidden = true;
+      button.append(label, tags, note);
+      button.onclick = () => {
+        siteInput.value = url;
+        closeDirectory();
+        siteInput.focus({ preventScroll: true });
+        checkDraft(0, true);
+      };
+      siteChoice.append(button);
+    });
+    if (!choices.length) siteChoice.textContent = '暂无可选地址，请更新名单';
+  }
+  for (const row of siteChoice.querySelectorAll('button')) {
+    row.setAttribute('aria-pressed', String(row.dataset.url === result.origin));
+  }
+  siteBatch.disabled = batchRunning || !choices.length;
+}
+
+function positionDirectory() {
+  const field = sitePicker.getBoundingClientRect();
+  const above = field.top - 12;
+  const below = innerHeight - field.bottom - 12;
+  const flip = below < Math.min(330, siteMenu.scrollHeight + 2) && above > below;
+  Object.assign(siteMenu.style, {
+    left: field.left + 'px',
+    width: field.width + 'px',
+    maxHeight: Math.max(0, flip ? above : below) + 'px',
+    top: flip ? 'auto' : field.bottom + 5 + 'px',
+    bottom: flip ? innerHeight - field.top + 5 + 'px' : 'auto',
+  });
+}
+function focusDirectoryItem(item) {
+  item.focus({ preventScroll: true });
+  if (!siteChoice.contains(item)) return;
+  const row = item.getBoundingClientRect();
+  const list = siteChoice.getBoundingClientRect();
+  if (row.top < list.top) siteChoice.scrollTop -= list.top - row.top;
+  else if (row.bottom > list.bottom) siteChoice.scrollTop += row.bottom - list.bottom;
+}
+function closeDirectory() {
+  if (siteMenu.hidden) return;
+  siteMenu.hidePopover?.();
+  siteMenu.hidden = true;
+  siteToggle.setAttribute('aria-expanded', 'false');
+}
+function openDirectory() {
+  siteMenu.hidden = false;
+  siteMenu.showPopover?.();
+  positionDirectory();
+  siteToggle.setAttribute('aria-expanded', 'true');
+  const selected = siteChoice.querySelector('[aria-pressed=true]') || siteChoice.querySelector('button');
+  focusDirectoryItem(selected || $('#site-custom'));
+}
+window.addEventListener('resize', () => { if (!siteMenu.hidden) positionDirectory(); });
+document.addEventListener('scroll', event => {
+  if (!siteMenu.hidden && !siteMenu.contains(event.target)) closeDirectory();
+}, true);
+siteToggle.onclick = () => siteMenu.hidden ? openDirectory() : closeDirectory();
+$('#site-custom').onclick = () => {
+  closeDirectory();
+  siteInput.focus();
+  siteInput.select();
+};
+sitePicker.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !siteMenu.hidden) {
+    event.preventDefault();
+    event.stopPropagation();
+    closeDirectory();
+    siteToggle.focus({ preventScroll: true });
+  } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    event.preventDefault();
+    if (siteMenu.hidden) return openDirectory();
+    const buttons = [...siteMenu.querySelectorAll('button:enabled')];
+    const index = buttons.indexOf(document.activeElement);
+    focusDirectoryItem(buttons[(index + buttons.length + (event.key === 'ArrowDown' ? 1 : -1)) % buttons.length]);
+  }
+});
+document.addEventListener('pointerdown', event => {
+  if (!sitePicker.contains(event.target) || event.target === siteInput) closeDirectory();
+});
+sitePicker.addEventListener('focusout', event => {
+  if (event.relatedTarget && !sitePicker.contains(event.relatedTarget)) closeDirectory();
+});
+
+siteBatch.onclick = async () => {
+  if (batchRunning) return;
+  const key = directoryKey;
+  const rows = [...siteChoice.querySelectorAll('button')];
+  batchRunning = siteBatch.disabled = true;
+  siteBatch.textContent = '检测中…';
+  for (const note of siteChoice.querySelectorAll('.site-result')) {
+    note.hidden = false;
+    note.dataset.ok = 'false';
+    note.textContent = '等待检测';
+  }
+  try {
+    // Each probe is checked against the active signed list again by the local service.
+    while (rows.length && key === directoryKey) {
+      await Promise.all(rows.splice(0, 3).map(async row => {
+        const note = row.querySelector('.site-result');
+        note.textContent = '检测中…';
+        try {
+          const result = await api('site/probe', { site: row.dataset.url });
+          note.textContent = result.network || result.message;
+          note.dataset.ok = String(result.network?.startsWith('HTTPS 连接正常') === true);
+        } catch { note.textContent = '检测失败，请稍后重试'; }
+      }));
+    }
+  } finally {
+    batchRunning = false;
+    siteBatch.disabled = !siteChoice.querySelector('button');
+    siteBatch.textContent = '检测全部站点';
+  }
+};
+let lastDirectoryAttempt = 0;
+$('[data-settings="site-settings-title"]').addEventListener('click', () => {
+  const now = Date.now();
+  if (state.app?.settings.autoUpdateSites && !state.app.demo &&
+      now - (state.app.siteTrust?.checkedAt || 0) >= 86400000 && now - lastDirectoryAttempt > 60000) {
+    lastDirectoryAttempt = now;
+    siteRegistryRefresh.click();
+  }
+});
+
 
 function showSiteCheck(result) {
   lastSiteCheck = result;
+  syncSettingsButtons();
+  siteProbe.style.visibility = '';
   siteProbe.hidden = result?.status !== 'verified';
   $('#site-network').textContent = result?.network || (result?.status === 'verified' ? '网络连接未检测' : '');
   if (result) {
@@ -1836,7 +1994,7 @@ function showSiteCheck(result) {
     $('#site-version').textContent = result.version && result.status !== 'demo'
       ? ['名单更新于 ' + result.updatedAt, result.checkedAt && '上次核对 ' + new Date(result.checkedAt).toLocaleString(),
         nearExpiry && '到期日 ' + result.expiresAt + ' UTC，请更新名单'].filter(Boolean).join(' · ') : '';
-    siteChoice.replaceChildren(...(result.alternatives || []).map((url, i) => new Option(i ? url : '推荐 · ' + url, url)));
+    renderDirectory(result);
   }
   const review = $('#site-review');
   review.hidden = result?.status !== 'unknown';
@@ -1844,7 +2002,7 @@ function showSiteCheck(result) {
   review.removeAttribute('href');
   if (!review.hidden) {
     const query = new URLSearchParams({ template: 'site-review.md', title: '申请核验站点 ' + result.origin,
-      body: '站点首页 ' + result.origin + '\n\n请补充官方公告链接。此内容将公开，请勿填写账号、密码或私人链接。' });
+      body: '站点首页 ' + result.origin + '\n\n公开公告链接（选填）。此内容将公开，请勿填写账号、密码或私人链接。' });
     review.href = 'https://github.com/lyx5710317/zlibraryno-sites/issues/new?' + query;
   }
   const status = $('#site-check-result');
@@ -1854,26 +2012,41 @@ function showSiteCheck(result) {
 }
 
 let siteDebounce;
-siteInput.oninput = () => {
+function checkDraft(delay = 0, selecting = false) {
   const revision = ++siteCheckRevision;
-  showSiteCheck();
   clearTimeout(siteDebounce);
-  if (siteInput.value.trim()) siteDebounce = setTimeout(async () => {
+  if (selecting && lastSiteCheck?.status === 'verified') {
+    lastSiteCheck = null;
+    syncSettingsButtons();
+    // Keep the layout stable without showing the previous site's trust or probe action.
+    siteProbe.style.visibility = 'hidden';
+    $('#site-check-result').dataset.status = '';
+    $('#site-check-result').textContent = '正在核对站点…';
+    $('#site-network').textContent = '网络连接未检测';
+  } else showSiteCheck();
+  if (!siteInput.value.trim()) return;
+  siteDebounce = setTimeout(async () => {
     if (revision !== siteCheckRevision) return;
     try {
-      const result = await api('site/check', { site: siteInput.value });
+      const result = await api('site/check', { site: siteInput.value.trim() });
       if (revision === siteCheckRevision) showSiteCheck(result);
-    } catch { /* Manual check surfaces service errors. */ }
-  }, 350);
-};
-for (const [button, route] of [[siteCheck, 'site/check'], [siteRegistryRefresh, 'site/refresh'], [siteProbe, 'site/probe']]) {
+    } catch {
+      if (revision === siteCheckRevision) {
+        showSiteCheck();
+        $('#site-check-result').textContent = '暂时无法核验，请检查本地服务';
+      }
+    }
+  }, delay);
+}
+siteInput.oninput = () => { closeDirectory(); checkDraft(300); };
+for (const [button, route] of [[siteRegistryRefresh, 'site/refresh'], [siteProbe, 'site/probe']]) {
   button.onclick = () => task(button, async () => {
     const revision = ++siteCheckRevision;
     let response;
     try {
       response = await api(route, { site: siteInput.value });
     } catch (error) {
-      if (revision === siteCheckRevision) $('#site-network').textContent = error.message;
+      if (revision === siteCheckRevision) { $('#site-network').textContent = error.message; if (!lastSiteCheck) checkDraft(); }
       throw error;
     }
     if (revision === siteCheckRevision) showSiteCheck(response.result || response);
@@ -2024,11 +2197,14 @@ async function readState() {
     }
     if (first) { $('#site-url').value = data.settings.site; $('#browser-choice').value = data.settings.browser || 'chrome'; $('#browser-mode').value = data.settings.browserMode || 'background'; $('#restore-session-on-start').value = data.settings.restoreSessionOnStart ? 'on' : 'off'; $('#download-directory-input').value = data.settings.downloadDirectory || data.directory; $('#download-concurrency').value = data.settings.downloadConcurrency || 2; }
     if (first) $('#site-auto').checked = !!data.settings.autoUpdateSites;
+    const directoryChanged = data.siteTrust && (previous?.siteTrust?.version !== data.siteTrust.version ||
+      previous?.siteTrust?.alternatives?.length !== data.siteTrust.alternatives?.length);
+    if (directoryChanged) renderDirectory(data.siteTrust);
     if (siteInput.value === data.settings.site && (!lastSiteCheck || lastSiteCheck.origin !== data.siteTrust?.origin ||
         lastSiteCheck.checkedAt !== data.siteTrust?.checkedAt || lastSiteCheck.version !== data.siteTrust?.version || lastSiteCheck.status !== data.siteTrust?.status)) showSiteCheck(data.siteTrust);
     else if (lastSiteCheck && data.siteTrust?.version && (lastSiteCheck.version !== data.siteTrust.version ||
-        (data.siteTrust.status === 'expired' && lastSiteCheck.status !== 'expired'))) {
-      siteCheck.click();
+        lastSiteCheck.alternatives?.length !== data.siteTrust.alternatives?.length)) {
+      checkDraft();
     }
     if (first) { $('#quota-auto-resume').value = data.settings.quotaAutoResume ? 'on' : 'off'; $('#quota-check-minutes').value = data.settings.quotaCheckMinutes || 30; }
     $('#download-directory').textContent = data.directory;

@@ -504,9 +504,12 @@ export function readEpubForPrint(input, options) {
 
 async function readEpub(input, { signal, title, author, language, includeAssets = true, markdownReferences } = {}, forPrint) {
   signal?.throwIfAborted();
+  const buffered = Buffer.isBuffer(input);
+  if (buffered && !title) title = 'EPUB';
   let archive;
   try {
-    archive = await yauzl.openPromise(input, { autoClose: false, strictFileNames: true });
+    archive = buffered ? await yauzl.fromBufferPromise(input, { strictFileNames: true })
+      : await yauzl.openPromise(input, { autoClose: false, strictFileNames: true });
     const entries = await openEntries(archive, signal);
     const protectedPaths = new Set();
     const read = (href, limit = metadataLimit) => {

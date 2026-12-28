@@ -1,0 +1,68 @@
+.send-page { max-width:680px; padding-top:max(16px,env(safe-area-inset-top)) }
+.send-page header { padding-bottom:14px }
+.send-page a,.delivery a { color:var(--brand); font-size:14px; font-weight:600; text-decoration:none }
+.send-page a:hover,.delivery a:hover { text-decoration:underline }
+#pair-link { margin-left:auto; padding:8px 0 }
+.send-page main { padding-top:28px }
+.send-page h1 { font-size:32px }
+.send-page .lead { margin:6px 0 20px; font-size:15px }
+.send-page section + section { margin-top:16px }
+.send-page section { padding:21px 23px; box-shadow:0 3px 12px #172c2510 }
+.step-heading,.find-row,.formats,.delivery .destinations,.delivery .picked,.delivery .fallback { display:flex; align-items:center; gap:10px }
+.step-heading { margin-bottom:14px; min-height:32px }
+.step-heading > span { display:grid; place-items:center; font:600 14px/1 system-ui; background:var(--tint); color:var(--brand); width:27px; height:27px; border-radius:50% }
+#use-sample { margin-left:auto; color:var(--brand); min-height:36px; padding:6px 0; font-size:14px }
+#site-entry { display:flex; gap:9px }
+#site-login,#search-site { color:white; font-size:15px; text-decoration:none }
+#site-login { flex:1 }
+#site-entry > * { padding-inline:12px }
+#same-tab,#check-access p,#source-note { font-size:14px; margin:9px 0 0 }
+#source-note { font-size:13px; overflow-wrap:anywhere }
+#source-note[data-error] { color:var(--amber) }
+#check-access { border-top:1px solid var(--line); margin-top:13px; padding-top:7px }
+.send-page summary { cursor:pointer; color:var(--brand); font-weight:600; font-size:14px; padding-block:5px }
+#check-access > a { display:inline-block; padding-top:9px }
+#find-book { margin-top:8px }
+.find-row input { margin:0; min-width:0; text-align:left; font:inherit; font-size:16px; line-height:1.4; letter-spacing:0; padding:11px 13px }
+#search-site { width:auto; flex:none; padding:10px 17px }
+.formats { gap:7px; margin:12px 0 10px }
+.formats button { min-height:36px; font-size:13px; background:var(--base); color:var(--muted); font-weight:550; padding:6px 10px; border-radius:8px }
+.formats button[aria-pressed=true] { color:var(--brand); border-color:var(--brand); background:var(--tint) }
+.source-note,.delivery p { font-size:13px; line-height:1.6 }
+.delivery { margin-top:14px }
+.delivery .destinations button { flex:1; font-size:15px; padding:10px 4px; background:var(--card); border-color:var(--line); color:var(--fg); gap:7px }
+.delivery .destinations button[aria-pressed=true] { color:var(--brand); border-color:var(--brand); background:var(--tint) }
+.delivery .destinations svg { width:19px; height:19px }
+.delivery [data-to=kindle] svg { color:#bd762a }
+.delivery .choose-file,.delivery .send-now,.delivery .send-other { margin-top:14px; width:100%; min-height:48px }
+.delivery .send-other:not([hidden]) + .send-now { margin-top:6px; min-height:42px }
+.delivery .send-now { transition:none }
+.delivery .choose-file svg { color:inherit; width:20px; height:20px }
+.delivery .send-state { margin-top:12px }
+.delivery .send-state[data-error] { color:var(--amber) }
+.delivery .picked { padding:10px 12px; border-radius:11px; background:var(--base); margin-top:14px; justify-content:space-between }
+.delivery .picked div { min-width:0 }
+.delivery .file-name,.delivery .file-info { display:block; font-size:15px; overflow-wrap:anywhere }
+.delivery .file-info { color:var(--muted); font-size:12px; margin-top:2px }
+.delivery .remove-file { flex:none; padding:0; font-size:22px; min-height:40px; width:40px }
+.delivery .fallback { border-top:1px solid var(--line); padding-top:12px; margin-top:16px; flex-wrap:wrap; gap:8px 22px }
+.delivery .fallback a { padding:4px 0 }
+.delivery .web-help { font-size:13px; margin-top:3px }
+.send-page footer { border-top:1px solid var(--line); padding-top:12px; font-size:12px }
+@media(max-width:530px) {
+  .send-page section { padding:16px }
+  .send-page main { padding-top:20px }
+  .send-page h1 { font-size:28px }
+  .send-page .lead { font-size:14px; margin-bottom:15px }
+  .formats button { flex:1; padding-inline:4px }
+  .delivery .destinations { gap:8px }
+  .find-row { gap:8px }
+  #search-site { padding-inline:13px }
+  .step-heading { margin-bottom:10px }
+}
+@media(max-width:355px) {
+  .delivery .destinations button { font-size:14px }
+  .delivery .destinations svg { display:none }
+  #use-sample { font-size:13px }
+  #keywords { padding-inline:7px }
+}

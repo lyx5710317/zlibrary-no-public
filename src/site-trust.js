@@ -13,6 +13,11 @@ const maximumBytes = 64 * 1024;
 const refreshTimeout = 6000;
 const date = /^\d{4}-\d{2}-\d{2}$/;
 
+export function validRegistryDate(value) {
+  return typeof value === 'string' && date.test(value) && Number.isFinite(Date.parse(value))
+    && new Date(value).toISOString().slice(0, 10) === value;
+}
+
 function normalizeOrigin(value) {
   if (typeof value !== 'string' || !/^https:\/\/[^\s\\/?#]+\/?$/i.test(value.trim())) throw new Error('请输入完整的 HTTPS 网站根地址');
   const origin = siteUrl(value.trim());
@@ -32,16 +37,13 @@ export function signedRegistry(text, publicKey) {
   if (!manifest || typeof signature !== 'string' || !/^[A-Za-z0-9+/]{86}==$/.test(signature)
       || !verify(null, Buffer.from(JSON.stringify(manifest)), publicKey, Buffer.from(signature, 'base64'))) throw new Error('站点名单签名无效');
   const { version, expiresAt, sites, updatedAt } = manifest;
-  if (updatedAt !== undefined && (typeof updatedAt !== 'string' || !date.test(updatedAt)
-      || !Number.isFinite(Date.parse(updatedAt)) || new Date(updatedAt).toISOString().slice(0,10) !== updatedAt))
+  if (updatedAt !== undefined && !validRegistryDate(updatedAt))
     throw new Error('名单更新日期无效');
-  if (!Number.isSafeInteger(version) || version < 1 || typeof expiresAt !== 'string' || !date.test(expiresAt)
-      || !Number.isFinite(Date.parse(expiresAt)) || !Array.isArray(sites) || !sites.length || sites.length > 256) throw new Error('站点名单格式无效');
+  if (!Number.isSafeInteger(version) || version < 1 || !validRegistryDate(expiresAt) || !Array.isArray(sites) || !sites.length || sites.length > 256) throw new Error('站点名单格式无效');
   const entries = new Map();
   for (const site of sites) {
     if (!site || normalizeOrigin(site.origin) !== site.origin || entries.has(site.origin)
-        || !['verified', 'revoked', 'paused'].includes(site.status) || !date.test(site.reviewedAt)
-        || !Number.isFinite(Date.parse(site.reviewedAt)) || site.reviewedAt >= expiresAt) throw new Error('站点名单包含无效记录');
+        || !['verified', 'revoked', 'paused'].includes(site.status) || !validRegistryDate(site.reviewedAt) || site.reviewedAt >= expiresAt) throw new Error('站点名单包含无效记录');
     const source = new URL(site.source);
     if (source.protocol !== 'https:' || source.username || source.password) throw new Error('无效的站点核验来源');
     entries.set(site.origin, site);

@@ -10,6 +10,19 @@ import java.net.Socket
 import java.net.SocketAddress
 
 class SharingTest {
+    @Test fun directoryHistoryRestoresBatchWithoutRequestingManualConfirmation() {
+        val statuses = listOf(Delivery.SENDING, Delivery.COPIED, Delivery.EXISTS, Delivery.COPY_FAILED)
+        val json = JSONArray()
+        repeat(51) { index ->
+            json.put(ShareRecord("key$index", "书 $index", Destination.KOREADER, statuses[index % 4]).json())
+        }
+        val restored = ShareRecord.load(json.toString())
+        assertEquals(50, restored.size)
+        assertTrue(restored.all { it.target == Destination.KOREADER })
+        assertEquals(listOf(Delivery.INTERRUPTED, Delivery.COPIED, Delivery.EXISTS, Delivery.COPY_FAILED),
+            restored.take(4).map { it.result })
+    }
+
     @Test fun acceptsOnlyLiteralPrivateAddresses() {
         listOf("10.1.2.3", "http://172.31.1.1:8085/", "192.168.0.2:80", "[fd12::3]:8100")
             .forEach { assertNotNull(it, BooxAddress.parse(it)) }

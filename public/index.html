@@ -246,7 +246,7 @@
         <button type="button" class="text-button" data-batch-book="page">选本页</button>
         <button type="button" class="text-button" data-batch-book="all">全选结果</button>
         <button type="button" class="text-button" data-batch-book="clear">清空</button>
-        <button type="button" class="button small" data-batch-book="koreader" hidden>发送到 KOReader</button>
+        <button type="button" class="button small" data-batch-book="transfer" hidden>传书…</button>
         <button type="button" class="button small" data-batch-book="webdav">上传到 WebDAV</button>
         <button type="button" class="button small" data-batch-book="calibreno">送到 CalibreNo</button>
         <button type="button" class="button small" data-batch-book="convert">转换…</button>
@@ -882,17 +882,30 @@
               </div>
               <div class="setting-row">
                 <div class="setting-copy">
-                  <label class="setting-title" for="site-url">站点地址</label>
-                  <p class="setting-description">可选择推荐站点或手动输入 HTTPS 首页地址。地址已核验不代表当前可连接。</p>
+                  <div class="site-caption">
+                    <label class="setting-title" for="site-url">站点地址</label>
+                    <a class="text-button" href="https://github.com/lyx5710317/zlibraryno-sites#已核验站点" target="_blank" rel="noopener noreferrer">查看已核验站点 ↗</a>
+                  </div>
+                  <p class="setting-description">选择已核验站点，或输入其他 HTTPS 首页申请核验。</p>
                   <label class="setting-description site-auto-label"><input id="site-auto" type="checkbox"> 自动更新名单</label>
                   <p class="setting-description">开启后，启动时及每运行 24 小时从 GitHub 检查更新。</p>
                 </div>
                 <div class="setting-control site-address-controls">
-                  <input id="site-url" list="site-choice" class="setting-monospace" type="url" required placeholder="https://域名/" aria-describedby="site-check-result" spellcheck="false">
-                  <datalist id="site-choice"></datalist>
+                  <div id="site-picker">
+                    <div class="site-field">
+                      <input id="site-url" class="setting-monospace" type="url" required autocomplete="off" placeholder="https://域名/" aria-describedby="site-check-result" spellcheck="false">
+                      <button type="button" id="site-toggle" aria-expanded="false" aria-controls="site-menu">选择站点 ▾</button>
+                    </div>
+                    <div id="site-menu" popover="manual" hidden>
+                      <div id="site-choice" role="group" aria-label="已核验站点"></div>
+                      <div class="site-caption">
+                        <button type="button" id="site-custom" class="text-button">输入其他地址</button>
+                        <button type="button" id="site-batch" class="text-button">检测全部站点</button>
+                      </div>
+                    </div>
+                  </div>
                   <div class="settings-actions">
-                    <button class="button small" id="site-check" type="button">核验地址</button>
-                    <button class="button small" id="site-registry-refresh" type="button">更新名单</button>
+                    <button class="text-button" id="site-registry-refresh" type="button">更新名单</button>
                     <button class="button small" id="site-probe" type="button" hidden>检查连接</button>
                   </div>
                   <div class="site-check-feedback">
@@ -900,8 +913,9 @@
                     <p class="setting-description" id="site-network" role="status"></p>
                     <span class="setting-description" id="site-version"></span>
                     <div id="site-application" hidden>
-                      <p class="setting-description">GitHub 申请将公开。请只填写公开首页和公告，不要提交个人链接或账号信息。需人工审核和签名发布后才能使用。</p>
-                      <a id="site-review" class="text-button" target="_blank" rel="noopener noreferrer" hidden>申请核验地址 ↗</a>
+                      <p class="setting-description">请在 GitHub 提交公开首页，公告链接选填。申请将公开，请勿填写账号、密码或私人链接。审核通常需要约 3 天，通过并发布后，下次更新名单即可选择。</p>
+                      <a id="site-review" class="text-button" target="_blank" rel="noopener noreferrer" hidden>申请核验 ↗</a>
+                      <a class="text-button" href="https://github.com/lyx5710317/zlibraryno-sites/issues" target="_blank" rel="noopener noreferrer">查看申请进度 ↗</a>
                     </div>
                   </div>
                 </div>
@@ -1053,7 +1067,7 @@
               </form>
             </details>
             <details class="panel settings-panel transfer-panel setting-disclosure">
-              <summary>KOReader · 书籍目录</summary>
+              <summary>KOReader · 目录传书</summary>
               <div class="setting-row">
                 <div class="setting-copy">
                   <p class="setting-title" id="ko-folder">首次发送时选择目录</p>
@@ -1418,10 +1432,16 @@
   </main><div id="toast" role="status" aria-live="polite" hidden></div>
   <dialog id="transfer-dialog" class="panel transfer-dialog" aria-labelledby="transfer-title">
     <form id="transfer-form">
-      <h2 id="transfer-title">发送到阅读器</h2>
-      <p id="transfer-book-name" class="transfer-book-name"></p>
-      <label for="transfer-target">传书目标</label>
-      <select id="transfer-target" required></select>
+      <h2 id="transfer-title">传书</h2>
+      <div class="transfer-summary">
+        <strong id="transfer-book-name" class="transfer-book-name"></strong>
+        <span id="transfer-book-info"></span>
+      </div>
+      <fieldset id="transfer-target" aria-label="传书目标"></fieldset>
+      <div id="transfer-ko" hidden>
+        <div><span>书籍目录</span><p id="transfer-ko-path"></p></div>
+        <button type="button" id="transfer-ko-choose" class="text-button">更换目录</button>
+      </div>
       <p id="transfer-target-help"></p>
       <p id="transfer-result" class="notice" role="status" hidden></p>
       <details id="transfer-alternatives" class="advanced-fields" hidden><summary>手动传书</summary>

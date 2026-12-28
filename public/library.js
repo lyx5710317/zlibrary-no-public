@@ -98,14 +98,12 @@ function bookActions(item) {
     actions.push(bridge?.openLibraryFile
       ? { action: 'open', label: '打开文件', icon: 'bookopen', compact: true }
       : { action: 'save', label: '保存副本', icon: 'download', compact: true });
+    const ko = bridge?.koreader && item.format !== 'DEMO';
+    if (ko) actions.push({ action: 'ko-open', label: '用 KOReader 打开…', icon: 'bookopen' });
     actions.push({ action: 'transfer', label: '发送到…', icon: 'send', compact: true });
     if (item.format !== 'DEMO') actions.push({ action: 'webdav', label: '上传到 WebDAV', icon: 'upload' });
-    if (bridge?.koreader && item.format !== 'DEMO') {
-      actions.push({ action: 'ko-send', label: '发送到 KOReader', icon: 'send' },
-        { action: 'ko-open', label: '用 KOReader 打开…', icon: 'bookopen' },
-        { action: 'ko-records', label: 'KOReader 阅读记录', icon: 'bookopen' });
-    }
     if (supportsCalibreNoHandoff(item.format)) actions.push({ action: 'calibreno', label: '送到 CalibreNo', icon: 'send' });
+    if (ko) actions.push({ action: 'ko-records', label: 'KOReader 阅读记录', icon: 'bookopen' });
     if (conversionOutputFormat(item.format)) actions.push({ action: 'convert', label: '转换…', icon: 'replace' });
     if (supportsBookExport(item.format)) actions.push({ action: 'export', label: '导出…', icon: 'upload' });
     if (bridge?.revealLibraryFile) actions.push({ action: 'reveal', label: '打开所在目录', icon: 'folder' });
@@ -512,18 +510,11 @@ async function runBookAction(action, book, button, insideDialog = false) {
     return removeBook(book);
   }
   if (action === 'ko-records') return showKORecords(book);
-  if (action.startsWith('ko-')) {
+  if (action === 'ko-open') {
     const target = insideDialog ? bookNotice : status;
     button.disabled = true;
     try {
-      if (action === 'ko-open') {
-        await window.desktopLibrary.koreader('open', id);
-        return;
-      }
-      notice('正在发送到 KOReader…', false, target);
-      const [row] = await window.desktopLibrary.koreader('send', [id]) || [];
-      if (!row) notice('', false, target);
-      else notice(row.error || (row.skipped ? '目录中已有相同文件 · ' : '已发送到 KOReader · ') + row.filename, !!row.error, target);
+      await window.desktopLibrary.koreader('open', id);
     } catch (error) { notice(error.message, true, target); }
     finally { button.disabled = false; }
     return;

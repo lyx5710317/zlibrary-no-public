@@ -39,6 +39,9 @@ export function registerKOReader({ ipcMain, dialog, window, valid, current, data
     pending = promise;
     try {
       if (action === 'choose' || action === 'send') {
+        if (action === 'send' && (!Array.isArray(ids) || !ids.length || ids.length > 50)) {
+          throw new Error('每批请选择 1 至 50 本书。');
+        }
         let dir = await folder();
         if (!dir || action === 'choose') {
           const selection = await dialog.showOpenDialog(window(), {
@@ -49,20 +52,15 @@ export function registerKOReader({ ipcMain, dialog, window, valid, current, data
           await atomicJson(config(), { folder: dir });
         }
         if (action === 'choose') return dir;
-        if (!Array.isArray(ids) || !ids.length || ids.length > 50) throw new Error('每批请选择 1 至 50 本书。');
-        const results = [];
-        for (const id of ids) {
-          if (!active() || typeof id !== 'string') return null;
+        return await service.sendKOReader(ids, async (book, signal) => {
+          const { digest, filename, skipped } = await sendBook(book, dir, signal);
           try {
-            const book = await service.resolveLibraryFile(id);
-            const { digest, filename, skipped } = await sendBook(book, dir);
             await service.koRecords.rememberSource(digest, path.join(dir, filename));
-            results.push({ id, filename, skipped });
           } catch {
-            results.push({ id, error: '检查原书和 KOReader 目录，必要时在「设置 → 传书」重新选择。' });
+            return { filename, skipped, warning: '未能记住阅读记录位置，请手动导入。' };
           }
-        }
-        return results;
+          return { filename, skipped };
+        }, active);
       }
       if (typeof ids !== 'string') return null;
       const book = await service.resolveLibraryFile(ids);

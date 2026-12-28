@@ -52,7 +52,8 @@ try {
   await page.locator('#queue-list [data-transfer-job]').first().click();
   await page.waitForFunction(() => !document.querySelector('#transfer-send').disabled);
   assert.match(await page.locator('#transfer-book-name').innerText(), /\.demo\.txt$/);
-  await page.locator('#transfer-target').selectOption('boox');
+  assert.equal(await page.locator('#transfer-target input[value="koreader"]').count(), 0);
+  await page.locator('#transfer-target input[value="boox"]').check();
   await page.locator('#transfer-send').click();
   await page.waitForFunction(() => document.querySelector('#transfer-result').textContent.includes('演示传书完成'));
   await page.locator('#transfer-close').click();
@@ -60,7 +61,7 @@ try {
   await page.locator('.library-cover-open').first().click();
   await page.locator('#library-book-dialog [data-transfer-library]').click();
   await page.waitForFunction(() => !document.querySelector('#transfer-send').disabled);
-  await page.locator('#transfer-target').selectOption('boox');
+  await page.locator('#transfer-target input[value="boox"]').check();
   await page.locator('#transfer-send').click();
   await page.waitForFunction(() => document.querySelector('#transfer-send').textContent === '确认重新发送');
   await page.locator('#transfer-close').click();
@@ -309,7 +310,6 @@ try {
   await page.locator('[data-settings="download-settings-title"]').click();
   await page.locator('#download-concurrency').selectOption('3');
   await page.locator('[data-settings="site-settings-title"]').click();
-  await page.locator('#site-check').click();
   await page.waitForFunction(() => document.querySelector('#site-check-result').dataset.status === 'demo');
   await page.locator('#site-registry-refresh').click();
   await page.getByText(/^已检查站点名单 · \d{4}-\d{2}-\d{2}$/).waitFor();

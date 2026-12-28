@@ -13,7 +13,7 @@ const androidSource = /^android\/app\/src\/(?:main|test)\/.+\.(?:kt|xml|js|png)$
 export const releaseEntries = [
   '.gitignore', 'LICENSE', 'README.md', 'SECURITY.md', 'CONTRIBUTING.md',
   'THIRD_PARTY_NOTICES.md', 'updates.json', 'package.json', 'package-lock.json', 'start.bat',
-  '.github', 'desktop', 'src', 'public', 'scripts', 'skills', 'test', 'examples', 'docs',
+  '.github', 'desktop', 'src', 'public', 'pwa', 'scripts', 'skills', 'test', 'examples', 'docs',
   '.gitattributes', ...androidBuildFiles, 'android/app/src',
 ];
 const pythonCache = '__pycache__';

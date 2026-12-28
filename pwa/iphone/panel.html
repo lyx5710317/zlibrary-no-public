@@ -1,0 +1,52 @@
+<button id="launch" hidden>打开 ZlibraryNo</button>
+<dialog id="panel" aria-label="ZlibraryNo 搜书与下载">
+  <div class="window">
+    <header><span class="mark">Z</span><strong>ZlibraryNo</strong><button id="website" class="quiet">网站</button></header>
+    <main>
+      <div class="tabs">
+        <button id="find" aria-pressed="true">搜书</button>
+        <button id="files" aria-pressed="false">下载与传书 <span id="count"></span></button>
+      </div>
+      <section id="search">
+        <form id="query-form">
+          <div class="row">
+            <input type="search" id="query" placeholder="书名、作者或 ISBN" aria-label="书名、作者或 ISBN" enterkeyhint="search" required maxlength="100" autocomplete="off">
+            <button id="submit" type="submit">搜索</button>
+          </div>
+          <div class="row filters">
+            <select id="format" aria-label="格式"><option>EPUB</option><option>PDF</option><option>TXT</option><option value="">全部格式</option></select>
+            <select id="language" aria-label="语言"><option value="">全部语言</option><option value="chinese">中文</option><option value="english">英语</option><option value="japanese">日语</option></select>
+          </div>
+        </form>
+        <p id="hint"></p>
+        <ol id="results"></ol>
+        <nav class="row" hidden id="pager"><button id="prev" class="secondary">上一页</button><span id="number"></span><button id="next" class="secondary">下一页</button></nav>
+        <div id="review" hidden class="card">
+          <button id="back" class="quiet">‹ 返回结果</button>
+          <h2 id="book-title" dir="auto"></h2>
+          <p id="edition"></p>
+          <p id="consent">仅下载有权获取的版本。确认后可能消耗一次网站下载额度。</p>
+          <button id="confirm">确认下载</button>
+        </div>
+      </section>
+      <section id="transfers" hidden>
+        <div class="card" id="finished" hidden>
+          <span class="badge">下载完成</span>
+          <h2 id="filename" dir="auto"></h2>
+          <p id="size"></p>
+          <div class="row"><a id="save" class="button" download>保存到文件</a><button id="clear" class="quiet">移除</button></div>
+          <div id="delivery" class="delivery"></div>
+        </div>
+        <div id="empty" class="card">
+          <h2>试传一本 EPUB</h2>
+          <p>内置样书《岛上的两盏灯》，不使用网站下载额度。可以先试试微信读书和 Kindle 能否接收。</p>
+          <button id="sample" type="button">使用内置样书</button>
+        </div>
+        <p class="footnote">本页暂存最近一本。刷新或离开网站前，请先保存或分享。</p>
+      </section>
+      <div id="status" role="status"></div>
+      <progress hidden></progress>
+      <button id="cancel" hidden class="secondary">取消请求</button>
+    </main>
+  </div>
+</dialog>

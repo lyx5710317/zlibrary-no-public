@@ -552,6 +552,7 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 registry = app.registry.current
+                if (registry?.version != previousVersion) siteResults.clear()
                 sitesChecked = if (local == null) System.currentTimeMillis() else 0L
                 app.prefs.edit { putLong("sitesChecked", sitesChecked) }
                 if (registry?.check(site) != SiteState.VERIFIED) {
@@ -584,30 +585,64 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private val probeClient by lazy {
+        app.client.newBuilder().cookieJar(okhttp3.CookieJar.NO_COOKIES)
+            .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
+            .callTimeout(8, java.util.concurrent.TimeUnit.SECONDS).build()
+    }
+
+    private suspend fun probeSite(target: String) = withContext(Dispatchers.IO) {
+        if (app.registry.current.check(target) != SiteState.VERIFIED) return@withContext "不可检测"
+        try {
+            val manager = app.getSystemService(android.net.ConnectivityManager::class.java)
+            if (manager?.activeNetwork == null) return@withContext "当前设备未连接网络"
+            probeClient.newCall(Request.Builder().url(target).head().build()).execute().use {
+                when (it.code) {
+                    in 200..299 -> "连接正常"
+                    401 -> "网站要求登录"
+                    403, 517 -> "请在登录页检查网页验证"
+                    429 -> "请求受限，请稍后再试"
+                    503 -> "连接检测返回 503，网页仍可能打开，请在登录页确认"
+                    in 300..399 -> "站点有跳转，请在登录页确认"
+                    else -> "站点响应异常（HTTP ${it.code}）"
+                }
+            }
+        } catch (e: java.io.InterruptedIOException) { "连接超时" }
+        catch (e: Exception) { networkFailure(e) }
+    }
+
     fun testNetwork() {
         val target = site
         if (!app.permitted(target)) return
         check?.cancel()
         network = "检测中…"
-        check = viewModelScope.launch {
-            network = withContext(Dispatchers.IO) {
-                runCatching {
-                    val manager = app.getSystemService(android.net.ConnectivityManager::class.java)
-                    if (manager?.activeNetwork == null) return@runCatching "当前设备未连接网络"
-                    val request = Request.Builder().url(target).head().build()
-                    app.client.newCall(request).execute().use {
-                        when (it.code) {
-                            in 200..299 -> "连接正常"
-                            401 -> "网站要求登录"
-                            403, 517 -> "请在登录页检查网页验证"
-                            429 -> "请求受限，请稍后再试"
-                            503 -> "连接检测返回 503，网页仍可能打开，请在登录页确认"
-                            in 300..399 -> "站点有跳转，请在登录页确认"
-                            else -> "站点响应异常（HTTP ${it.code}）"
+        check = viewModelScope.launch { network = probeSite(target) }
+    }
+
+    val siteResults = mutableStateMapOf<String, String>()
+    var testingSites by mutableStateOf(false)
+        private set
+
+    fun testSites() {
+        val list = registry ?: return
+        if (testingSites) return
+        testingSites = true
+        siteResults.clear()
+        viewModelScope.launch {
+            try {
+                val choices = list.sites.keys.filter { list.check(it) == SiteState.VERIFIED }
+                for (group in choices.chunked(3)) {
+                    if (registry?.signature != list.signature) break
+                    coroutineScope {
+                        for (target in group) launch {
+                            val result = probeSite(target)
+                            if (registry?.signature == list.signature && list.check(target) == SiteState.VERIFIED) {
+                                siteResults[target] = result
+                            }
                         }
                     }
-                }.getOrElse { networkFailure(it) }
-            }
+                }
+            } finally { testingSites = false }
         }
     }
 
@@ -639,7 +674,7 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
         app.scope.launch { app.dao.markOpened(row.book.id, System.currentTimeMillis()) }
     }
 
-    internal val canManageBooks get() = !deleting && !importing && !cloud.busy
+    internal val canManageBooks get() = !deleting && !importing && !cloud.busy && !sharing.sending
 
     private fun saveHiddenSamples(ids: Set<String>) {
         hiddenSamples = ids

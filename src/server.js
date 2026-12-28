@@ -919,6 +919,7 @@ export async function startLibrary({
       return booksInUse(new Set([id])) ? null : file;
     },
     koRecords,
+    sendKOReader: transfers.sendKOReader,
     koBook: id => library.bookDetails(id),
     koTarget: webdav.readingTarget,
     koExchange: (digest, request) => webdav.reading(koRecords, digest, request),

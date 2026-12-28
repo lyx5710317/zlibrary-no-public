@@ -1,6 +1,6 @@
 // Nothing from an Issue is accepted as a trust decision or fetched as a web address.
 import { sign } from 'node:crypto';
-import { registryDate, signedRegistry, registryVerificationKey } from '../../src/site-trust.js';
+import { validRegistryDate, registryDate, signedRegistry, registryVerificationKey } from '../../src/site-trust.js';
 import { siteUrl } from '../../src/utils.js';
 
 export const repo = 'lyx5710317/zlibraryno-sites';
@@ -20,7 +20,7 @@ export function renderList(readme, manifest) {
   if (sites.length) {
     lines.push('| 顺序 | 站点首页 | 最近复核日期 |','| --- | --- | --- |');
     sites.forEach(({origin,reviewedAt}, i)=>{
-      if (candidate(origin)!==origin || !/^\d{4}-\d{2}-\d{2}$/.test(reviewedAt)) throw Error('地址或复核日期异常');
+      if (candidate(origin)!==origin || !validRegistryDate(reviewedAt)) throw Error('地址或复核日期异常');
       lines.push('| '+(i===0?'推荐':'备用 '+i)+' | ['+origin+']('+origin+') | '+reviewedAt+' |');
     });
   } else lines.push('暂无已核验且启用的站点。');
@@ -45,12 +45,13 @@ export function requests(issues) {
 }
 
 export function prepare(current, draft, today = day()) {
-  if (draft.version !== current.version || !Array.isArray(draft.sites)) throw Error('版本已变更，请重新加载');
+  if (draft?.version !== current.version || !Array.isArray(draft.sites)) throw Error('版本已变更，请重新加载');
   const expiresAt = draft.expiresAt;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(expiresAt) || expiresAt <= today ||
-      new Date(expiresAt).toISOString().slice(0, 10) !== expiresAt) throw Error('请选择未来的有效期');
+  if (!draft.sites.length || draft.sites.length > 256) throw Error('名单须包含 1 至 256 条记录');
+  if (!validRegistryDate(expiresAt) || expiresAt <= today) throw Error('请选择未来的有效期');
   const seen = new Set();
   const sites = draft.sites.map(row => {
+    if (!row || (row.source != null && typeof row.source !== 'string')) throw Error('地址记录格式有误');
     const origin = candidate(row.origin);
     const status = row.status;
     if (!origin || seen.has(origin) || !['verified','paused','revoked'].includes(status)) throw Error('地址格式、状态或重复记录有误');
@@ -67,12 +68,14 @@ export function prepare(current, draft, today = day()) {
     }
     const changed = !previous || previous.status !== status || previous.source !== source;
     if (changed && row.reviewed !== true) throw Error('变更必须逐条人工复核');
-    if (!previous && status === 'verified' && [...current.entries.keys(), ...seen].some(s => origin.includes(s.slice(8) + '.')))
-      throw Error('疑似仿冒地址，禁止加入');
     return {origin, status, source, ...(source === manualSource ? {reviewMethod:'manual'} : {}), reviewedAt: changed || row.reviewed ? today : previous.reviewedAt};
   });
   if ([...current.entries.keys()].some(k => !seen.has(k))) throw Error('必须保留历史地址，请改为暂停或撤销');
-  if (!sites.length || sites.length > 256) throw Error('名单须包含 1 至 256 条记录');
+  // Compare against the complete draft, including rows added later and reactivated sites.
+  const hosts = [...seen].map(url => url.slice(8) + '.');
+  for (const { origin, status } of sites) {
+    if (status === 'verified' && hosts.some(host => origin.includes(host))) throw Error('疑似仿冒地址，禁止加入');
+  }
   return {version:current.version + 1, updatedAt:today, expiresAt, sites};
 }
 

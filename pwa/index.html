@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#f5f7f3">
+  <meta name="referrer" content="no-referrer">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="ZlibraryNo">
+  <title>iPhone 下载与传书 · ZlibraryNo</title>
+  <link rel="icon" href="./icon-192.png">
+  <link rel="apple-touch-icon" href="./icon-180.png">
+  <link rel="manifest" href="./manifest.json">
+  <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./send.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <header>
+    <img src="./icon-192.png" alt="" width="36" height="36">
+    <strong>ZlibraryNo</strong>
+    <span id="mode">连接中</span>
+  </header>
+  <main>
+    <h1 id="page-title">验证 Z-Library 登录</h1>
+    <p id="intro">请只在 Z-Library 网站上输入账号和密码。</p>
+    <p id="notice" class="notice" role="status" hidden></p>
+    <section id="extension-setup" hidden>
+      <div>
+        <h2>首次安装 Safari 扩展版</h2>
+        <p>在 iPhone 上安装 <a href="https://apps.apple.com/cn/app/userscripts/id1463298887" target="_blank" rel="noopener noreferrer">Userscripts</a>，打开一次，确认脚本文件夹。</p>
+        <p>将安装包传到 iPhone，在「文件」里解压。只把 <strong>ZlibraryNo.user.js</strong> 放进脚本文件夹，再到 Safari 启用扩展。</p>
+        <a id="get-iphone" class="button" href="./ZlibraryNo-iPhone.zip" download>下载安装包 ZIP</a>
+      </div>
+      <div class="scan" id="iphone-scan" hidden>
+        <img id="iphone-code" width="156" height="156" alt="从当前局域网下载扩展安装包的二维码">
+        <strong>局域网扫码取安装包</strong>
+        <p>仅限同一网络。若有证书警告，请改用文件传输。</p>
+      </div>
+    </section>
+    <section id="safari-test" hidden>
+      <img id="safari-code" width="164" height="164" alt="仅打开站点首页的二维码">
+      <div>
+        <h2>安装后，用 Safari 打开网站</h2>
+        <p>核对 <strong id="safari-host"></strong>，允许 Userscripts 在这个网站运行。刷新后在原站登录。若面板没有自动打开，点「打开 ZlibraryNo」。</p>
+        <p>在面板里搜书并确认下载，然后选微信读书或 Kindle。也可以先去「下载与传书」试用内置样书。</p>
+      </div>
+    </section>
+    <a class="button secondary" href="./send.html">普通网页版 · 从「文件」选书分享 ›</a>
+    <div id="lan-status" hidden>
+      <div><strong>局域网访问已开启</strong><p id="visits" role="status">等待手机打开页面</p></div>
+      <button id="close-lan" class="secondary">关闭手机访问并撤销配对</button>
+    </div>
+    <button type="button" id="toggle-tools" class="quiet" aria-expanded="false" aria-controls="computer-tools" hidden>电脑配对与登录检查（可选）</button>
+    <div id="computer-tools">
+    <section class="setup" id="phone-setup" hidden>
+      <div class="setup-content">
+        <h2>用 iPhone 访问电脑上的传书页</h2>
+        <p id="network-hint">手机和电脑请连接同一个可信的局域网。</p>
+        <details id="trust" hidden>
+          <summary>首次使用 · 安装本机测试证书</summary>
+          <p>只将下方的 .cer 公用证书通过可信方式传到自己的 iPhone。在手机上打开，到「设置 → 已下载描述文件」核对名称和 SHA-256 指纹。无法核对或不一致时，请取消。</p>
+          <strong id="issuer"></strong>
+          <code id="fingerprint"></code>
+          <a id="certificate" class="button secondary" download>保存公用证书</a>
+          <p>安装后，在「设置 → 通用 → 关于本机 → 证书信任设置」中确认信任。根证书会影响整部手机的信任设置。测试结束后，在「通用 → VPN 与设备管理」中移除此描述文件。</p>
+        </details>
+        <p>扫码后在 Safari 中打开。可以点「共享 → 添加到主屏幕」。使用电脑账号时，再点「电脑配对」并生成配对码。请勿忽略证书警告。</p>
+      </div>
+      <div class="scan">
+        <img id="qr" width="198" height="198" alt="手机访问地址二维码">
+        <strong>扫码打开局域网传书页</strong>
+        <p id="phone-url"></p>
+        <p id="cert-expiry"></p>
+      </div>
+    </section>
+    <section id="try" hidden>
+      <div>
+        <h2>先试收一本 EPUB</h2>
+        <p>自制样书《岛上的两盏灯》，共两章。无需配对，不使用站点额度。</p>
+      </div>
+      <button class="secondary" id="sample">接收样书</button>
+    </section>
+    <div class="columns">
+      <section id="bridge" hidden>
+        <div class="heading">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>
+          <h2>桌面端会话</h2>
+        </div>
+        <div class="result" id="desktop-state" role="status">
+          <strong>尚未检查</strong><p>检查电脑专用浏览器中的登录状态。</p>
+        </div>
+        <form id="pair-form" hidden>
+          <label for="code">输入电脑上显示的 8 位配对码</label>
+          <input id="code" inputmode="numeric" pattern="[0-9]{8}" required maxlength="8" autocomplete="off" placeholder="00000000">
+          <button type="submit">配对并检查登录</button>
+        </form>
+        <div class="actions" id="checks" hidden>
+          <button id="check">检查登录状态</button>
+          <button class="secondary" id="open" hidden>在电脑上登录</button>
+          <button class="secondary" id="disconnect" hidden>断开配对</button>
+        </div>
+        <p class="note" id="permission">配对默认只允许查看登录状态。账号和 Cookie 留在电脑上。</p>
+      </section>
+      <section id="search" hidden>
+        <div class="heading">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+          <h2 id="search-title">通过电脑搜书</h2>
+        </div>
+        <form id="search-form">
+          <label for="query">书名、作者或 ISBN</label>
+          <div class="query-row">
+            <input type="search" id="query" maxlength="100" required autocomplete="off" enterkeyhint="search" placeholder="Pride and Prejudice">
+            <button id="submit-search" type="submit">搜索一次</button>
+          </div>
+        </form>
+        <p id="search-status" role="status"></p>
+        <ol id="books"></ol>
+        <article id="selection" hidden>
+          <button class="quiet" id="back-books">‹ 返回结果</button>
+          <h3 id="book-title"></h3>
+          <p id="book-version"></p>
+          <p id="book-publisher"></p>
+          <details id="synopsis" hidden>
+            <summary>内容简介</summary>
+            <p id="summary-text"></p>
+          </details>
+          <div id="book-flow">
+            <p id="book-status" role="status"></p>
+            <progress id="book-progress" max="100" hidden></progress>
+            <div id="consent" hidden>
+              <label class="grant"><input id="permitted" type="checkbox" autocomplete="off">我有权获取此版本，并同意使用电脑账号的下载额度</label>
+              <button id="download" disabled>在电脑下载这一本</button>
+            </div>
+            <div class="actions">
+              <button id="refresh-job" class="secondary" hidden>刷新进度</button>
+              <button id="receive" hidden>接收到本机</button>
+              <a class="button secondary" id="save-file" hidden>保存文件</a>
+              <button id="read" class="secondary" hidden>打开阅读</button>
+              <a class="button secondary" id="open-pdf" target="_blank" rel="noopener" hidden>打开 PDF</a>
+            </div>
+          </div>
+          <div class="delivery" id="received-delivery" hidden></div>
+        </article>
+      </section>
+      <section id="web">
+        <div class="heading">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4.5" ry="10"/><path d="M2 12h20"/></svg>
+          <h2>浏览器跨站读取测试</h2>
+        </div>
+        <div class="result" id="direct-state" role="status">
+          <strong>尚未检测</strong><p>正在核对站点地址…</p>
+        </div>
+        <div class="actions" id="direct-actions" hidden>
+          <a id="visit" class="button secondary" target="_blank" rel="noopener noreferrer">打开网站
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M7 6h11v11"/></svg>
+          </a>
+          <button id="direct">测试跨站读取</button>
+        </div>
+        <p class="note">此测试只检查当前浏览器能否读取站点页面，不能判断 iPhone 是否已登录或有下载权限。</p>
+      </section>
+    </div>
+    <section id="invite" hidden>
+      <div class="heading">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 18h2"/></svg>
+        <h2>手机配对</h2>
+      </div>
+      <p id="pair-info"></p>
+      <label class="grant"><input id="allow-search" type="checkbox" autocomplete="off">允许本次配对搜索一次</label>
+      <label class="grant" id="book-option" hidden><input id="allow-book" type="checkbox" autocomplete="off">另允许查看详情并下载一本到电脑和手机</label>
+      <p class="note">搜索仅显示首页前 8 条。取书可能消耗账号额度，已提交的任务由电脑继续管理。</p>
+      <div id="offer" hidden>
+        <div>
+          <output id="pair-code" aria-label="一次性配对码"></output>
+          <p id="expiry"></p>
+        </div>
+      </div>
+      <p role="status" id="invite-message" hidden></p>
+      <div class="actions">
+        <button id="issue" class="secondary">生成配对码</button>
+        <a id="simulate" class="button secondary" href="./?phone" rel="noopener" target="_blank">打开模拟手机页</a>
+        <button id="revoke" class="quiet">撤销配对</button>
+      </div>
+    </section>
+    </div>
+    <footer>
+      <span id="install">在 Safari 里点「共享」即可添加到主屏幕。</span>
+      <span id="cache">正在准备离线界面</span>
+    </footer>
+  </main>
+  <dialog id="reader" aria-labelledby="reader-title">
+    <div class="reader-bar">
+      <strong id="reader-title"></strong>
+      <button class="secondary" id="close-reader">关闭</button>
+    </div>
+    <div class="reader-bar" id="chapters">
+      <button class="secondary" id="prev" aria-label="上一章">‹</button>
+      <select id="chapter" aria-label="选择章节"></select>
+      <button class="secondary" id="next" aria-label="下一章">›</button>
+    </div>
+    <div id="reader-text" tabindex="0"></div>
+  </dialog>
+</body>
+</html>

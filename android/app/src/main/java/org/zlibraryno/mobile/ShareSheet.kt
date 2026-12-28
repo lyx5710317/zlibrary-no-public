@@ -41,7 +41,7 @@ internal fun ShareHistory(sharing: BookSharing) {
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item {
                 Header("传书记录", if (sharing.records.isEmpty()) null else "清空") { clear = true }
-                Muted("仅保留最近 30 次。请在接收端确认导入。")
+                Muted("仅保留最近 $SHARE_HISTORY_LIMIT 条传书记录。")
             }
             if (sharing.records.isEmpty()) item { Text("暂无传书记录") }
             items(sharing.records, key = { it.id }) {
@@ -62,9 +62,12 @@ internal fun ShareSheet(model: LibraryModel, row: Entry, relink: () -> Unit) {
     val context = LocalContext.current
     val focus = LocalFocusManager.current
     val file = sharing.file
-    var boox by rememberSaveable { mutableStateOf(false) }
+    val batch = sharing.batch
+    var destination by rememberSaveable(row.book.id) { mutableStateOf<Destination?>(null) }
+    val boox = destination == Destination.BOOX
+    val ko = batch.isNotEmpty() || destination == Destination.KOREADER
     var duplicate by remember { mutableStateOf<Destination?>(null) }
-    val last = sharing.last(row.book, if (boox) Destination.BOOX else null)
+    val last = sharing.last(row.book, destination)
     fun choose(target: Destination) {
         val previous = sharing.last(row.book, target)
         if (previous != null && previous.result !in listOf(Delivery.SKIPPED, Delivery.FAILED,
@@ -79,15 +82,20 @@ internal fun ShareSheet(model: LibraryModel, row: Entry, relink: () -> Unit) {
         skipPartiallyExpanded = true, confirmValueChange = { !sharing.sending || it != SheetValue.Hidden })) {
         Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState())
             .padding(20.dp, 0.dp, 20.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            val back = destination != null && batch.isEmpty()
             Header(when {
                 sharing.error.isNotBlank() -> "找回文件"
                 boox -> "传到 BOOX"
                 else -> "传书"
-            }, if (sharing.sending || boox && sharing.busy) null else if (boox) "其他方式" else "关闭") {
-                if (boox) { boox = false; sharing.note = ""; focus.clearFocus() } else sharing.dismiss()
+            }, if (sharing.sending || back && sharing.busy) null else if (back) "其他方式" else "关闭") {
+                if (back) { destination = null; sharing.note = ""; focus.clearFocus() } else sharing.dismiss()
             }
-            Text(row.book.title, fontWeight = FontWeight.SemiBold, fontSize = 19.sp,
+            Text(if (batch.isEmpty()) row.book.title else "已选 ${batch.size} 本", fontWeight = FontWeight.SemiBold, fontSize = 19.sp,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (ko) {
+                KODirectory(model, transfer = true)
+                return@Column
+            }
             if (file == null) {
                 if (sharing.error.isNotBlank()) {
                     Text(sharing.error, color = palette.error)
@@ -106,8 +114,11 @@ internal fun ShareSheet(model: LibraryModel, row: Entry, relink: () -> Unit) {
             if (sharing.note.isNotBlank()) Text(sharing.note, color = if (sharing.busy) palette.primary else palette.error)
             if (!boox) {
                 Text("阅读器", fontWeight = FontWeight.SemiBold)
-                KOActions(model, listOf(row), batch = true)
-                OutlinedButton({ boox = true; sharing.note = "" }, Modifier.fillMaxWidth(), enabled = !sharing.busy) {
+                OutlinedButton({ sharing.resetDirectoryResult(); destination = Destination.KOREADER; sharing.note = "" },
+                    Modifier.fillMaxWidth(), enabled = !sharing.busy && model.canManageBooks) {
+                    Text("KOReader · 目录传书")
+                }
+                OutlinedButton({ destination = Destination.BOOX; sharing.note = "" }, Modifier.fillMaxWidth(), enabled = !sharing.busy) {
                     Text("BOOXDrop · 局域网")
                 }
                 HorizontalDivider()

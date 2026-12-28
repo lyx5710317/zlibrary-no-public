@@ -13,6 +13,14 @@ import javax.net.ssl.SSLHandshakeException
 class RegistryUpdateTest {
     private val signed = File("../../src/sites.json").readBytes()
 
+    @Test fun versionMustBeAnExactPositiveIntegerOnBothClients() {
+        assertEquals(1L, registryVersion(1))
+        assertEquals(9_007_199_254_740_991L, registryVersion(9_007_199_254_740_991L))
+        for (input in listOf<Any>("1", 1.5, 0, -1L, 9_007_199_254_740_992L)) {
+            assertThrows(IllegalArgumentException::class.java) { registryVersion(input) }
+        }
+    }
+
     private fun response(request: Request, status: Int, body: ByteArray = signed) =
         Response.Builder().request(request).code(status).protocol(Protocol.HTTP_1_1)
             .message("fixture").body(body.toResponseBody()).build()

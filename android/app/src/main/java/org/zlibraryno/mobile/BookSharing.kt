@@ -17,15 +17,18 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 internal enum class Destination(val title: String, val appId: String? = null) {
     WEREAD("微信读书", "com.tencent.weread"), KINDLE("Kindle", "com.amazon.kindle"),
-    BOOX("BOOX"), OTHER("其他分享")
+    BOOX("BOOX"), OTHER("其他分享"), KOREADER("KOReader")
 }
 
 internal enum class Delivery(val label: String) {
     FORWARDED("已转交，待确认"), CHOOSER("已打开分享，待确认"), IMPORTED("已手动确认导入"),
     SKIPPED("未导入"), SENDING("正在发送"), RECEIVED("设备已接收"),
     UNKNOWN("未收到回执，请先检查设备"), FAILED("设备拒收，请检查同名文件或剩余空间"),
-    CANCELLED("已取消"), OFFLINE("连接失败，未发送")
+    CANCELLED("已取消"), OFFLINE("连接失败，未发送"),
+    COPIED("已发送"), EXISTS("已存在"), COPY_FAILED("发送失败"), INTERRUPTED("已中断，可重新发送")
 }
+
+internal const val SHARE_HISTORY_LIMIT = 50
 
 internal fun Book.shareKey(): String =
     encodeHash(MessageDigest.getInstance("SHA-256").apply { update(id.toByteArray()) })
@@ -38,12 +41,16 @@ internal data class ShareRecord(val key: String, val title: String, val target: 
     companion object {
         fun load(raw: String): List<ShareRecord> = runCatching {
             val data = JSONArray(raw)
-            (0 until minOf(30, data.length())).map { index ->
+            (0 until minOf(SHARE_HISTORY_LIMIT, data.length())).map { index ->
                 val item = data.getJSONObject(index)
                 val status = Delivery.valueOf(item.getString("result"))
-                ShareRecord(item.getString("key"), item.getString("title"),
-                    Destination.valueOf(item.getString("target")),
-                    if (status == Delivery.SENDING) Delivery.UNKNOWN else status,
+                val target = Destination.valueOf(item.getString("target"))
+                val recovered = when {
+                    status != Delivery.SENDING -> status
+                    target == Destination.KOREADER -> Delivery.INTERRUPTED
+                    else -> Delivery.UNKNOWN
+                }
+                ShareRecord(item.getString("key"), item.getString("title"), target, recovered,
                     item.getLong("time"), item.getString("id"))
             }
         }.getOrDefault(emptyList())
@@ -52,7 +59,7 @@ internal data class ShareRecord(val key: String, val title: String, val target: 
 
 internal data class ShareFile(val uri: Uri, val name: String, val format: String, val bytes: Long, val digest: String) {
     fun intent(target: Destination): Intent = Intent(Intent.ACTION_SEND).apply {
-        require(target != Destination.BOOX)
+        require(target != Destination.BOOX && target != Destination.KOREADER)
         type = mime(format)
         putExtra(Intent.EXTRA_STREAM, uri)
         clipData = ClipData.newRawUri(name, uri)
@@ -103,6 +110,10 @@ internal suspend fun LibraryApp.inspect(row: Entry, maxSize: Long = Long.MAX_VAL
 internal class BookSharing(private val app: LibraryApp, private val scope: CoroutineScope) {
     var row by mutableStateOf<Entry?>(null)
         private set
+    var batch by mutableStateOf<List<Entry>>(emptyList())
+        private set
+    var directoryResult by mutableStateOf("")
+        private set
     var history by mutableStateOf(false)
     var records by mutableStateOf(ShareRecord.load(app.prefs.getString("shares", "[]").orEmpty()))
         private set
@@ -127,6 +138,7 @@ internal class BookSharing(private val app: LibraryApp, private val scope: Corou
 
     fun show(entry: Entry) {
         if (busy || row != null || entry.status != Status.SAVED) return
+        directoryResult = ""
         row = entry
         note = ""
         error = ""
@@ -142,10 +154,73 @@ internal class BookSharing(private val app: LibraryApp, private val scope: Corou
         }
     }
 
+    fun showBatch(entries: List<Entry>) {
+        if (busy || row != null || entries.size !in 1..50) return
+        batch = entries.toList()
+        file = null
+        error = ""
+        note = ""
+        directoryResult = ""
+        row = batch.first()
+    }
+
+    fun resetDirectoryResult() {
+        if (!sending) directoryResult = ""
+    }
+
+    fun sendToDirectory(folder: Uri) {
+        val entry = row ?: return
+        if (busy) return
+        val entries = batch.ifEmpty { listOf(entry) }
+        busy = true
+        sending = true
+        directoryResult = ""
+        work = scope.launch {
+            var sentCount = 0
+            var skipped = 0
+            var firstFailure = ""
+            try {
+                val destination = try {
+                    withContext(Dispatchers.IO) {
+                        val root = treeRoot(folder)
+                        root to app.koFiles(root).associateBy { it.name.lowercase() }.toMutableMap()
+                    }
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { null }
+                for ((index, item) in entries.withIndex()) {
+                    ensureActive()
+                    directoryResult = "正在发送 · ${index + 1} / ${entries.size}"
+                    val record = ShareRecord(item.book.shareKey(), item.book.title, Destination.KOREADER, Delivery.SENDING)
+                    save(listOf(record) + records)
+                    var outcome = Delivery.INTERRUPTED
+                    try {
+                        if (destination == null) throw Problem("请重新选择可写的 KOReader 目录")
+                        val copied = withContext(Dispatchers.IO) {
+                            app.sendKO(item, destination.first, destination.second)
+                        }
+                        if (copied) { sentCount++; outcome = Delivery.COPIED }
+                        else { skipped++; outcome = Delivery.EXISTS }
+                    } catch (e: CancellationException) { throw e }
+                    catch (e: Exception) {
+                        outcome = Delivery.COPY_FAILED
+                        if (firstFailure.isEmpty()) firstFailure = " · " + item.book.title.take(24) + " " +
+                            ((e as? Problem)?.hint ?: "请检查原文件和目录写入权限")
+                    } finally { update(record, outcome) }
+                }
+                directoryResult = if (batch.isEmpty()) records.first().result.label + firstFailure
+                    else "已发送 $sentCount 本 · 已存在 $skipped 本 · 失败 ${entries.size - sentCount - skipped} 本$firstFailure"
+            } finally {
+                sending = false
+                busy = false
+            }
+        }
+    }
+
     fun dismiss() {
         if (sending) return
         work?.cancel()
         row = null
+        batch = emptyList()
         peer = null
         address = ""
     }
@@ -185,7 +260,7 @@ internal class BookSharing(private val app: LibraryApp, private val scope: Corou
     }
 
     private fun save(items: List<ShareRecord>) {
-        records = items.take(30)
+        records = items.take(SHARE_HISTORY_LIMIT)
         val data = JSONArray()
         records.forEach { data.put(it.json()) }
         app.prefs.edit { putString("shares", data.toString()) }
@@ -200,7 +275,7 @@ internal class BookSharing(private val app: LibraryApp, private val scope: Corou
     fun send(context: Context, target: Destination) {
         val item = row ?: return
         val original = file ?: return
-        if (busy || android.os.SystemClock.elapsedRealtime() - lastLaunch < 800) return
+        if (target == Destination.KOREADER || busy || android.os.SystemClock.elapsedRealtime() - lastLaunch < 800) return
         busy = true
         note = "正在核对原文件…"
         work = scope.launch {

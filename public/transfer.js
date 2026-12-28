@@ -17,6 +17,9 @@ koPanel.ontoggle = () => { if (koPanel.open) void koFolder('folder'); };
 koChoose.onclick = () => koFolder('choose');
 const dialog = $('#transfer-dialog');
 const targetField = $('#transfer-target');
+const koDestination = $('#transfer-ko');
+const chooseDirectory = $('#transfer-ko-choose');
+const closeButton = $('#transfer-close');
 const sendButton = $('#transfer-send');
 const result = $('#transfer-result');
 const bookName = $('#transfer-book-name');
@@ -30,10 +33,13 @@ const targetHelp = {
   kindle: '通过发件邮箱发送。发信后请在 Kindle 联网时同步书库。',
   weread: '在专用浏览器的微信读书页面上传 EPUB。首次使用需要扫码登录。',
   boox: '请在同一网络上的设备中打开 BOOXDrop。跨网时可以使用云端上传。',
+  koreader: '同名同内容跳过，内容不同另存。保留原有阅读记录。',
 };
+const methods = { kindle: '邮件传书', weread: '网页传书', boox: '局域网传书', koreader: '目录传书' };
 const manualLabels = { kindle: '打开 Kindle 网页传书', weread: '打开微信读书传书页', boox: '打开 Send2BOOX 云端传书' };
-const labels = { kindle: 'Kindle', weread: '微信读书', boox: 'BOOX' };
+const labels = { kindle: 'Kindle', weread: '微信读书', boox: 'BOOX', koreader: 'KOReader' };
 const statuses = { sending: '正在传书', sent: '已发送', imported: '已导入', submitted: '已提交',
+  skipped: '已存在', interrupted: '已中断',
   unconfirmed: '待确认', failed: '失败', login_required: '等待登录', manual: '需要手动完成' };
 let state;
 let selected;
@@ -214,21 +220,30 @@ for (const panel of [settingsView, settingsSection]) {
 }
 
 function activeTarget() {
-  return selected?.targets?.find(target => target.id === targetField.value);
+  const id = targetField.querySelector('input:checked')?.value;
+  return selected?.targets?.find(target => target.id === id);
 }
 
 function compatible(target) {
-  return selected?.demo || target?.formats.includes(selected?.book?.format);
+  return selected?.demo || target?.id === 'koreader' || target?.formats?.includes(selected?.book?.format);
 }
 
 function updateDialog() {
   const target = activeTarget();
+  const ko = target?.id === 'koreader';
   const ready = Boolean(target?.ready && compatible(target));
   targetField.disabled = !target || selected.busy;
   sendButton.disabled = !ready || selected.busy;
-  sendButton.textContent = selected.busy ? '正在发送…' : selected.resend ? '确认重新发送' : '发送';
+  closeButton.disabled = ko && selected.busy;
+  chooseDirectory.disabled = selected.busy;
+  koDestination.hidden = !ko;
+  $('#transfer-ko-path').textContent = ko ? selected.folder || '首次发送时选择目录' : '';
+  chooseDirectory.hidden = !selected.folder;
+  chooseDirectory.textContent = '更换目录…';
+  sendButton.textContent = selected.busy ? '处理中…' : selected.resend ? '确认重新发送'
+    : ko && !selected.folder ? '选择目录并发送…' : '发送';
   setup.hidden = !target || target.ready;
-  manual.hidden = !target || selected.demo || !compatible(target);
+  manual.hidden = !target?.manualUrl || selected.demo || !compatible(target);
   if (!manual.hidden) {
     manual.href = target.manualUrl;
     manual.textContent = manualLabels[target.id];
@@ -243,29 +258,58 @@ function updateDialog() {
       : !target.ready ? '请先在传书设置中配置此目标。' : targetHelp[target.id];
 }
 
-export async function openTransfer(input) {
+function showTarget(target, checked) {
+  const label = document.createElement('label');
+  const radio = document.createElement('input');
+  radio.type = 'radio';
+  radio.name = 'target';
+  radio.value = target.id;
+  radio.checked = checked;
+  const detail = document.createElement('span');
+  detail.textContent = !compatible(target) ? '格式不支持' : !target.ready ? '待配置' : methods[target.id];
+  label.append(radio, target.label, detail);
+  targetField.append(label);
+}
+
+export function openBatchTransfer(ids) {
   if (dialog.open) return;
-  const current = selected = { busy: false, resend: false };
+  const batch = { ids };
+  const completed = new Promise(resolve => {
+    dialog.addEventListener('close', () => resolve(batch.results), { once: true });
+  });
+  void openTransfer(null, batch);
+  return completed;
+}
+
+export async function openTransfer(input, batch) {
+  if (dialog.open) return;
+  const current = selected = { busy: false, resend: false, batch };
   alternatives.open = false;
   bookName.textContent = '';
+  $('#transfer-book-info').textContent = '';
   targetField.replaceChildren();
   updateDialog();
   notice(result, '正在读取本地书籍…');
   dialog.showModal();
   try {
-    const [book, snapshot] = await Promise.all([api('book', input), api()]);
+    const [book, snapshot] = await Promise.all([batch ? null : api('book', input), api()]);
     if (selected !== current) return;
-    Object.assign(current, { book, targets: snapshot.targets, demo: snapshot.demo });
-    bookName.textContent = book.title || book.filename;
-    for (const target of snapshot.targets) {
-      const detail = !compatible(target) ? '（格式不支持）' : target.ready ? '' : '（待配置）';
-      targetField.add(new Option(target.label + detail, target.id));
+    const targets = batch ? [] : snapshot.targets;
+    if (!snapshot.demo && window.desktopLibrary?.koreader) {
+      current.folder = await window.desktopLibrary.koreader('folder').catch(() => '');
+      if (selected !== current) return;
+      targets.push({ id: 'koreader', label: labels.koreader, ready: true });
     }
-    targetField.value = (snapshot.targets.find(target => target.ready && compatible(target))
-      || snapshot.targets.find(compatible) || snapshot.targets[0]).id;
+    if (!targets.length) throw new Error('当前环境不支持批量传书。');
+    Object.assign(current, { book, targets, demo: snapshot.demo });
+    bookName.textContent = batch ? '已选 ' + batch.ids.length + ' 本' : book.title || book.filename;
+    $('#transfer-book-info').textContent = batch ? '批量传书' : book.format + ' · ' +
+      (book.bytes < 1048576 ? Math.ceil(book.bytes / 1024) + ' KB' : (book.bytes / 1048576).toFixed(1) + ' MB');
+    const first = targets.find(target => target.ready && compatible(target)) || targets.find(compatible) || targets[0];
+    for (const target of targets) showTarget(target, target === first);
     notice(result, '');
     updateDialog();
-    targetField.focus();
+    targetField.querySelector('input:checked').focus();
   } catch (error) {
     if (selected === current) notice(result, error.message, true);
   }
@@ -284,6 +328,26 @@ targetField.addEventListener('change', () => {
   updateDialog();
 });
 
+chooseDirectory.addEventListener('click', async () => {
+  const current = selected;
+  if (!current || current.busy) return;
+  current.busy = true;
+  updateDialog();
+  try {
+    const folder = await window.desktopLibrary.koreader('choose');
+    if (folder && selected === current) {
+      current.folder = folder;
+      $('#ko-folder').textContent = folder;
+      notice(result, '');
+    }
+  } catch (error) {
+    if (selected === current) notice(result, error.message, true);
+  } finally {
+    current.busy = false;
+    if (selected === current) updateDialog();
+  }
+});
+
 $('#transfer-form').addEventListener('submit', async event => {
   event.preventDefault();
   if (sendButton.disabled) return;
@@ -292,7 +356,23 @@ $('#transfer-form').addEventListener('submit', async event => {
   updateDialog();
   notice(result, '正在传书…');
   try {
-    const transfer = await api('send', { libraryId: current.book.libraryId, target: targetField.value, resend: current.resend });
+    const target = activeTarget().id;
+    if (target === 'koreader') {
+      const rows = await window.desktopLibrary.koreader('send', current.batch?.ids || [current.book.libraryId]);
+      if (selected !== current) return;
+      if (!rows?.length) return notice(result, '已取消发送');
+      current.folder = await window.desktopLibrary.koreader('folder').catch(() => current.folder);
+      if (current.folder) $('#ko-folder').textContent = current.folder;
+      if (current.batch) {
+        current.batch.results = rows;
+        dialog.close();
+      } else {
+        const row = rows[0];
+        notice(result, row.error || row.filename + ' · ' + row.message, !!row.error);
+      }
+      return;
+    }
+    const transfer = await api('send', { libraryId: current.book.libraryId, target, resend: current.resend });
     if (selected !== current) return;
     current.resend = transfer.duplicate === true;
     if (transfer.status === 'manual' || transfer.status === 'failed') alternatives.open = true;
@@ -324,6 +404,7 @@ booxPage.addEventListener('click', async () => {
 setup.addEventListener('click', () => {
   const target = activeTarget()?.id;
   dialog.close();
+  $('#library-book-dialog')?.close();
   $('.nav[data-view="settings"]').click();
   $('[data-settings="transfer-settings-title"]').click();
   const form = $(`#${target}-transfer-settings`);
@@ -333,5 +414,6 @@ setup.addEventListener('click', () => {
   form?.querySelector('input:not([disabled])')?.focus();
 });
 
-$('#transfer-close').addEventListener('click', () => dialog.close());
+dialog.addEventListener('cancel', event => { if (closeButton.disabled) event.preventDefault(); });
+closeButton.addEventListener('click', () => dialog.close());
 dialog.addEventListener('close', () => { if (!dialog.open) selected = null; });

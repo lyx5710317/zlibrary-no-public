@@ -106,7 +106,7 @@ internal fun SavedBookActions(model: LibraryModel, entry: Entry, dismiss: () -> 
         if (progress) ReadingDialog(model, digest, { progress = false }) { }
     }
     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        KOActions(model, listOf(entry))
+        KOReading(model, entry)
         if (!builtIn && entry.canReadText) TextButton({ readText() }) { Text("纯文字阅读") }
         if (relink == null) TextButton({ dismiss(); model.selected = entry.book }) { Text("本机详情") }
         else if (model.cloud.saved != null) TextButton({ dismiss(); model.cloud.requestUpload(entry) },

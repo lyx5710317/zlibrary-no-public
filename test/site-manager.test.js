@@ -107,3 +107,32 @@ test('optional evidence still requires human approval and works with existing ve
   }
   assert.throws(()=>renderList('bad',manifest),/标记/);
 });
+
+test('registry rejects impossible calendar dates including a non-leap February', () => {
+  const {privateKey, publicKey} = generateKeyPairSync('ed25519');
+  const list = structuredClone(base.envelope.manifest);
+  list.expiresAt = '2027-02-29';
+  assert.throws(() => seal(list, privateKey, publicKey), /格式/);
+  list.expiresAt = '2028-02-29';
+  list.sites[0].reviewedAt = '2027-04-31';
+  assert.throws(() => seal(list, privateKey, publicKey), /记录/);
+  list.sites[0].reviewedAt = '2027-04-30';
+  assert.doesNotThrow(() => seal(list, privateKey, publicKey));
+  list.expiresAt = '2027-13-01';
+  assert.throws(() => prepare(base, list, '2027-01-01'), /有效期/);
+});
+
+test('review detects misleading hosts regardless of draft order or prior pause', () => {
+  const real = 'https://real.example', imitation = real + '.other.test';
+  for (const order of [[real, imitation], [imitation, real]]) {
+    const list = structuredClone(base.envelope.manifest);
+    list.expiresAt = '2027-06-01';
+    list.sites.push(...order.map(origin => ({origin, status: 'verified', reviewed: true})));
+    assert.throws(() => prepare(base, list, '2027-01-01'), /仿冒/);
+  }
+  const f = siteTrustFixture(real);
+  const prior = signedRegistry(f.registry({entries: [[real, 'verified'], [imitation, 'paused']]}), f.publicKey);
+  const draft = structuredClone(prior.envelope.manifest);
+  Object.assign(draft.sites[1], {status: 'verified', reviewed: true});
+  assert.throws(() => prepare(prior, draft, '2027-01-01'), /仿冒/);
+});
