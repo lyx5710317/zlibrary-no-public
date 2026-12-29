@@ -346,16 +346,21 @@
       <div id="conversion-dialog" class="settings-shell">
         <div class="settings-navigation section-switch" role="group" aria-label="转换分类">
           <button type="button" data-conversion-tab="convert" aria-pressed="false"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#replace"></use></svg>格式转换</button>
-          <button type="button" data-conversion-tab="export" aria-pressed="false"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#file"></use></svg>文档导出</button>
-          <button type="button" data-conversion-tab="corpus" id="conversion-open-corpus" aria-pressed="false"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#layers"></use></svg>语料导出</button>
+          <button type="button" data-conversion-tab="export" aria-pressed="false"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#file"></use></svg>导出</button>
           <button type="button" data-conversion-tab="jobs" aria-pressed="false"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#list"></use></svg>任务记录</button>
+          <button type="button" class="button small" id="conversion-close">返回</button>
         </div>
         <div class="settings-content conversion-dialog">
           <div class="conversion-heading">
             <h2 class="settings-section-title" id="conversion-title">格式转换</h2>
-            <button type="button" class="button small" id="conversion-close">返回</button>
+
+          </div>
+          <div id="conversion-export-switch" class="section-switch" hidden>
+            <button type="button" data-conversion-tab="export">文档导出</button>
+          <button type="button" data-conversion-tab="corpus" id="conversion-open-corpus" aria-pressed="false"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#layers"></use></svg>语料导出</button>
           </div>
           <div id="conversion-input">
+            <strong id="convert-drop-label" hidden>拖入一本电子书</strong>
             <p id="conversion-hint"></p>
             <div class="conversion-heading-actions">
               <button type="button" class="button small" id="conversion-choose-library">从书库选择</button>
@@ -377,8 +382,11 @@
           </div>
     <form id="conversion-form" hidden>
       <div class="conversion-source">
-        <strong id="conversion-book"></strong>
-        <p id="conversion-format"></p>
+        <div class="convert-book-card">
+          <div id="convert-cover" aria-hidden="true"></div>
+          <div><strong id="conversion-book"></strong><p id="conversion-format"></p></div>
+          <button type="button" id="convert-change" class="button small">更换</button>
+        </div>
         <div id="conversion-export-options" hidden>
           <fieldset class="conversion-export-formats" id="conversion-export-formats">
             <legend>导出格式</legend>
@@ -396,15 +404,11 @@
             <span id="conversion-export-destination" role="status">请选择保存目录</span>
           </div>
         </div>
-        <label class="conversion-force-ocr" id="conversion-epub-options" hidden>转换成
-          <select id="conversion-epub-output">
-            <option value="txt">TXT 正文</option>
-            <option value="pdf" disabled>PDF（离线排版）</option>
-            <option value="azw3" disabled>AZW3（Kindle）</option>
-            <option value="horizontal">EPUB 横排</option>
-            <option value="vertical-rtl">EPUB 右起竖排</option>
-          </select>
-        </label>
+        <div id="conversion-epub-options" hidden>
+          <strong id="convert-target-label">转换为</strong>
+          <div id="convert-targets" role="group" aria-labelledby="convert-target-label"></div>
+          <p id="convert-target-tip" aria-live="polite"></p>
+        </div>
         <div id="conversion-pdf-options" hidden>
           <label class="conversion-pdf-source">处理方式
             <select id="conversion-ai-provider" aria-describedby="conversion-pdf-ai-help" disabled>
@@ -433,11 +437,17 @@
               </label>
             </div>
           <details class="advanced-fields" id="conversion-pdf-advanced"><summary>高级设置</summary>
+            <label id="convert-pages-field">试转页码
+              <input id="convert-pages" type="text" placeholder="1" maxlength="200" aria-describedby="convert-pages-example">
+              <small id="convert-pages-example">例如 1-3 或 5, 8</small>
+            </label>
             <label class="conversion-force-ocr"><input type="checkbox" id="conversion-force-ocr"> 所有页面使用 OCR</label>
           </details>
         </div>
       </div>
       <div class="conversion-submit-actions">
+        <span id="conversion-save-summary">加入书库 · 保留原件</span>
+        <button type="button" class="button" id="convert-sample" hidden>试转首页</button>
         <button type="submit" class="button primary" id="conversion-start" disabled>开始转换</button>
       </div>
     </form>
@@ -614,6 +624,7 @@
         </details>
       </div>
     </section>
+    <h3 id="convert-recent" hidden>最近任务</h3>
     <ul id="conversion-jobs" class="conversion-jobs" aria-label="转换任务列表" aria-live="polite"></ul>
         </div>
       </div>

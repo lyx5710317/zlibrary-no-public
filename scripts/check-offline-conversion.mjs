@@ -230,7 +230,11 @@ try {
   await writeFile(externalPreviewPdf, mixedPdf);
   const entriesBeforePreview = await libraryEntries();
   await chooseLocalFile(externalPreviewPdf);
-  const preview = await previewLocal('2');
+  await conversionDialog.locator('[data-convert-to="TXT"]').click();
+  await conversionDialog.locator('#conversion-pdf-advanced summary').click();
+  await conversionDialog.locator('#convert-pages').fill('2');
+  const preview = await waitForConversion(conversionDialog.locator('#convert-sample'), 'EPUB');
+  assert.equal(preview.previewTarget, 'TXT');
   assert.equal(preview.preview, true);
   assert.equal(preview.resultLibraryId, undefined);
   assert.deepEqual(await libraryEntries(), entriesBeforePreview, 'A preview cannot register a library item.');
@@ -265,15 +269,14 @@ try {
   assert.match(await previewPane.locator('#conversion-preview-text').innerText(), /Offline book conversion/);
   assert.match(await previewPane.locator('#conversion-preview-method').innerText(), /OCR/);
   await previewPane.locator('#conversion-preview-image').evaluate(image => image.decode());
-  const previewFull = await waitForConversion(previewPane.locator('#conversion-preview-full'), 'EPUB');
+  const previewFull = await waitForConversion(previewPane.locator('#conversion-preview-full'), 'TXT');
   assert.notEqual(previewFull.id, preview.id);
   assert.ok(previewFull.resultLibraryId);
   const entriesAfterFull = await libraryEntries();
   assert.equal(entriesAfterFull.length, entriesBeforePreview.length + 1);
   assert.ok(entriesAfterFull.some(entry => entry.id === previewFull.resultLibraryId));
   await conversionDialog.getByRole('button', { name: '返回' }).click();
-  const previewFullText = await convert(previewFull.resultLibraryId, 'TXT');
-  const fullText = await readBook(previewFullText.resultLibraryId);
+  const fullText = await readBook(previewFull.resultLibraryId);
   assert.match(fullText, /Text layer in the original PDF/);
   assert.match(fullText, /Offline book conversion/);
 
@@ -349,6 +352,7 @@ try {
   assert.ok(corpus.some(row => row.text.includes(retainedText) && row.source.locators.some(location => location.page === 3)));
   assert.match(await readFile(path.join(batchOutput, 'book.md'), 'utf8'), /第 3 页[\s\S]*Previously reviewed text/);
 
+  await conversionDialog.locator('.settings-navigation [data-conversion-tab="export"]').click();
   await conversionDialog.locator('#conversion-open-corpus').click();
   const corpusForm = conversionDialog.locator('#conversion-corpus-form');
   await corpusForm.locator(`input[data-corpus-source][value="${txt.id}"]`).check();

@@ -8,7 +8,7 @@ import { writeKindleEpub } from './kindle-epub.js';
 import { validateEpubForAzw3 } from './epub-layout.js';
 
 export const kindleUnavailable = '缺少内置 MOBI／AZW3 转换组件，请在设置的诊断页检查转换组件。';
-export const kindleWriterUnavailable = '缺少内置 EPUB 转 AZW3 组件，请在设置的诊断页检查转换组件。';
+export const kindleWriterUnavailable = '缺少内置 MOBI／AZW3 生成组件，请在设置的诊断页检查转换组件。';
 const inputTooLarge = 'MOBI／AZW3 原件超过 256 MB，无法转换。';
 const epubTooLarge = 'EPUB 原件超过 256 MB，无法转换为 AZW3。';
 const unsupported = '无法读取 MOBI／AZW3 原件，请确认文件完整且格式受支持。';

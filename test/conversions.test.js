@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { setTimeout } from 'node:timers/promises';
+import { bookFormats, bookRoute, conversionTargets } from '../src/conversion-routes.js';
 import { createConversions } from '../src/conversions.js';
 import { writeEpub } from '../src/convert-ebook.js';
 import { createLocalLibrary } from '../src/local-library.js';
@@ -57,6 +58,40 @@ async function waitFor(service, id, status) {
   } while (Date.now() < until);
   assert.fail(`Expected ${status}, got ${job?.status}: ${job?.error || ''}`);
 }
+
+test('six formats have ten direct and twenty bridged routes, with independent read and write gates', () => {
+  const routes = bookFormats.flatMap(from => bookFormats.map(to => bookRoute(from, to))).filter(Boolean);
+  assert.equal(routes.filter(route => route.length === 2).length, 10);
+  assert.equal(routes.filter(route => route.length === 3 && route[1] === 'EPUB').length, 20);
+  assert.equal(bookRoute('DOCX', 'EPUB'), null);
+  assert.deepEqual(conversionTargets({ available: false }), {});
+  const targets = conversionTargets({ pdfAvailable: true, epubAzw3Available: true });
+  assert.equal(targets.MOBI, undefined);
+  assert.ok(targets.PDF.includes('MOBI'));
+  assert.equal(targets.TXT.includes('PDF'), false);
+  assert.ok(targets.EPUB.includes('EPUB'));
+});
+
+test('a failed second step leaves no bridge, original edits or library version', async t => {
+  const { open, dataDir, libraryId, published, source, original } = await fixture(t);
+  source.format = 'TXT';
+  const file = path.join(dataDir, '原件.txt');
+  await rename(source.file, file);
+  source.file = file;
+  let reached = false;
+  const service = open({ epubPdfRenderer: async ({ input }) => {
+    assert.equal(path.basename(input), 'bridge.epub');
+    assert.equal((await readFile(input)).subarray(0, 2).toString(), 'PK');
+    reached = true;
+    throw new Error('排版失败');
+  } });
+  const { job } = await service.start({ libraryId, requestId: randomUUID(), format: 'PDF' });
+  await waitFor(service, job.id, 'failed');
+  assert.equal(reached, true);
+  assert.equal(published.size, 0);
+  assert.deepEqual(await readFile(source.file), original);
+  assert.deepEqual(await readdir(path.join(dataDir, 'converted-books')), []);
+});
 
 test('format capability discovery is independent of the conversion journal', async t => {
   const { open, dataDir } = await fixture(t);
@@ -496,7 +531,7 @@ test('restart recovers a published PDF preview and discards incomplete preview i
   const { open, dataDir, published } = await fixture(t);
   const jobs = Array.from({ length: 2 }, () => ({
     id: randomUUID(), requestId: randomUUID(), sourceLibraryId: randomUUID(), sourceTitle: '本地扫描',
-    local: true, sourceFormat: 'PDF', format: 'EPUB', status: 'running', pages: [5],
+    local: true, sourceFormat: 'PDF', format: 'EPUB', previewTarget: 'AZW3', status: 'running', pages: [5],
     fingerprint: '0'.repeat(64), createdAt: '2026-11-25', updatedAt: '2026-11-25',
   }));
   const [finished, unfinished] = jobs;
@@ -516,6 +551,7 @@ test('restart recovers a published PDF preview and discards incomplete preview i
   const snapshot = await service.snapshot();
   const preview = snapshot.jobs.find(job => job.id === finished.id);
   assert.equal(preview.preview, true);
+  assert.equal(preview.previewTarget, 'AZW3');
   assert.equal(preview.status, 'completed');
   assert.equal(preview.canConvertAll, false);
   assert.equal(preview.resultLibraryId, undefined);

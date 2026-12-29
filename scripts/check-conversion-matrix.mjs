@@ -28,8 +28,9 @@ try {
   await writeFile(first.file, original);
   const index = path.join(root, 'local-library.json');
   await writeFile(index, JSON.stringify({ version: 1, entries: [first] }));
-  app = await electron.launch({ executablePath, args: [...(source ? [process.cwd()] : []),
+  const launch = () => electron.launch({ executablePath, args: [...(source ? [process.cwd()] : []),
     '--user-data-dir=' + profile, '--disable-background-networking', '--proxy-server=http://127.0.0.1:1'] });
+  app = await launch();
   const page = await app.firstWindow();
   await page.waitForURL('http://127.0.0.1:*/**');
   const api = new URL('/api/conversions', page.url()).href;
@@ -76,6 +77,23 @@ try {
   for (const format of bookFormats) if (format !== 'EPUB') await run('EPUB', format);
   for (const from of bookFormats) for (const to of bookFormats) if (from !== to) await run(from, to);
   assert.equal(done.size, 30);
+  const other = path.join(profile, '成品副本.epub');
+  await app.evaluate(({ dialog }, filePath) => {
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath });
+  }, other);
+  const save = () => page.evaluate(id => window.desktopLibrary.saveConversionCopy(id), inputs.EPUB);
+  assert.equal(await save(), true);
+  assert.match(JSON.stringify((await readEpubForExport(other)).sections), /Orchard/i);
+  await assert.rejects(save(), /EEXIST|already exists/i);
+  await app.close();
+  app = await launch();
+  const restored = await app.firstWindow();
+  await restored.waitForURL('http://127.0.0.1:*/**');
+  const response = await restored.request.get(new URL('/api/conversions', restored.url()).href);
+  assert.ok(response.ok());
+  const { jobs } = await response.json();
+  assert.equal(jobs.filter(job => job.status === 'completed' && job.resultLibraryId).length, 30);
+  console.log('PASS: saved a separate copy, refused overwrite, restored all 30 tasks');
   assert.equal(await readFile(first.file, 'utf8'), original);
 } finally {
   await app?.close();

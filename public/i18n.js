@@ -1,4 +1,45 @@
-import { english } from './english.js';
+import { english as sharedEnglish } from './english.js';
+
+const english = { ...sharedEnglish, ...{
+  "转换为": "Convert to",
+  "导出": "Export",
+  "加入书库 · 保留原件": "Add to library · Keep original",
+  "更换": "Change",
+  "拖入一本电子书": "Drop a book here",
+  "最近任务": "Recent tasks",
+  "试转页码": "Preview pages",
+  "例如 1-3 或 5, 8": "For example, 1-3 or 5, 8",
+  "试转所选页": "Preview selected pages",
+  "试转首页": "Preview first page",
+  "横排": "Horizontal",
+  "可调字号，适合手机和阅读器": "Reflowable text for phones and e-readers",
+  "仅保留文字，不含图片和样式": "Plain text only. Images and formatting will be removed.",
+  "按 A4 重新分页，适合打印": "Repaginate for A4 printing",
+  "适用于支持 KF8 的 Kindle": "For Kindle devices that support KF8",
+  "现代 MOBI，早期 Kindle 可能不兼容": "Modern MOBI. Older Kindle devices may not be compatible.",
+  "保留章节和基础排版，复杂样式会简化": "Keeps chapters and basic formatting. Complex styles are simplified.",
+  "将 EPUB 调整为横排": "Change EPUB to horizontal text",
+  "将 EPUB 调整为从右向左的竖排": "Change EPUB to right-to-left vertical text",
+  "组件不可用，请在设置的诊断页检查": "Component unavailable. Check Diagnostics in Settings.",
+  "Kindle 生成组件不可用，请在设置的诊断页检查。": "Kindle writer unavailable. Check Diagnostics in Settings.",
+  "当前版本缺少内置 MOBI／AZW3 转换组件，请在设置的诊断页检查转换组件。": "Kindle reader unavailable. Check Diagnostics in Settings.",
+  "当前版本缺少内置 PDF 识别组件，请在设置的诊断页检查转换组件。": "PDF recognition unavailable. Check Diagnostics in Settings.",
+  "缺少内置 PDF 识别组件，请在设置的诊断页检查转换组件。": "PDF recognition unavailable. Check Diagnostics in Settings.",
+  "缺少内置 MOBI／AZW3 转换组件，请在设置的诊断页检查转换组件。": "Kindle reader unavailable. Check Diagnostics in Settings.",
+  "缺少内置 MOBI／AZW3 生成组件，请在设置的诊断页检查转换组件。": "Kindle writer unavailable. Check Diagnostics in Settings.",
+  "正在生成": "Generating",
+  "请一次拖入一本书。": "Drop one book at a time.",
+  "请另选文件名并检查目录权限。": "Choose a different file name and check folder permissions.",
+  "已保存副本": "Copy saved",
+  "转换组件可用。": "Component ready.",
+  "无法使用此组件，请检查应用版本或重新安装。": "Component unavailable. Check the app version or reinstall.",
+  "Kindle 读取": "Kindle reader",
+  "Kindle 生成": "Kindle writer",
+  "PDF 排印": "PDF printing",
+  "PDF 识别": "PDF recognition",
+  "重新转换": "Convert again",
+  "查看位置": "Show in folder"
+} };
 
 // The renderer receives the saved language on <html>. Electron runs in a
 // separate process and sets its menu and dialog language on service startup.

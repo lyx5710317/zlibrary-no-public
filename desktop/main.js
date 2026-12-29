@@ -4,7 +4,7 @@ import { registerKOReader } from './koreader.js';
 import squirrelStartup from 'electron-squirrel-startup';
 import { randomUUID } from 'node:crypto';
 import { constants, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { open, stat, writeFile } from 'node:fs/promises';
+import { copyFile, open, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startLibrary } from '../src/server.js';
@@ -610,6 +610,26 @@ function installDirectoryActions() {
       if (moved) removed.push(id);
     }
     return { removed };
+  });
+  ipcMain.handle('desktop-library:drop-conversion-file', async (event, file) => {
+    if (!canSelectConversionFile(event) || typeof file !== 'string' || !path.isAbsolute(file)) return null;
+    return service.selectLocalConversionFile(file);
+  });
+  ipcMain.handle('desktop-library:save-conversion-copy', async (event, id) => {
+    if (!libraryRequest(event, id)) return false;
+    const current = service;
+    const entry = await current.resolveLibraryFile(id);
+    if (!entry || !libraryRequest(event, id) || service !== current) return false;
+    const suffix = path.extname(entry.file).toLowerCase();
+    if (!['.epub', '.pdf', '.mobi', '.azw3', '.txt', '.fb2'].includes(suffix)) return false;
+    const output = await dialog.showSaveDialog(mainWindow, {
+      title: tr('保存副本'), defaultPath: path.basename(entry.file),
+      filters: [{ name: suffix.slice(1).toUpperCase(), extensions: [suffix.slice(1)] }],
+    });
+    if (output.canceled || !output.filePath || service !== current || !libraryRequest(event, id)) return false;
+    if (path.extname(output.filePath).toLowerCase() !== suffix) throw new Error('Invalid file extension');
+    await copyFile(entry.file, output.filePath, constants.COPYFILE_EXCL);
+    return true;
   });
   ipcMain.handle('desktop-library:choose-conversion-file', async event => {
     if (!canSelectConversionFile(event)) return null;

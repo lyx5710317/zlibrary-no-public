@@ -696,6 +696,7 @@ export async function startLibrary({
             siteTrust.requireVerified(settings.site);
             return json(res, 200, await provider.inspectSession());
           case '/api/diagnostics': return json(res, 200, await checkEnvironment({
+            conversion: demo ? null : await conversions.availability(),
             settings, directory, demo, provider, siteVerified: siteTrust.inspect(settings.site).status === 'verified',
             busy: () => queue.busy || matching?.running || websiteBooklist?.running,
             failureStages: [

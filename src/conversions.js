@@ -231,6 +231,7 @@ function validJob(job) {
     && (job.annotationModel === undefined || (job.pdfWorkspace && !job.ai && job.previewJobId === undefined
       && (job.layout === undefined || job.layout === 'horizontal') && validAnnotationModel(job.annotationModel)))
     && (job.aiSummary === undefined || ((job.ai || job.annotationModel) && validAiSummary(job.aiSummary)))
+    && (job.previewTarget === undefined || (isPdfPreview(job) && Boolean(bookRoute('PDF', job.previewTarget))))
     && (job.pages === undefined || (job.sourceFormat === 'PDF' && (isPdfPreview(job) || job.format === 'PDF_PAGES')
       && validPreviewPages(job.pages) && job.resultLibraryId === undefined))
     && (job.pdfWorkspace === undefined || (job.pdfWorkspace === true && job.sourceFormat === 'PDF'
@@ -264,7 +265,7 @@ function present(job) {
     ...(error && { error }), ...(status === 'completed' && { exportFiles, exportFolder: exportLocations(job).name,
       exportRecords: job.corpusStats.records, corpusStats: job.corpusStats }) };
   return { id, ...(local ? { local } : { sourceLibraryId }), sourceTitle, sourceFormat, format, status, createdAt, updatedAt,
-    ...(isPdfPreview(job) && { preview: true, pages }), ...(format === 'PDF_PAGES' && { pages, succeededPages, failedPages }),
+    ...(isPdfPreview(job) && { preview: true, pages, ...(job.previewTarget && { previewTarget: job.previewTarget }) }), ...(format === 'PDF_PAGES' && { pages, succeededPages, failedPages }),
     ...(layout && { layout }), ...(language && { language }), ...(ocr && { ocr }),
     ...(ai && { aiModel: ai.model, ...(aiLocation && { aiLocation }),
       ...(aiProvider && { aiProvider }) }), ...(aiSummary && { aiSummary }),
@@ -706,7 +707,7 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
     return { results };
   }
 
-  async function start({ libraryId, selectionId, previewJobId, pdfJobId, format, requestId, ocr, pages, layout, language, ai, aiSource, aiRevision, outputLayout,
+  async function start({ libraryId, selectionId, previewJobId, previewTarget, pdfJobId, format, requestId, ocr, pages, layout, language, ai, aiSource, aiRevision, outputLayout,
     destinationId, exportFormats: requestedFormats, pdfMergeAcrossPages, markdownLayout } = {}, batchDestination) {
     if (demo) throw new Error('演示书籍无法转换，请使用真实书库。');
     if (ai === 'local') throw new Error(legacyLocalAiMessage);
@@ -726,6 +727,7 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
         || (aiSource !== undefined && (!modelSources.has(aiSource) || ai !== undefined))
         || (aiRevision !== undefined && (!isId(aiRevision) || (ai !== true && aiSource !== 'api')))
         || (outputLayout !== undefined && !pdfLayouts.has(outputLayout))
+        || (previewTarget !== undefined && (pages === undefined || !bookRoute('PDF', previewTarget)))
         || (previewJobId && (pages !== undefined || ocr !== undefined || layout !== undefined || language !== undefined
           || ai !== undefined || aiSource !== undefined || outputLayout !== undefined))) {
       throw new Error('转换参数无效，请重新选择源文件。');
@@ -748,7 +750,7 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
       if (previous) {
         if (previous.requestId !== requestId || previous.sourceLibraryId !== sourceId
             || Boolean(previous.local) !== local || previous.format !== format
-            || previous.previewJobId !== previewJobId || previous.pdfJobId !== pdfJobId || Boolean(previous.ocr) !== forceOcr
+            || previous.previewTarget !== previewTarget || previous.previewJobId !== previewJobId || previous.pdfJobId !== pdfJobId || Boolean(previous.ocr) !== forceOcr
             || Boolean(previous.ai) !== useAi || (aiRevision !== undefined && previous.ai?.id !== aiRevision)
             || Boolean(previous.annotationModel) !== useModel
             || previous.aiProvider === 'local' || previous.outputLayout !== outputLayout
@@ -798,7 +800,7 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
         ...(markdownLayout && { markdownLayout }),
         ...(pdfMergeAcrossPages && { pdfMergeAcrossPages }),
         ...(processedPdf && { pdfJobId }), ...(source.format === 'PDF' && !processedPdf && !pageNumbers && { pdfWorkspace: true }),
-        ...(forceOcr && { ocr: true }), ...(local && { local }), ...(pageNumbers && { pages: pageNumbers }),
+        ...(forceOcr && { ocr: true }), ...(local && { local }), ...(pageNumbers && { pages: pageNumbers }), ...(previewTarget && { previewTarget }),
         ...(sourceLayout !== 'horizontal' && { layout: sourceLayout }), ...(sourceLanguage !== 'auto' && { language: sourceLanguage }),
         ...(previewJobId && { previewJobId }), ...(aiProfile && { ai: aiProfile }),
         ...(annotationModel && { annotationModel }),

@@ -291,7 +291,7 @@ try {
         await page.locator('#conversion-choose-local').click();
       }
       const form = page.locator('#conversion-dialog');
-      await form.locator('#conversion-epub-output').selectOption('azw3');
+      await form.locator('[data-convert-to="AZW3"]').click();
       const [response] = await Promise.all([
         page.waitForResponse(r => r.request().method() === 'POST' && r.url() === api('conversions/start')),
         form.getByRole('button', { name: '开始转换' }).click(),

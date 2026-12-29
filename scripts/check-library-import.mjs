@@ -216,6 +216,7 @@ try {
     await click('[data-conversion-tab="export"]');
     assert.equal(await page.textContent('#conversion-export-destination'), '请选择保存目录');
   }
+  await click('.settings-navigation [data-conversion-tab="export"]');
   await click('#conversion-open-corpus');
   await page.waitForSelector('#conversion-corpus-form:visible');
   await click('[data-conversion-tab="jobs"]');
