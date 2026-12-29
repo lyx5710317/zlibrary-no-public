@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
-import { lstat, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -150,6 +150,7 @@ async function checkFreshInstall() {
   await writeFile(marker, 'retain');
   await assert.rejects(exec(candidate.setupPath, ['/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/DIR=' + occupied],
     { timeout: 60000, windowsHide: true }), error => error.code === 7);
+  assert.deepEqual(await readdir(occupied), ['existing.txt'], 'Refusing an occupied folder must not add any files.');
   assert.equal(await readFile(marker, 'utf8'), 'retain');
   assert.equal(await registryVersion(), null);
   await rm(occupied, { recursive: true });

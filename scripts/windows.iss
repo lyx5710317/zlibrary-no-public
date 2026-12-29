@@ -147,7 +147,9 @@ var
   Reason: String;
 begin
   Result := True;
-  if CurPageID = wpSelectDir then begin
+  { Silent setup simulates Next. Let PrepareToInstall report a blocked directory
+    with exit code 7 instead of aborting wizard initialization with code 1. }
+  if (CurPageID = wpSelectDir) and not WizardSilent then begin
     Reason := CheckDestination;
     Result := Reason = '';
     if not Result then SuppressibleMsgBox(Reason, mbError, MB_OK, IDOK);
