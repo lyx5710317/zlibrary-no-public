@@ -1,21 +1,64 @@
 {
   "manifest": {
-    "version": 2,
+    "version": 6,
+    "updatedAt": "2026-12-29",
     "expiresAt": "2027-03-12",
     "sites": [
       {
         "origin": "https://zh.z-library.sk",
         "status": "verified",
-        "reviewedAt": "2026-12-12",
-        "source": "https://meledee.com/2025/04/4631.html"
+        "source": "https://meledee.com/2025/04/4631.html",
+        "reviewedAt": "2026-12-12"
       },
       {
         "origin": "https://z-lib.sk",
         "status": "verified",
-        "reviewedAt": "2026-12-12",
-        "source": "https://mastodon.social/@Z_Lib_official/115982676684123606"
+        "source": "https://mastodon.social/@Z_Lib_official/115982676684123606",
+        "reviewedAt": "2026-12-12"
+      },
+      {
+        "origin": "https://tw.fuckanthropic.ru",
+        "status": "verified",
+        "source": "https://github.com/lyx5710317/zlibraryno-sites/blob/main/README.md#manual-review",
+        "reviewMethod": "manual",
+        "reviewedAt": "2026-12-27"
+      },
+      {
+        "origin": "https://z-library.im",
+        "status": "verified",
+        "source": "https://github.com/lyx5710317/zlibraryno-sites/blob/main/README.md#manual-review",
+        "reviewMethod": "manual",
+        "reviewedAt": "2026-12-27"
+      },
+      {
+        "origin": "https://z-lib.fm",
+        "status": "revoked",
+        "source": "https://github.com/lyx5710317/zlibraryno-sites/blob/main/README.md#manual-review",
+        "reviewMethod": "manual",
+        "reviewedAt": "2026-12-28"
+      },
+      {
+        "origin": "https://z-library.sk",
+        "status": "verified",
+        "source": "https://github.com/lyx5710317/zlibraryno-sites/blob/main/README.md#manual-review",
+        "reviewMethod": "manual",
+        "reviewedAt": "2026-12-27"
+      },
+      {
+        "origin": "https://zh.declaude.ru",
+        "status": "verified",
+        "source": "https://github.com/lyx5710317/zlibraryno-sites/blob/main/README.md#manual-review",
+        "reviewMethod": "manual",
+        "reviewedAt": "2026-12-28"
+      },
+      {
+        "origin": "https://zh.merry101.ru",
+        "status": "verified",
+        "source": "https://github.com/lyx5710317/zlibraryno-sites/blob/main/README.md#manual-review",
+        "reviewMethod": "manual",
+        "reviewedAt": "2026-12-29"
       }
     ]
   },
-  "signature": "GYfDoFyT3dRd4Yg5u5J98x2q027wrs7zfb3DaFeaWVyJveH9C492UpIVAL6AI629ZjTy+EcC04dGGU3Z6zN+Dg=="
+  "signature": "+yBvNUvXZwSYwC7wcC15K+z+ZXFZ2GN9PjpuCN8yZR3m6/5jcMuYg1U02z8cQCh6niC71wEOLSwqhuFkNt7WDQ=="
 }
