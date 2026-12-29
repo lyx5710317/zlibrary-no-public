@@ -71,7 +71,7 @@ try {
     !/^(?:path|python.*|conda.*|.*_proxy|zlib_pdf_build_python)$/i.test(key)));
   const deadProxy = 'http://127.0.0.1:1';
   Object.assign(env, {
-    PATH: [path.join(process.env.SystemRoot, 'System32'), process.env.SystemRoot].join(path.delimiter),
+    PATH: process.platform === 'darwin' ? '/usr/bin:/bin' : [path.join(process.env.SystemRoot, 'System32'), process.env.SystemRoot].join(path.delimiter),
     HTTP_PROXY: deadProxy, HTTPS_PROXY: deadProxy, ALL_PROXY: deadProxy, NO_PROXY: '127.0.0.1,localhost',
   });
   async function launchOffline() {

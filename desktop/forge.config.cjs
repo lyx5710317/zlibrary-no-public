@@ -180,7 +180,14 @@ module.exports = {
       } catch (error) {
         throw new Error(`Could not bundle the desktop EPUB to AZW3 runtime.\n${error.stderr || error.message}`, { cause: error });
       }
-      configuration.packagerConfig.extraResource = [bundledSkills, pdfRuntime, kindleRuntime, kindleWriterRuntime, ...(mac ? [] : [llamaRuntime, windowsIcon])];
+      configuration.packagerConfig.extraResource = [bundledSkills, kindleRuntime, kindleWriterRuntime, ...(mac ? [] : [pdfRuntime, llamaRuntime, windowsIcon])];
+      if (mac) {
+        // fs.cp normally turns PyInstaller's relative framework links into absolute build-host paths.
+        configuration.packagerConfig.afterCopyExtraResources = [async ({ buildPath }) => {
+          const target = path.join(buildPath, 'Z-Library.app', 'Contents', 'Resources', 'pdf-ocr');
+          await require('node:fs/promises').cp(pdfRuntime, target, { recursive: true, verbatimSymlinks: true });
+        }];
+      }
     },
     ...(osxSign ? { postMake: signDiskImages } : {}),
   },

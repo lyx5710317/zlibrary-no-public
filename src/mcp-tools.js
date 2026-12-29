@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { epubPdfUnavailable } from './conversions.js';
+import { conversionTargets } from './conversion-routes.js';
 import { kindleUnavailable, kindleWriterUnavailable } from './convert-kindle.js';
 import { parsePdfPages, pdfUnavailable } from './convert-pdf.js';
 import { mcpToolsForPermissions, validMcpArguments } from './mcp-stdio.js';
@@ -58,11 +59,12 @@ function mcpJob(job) {
 }
 
 function isLibraryConversion(job) {
-  return Boolean(job?.sourceLibraryId && !job.local && ['EPUB', 'TXT', 'PDF', 'AZW3', 'PDF_PAGES'].includes(job.format));
+  return Boolean(job?.sourceLibraryId && !job.local && ['EPUB', 'TXT', 'PDF', 'AZW3', 'MOBI', 'FB2', 'PDF_PAGES'].includes(job.format));
 }
 
 async function capabilities(conversions, permissions) {
-  const { pdfAvailable, kindleAvailable, epubPdfAvailable, epubAzw3Available } = await conversions.availability();
+  const available = await conversions.availability();
+  const { pdfAvailable } = available;
   const pdfApi = permissions.pdfApiWrite && (await conversions.pdfAiPreference(pdfAvailable)).sources.api;
   return {
     application: 'ZlibraryNo',
@@ -70,11 +72,7 @@ async function capabilities(conversions, permissions) {
     permissions,
     conversion: {
       processing: '本机离线规则',
-      formats: {
-        EPUB: ['TXT', 'EPUB', ...(epubPdfAvailable ? ['PDF'] : []), ...(epubAzw3Available ? ['AZW3'] : [])],
-        TXT: ['EPUB'], FB2: ['EPUB'],
-        ...(pdfAvailable && { PDF: ['EPUB'] }), ...(kindleAvailable && { MOBI: ['EPUB'], AZW3: ['EPUB'] }),
-      },
+      formats: conversionTargets(available),
       epubLayouts: ['horizontal', 'vertical-rtl'],
       pdfPreview: Boolean(pdfAvailable),
       ...(pdfApi && { pdfApi }),

@@ -64,6 +64,8 @@ jobs:
           --platform "${{ matrix.platform }}" --arch "${{ matrix.arch }}"
           --app "${{ matrix.app }}" --installer "${{ matrix.installer }}"
           --output "out/release-evidence/${{ matrix.target }}" --smoke
+      - name: Exercise all 30 ebook conversions offline
+        run: node scripts/check-conversion-matrix.mjs "${{ matrix.binary }}"
       - name: Check bundled offline conversions
         run: node scripts/check-offline-conversion.mjs "${{ matrix.binary }}"
       - name: Check offline EPUB printing from the library and local files

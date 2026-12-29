@@ -4,7 +4,7 @@ import path from 'node:path';
 import { maxJupiterLines } from './jupiter-notes.js';
 import { reflowPdfPages } from './pdf-ai.js';
 
-export const pdfUnavailable = '缺少内置 PDF 识别组件，请检查 Windows 安装。';
+export const pdfUnavailable = '缺少内置 PDF 识别组件，请在设置的诊断页检查转换组件。';
 export const maxPdfTextBytes = 64 * 1024 * 1024;
 const maxFrame = 4 * 1024 * 1024;
 export const maxPdfPages = 3000;

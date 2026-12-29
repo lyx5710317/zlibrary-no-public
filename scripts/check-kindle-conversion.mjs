@@ -165,7 +165,7 @@ try {
     !/^(?:path|python.*|conda.*|calibre.*|.*_proxy|zlib_.*)$/i.test(key)));
   const proxy = 'http://127.0.0.1:1';
   Object.assign(env, {
-    PATH: [path.join(process.env.SystemRoot, 'System32'), process.env.SystemRoot].join(path.delimiter),
+    PATH: process.platform === 'darwin' ? '/usr/bin:/bin' : [path.join(process.env.SystemRoot, 'System32'), process.env.SystemRoot].join(path.delimiter),
     HTTP_PROXY: proxy, HTTPS_PROXY: proxy, ALL_PROXY: proxy, NO_PROXY: '127.0.0.1,localhost',
   });
 

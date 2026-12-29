@@ -19,6 +19,7 @@ import { randomUUID } from 'node:crypto';
 import { configureDownloadProxy } from './download-proxy.js';
 import { startRuntimeDiagnostics } from './runtime-diagnostics.js';
 import { QuotaRecovery, quotaRecoverySettings } from './quota-recovery.js';
+import { conversionTargets } from './conversion-routes.js';
 import { checkDirectoryWritable, checkEnvironment } from './environment-diagnostics.js';
 import { BooklistCompletions } from './booklist-completions.js';
 import { createKORecords } from './koreader.js';
@@ -504,7 +505,8 @@ export async function startLibrary({
         return failure ? json(res, failure.status, { code: failure.code }) : json(res, 200, result);
       }
       if (req.method === 'GET' && url.pathname === '/api/conversions') {
-        return json(res, 200, await conversions.snapshot({ focusJobId: url.searchParams.get('job') }));
+        const snapshot = await conversions.snapshot({ focusJobId: url.searchParams.get('job') });
+        return json(res, 200, { ...snapshot, targets: conversionTargets(snapshot) });
       }
       if (req.method === 'GET' && url.pathname === '/api/conversions/corpus-pdfs') return json(res, 200, await conversions.corpusPdfs());
       const pdfPath = /^\/api\/conversions\/pdf\/([a-f0-9-]{36})(?:\/(\d{1,4})(\.jpg)?)?$/i.exec(url.pathname);

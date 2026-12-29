@@ -64,7 +64,7 @@ test('format capability discovery is independent of the conversion journal', asy
   const service = open();
 
   const { conversion } = await callMcpTool({ name: 'get_app_capabilities' }, { conversions: service });
-  assert.deepEqual(conversion.formats.TXT, ['EPUB']);
+  assert.deepEqual(conversion.formats.TXT, ['EPUB', 'FB2']);
   await assert.rejects(service.snapshot(), /转换任务记录无法读取/u);
 });
 
@@ -268,7 +268,7 @@ test('AZW3 output is independent from the Kindle reader and preserves job histor
   assert.equal(snapshot.kindleAvailable, false);
   const mcp = { conversions: service };
   const { conversion } = await callMcpTool({ name: 'get_app_capabilities' }, mcp);
-  assert.deepEqual(conversion.formats.EPUB, ['TXT', 'EPUB', 'AZW3']);
+  assert.deepEqual(conversion.formats.EPUB, ['TXT', 'EPUB', 'AZW3', 'MOBI', 'FB2']);
   assert.equal(conversion.formats.AZW3, undefined);
   const request = { libraryId, format: 'AZW3', requestId: randomUUID() };
   await assert.rejects(service.start({ ...request, outputLayout: 'horizontal' }), /不支持/);

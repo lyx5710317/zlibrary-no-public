@@ -84,7 +84,7 @@ test('MCP has explicit opt-in and routes a typed library job through an authenti
   assert.deepEqual((await (await post(bridge, { name: 'list_download_jobs' }, auth)).json()).jobs, []);
   assert.deepEqual((await (await post(bridge, { name: 'list_calibreno_handoffs' }, auth)).json()).items, []);
   const capabilities = await (await post(bridge, { name: 'get_app_capabilities' }, auth)).json();
-  assert.deepEqual(capabilities.conversion.formats.TXT, ['EPUB']);
+  assert.deepEqual(capabilities.conversion.formats.TXT, ['EPUB', 'FB2']);
   assert.ok(!capabilities.conversion.formats.EPUB.includes('PDF'));
   assert.ok(!capabilities.conversion.formats.EPUB.includes('AZW3'));
   assert.equal(capabilities.conversion.formats.AZW3, undefined);

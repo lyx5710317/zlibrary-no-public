@@ -67,7 +67,7 @@ export const mcpTools = [
   }, ['libraryId', 'pages']),
   tool('submit_conversion', '提交本地离线转换。使用书库 ID 和输出格式，或使用已完成的 PDF 试转 ID 转换全书。', {
     libraryId: uuid, previewJobId: uuid, requestId: uuid,
-    format: { type: 'string', enum: ['EPUB', 'TXT', 'PDF', 'AZW3'] },
+    format: { type: 'string', enum: ['EPUB', 'TXT', 'PDF', 'AZW3', 'MOBI', 'FB2'] },
     outputLayout: layout, ...originalPdfOptions,
   }, [], {
     oneOf: [

@@ -34,7 +34,7 @@ const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
   !/^(?:path|python.*|calibre.*|conda.*|.*_proxy|zlib_.*)$/i.test(key)));
 const proxy = 'http://127.0.0.1:1';
 Object.assign(env, {
-  PATH: [process.env.SystemRoot, path.join(process.env.SystemRoot, 'System32')].join(path.delimiter),
+  PATH: process.platform === 'darwin' ? '/usr/bin:/bin' : [process.env.SystemRoot, path.join(process.env.SystemRoot, 'System32')].join(path.delimiter),
   HTTP_PROXY: proxy, HTTPS_PROXY: proxy, ALL_PROXY: proxy, NO_PROXY: '127.0.0.1,localhost',
 });
 let app;

@@ -5,7 +5,8 @@ import path from 'node:path';
 import { exportFileNames, writeBookExport } from './book-export.js';
 import { convertEbook, writeEpub } from './convert-ebook.js';
 import { convertEpubLayout } from './epub-layout.js';
-import { convertFb2 } from './convert-fb2.js';
+import { bookFormats, bookRoute } from './conversion-routes.js';
+import { convertFb2, convertEpubToFb2 } from './convert-fb2.js';
 import { convertEpubToAzw3, convertKindleToEpub, kindleUnavailable, kindleWorkerAvailable, kindleWriterUnavailable } from './convert-kindle.js';
 import { plannedCorpusFiles, writeCorpusExport } from './corpus-export.js';
 import { exportChapterPath, maxExportChapters } from './export-chapter-paths.js';
@@ -20,7 +21,6 @@ import { completedExportDirectory, discardStagedExport, exportLocations, hasExpo
 import { inspectLocalConversionSource } from './local-library.js';
 import { atomicJson, safeFilename } from './utils.js';
 
-const formats = new Map([['TXT', 'EPUB'], ['EPUB', 'TXT'], ['PDF', 'EPUB'], ['FB2', 'EPUB'], ['MOBI', 'EPUB'], ['AZW3', 'EPUB']]);
 const exportSources = new Set(['EPUB', 'TXT', 'FB2']);
 const kindleSources = new Set(['MOBI', 'AZW3']);
 const exportFormats = Object.keys(exportFileNames);
@@ -61,10 +61,9 @@ function isPdfPreview(job) {
 
 function supportedOutput(sourceFormat, format, outputLayout) {
   if (outputLayout !== undefined) return sourceFormat === 'EPUB' && format === 'EPUB' && pdfLayouts.has(outputLayout);
-  if (format === 'PDF' || format === 'AZW3') return sourceFormat === 'EPUB';
   if (format === 'EXPORT') return exportSources.has(sourceFormat) || sourceFormat === 'PDF';
   if (format === 'PDF_PAGE' || format === 'PDF_PAGES') return sourceFormat === 'PDF';
-  return formats.has(sourceFormat) && formats.get(sourceFormat) === format;
+  return Boolean(bookRoute(sourceFormat, format));
 }
 
 async function sourceDigest(file, signal) {
@@ -222,7 +221,7 @@ function validJob(job) {
   if (job.format === 'CORPUS') return validCorpusJob(job);
   return isId(job.sourceLibraryId)
     && supportedOutput(job.sourceFormat, job.format, job.outputLayout) && validExportFields(job) && validRerunBatch(job)
-    && (job.azw3Warnings === undefined || (job.format === 'AZW3' && job.azw3Warnings === true))
+    && (job.azw3Warnings === undefined || (kindleSources.has(job.format) && job.azw3Warnings === true))
     && (job.local === undefined || job.local === true)
     && (job.ocr === undefined || (job.sourceFormat === 'PDF' && job.ocr === true))
     && (job.ai === undefined || (job.sourceFormat === 'PDF' && isId(job.ai?.id)
@@ -235,7 +234,7 @@ function validJob(job) {
     && (job.pages === undefined || (job.sourceFormat === 'PDF' && (isPdfPreview(job) || job.format === 'PDF_PAGES')
       && validPreviewPages(job.pages) && job.resultLibraryId === undefined))
     && (job.pdfWorkspace === undefined || (job.pdfWorkspace === true && job.sourceFormat === 'PDF'
-      && job.format === 'EPUB' && job.pages === undefined))
+      && bookFormats.includes(job.format) && job.pages === undefined))
     && (job.pageCount === undefined || (job.pdfWorkspace && validPageNumber(job.pageCount)))
     && (job.resumeRequestIds === undefined || (job.pdfWorkspace && Array.isArray(job.resumeRequestIds)
       && job.resumeRequestIds.length > 0 && job.resumeRequestIds.every(isId)))
@@ -244,7 +243,7 @@ function validJob(job) {
         || (job.format === 'EPUB' && !job.pdfWorkspace && !job.pages && !job.previewJobId))))
     && (job.format === 'PDF_PAGE' ? (job.pdfJobId && validPageNumber(job.page)) : job.page === undefined)
     && (job.format !== 'PDF_PAGES' || isId(job.pdfJobId))
-    && (job.pdfTimings === undefined || (job.pdfTimings && job.sourceFormat === 'PDF' && job.format === 'EPUB'
+    && (job.pdfTimings === undefined || (job.pdfTimings && job.sourceFormat === 'PDF' && bookFormats.includes(job.format)
       && ['extractMs', 'enhanceMs', 'packageMs'].every(key => job.pdfTimings[key] === undefined
         || (Number.isSafeInteger(job.pdfTimings[key]) && job.pdfTimings[key] >= 0))))
     && (job.format !== 'EXPORT' || job.sourceFormat !== 'PDF' || isId(job.pdfJobId))
@@ -276,7 +275,7 @@ function present(job) {
     ...(pdfWorkspace && pageCount && { pdfWorkspace, pageCount }), ...(pdfJobId && { pdfJobId }), ...(page && { page }),
     ...(exportFiles && { exportFiles, exportFolder: exportLocations(job).name }),
     ...(exportRecords !== undefined && { exportRecords }),
-    ...(status === 'completed' && azw3Warnings && { warning: '部分原书排版、链接或媒体在 AZW3 中可能有变化。' }),
+    ...(status === 'completed' && azw3Warnings && { warning: '部分原书排版、链接或媒体在 ' + format + ' 中可能有变化。' }),
     ...(job.pdfTimings && { pdfTimings: job.pdfTimings }),
     ...(resultLibraryId && { resultLibraryId }), ...(error && { error }) };
 }
@@ -347,7 +346,7 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
     // Only clean up known paths in a real directory, including after an unclean shutdown.
     const directory = await lstat(files.directory).catch(() => null);
     if (!directory?.isDirectory()) return;
-    const names = files.pages ? [files.manifest, ...files.pages.map(page => pageImage(files.directory, page))] : [files.staged, files.file];
+    const names = files.pages ? [files.manifest, ...files.pages.map(page => pageImage(files.directory, page))] : [files.staged, files.file, path.join(files.directory, 'bridge.epub')];
     if (files.pages) {
       const contents = await readdir(files.directory).catch(() => []);
       for (const file of contents) {
@@ -568,7 +567,7 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
     const needle = query.normalize('NFKC').trim().toLowerCase();
     return change(current => {
       const matching = current.filter(item => item.sourceLibraryId && !item.local
-        && ['EPUB', 'TXT', 'PDF', 'AZW3', 'PDF_PAGES'].includes(item.format)
+        && [...bookFormats, 'PDF_PAGES'].includes(item.format)
         && (!status || item.status === status) && (!libraryId || item.sourceLibraryId === libraryId)
         && (!needle || item.id.startsWith(needle) || item.sourceTitle.normalize('NFKC').toLowerCase().includes(needle)));
       const page = matching.reverse().slice(offset, offset + limit).map(viewJob);
@@ -715,7 +714,7 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
     const exporting = format === 'EXPORT';
     const rebuilding = format === 'EPUB' && pdfJobId !== undefined;
     const outputFormats = exporting ? normalizeExportFormats(requestedFormats) : null;
-    if (ids.length !== 1 || !isId(ids[0]) || !isId(requestId) || !['EPUB', 'TXT', 'PDF', 'AZW3', 'EXPORT'].includes(format)
+    if (ids.length !== 1 || !isId(ids[0]) || !isId(requestId) || ![...bookFormats, 'EXPORT'].includes(format)
         || (exporting ? (!allowExports || !outputFormats || !isId(destinationId) || previewJobId !== undefined
           || [ocr, pages, layout, language, ai, aiSource, outputLayout].some(option => option !== undefined))
           : (destinationId !== undefined || requestedFormats !== undefined || (pdfJobId !== undefined && !rebuilding)))
@@ -776,7 +775,7 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
       if (parent && sourceFingerprint(source) !== parent.fingerprint) throw new Error('PDF 在试转后已变更，请重新试转。');
       const pdfOptions = pageNumbers || forceOcr || useAi || aiSource !== undefined || sourceLayout !== 'horizontal' || sourceLanguage !== 'auto';
       const kindle = kindleSources.has(source.format);
-      if (!supportedOutput(source.format, format, outputLayout) || (pdfOptions && source.format !== 'PDF')
+      if ((pageNumbers && format !== 'EPUB') || !supportedOutput(source.format, format, outputLayout) || (pdfOptions && source.format !== 'PDF')
           || (exporting && source.format === 'PDF' && !processedPdf)) {
         throw new Error('此书籍不支持所选的转换方式。');
       }
@@ -784,7 +783,7 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
       if (source.format === 'PDF' && !processedPdf && !await pdfWorkerAvailable(pdfWorkerPath)) throw new Error(pdfUnavailable);
       if (kindle && !await kindleWorkerAvailable(kindleWorkerPath)) throw new Error(kindleUnavailable);
       if (format === 'PDF' && typeof epubPdfRenderer !== 'function') throw new Error(epubPdfUnavailable);
-      if (format === 'AZW3' && !await kindleWorkerAvailable(kindleWriterPath)) throw new Error(kindleWriterUnavailable);
+      if (kindleSources.has(format) && !await kindleWorkerAvailable(kindleWriterPath)) throw new Error(kindleWriterUnavailable);
       const aiProfile = useAi ? await aiSettings?.profile() : null;
       const annotationModel = useModel ? await requireNoteModel() : null;
       if (useAi && !aiProfile) throw new Error('请先在「AI配置」中保存自定义API Key 配置。');
@@ -1493,7 +1492,9 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
       await mkdir(exporting ? files.staged : files.directory);
       ownsDirectory = true;
       try {
-        const options = { input: source.file, output: files.staged, signal, title: source.title, author: source.author, language: source.language };
+        const bridge = bookRoute(job.sourceFormat, job.format)?.length === 3
+          ? path.join(files.directory, 'bridge.epub') : null;
+        const options = { input: source.file, output: bridge || files.staged, signal, title: source.title, author: source.author, language: source.language };
         if (exporting) {
           const digest = savedPdf ? savedPdf.sourceDigest : await sourceDigest(source.file, signal);
           exportSourceDigest = digest;
@@ -1537,15 +1538,23 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
             aiSummary = result.aiSummary;
           } else ({ aiSummary, pageCount, pdfTimings } = await convertPdfWorkspace(job, source, pdfOptions));
         } else if (job.outputLayout) await convertEpubLayout({ ...options, layout: job.outputLayout });
-        else if (job.format === 'PDF') await epubPdfRenderer(options);
-        else if (job.format === 'AZW3') {
-          const result = await convertAzw3({ ...options, workerPath: kindleWriterPath });
-          azw3Warnings = result.hasWarnings;
-        }
         else if (job.sourceFormat === 'FB2') await convertFb2(options);
         else if (kindleSources.has(job.sourceFormat)) {
           await convertKindleToEpub({ ...options, format: job.sourceFormat, workerPath: kindleWorkerPath });
-        } else await convert(options);
+        } else if (job.sourceFormat === 'TXT') await convert(options);
+
+        if (!exporting && !preview && job.format !== 'EPUB') {
+          signal.throwIfAborted();
+          if (bridge) active.progress = { stage: 'encode', target: job.format };
+          const final = { ...options, input: bridge || source.file, output: files.staged };
+          if (job.format === 'PDF') await epubPdfRenderer(final);
+          else if (kindleSources.has(job.format)) {
+            const result = await convertAzw3({ ...final, workerPath: kindleWriterPath, format: job.format });
+            azw3Warnings = result.hasWarnings;
+          } else if (job.format === 'FB2') await convertEpubToFb2(final);
+          else await convert(final);
+          if (bridge) await unlink(bridge);
+        }
       } catch (error) {
         if (!exporting || !error.code) {
           message = (source.file ? error.message.replaceAll(source.file, source.filename || path.basename(source.file)) : error.message)
