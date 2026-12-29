@@ -2,6 +2,14 @@ name: Desktop validation builds
 
 on:
   workflow_dispatch:
+    inputs:
+      macos_runner:
+        description: Apple Silicon runner for the macOS build
+        type: choice
+        default: macos-15
+        options:
+          - macos-15
+          - macos-26
 
 permissions:
   contents: read
@@ -22,7 +30,7 @@ jobs:
             app: out/Z-Library-win32-x64/Z-Library.exe
             installer: out/make/inno.windows/x64/Z-Library-Setup.exe
           - target: macos-arm64
-            os: macos-15
+            os: ${{ inputs.macos_runner == 'macos-26' && 'macos-26' || 'macos-15' }}
             platform: darwin
             arch: arm64
             app: out/Z-Library-darwin-arm64/Z-Library.app
