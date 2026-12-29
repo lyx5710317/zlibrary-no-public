@@ -9,7 +9,14 @@
 - Windows x64 未签名验证包使用锁文件固定的 Inno Setup 编译器。运行 `npm ci` 和 `npm run desktop:make -- --arch=x64`，产物为 `out/make/inno.windows/x64/Z-Library-Setup.exe`。旧版 Squirrel 的签名构建流程仍独立保留。正式签名前需要另行适配自选目录安装器。
 - 在独立 Windows 验收环境中检查中文及空格路径、重装沿用路径、迁移后书库数据、MCP 启动与卸载。发布时必须验证安装后 `program/resources/app.asar` 的摘要与构建记录一致。
 
-## 当前验证版本
+## 当前预发布版本
+
+[桌面 1.1.27 和 Android 0.4.7](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.27) 的 EXE、DMG 和 APK 共用 [SHA256SUMS.txt](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.27/SHA256SUMS.txt)。公开前已逐项核对草稿附件的大小和 SHA-256。安装包大小、构建记录和升级结果统一维护在[本版发布说明](RELEASE_1.1.27.md#验收记录)。
+
+- Windows x64 沿用 1.1.26 的登记安装路径升级，书库、队列和 MCP 启动检查通过。macOS Apple Silicon 的 DMG、程序架构和隔离启动检查通过。
+- Android 的包名为 `org.zlibraryno.mobile`，版本名 `0.4.7`，版本代码 `27`，最低 API 29。验证证书与 [0.4.6 验证包](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.26/ZlibraryNo-0.4.6-android-validation.apk) 一致。索尼 XQ-BC72 和 BOOX Leaf 原位升级通过。此前的[兼容性测试](ANDROID_0.4.7_QA.md)使用版本代码 26 的开发包。
+
+### 上一版记录
 
 [桌面 1.1.26 和 Android 0.4.6](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.26) 共用一份 [SHA-256 清单](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.26/SHA256SUMS.txt)。[本版主要更新](RELEASE_1.1.26.md)
 
@@ -20,6 +27,8 @@
 | Windows x64 | 273,418,842 字节 | 检查了中文及空格路径、非空目录保护、重装沿用目录、1.1.25 升级与卸载。核对程序归档摘要、书库文件、队列、MCP 启动和离线转换。 |
 | macOS Apple Silicon | 138,459,842 字节 | 通过 GitHub 托管环境构建、DMG 检查与隔离启动测试。未在实体 Mac 手动安装。 |
 | Android 10+ | 5,549,519 字节 | 140 项单元测试通过。Lint 为 0 错误、6 警告。Android 12L 模拟器原位升级通过。手机和 BOOX 的界面验收使用独立测试包，未覆盖日常版。 |
+
+## 发布及签名
 
 发布后还需生成、校验并推送签名清单。见[应用内更新和维护者步骤](APP_UPDATES.md)。
 

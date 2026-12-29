@@ -1,6 +1,6 @@
 # ZlibraryNo 1.1.27 · Android 0.4.7
 
-预发布候选版 · [GitHub 发布页](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.27) · [上一版](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.26)
+2026 年 12 月 29 日预发布 · [GitHub 发布页](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.27) · [上一版](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.26)
 
 | 平台 | 安装包 | 安装提示 |
 | --- | --- | --- |
@@ -8,7 +8,7 @@
 | macOS Apple Silicon | [下载 DMG](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.27/ZlibraryNo-1.1.27-macos-arm64.dmg) | 先退出旧版，再将应用拖入「应用程序」。应用使用临时签名，未公证。 |
 | Android 10+ 和兼容的 BOOX | [下载 APK](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.27/ZlibraryNo-0.4.7-android-validation.apk) | 版本代码 27。若系统报告签名不一致，请保留原应用及数据。 |
 
-发布页公开后，可从上表下载安装包和同一版本的 [SHA256SUMS.txt](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.27/SHA256SUMS.txt)。请先备份重要书籍和阅读记录，核对文件摘要后再安装。
+请先备份重要书籍和阅读记录。下载后可对照本版 [SHA256SUMS.txt](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.27/SHA256SUMS.txt) 核对文件摘要，再安装。
 
 ### 这次更新
 
@@ -46,9 +46,21 @@ Back up your library before upgrading. The Windows installer is unsigned. The ma
 
 | 平台 | 安装包大小 | 验收进度 |
 | --- | ---: | --- |
-| Windows x64 | 待核对 | 待核对构建和安装升级记录 |
-| macOS Apple Silicon | 待核对 | 待核对 DMG 和启动记录 |
-| Android 10+ | 待核对 | 待核对版本代码 27 的签名和升级结果 |
+| Windows x64 | 273,423,849 字节 | 全新安装和 1.1.26 原位升级通过，设置、下载队列和原件保留，MCP 重启、离线转换及卸载通过 |
+| macOS Apple Silicon | 138,466,710 字节 | macOS 26 ARM64 构建、DMG 检查和隔离启动通过。未在实体 Mac 手动安装 |
+| Android 10+ | 5,647,975 字节 | 版本代码 27，沿用上一版验证证书。165 项单元测试通过，Lint 0 错误、6 条已有警告。两台真机原位升级通过 |
+
+桌面 512 项单元测试通过，另行复测了搜索、三种视图、下载队列、站点切换和更新界面。
+
+[双平台构建与启动测试](https://github.com/lyx5710317/zlibrary-no-public/actions/runs/52504355396) · [Windows 新装和升级](https://github.com/lyx5710317/zlibrary-no-public/actions/runs/52507432029) · [发布文件核对](https://github.com/lyx5710317/zlibrary-no-public/actions/runs/52508402553)
+
+### 版本代码 27 的复测
+
+- 索尼 XQ-BC72 从 0.4.6、BOOX Leaf 从 0.4.0 覆盖升级。首次安装时间未变，已安装 APK 与发布包的 SHA-256 一致。书库、下载、设置和版本页检查通过，期间进程保持运行，未发现应用崩溃或无响应记录。
+- Android 15 从 0.4.6 升级后，列表视图、样书及 37% 的阅读进度均保留。清理图片与搜索缓存、移出再撤销后，样书摘要和阅读进度未变。
+- 桌面传书模块通过 Wi-Fi 发送一份临时中文 TXT，BOOXDrop 返回成功，Leaf 上的文件与原件 SHA-256 一致。测试文件已清理。微信读书和 Kindle 仅检查了接收入口。
+- 两个独立客户端连接本机临时 HTTPS WebDAV 服务，合并两条书签。远端进度更新到 72% 后，客户端基于旧版本提交的 35% 被拒绝。此项未连接私人网盘或两台 Android 真机。
+- 发布包内置第 6 版签名名单，包含 7 个已核验站点和 1 个已撤销站点，两个在线来源的签名均与内置名单一致。Android 15 隔离模拟器在两处已核验站点间测试取消和确认切换。目标站点的连接检测返回 HTTP 503，实际打开网页能显示登录表单。未提交账号密码，未切换真机账号。
 
 ### 校验值
 

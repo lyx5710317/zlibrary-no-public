@@ -12,17 +12,19 @@ ZlibraryNo is an open-source ebook manager for Windows, macOS and Android. Bring
 
 ## Get the app
 
-**[Desktop 1.1.26 and Android 0.4.6](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.26)** · Pre-release
+**[Desktop 1.1.27 and Android 0.4.7](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.27)** · Pre-release · [Previous release](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.26)
 
-Windows and macOS now include English. [Switch the desktop interface to English](#switch-to-english) after installation. Android uses Chinese, with the main controls translated below.
+[Switch the desktop interface to English](#switch-to-english) after installation. Android uses Chinese, with the main controls translated below.
 
 | Platform | Download | Installation |
 | --- | --- | --- |
-| Windows x64 | [1.1.26 EXE](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.26/ZlibraryNo-1.1.26-windows-x64-setup.exe) | Close the app and any MCP clients. Choose an empty, writable folder. The installer is unsigned. |
-| macOS on Apple Silicon | [1.1.26 DMG](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.26/ZlibraryNo-1.1.26-macos-arm64.dmg) | Drag the app into Applications. The app is ad hoc signed and has not been notarized by Apple. |
-| Android 10+ and compatible BOOX readers | [0.4.6 APK](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.26/ZlibraryNo-0.4.6-android-validation.apk) | If Android reports a signature mismatch, keep your existing installation and data. |
+| Windows x64 | [1.1.27 EXE](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.27/ZlibraryNo-1.1.27-windows-x64-setup.exe) | Close the app and any MCP clients. Keep your 1.1.26 folder when upgrading. For a fresh install, choose an empty, writable folder. The installer is unsigned. |
+| macOS on Apple Silicon | [1.1.27 DMG](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.27/ZlibraryNo-1.1.27-macos-arm64.dmg) | Drag the app into Applications. The app is ad hoc signed and has not been notarized by Apple. |
+| Android 10+ and compatible BOOX readers | [0.4.7 APK](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.27/ZlibraryNo-0.4.7-android-validation.apk) | If Android reports a signature mismatch, keep your existing installation and data. |
 
-Check the downloaded file against [SHA256SUMS.txt](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.26/SHA256SUMS.txt). Back up important books and reading records before upgrading.
+Check the downloaded file against [SHA256SUMS.txt](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.27/SHA256SUMS.txt). Back up important books and reading records before upgrading.
+
+**What’s new**  Search keeps each edition visible and lets you save a result with the heart icon. Android adds reading status filters, an undo option when removing books from your library, and batch transfers to BOOXDrop. [Release notes](docs/RELEASE_1.1.27.md)
 
 **Upgrading on Windows from 1.1.25 or earlier**
 
@@ -65,6 +67,8 @@ For scanned PDFs, use **Convert files** and review individual pages in **Task hi
 
 On Android, the four bottom tabs are **搜索** (Search), **下载** (Downloads), **书库** (Library) and **设置** (Settings). In **书库 → 本机 → ＋ 导入**, choose **本地文件** for local files or **KOReader 目录** for books and reading records. Open **设置 → 关于 ZlibraryNo → 检查更新** to check for updates.
 
+In **书库 → 本机** (Library → On this device), use **筛选与排序** (Filter and sort) to find unread books or books in progress. Removing a book from the library keeps the file. Tap **撤销** (Undo) within about 6.5 seconds to put the book back. Deleting the file requires separate confirmation and cannot be undone.
+
 | Settings | Import books | BOOX reading controls |
 | :---: | :---: | :---: |
 | <img src="docs/images/readme-android-settings.png" width="224" alt="Android settings and bottom navigation"> | <img src="docs/images/readme-android-import.png" width="208" alt="Local file and KOReader folder import options in dark mode"> | <img src="docs/images/readme-boox-display.png" width="294" alt="BOOX Leaf page keys and screen refresh settings"> |
@@ -72,8 +76,9 @@ On Android, the four bottom tabs are **搜索** (Search), **下载** (Downloads)
 | Goal | How to do it |
 | --- | --- |
 | Pick books from your computer on a phone | Enable **OPDS** in **Settings → Sync**. On the same trusted network, open **书库 → OPDS** on Android and scan the QR code or enter the address. Use the sharing credentials set on the computer. [OPDS guide](docs/OPDS_ANDROID.md) |
-| Keep books and reading progress in sync | Configure **WebDAV** on both devices. Choose which books to sync and review the proposed changes. |
+| Keep books and reading progress in sync | Configure **WebDAV** on both devices. On Android you can merge bookmarks and reading status for the same file. Use a private folder because the server keeps a plain-text history. Uploading progress when the reader closes is off by default. |
 | Copy files to KOReader | Mount the device as a writable folder. In **My library**, select up to 50 books and choose **Send… → KOReader**. Identical files are skipped. Different files with the same name get separate names. |
+| Send several books from Android | In **书库 → 本机**, choose **多选 → 传书** (Select → Send). Select up to 50 books for a KOReader folder or BOOXDrop. BOOXDrop sends only the first file with each name. Use trusted Wi-Fi and check the reader before retrying if a receipt is missing. |
 | Send to Kindle | In **Settings → Send books**, enter the Kindle address and your mail provider’s SMTP settings. Add the sender to your approved list in Amazon’s personal document settings. |
 
 ## Search and manage downloads
@@ -81,9 +86,9 @@ On Android, the four bottom tabs are **搜索** (Search), **下载** (Downloads)
 Online search is optional. ZlibraryNo is an independent project with no affiliation to Z-Library. Only use material you have permission to access and download.
 
 1. On desktop, install Chrome or Edge. Open **Settings → Account → Choose site** and select a [reviewed address](https://github.com/lyx5710317/zlibraryno-sites). Use **Check connection**, then **Save account settings**. A reviewed address may still be unreachable on your network.
-2. Choose **Open sign-in browser**, sign in there, then return to the app and select **Check sign-in**.
-3. Open **Search books** to compare editions by language, format and year. For a list, open **Book lists → Paste or import → Choose TXT / CSV** and load the [English classics CSV](examples/english-classics.csv). Click **Find editions** and review the matches before queuing anything.
-4. Open **Downloads** to see progress, pause reasons and failed tasks. You can pause a single list or the whole queue. If you reach a quota, the queue keeps your remaining tasks.
+2. Choose **Open sign-in browser**, sign in there, then return to the app and select **Check sign-in**. If a site redirects you, the app asks before switching between reviewed sites. Switching this way on Android requires a fresh sign-in.
+3. Open **Search books** to browse editions in the order the source provides. Filter by language, format or year. Select the heart to save a result to **Download later**. For a list, open **Book lists → Paste or import → Choose TXT / CSV** and load the [English classics CSV](examples/english-classics.csv). Click **Find editions** and review the matches before queuing anything.
+4. Open **Downloads** to see progress, transfer speeds and estimated time remaining when available. You can pause a single list or the whole queue. If you reach a quota, the queue keeps your remaining tasks.
 
 The CSV contains book information and links. To get the exact editions pictured above, open the Project Gutenberg links and import the EPUB files. **Find editions** searches the configured site and may return other editions.
 
