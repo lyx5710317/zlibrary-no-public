@@ -16,8 +16,8 @@ assert.ok(exe, 'Supply --source or the packaged Windows executable and optionall
 const fromSource = exe === '--source';
 const executablePath = fromSource ? undefined : path.resolve(exe);
 const project = path.resolve(import.meta.dirname, '..');
-const resources = fromSource ? path.join(project, '.local', 'pdf-runtime', 'dist') : path.join(path.dirname(executablePath), 'resources');
-const worker = path.join(resources, 'pdf-ocr', 'pdf-ocr.exe');
+const resources = fromSource ? path.join(project, '.local', 'pdf-runtime', 'dist') : process.platform === 'darwin' ? path.resolve(executablePath, '../../Resources') : path.join(path.dirname(executablePath), 'resources');
+const worker = path.join(resources, 'pdf-ocr', process.platform === 'darwin' ? 'pdf-ocr' : 'pdf-ocr.exe');
 const temp = await realpath(tmpdir());
 const profile = await mkdtemp(path.join(temp, 'EPUB 到 PDF '));
 const live = path.join(profile, 'live');

@@ -113,22 +113,26 @@ function prepareProfile() {
   }
 }
 
+function supportsBundledConversion() {
+  return (process.platform === 'win32' && process.arch === 'x64') || (process.platform === 'darwin' && process.arch === 'arm64');
+}
+
 function bundledPdfWorker() {
-  if (process.platform !== 'win32') return undefined;
+  if (!supportsBundledConversion()) return undefined;
   const resources = app.isPackaged ? process.resourcesPath : path.join(app.getAppPath(), '.local', 'pdf-runtime', 'dist');
-  return path.join(resources, 'pdf-ocr', 'pdf-ocr.exe');
+  return path.join(resources, 'pdf-ocr', process.platform === 'darwin' ? 'pdf-ocr' : 'pdf-ocr.exe');
 }
 
 function bundledKindleWorker() {
-  if (process.platform !== 'win32' || process.arch !== 'x64') return undefined;
+  if (!supportsBundledConversion()) return undefined;
   const resources = app.isPackaged ? process.resourcesPath : path.join(app.getAppPath(), '.local', 'kindle-runtime', 'dist');
-  return path.join(resources, 'kindle-runtime', 'mobitool.exe');
+  return path.join(resources, 'kindle-runtime', process.platform === 'darwin' ? 'mobitool' : 'mobitool.exe');
 }
 
 function bundledKindleWriter() {
-  if (process.platform !== 'win32' || process.arch !== 'x64') return undefined;
+  if (!supportsBundledConversion()) return undefined;
   const resources = app.isPackaged ? process.resourcesPath : path.join(app.getAppPath(), '.local', 'epub3-kindle-runtime', 'dist');
-  return path.join(resources, 'epub3-kindle', 'epub3-kindle.exe');
+  return path.join(resources, 'epub3-kindle', process.platform === 'darwin' ? 'epub3-kindle' : 'epub3-kindle.exe');
 }
 
 function bundledLocalModelRuntime() {

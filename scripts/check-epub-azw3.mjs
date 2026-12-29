@@ -247,7 +247,7 @@ try {
     const library = path.join(live, 'local-library.json');
     await writeFile(library, JSON.stringify({ version: 1, entries: [libraryBook] }));
     const executablePath = path.resolve(executable);
-    const worker = path.join(path.dirname(executablePath), 'resources', 'kindle-runtime', 'mobitool.exe');
+    const worker = process.platform === 'darwin' ? path.resolve(executablePath, '../../Resources/kindle-runtime/mobitool') : path.join(path.dirname(executablePath), 'resources', 'kindle-runtime', 'mobitool.exe');
     async function launch() {
       app = await electron.launch({ executablePath, env, args: [
         '--user-data-dir=' + profile, '--disable-background-networking', '--proxy-server=' + proxy,

@@ -151,19 +151,20 @@ module.exports = {
       }
     },
     async generateAssets(configuration, target, arch) {
-      if (target !== 'win32') return;
-      if (process.platform !== 'win32' || arch !== 'x64') throw new Error('Bundled PDF OCR requires a Windows build host and an x64 Windows target.');
+      if (!['win32', 'darwin'].includes(target)) return;
+      const mac = target === 'darwin';
+      if (process.platform !== target || arch !== (mac ? 'arm64' : 'x64')) throw new Error('Conversion tools require a native Windows x64 or Apple Silicon build host.');
       const interpreter = process.env.ZLIB_PDF_BUILD_PYTHON;
       const script = path.resolve(__dirname, '..', 'scripts', 'build-pdf-runtime.py');
       try {
-        await promisify(execFile)(interpreter || 'py', interpreter ? [script] : ['-3.11', script],
+        await promisify(execFile)(interpreter || (mac ? 'python3.11' : 'py'), interpreter || mac ? [script] : ['-3.11', script],
           { windowsHide: true, timeout: 1_200_000, maxBuffer: 8 * 1024 * 1024 });
       } catch (error) {
         throw new Error(`Could not build bundled PDF OCR. Verify that 64-bit Python 3.11 is available to the builder.\n${error.stderr || error.message}`, { cause: error });
       }
       const modelBuild = path.resolve(__dirname, '..', 'scripts', 'build-llama-runtime.mjs');
       try {
-        await promisify(execFile)(process.execPath, [modelBuild], { windowsHide: true, timeout: 540_000 });
+        if (!mac) await promisify(execFile)(process.execPath, [modelBuild], { windowsHide: true, timeout: 540_000 });
       } catch (error) {
         throw new Error(`Could not bundle the Windows llama.cpp runtime.\n${error.stderr || error.message}`, { cause: error });
       }
@@ -171,15 +172,15 @@ module.exports = {
       try {
         await promisify(execFile)(process.execPath, [kindleBuild], { windowsHide: true, timeout: 960_000 });
       } catch (error) {
-        throw new Error(`Could not build the Windows MOBI and AZW3 runtime.\n${error.stderr || error.message}`, { cause: error });
+        throw new Error(`Could not build the bundled MOBI and AZW3 runtime.\n${error.stderr || error.message}`, { cause: error });
       }
       const kindleWriterBuild = path.resolve(__dirname, '..', 'scripts', 'build-epub3-kindle-runtime.mjs');
       try {
         await promisify(execFile)(process.execPath, [kindleWriterBuild], { windowsHide: true, timeout: 120_000 });
       } catch (error) {
-        throw new Error(`Could not bundle the Windows EPUB to AZW3 runtime.\n${error.stderr || error.message}`, { cause: error });
+        throw new Error(`Could not bundle the desktop EPUB to AZW3 runtime.\n${error.stderr || error.message}`, { cause: error });
       }
-      configuration.packagerConfig.extraResource = [bundledSkills, pdfRuntime, llamaRuntime, kindleRuntime, kindleWriterRuntime, windowsIcon];
+      configuration.packagerConfig.extraResource = [bundledSkills, pdfRuntime, kindleRuntime, kindleWriterRuntime, ...(mac ? [] : [llamaRuntime, windowsIcon])];
     },
     ...(osxSign ? { postMake: signDiskImages } : {}),
   },
