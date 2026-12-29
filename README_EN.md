@@ -12,15 +12,21 @@ ZlibraryNo is an open-source ebook manager for Windows, macOS and Android. Bring
 
 ## Get the app
 
-**Want the English interface?** The screenshots show the desktop development build. [Run it from source](#run-from-source) and [switch to English](#switch-to-english). The [desktop 1.1.25 and Android 0.4.5 installers](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.25) below have a Chinese interface.
+**[Desktop 1.1.26 and Android 0.4.6](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.26)** · Pre-release
+
+Windows and macOS now include English. [Switch the desktop interface to English](#switch-to-english) after installation. Android uses Chinese, with the main controls translated below.
 
 | Platform | Download | Installation |
 | --- | --- | --- |
-| Windows x64 | [1.1.25 EXE](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.25/ZlibraryNo-1.1.25-windows-x64-setup.exe) | Close the app and any connected MCP clients first. The installer is unsigned. |
-| macOS on Apple Silicon | [1.1.25 DMG](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.25/ZlibraryNo-1.1.25-macos-arm64.dmg) | Drag the app into Applications. The app is ad hoc signed and has not been notarized by Apple. |
-| Android 10+ and compatible BOOX readers | [0.4.5 APK](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.25/ZlibraryNo-0.4.5-android-validation.apk) | If Android reports a signature mismatch, keep your existing installation and data. |
+| Windows x64 | [1.1.26 EXE](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.26/ZlibraryNo-1.1.26-windows-x64-setup.exe) | Close the app and any MCP clients. Choose an empty, writable folder. The installer is unsigned. |
+| macOS on Apple Silicon | [1.1.26 DMG](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.26/ZlibraryNo-1.1.26-macos-arm64.dmg) | Drag the app into Applications. The app is ad hoc signed and has not been notarized by Apple. |
+| Android 10+ and compatible BOOX readers | [0.4.6 APK](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.26/ZlibraryNo-0.4.6-android-validation.apk) | If Android reports a signature mismatch, keep your existing installation and data. |
 
-Check the downloaded file against [SHA256SUMS.txt](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.25/SHA256SUMS.txt). Back up important books and reading records before upgrading.
+Check the downloaded file against [SHA256SUMS.txt](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.26/SHA256SUMS.txt). Back up important books and reading records before upgrading.
+
+**Upgrading on Windows from 1.1.25 or earlier**
+
+Choose a new folder for ZlibraryNo. The new installer keeps your previous app in place and reuses your library and settings. After checking your books and preferences, you can uninstall the old **Z-Library** entry. Keep **ZlibraryNo**. Your download folder is independent of the installation folder.
 
 ### Switch to English
 
@@ -57,6 +63,12 @@ For scanned PDFs, use **Convert files** and review individual pages in **Task hi
 
 ## Read on another device
 
+On Android, the four bottom tabs are **搜索** (Search), **下载** (Downloads), **书库** (Library) and **设置** (Settings). In **书库 → 本机 → ＋ 导入**, choose **本地文件** for local files or **KOReader 目录** for books and reading records. Open **设置 → 关于 ZlibraryNo → 检查更新** to check for updates.
+
+| Settings | Import books | BOOX reading controls |
+| :---: | :---: | :---: |
+| <img src="docs/images/readme-android-settings.png" width="224" alt="Android settings and bottom navigation"> | <img src="docs/images/readme-android-import.png" width="208" alt="Local file and KOReader folder import options in dark mode"> | <img src="docs/images/readme-boox-display.png" width="294" alt="BOOX Leaf page keys and screen refresh settings"> |
+
 | Goal | How to do it |
 | --- | --- |
 | Pick books from your computer on a phone | Enable **OPDS** in **Settings → Sync**. On the same trusted network, open **书库 → OPDS** on Android and scan the QR code or enter the address. Use the sharing credentials set on the computer. [OPDS guide](docs/OPDS_ANDROID.md) |
@@ -85,7 +97,7 @@ The desktop app keeps its library index, settings and browser session in the sys
 
 ## Run from source
 
-Use Node.js 24 and npm 10.9 or later. In a checkout that includes the English interface, run these commands from the project root.
+Use Node.js 24 and npm 10.9 or later. Run these commands from the project root.
 
 ```sh
 npm ci

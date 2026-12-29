@@ -1,6 +1,6 @@
 # GitHub 发布指南
 
-## Windows 自选安装目录（1.1.26 本地验证版）
+## Windows 自选安装目录（1.1.26 起）
 
 在「选择安装位置」页点击「浏览」，也可以直接输入 `D:\Apps\ZlibraryNo`。请选择本机可写的空文件夹。安装程序只为当前用户安装，默认使用 `%LOCALAPPDATA%\Programs\ZlibraryNo`。程序目录与书库、浏览器会话、模型、缓存及下载目录分开。要更改电子书保存位置，请另行调整应用里的下载目录。
 
@@ -11,15 +11,15 @@
 
 ## 当前验证版本
 
-[桌面 1.1.25 和 Android 0.4.5](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.25) 共用一份 [SHA-256 清单](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.25/SHA256SUMS.txt)。[本版主要更新](RELEASE_1.1.25.md)
+[桌面 1.1.26 和 Android 0.4.6](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.26) 共用一份 [SHA-256 清单](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.26/SHA256SUMS.txt)。[本版主要更新](RELEASE_1.1.26.md)
 
-[构建提交 05b5baf](https://github.com/lyx5710317/zlibrary-no-public/commit/05b5baf5517b658b7eefffdb1c9b3674276fb035) · [双平台构建与启动测试](https://github.com/lyx5710317/zlibrary-no-public/actions/runs/52278064240) · [Windows 安装与升级](https://github.com/lyx5710317/zlibrary-no-public/actions/runs/52280783169) · [附件校验](https://github.com/lyx5710317/zlibrary-no-public/actions/runs/52281737825)
+[构建提交 c0184dc](https://github.com/lyx5710317/zlibrary-no-public/commit/c0184dc10c73cdeafbb4b46720eea6dc5d7fb77a) · [双平台构建与启动测试](https://github.com/lyx5710317/zlibrary-no-public/actions/runs/52449350141) · [Windows 安装与升级](https://github.com/lyx5710317/zlibrary-no-public/actions/runs/52450320167) · [附件校验](https://github.com/lyx5710317/zlibrary-no-public/actions/runs/52450967887)
 
 | 平台 | 安装包大小 | 验收结果 |
 | --- | ---: | --- |
-| Windows x64 | 299,321,856 字节 | 同一安装包通过全新安装、从 1.1.21 升级和卸载测试。通过离线转换、EPUB 打印、Kindle 格式转换及 AI 配置与 Agent 工作流检查。 |
-| macOS Apple Silicon | 139,721,195 字节 | 通过构建、DMG 检查和隔离环境启动测试。未进行实体 Mac 手动安装验收。 |
-| Android 10+ | 5,543,695 字节 | 133 项单元测试通过。Lint 为 0 个错误、12 个警告。使用 Android 12L 模拟器验证升级，未在手机或 BOOX 真机覆盖安装。 |
+| Windows x64 | 273,418,842 字节 | 检查了中文及空格路径、非空目录保护、重装沿用目录、1.1.25 升级与卸载。核对程序归档摘要、书库文件、队列、MCP 启动和离线转换。 |
+| macOS Apple Silicon | 138,459,842 字节 | 通过 GitHub 托管环境构建、DMG 检查与隔离启动测试。未在实体 Mac 手动安装。 |
+| Android 10+ | 5,549,519 字节 | 140 项单元测试通过。Lint 为 0 错误、6 警告。Android 12L 模拟器原位升级通过。手机和 BOOX 的界面验收使用独立测试包，未覆盖日常版。 |
 
 发布后还需生成、校验并推送签名清单。见[应用内更新和维护者步骤](APP_UPDATES.md)。
 
@@ -111,6 +111,8 @@ Windows 和 macOS 以根目录 `package.json` 中的版本号构建发布包，�
 | macOS Apple Silicon | `npm run desktop:make -- --arch=arm64` | `.dmg` |
 
 「Desktop validation builds」由维护者从 Actions 手动触发，验证打包应用、版本与目标架构，并在 Windows 构建中回归检查离线转换。安装包、`SHA256SUMS.txt` 和机器可读的验收记录作为 Actions 产物保存。要检查正式签名构建，使用 `scripts/check-desktop-artifacts.mjs` 的 `--require-signed`。该模式要求 Windows 信任签名，以及 macOS 签名和公证验证通过。
+
+Apple Silicon 构建默认选用 `macos-15`。如果 GitHub 因机器不足取消任务，重新运行工作流时可将 `macos_runner` 选为 `macos-26`。切换后使用新构建的运行编号完成 Windows 安装验收和附件校验，避免混用两次构建的文件。
 
 macOS 验证构建对整个 `.app` 使用临时签名。验收从 DMG 复制应用后执行 `codesign --verify --deep --strict`，验证用 DMG 可以保持未签名。
 
