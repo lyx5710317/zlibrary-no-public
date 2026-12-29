@@ -4,6 +4,7 @@ import kotlinx.coroutines.runBlocking
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
 import org.json.JSONObject
+import org.json.JSONArray
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -48,6 +49,7 @@ class DavUploadTest {
             return data
         }
         override suspend fun getKORecords(relative: String) = files[relative] ?: throw DavMissing()
+        override suspend fun getReadingExtras(relative: String) = files[relative] ?: throw DavMissing()
         override suspend fun getProgress(relative: String) = files[relative] ?: throw DavMissing()
         override suspend fun matches(relative: String, payload: DavPayload) = files[relative]?.sha()?.equals(payload.sha)
         override suspend fun create(relative: String, payload: DavPayload, report: DavReport): Boolean {
@@ -65,6 +67,42 @@ class DavUploadTest {
             writes++
             return true
         }
+    }
+
+    @Test fun readingExtrasReuseUnchangedVersionsAndNeverOverwriteRaces() = runBlocking {
+        val disk = Disk()
+        val folder = ".zlibraryno/reader/history/"
+        val local = JSONArray(listOf("one"))
+        disk.mergeExtras("history", local, ::mergeHistory)
+        val first = requireNotNull(disk.files[folder + "000000000001.json"])
+        assertEquals(local.toString(), disk.mergeExtras("history", JSONArray(), ::mergeHistory).toString())
+        assertEquals(1, disk.writes)
+        val next = JSONArray(listOf("two"))
+        disk.race = true
+        val competing = JSONObject(first.decodeToString()).put("revision", 2)
+            .put("items", JSONArray(listOf("three"))).toString().toByteArray()
+        disk.racePayload = competing
+        val conflict = runCatching { disk.mergeExtras("history", next, ::mergeHistory) }.exceptionOrNull()
+        assertTrue(conflict is Problem)
+        assertArrayEquals(competing, disk.files[folder + "000000000002.json"])
+        val merged = disk.mergeExtras("history", next, ::mergeHistory)
+        assertEquals(listOf("two", "three"), List(merged.length()) { merged.getString(it) })
+        assertTrue(folder + "000000000003.json" in disk.files)
+        assertArrayEquals(first, disk.files[folder + "000000000001.json"])
+        assertEquals(2, disk.writes)
+    }
+
+    @Test fun readingExtrasRejectForeignCorruptAndOversizeRevisionsWithoutWriting() = runBlocking {
+        val disk = Disk()
+        val folder = ".zlibraryno/reader/history"
+        disk.ensureFolder(folder)
+        val foreign = JSONObject().put("version", 1).put("revision", 1).put("key", "later").put("items", JSONArray())
+        for (bytes in listOf(foreign.toString().toByteArray(), byteArrayOf(0), ByteArray(extrasLimit + 1))) {
+            disk.files["$folder/000000000001.json"] = bytes
+            assertTrue(runCatching { disk.mergeExtras("history", JSONArray().put("new"), ::mergeHistory) }.isFailure)
+            assertEquals(0, disk.writes)
+        }
+        assertTrue(runCatching { disk.mergeExtras("../later", JSONArray(), ::mergeHistory) }.isFailure)
     }
 
     @Test fun supplementDesktopBookOnlySnapshotWithoutUploadingTheOriginalAgain() = runBlocking {

@@ -1,6 +1,6 @@
 // Playwright routes the first request in a redirect chain. CDP also pauses the
 // destination request, before Chromium sends it to that destination.
-export async function createSiteNavigation(context, canNavigate) {
+export async function createSiteNavigation(context, canNavigate, onBlocked) {
   const admitted = new WeakSet();
   const sessions = new WeakMap();
   const blocked = new WeakSet();
@@ -28,6 +28,7 @@ export async function createSiteNavigation(context, canNavigate) {
           void session.send(allowed ? 'Fetch.continueRequest' : 'Fetch.failRequest', {
             requestId, ...(allowed ? {} : { errorReason: 'BlockedByClient' }),
           }).catch(() => {});
+          if (!allowed) onBlocked?.(request.method === 'GET' ? request.url : null);
         });
         await session.send('Network.setBypassServiceWorker', { bypass: true });
         await session.send('Fetch.enable', { patterns: [{ resourceType: 'Document' }] });

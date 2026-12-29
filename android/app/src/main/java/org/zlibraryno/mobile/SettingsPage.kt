@@ -83,8 +83,8 @@ private fun AddressPicker(value: String, model: LibraryModel, setValue: (String)
                             if (i == 0) "推荐" else null).joinToString(" · ")
                         if (info.isNotEmpty()) Text(info, color = palette.primary, style = MaterialTheme.typography.bodySmall)
                         model.siteResults[url]?.let { result ->
-                            Text(result, style = MaterialTheme.typography.bodySmall,
-                                color = if (result == "连接正常") success else palette.onSurface)
+                            Text(result.label, style = MaterialTheme.typography.bodySmall,
+                                color = if (result.status == "连接正常" && result.target == null) success else palette.onSurface)
                         }
                     }
                 }, onClick = { expanded = false; setValue(url) })
@@ -175,9 +175,12 @@ internal fun NetworkSettings(model: LibraryModel) {
     val active = model.registry?.check(model.site) == SiteState.VERIFIED
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Notice("网络连接", if (active) model.network else "请先保存已核验的站点") {
+        Notice("网络连接", if (active) model.networkProbe?.label ?: model.network else "请先保存已核验的站点") {
             OutlinedButton(onClick = model::testNetwork, enabled = active && model.network != "检测中…") {
                 Text("检查连接")
+            }
+            if (active) model.networkProbe?.mirror?.let { offer ->
+                TextButton({ model.suggestMirror(offer) }) { Text("切换站点") }
             }
         }
         BrowserOptions(model, active)
@@ -259,7 +262,11 @@ internal fun AccountSettings(model: LibraryModel, onDraft: (Boolean) -> Unit) {
                     TextButton({ draft = model.site }) { Text("取消修改") }
                 }
             } else if (active) {
-                Muted("可选择已核验站点，或输入其他地址申请核验。")
+                val result = model.siteResults[model.site]
+                if (result?.mirror != null) {
+                    Muted(result.label)
+                    TextButton({ model.suggestMirror(result.mirror) }) { Text("切换站点") }
+                } else Muted("可选择已核验站点，或输入其他地址申请核验。")
             }
         }
         SiteManagement(model)
@@ -406,7 +413,10 @@ fun LoginPage(model: LibraryModel) {
             // Keep the Compose host intact when Android invalidates just its WebView child.
             val host = FrameLayout(context)
             val client = object : SiteClient(model.app, site, {
-                if (it is WebProblem) {
+                if (it is MirrorProblem && model.login && model.site == site) {
+                    failure = it.hint
+                    model.suggestMirror(it.offer)
+                } else if (it is WebProblem) {
                     web = null
                     failure = it.hint
                 } else message = it.hint

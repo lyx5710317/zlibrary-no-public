@@ -81,13 +81,25 @@ fun TransferPage(model: LibraryModel, rows: List<Entry>, progress: Progress?, do
     SectionTabs(listOf("下载任务", "传书记录"), if (history) 1 else 0) { model.sharing.history = it == 1 }
     if (history) {
         androidx.activity.compose.BackHandler { model.sharing.history = false }
-        ShareHistory(model.sharing)
+        ShareHistory(model.sharing, rows)
         return
     }
     val current = model.preparing
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val filter = model.downloadFilter
-    val jobs = remember(rows, current) { rows.filter { it.book.url.isNotBlank() && it.book.id != current?.id } }
+    val jobs = remember(rows, current, model.archiveBefore) {
+        rows.filter { it.book.url.isNotBlank() && it.book.id != current?.id &&
+            (it.status != Status.SAVED || (it.downloaded ?: it.added) > model.archiveBefore) }
+    }
+    val failed = remember(jobs) { jobs.filter(Entry::canClearFailure) }
+    var confirm by remember { mutableStateOf<List<Entry>?>(null) }
+    confirm?.let { snapshot ->
+        AlertDialog({ confirm = null }, title = { Text("移除 " + snapshot.size + " 条失败记录？") },
+            text = { Text("已暂停的任务、需确认额度的记录、书库和原文件都会保留。") },
+            confirmButton = { TextButton({ confirm = null; model.clearFailed(snapshot) }) { Text("移除记录") } },
+            dismissButton = { TextButton({ confirm = null }) { Text("取消") } })
+    }
     val visible = remember(jobs, filter) { jobs.filter { filter.matches(it.status) } }
     val preparing = current?.takeIf { filter.matches(Status.WAITING) }
     val cloudRetries = remember(visible) { visible.filter(Entry::canRetryCloud) }
@@ -95,7 +107,7 @@ fun TransferPage(model: LibraryModel, rows: List<Entry>, progress: Progress?, do
     val blocked = if (cloudRetries.isNotEmpty()) cloudBlock(model) else null
     val cloudActive = visible.count { it.book.cloud && DownloadFilter.ACTIVE.matches(it.status) }
     val waiting = remember(visible) { visible.filter { it.book.cloud && it.status == Status.WAITING }.map { it.book.id } }
-    if (filter != DownloadFilter.ALL || jobs.any { it.status != Status.SAVED } || current != null) {
+    if (filter != DownloadFilter.ALL || jobs.isNotEmpty() || current != null || model.archiveBefore > 0) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             DownloadFilter.entries.forEach { choice ->
@@ -105,6 +117,11 @@ fun TransferPage(model: LibraryModel, rows: List<Entry>, progress: Progress?, do
                     FilterChip(selected = choice == filter, onClick = { model.filterDownloads(choice) },
                         label = { Text(choice.label + " " + count, fontSize = 13.sp) })
             }
+            if (jobs.any { it.status == Status.SAVED }) TextButton({ model.archiveFinished(System.currentTimeMillis()) }) {
+                Text("隐藏已完成")
+            }
+            if (model.archiveBefore > 0) TextButton({ model.archiveFinished(0) }) { Text("恢复已隐藏记录") }
+            if (failed.isNotEmpty()) TextButton({ confirm = failed }) { Text("移除失败记录") }
         }
     }
     LazyColumn(Modifier.fillMaxSize(), state = model.downloadsList, contentPadding = PaddingValues(16.dp, 2.dp, 16.dp, 20.dp)) {
@@ -161,7 +178,9 @@ fun TransferPage(model: LibraryModel, rows: List<Entry>, progress: Progress?, do
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Cover(book, Modifier.width(46.dp).aspectRatio(5f / 7f))
-                    Column(Modifier.weight(1f).padding(start = 12.dp, end = 4.dp)) {
+                    val details = if (row.status == Status.SAVED)
+                        Modifier.clickable(onClickLabel = "查看详情") { model.selected = book } else Modifier
+                    Column(Modifier.weight(1f).then(details).padding(start = 12.dp, end = 4.dp)) {
                         Text(book.title, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold,
                             maxLines = 2, overflow = TextOverflow.Ellipsis)
                         val source = if (book.cloud) " · 网盘" else if (book.opds) " · OPDS" else ""
@@ -170,7 +189,10 @@ fun TransferPage(model: LibraryModel, rows: List<Entry>, progress: Progress?, do
                             lineHeight = 17.sp, color = palette.onSurfaceVariant)
                     }
                     if (row.status == Status.SAVED) {
-                        TextButton(onClick = { model.selected = book }, contentPadding = PaddingValues(4.dp)) { Text("详情") }
+                        TextButton(onClick = {
+                            if (model.preferText(row)) model.readingBook = ReadingSession(row, fromShelf = true)
+                            else scope.launch { openBook(context, row, model) }
+                        }, contentPadding = PaddingValues(4.dp)) { Text("阅读") }
                         TextButton(onClick = { model.sharing.show(row) }, contentPadding = PaddingValues(4.dp)) { Text("传书") }
                     }
                 }
@@ -185,6 +207,14 @@ fun TransferPage(model: LibraryModel, rows: List<Entry>, progress: Progress?, do
                         Muted(if (progress.bytes > 0) "已接收 ${Formatter.formatFileSize(context, progress.bytes)}" else "正在连接…")
                     }
                 }
+                if (progress?.id == book.id && progress.speed > 0 && progress.bytes != progress.total) {
+                    val left = progress.secondsLeft
+                    Muted(Formatter.formatFileSize(context, progress.speed) + "/秒" + when {
+                        left == null -> ""
+                        left < 60 -> " · 约剩 " + left + " 秒"
+                        else -> " · 约剩 " + ((left - 1) / 60 + 1) + " 分钟"
+                    })
+                }
                 if (row.status != Status.NETWORK_PAUSED && row.error.isNotBlank())
                     Text(row.error, fontSize = 14.sp,
                         color = if (row.status == Status.PAUSED) palette.onSurfaceVariant else palette.error)
@@ -194,13 +224,14 @@ fun TransferPage(model: LibraryModel, rows: List<Entry>, progress: Progress?, do
                         Status.RUNNING, Status.WAITING -> TextButton(onClick = { model.app.cancel(book.id) }) { Text("取消") }
                         else -> {
                             val viaPage = row.needsRetryConfirmation()
-                            FilledTonalButton(onClick = { download(book) },
+                            val oldSource = !book.cloud && !book.opds && !book.sample && originOf(book.url) != model.site
+                            FilledTonalButton(onClick = { if (oldSource) model.findAgain(book) else download(book) },
                                 enabled = when {
                                     book.cloud -> !model.cloud.busy && blocked == null
                                     book.opds -> !model.opds.queueing
                                     else -> current == null
                                 }) {
-                                Text(if (viaPage) "网页重试" else if ((book.cloud || book.opds) &&
+                                Text(if (oldSource) "按书名重新查找" else if (viaPage) "网页重试" else if ((book.cloud || book.opds) &&
                                     (row.status == Status.PAUSED || row.status == Status.NETWORK_PAUSED)) "继续" else "重试")
                             }
                             if (book.opds) TextButton({ model.settingsPage = SettingsSection.OPDS }) { Text("OPDS 设置") }
@@ -246,7 +277,27 @@ fun BookSheet(model: LibraryModel, book: Book, rows: List<Entry>, download: (Boo
                 }
             }
             if (book.sample) Muted("离线样书 · 仅含原文节选")
+            if (!book.sample && !book.opds && !book.cloud && book.laterCopy() != null) {
+                TextButton({ model.message(model.later.toggle(book)) }) {
+                    Text(if (book.id in model.later.books) "取消收藏" else "收藏到稍后下载")
+                }
+            }
             if (row?.status == Status.SAVED) {
+                row.bookDigest?.let { digest ->
+                    var menu by remember(digest) { mutableStateOf(false) }
+                    val status = remember(row, model.reading.revision) { model.reading.state(row) }
+                    Box {
+                        TextButton({ menu = true }) {
+                            Text("阅读状态 · " + status.label + if (model.reading.override(digest) == null) "（自动）" else "（手动）")
+                        }
+                        DropdownMenu(menu, { menu = false }) {
+                            ReadingState.entries.forEach { state ->
+                                DropdownMenuItem(text = { Text(if (state == ReadingState.ALL) "跟随阅读进度" else state.label) },
+                                    onClick = { model.reading.mark(digest, state.takeUnless { it == ReadingState.ALL }); menu = false })
+                            }
+                        }
+                    }
+                }
                 SavedBookActions(model, row, dismiss = { model.selected = null }, relink = relink)
             } else if (row?.status == Status.RUNNING || row?.status == Status.WAITING) {
                 Button(onClick = model::visitDownloads) { Text("查看进度") }

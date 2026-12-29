@@ -202,9 +202,26 @@ try {
         'Passed returning from the settings tab to the previous shelf'
     }
     foreach ($font in '1.3','2.0','1.0') {
+        $checkBooks = $font -eq '2.0' -and [version]$version -ge [version]'0.4.6'
+        if ($checkBooks) { Invoke-TestTap '列表' }
         [void](Invoke-TestShell "settings put system font_scale $font")
         Start-Sleep -Milliseconds 950
         [void](Assert-TestView '网格')
+        if ($checkBooks) {
+            # A visible switcher alone can hide a zero-height book list on short screens.
+            $portrait = @(Assert-TestView '打开')
+            [void](Invoke-TestShell 'settings put system user_rotation 1')
+            Start-Sleep -Milliseconds 1100
+            $landscape = @(Get-TestLabels 1)
+            if ('打开' -notin $landscape.Label -or
+                ('桃花源记' -in $portrait.Label -and '桃花源记' -notin $landscape.Label)) {
+                throw 'Shelf entries disappeared in landscape with font scale 2.0'
+            }
+            [void](Invoke-TestShell 'settings put system user_rotation 0')
+            Start-Sleep -Milliseconds 1100
+            Invoke-TestTap '封面'
+            'Passed shelf content check in large-type landscape'
+        }
     }
     [void](Invoke-TestShell "am send-trim-memory $package RUNNING_CRITICAL")
     foreach ($n in 1..5) {

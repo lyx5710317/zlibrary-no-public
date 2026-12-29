@@ -46,9 +46,35 @@ internal fun LibraryModel.preferText(row: Entry): Boolean {
     return row.resumeInTextReader(reading.lastReader(digest), reading.load(digest), paper)
 }
 
+enum class ReadingState(val label: String) {
+    ALL("全部"), NEW("未读"), STARTED("阅读中"), DONE("已读")
+}
+
+internal fun readingState(opened: Long?, percent: Int?, manual: ReadingState? = null) = when {
+    manual != null && manual != ReadingState.ALL -> manual
+    percent == 100 -> ReadingState.DONE
+    opened != null || (percent ?: 0) > 0 -> ReadingState.STARTED
+    else -> ReadingState.NEW
+}
+
 internal class ReadingHistory(context: Context) {
     private val prefs = context.getSharedPreferences("reading", Context.MODE_PRIVATE)
     private val lastSaved = mutableStateOf<Pair<String, ReadingPoint>?>(null)
+    private val changes = mutableStateOf(0)
+    val revision get() = changes.value
+    fun override(digest: String): ReadingState? {
+        val value = prefs.getString("state-$digest", null) ?: return null
+        return ReadingState.entries.firstOrNull { it.name == value && it != ReadingState.ALL }
+    }
+    fun state(entry: Entry): ReadingState {
+        val digest = entry.bookDigest ?: return readingState(entry.opened, null)
+        return readingState(entry.opened, load(digest)?.percent, override(digest))
+    }
+    fun mark(digest: String, state: ReadingState?) {
+        require(davHash.matches(digest))
+        prefs.edit { putString("state-$digest", state?.name) }
+        changes.value++
+    }
     fun load(digest: String): ReadingPoint? {
         lastSaved.value?.takeIf { it.first == digest }?.let { return it.second }
         return prefs.getString(digest, null)?.let {
@@ -59,6 +85,7 @@ internal class ReadingHistory(context: Context) {
         require(davHash.matches(digest))
         prefs.edit { putString(digest, point.json().toString()) }
         lastSaved.value = digest to point
+        changes.value++
     }
 
     // Reader choice is local to this device. Older versions only recorded text positions.

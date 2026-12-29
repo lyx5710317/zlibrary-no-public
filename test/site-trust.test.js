@@ -90,6 +90,94 @@ test('connection checks contact only signed origins, omit credentials and stop o
   }
 });
 
+test('mirror detection keeps only the signed target root, checks it anonymously and stops after one hop', async t => {
+  const from = 'https://a.example.org', target = 'https://b.example.org';
+  const fixture = siteTrustFixture(from);
+  const entries = [[from, 'verified'], [target, 'verified'], ['https://off.example', 'paused'], ['https://gone.example', 'revoked']];
+  const calls = [];
+  let location = '//B.example.org:443/login?token=secret#private', loop = false, update = false, failed = false;
+  const trust = await createSiteTrust({ ...fixture, dataDir: await dataDirectory(t), bootstrap: fixture.registry({ entries }),
+    fetchRegistry: async () => new Response(fixture.registry({ version: 2, entries })),
+    fetchSite: async (url, options) => {
+      calls.push([url, options.method, options.credentials, options.redirect]);
+      if (url === from) return new Response(null, { status: 302, headers: { location } });
+      if (failed) throw Object.assign(new Error('secret'), { code: 'CERT_HAS_EXPIRED' });
+      if (update) await trust.refresh();
+      return loop ? Response.redirect(from) : new Response(null, { status: 503 });
+    } });
+  const result = await trust.probe(from);
+  assert.deepEqual(calls, [from, target].map(url => [url, 'HEAD', 'omit', 'manual']));
+  assert.deepEqual(result.mirror, { from, target, version: 1 });
+  assert.equal(result.redirectOrigin, target);
+  assert.equal(result.networkOk, false);
+  assert.equal(result.targetOk, false);
+  assert.match(result.network, /503/);
+  assert.doesNotMatch(JSON.stringify(result), /secret|private/);
+  assert.equal(trust.mirror(from + '/', target), undefined);
+  assert.equal(trust.mirror(from, from), undefined);
+  assert.equal(trust.mirror('https://unknown.example', target), undefined);
+  const withUserInfo = new URL(target);
+  withUserInfo.username = 'test';
+  withUserInfo.password = 'fixture';
+  for (location of ['http://b.example.org', target + ':444', withUserInfo.href,
+    '//@b.example.org', '///b.example.org', 'https:///b.example.org', target + '\\path', 'https://%62.example.org',
+    'https://off.example', 'https://gone.example', target + '.evil.example', 'https://unknown.example/?secret']) {
+    calls.length = 0;
+    const denied = await trust.probe(from);
+    assert.equal(calls.length, 1, location);
+    assert.equal(denied.mirror, undefined);
+    assert.equal(denied.networkOk, false);
+    assert.doesNotMatch(JSON.stringify(denied), /secret/);
+  }
+  location = target;
+  failed = true;
+  const tls = await trust.probe(from);
+  assert.equal(tls.mirror, undefined);
+  assert.match(tls.network, /证书/);
+  assert.doesNotMatch(JSON.stringify(tls), /secret/);
+  failed = false;
+  loop = true;
+  calls.length = 0;
+  assert.equal((await trust.probe(from)).mirror, undefined);
+  assert.equal(calls.length, 2);
+  loop = false;
+  update = true;
+  assert.equal((await trust.probe(from)).mirror, undefined);
+  assert.equal(trust.mirror(from, target, 1), undefined);
+});
+
+test('switching requires current signed origins and binds the old profile to the original site across restarts', async t => {
+  const dataDir = await dataDirectory(t);
+  const from = 'https://a.example.org', target = 'https://b.example.org';
+  const fixture = siteTrustFixture(from);
+  const entries = [[from, 'verified'], [target, 'verified']];
+  const start = () => startLibrary({ dataDir, defaultDirectory: path.join(dataDir, 'books'),
+    siteTrustOptions: { ...fixture, bootstrap: fixture.registry({ entries }) } });
+  let service = await start();
+  const post = mirror => fetch(service.origin + '/api/settings', {
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-local-client': '1' },
+    body: JSON.stringify({ site: target, mirror }),
+  });
+  try {
+    const offer = { from, active: from, version: 1 };
+    for (const invalid of [{ version: 2 }, { version: null }, { from: target }, { active: target }, { from: 'https://unknown.example' }]) {
+      assert.equal((await post({ ...offer, ...invalid })).status, 400);
+    }
+    assert.equal((await post(offer)).status, 200);
+    await service.close();
+    service = await start();
+    const { settings } = await fetch(service.origin + '/api/state').then(r => r.json());
+    assert.equal(settings.site, target);
+    assert.equal(settings.browserProfileSite, from);
+    const provider = new LibraryProvider({ dataDir, getSettings: () => settings });
+    const newProfile = provider.profileDirectory('browser-profile');
+    settings.site = from;
+    assert.equal(provider.profileDirectory('browser-profile'), path.join(dataDir, 'browser-profile'));
+    assert.notEqual(newProfile, provider.profileDirectory('browser-profile'));
+    assert.equal((await post(offer)).status, 400);
+  } finally { await service.close(); }
+});
+
 test('opted-in startup checks revocation before restoring the saved session', async t => {
   const dataDir = await dataDirectory(t);
   const fixture = siteTrustFixture(defaultSite);

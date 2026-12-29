@@ -402,10 +402,24 @@ export class DownloadQueue {
         for (let retry = 0; ; retry++) {
           try {
             controller.signal.throwIfAborted();
+            let sample;
             result = await this.provider.download(job.book, jobDirectory, controller.signal, update => {
               if (job.status !== 'running') return;
               if (typeof update === 'string') job.message = update;
-              else { job.message = update.message; job.progress = { receivedBytes: update.receivedBytes, totalBytes: update.totalBytes, percent: update.percent, ...(update.transferStarted ? { transferStarted: true } : {}) }; }
+              else {
+                const { receivedBytes, totalBytes, percent } = update;
+                const now = performance.now();
+                if (Number.isFinite(receivedBytes)) {
+                  if (!sample || receivedBytes < sample.bytes) sample = { bytes: receivedBytes, now };
+                  else if (now - sample.now >= 350) {
+                    const speed = Math.round((receivedBytes - sample.bytes) * 1000 / (now - sample.now));
+                    sample = { bytes: receivedBytes, now, speed };
+                  }
+                }
+                job.message = update.message;
+                job.progress = { receivedBytes, totalBytes, percent, ...(sample?.speed && { speed: sample.speed }),
+                  ...(update.transferStarted ? { transferStarted: true } : {}) };
+              }
               this.onChange(job);
             });
             break;

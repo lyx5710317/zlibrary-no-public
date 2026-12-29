@@ -91,6 +91,7 @@ internal class DavNetwork(private val app: LibraryApp) {
     private val notifications = app.getSystemService(NotificationManager::class.java)
     private val reminderId = 22
     private var reminder: Job? = null
+    private var retryReminder: Job? = null
     val restored = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
     // One passive callback for the process. A LAN without Internet validation
@@ -121,6 +122,21 @@ internal class DavNetwork(private val app: LibraryApp) {
     fun clearReminder() {
         reminder?.cancel()
         notifications.cancel(reminderId)
+    }
+
+    // A link change can interrupt a quota-limited download. Never issue another request here.
+    fun remindFailedDownload(previous: DavLink, row: Entry) {
+        retryReminder?.cancel()
+        retryReminder = app.scope.launch {
+            try {
+                val loss = DavLinkLost(DavRoute.REMOTE, previous)
+                withTimeoutOrNull(30 * 60_000L) { state.recovery(loss).first { it } } ?: return@launch
+                val current = app.dao.get(row.book.id) ?: return@launch
+                if (current.added == row.added && current.status == Status.FAILED && !current.needsRetryConfirmation())
+                    app.retryAvailable.tryEmit(Unit)
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { /* Optional reminder. The entry is still visible in Downloads. */ }
+        }
     }
 
     fun remindWhenConnected(loss: DavLinkLost, ids: Set<String>) {

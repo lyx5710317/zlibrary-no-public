@@ -17,6 +17,7 @@ open class Problem(val hint: String, val hold: Boolean = false, val account: Str
 internal const val WEB_UNAVAILABLE = "系统网页组件不可用，请启用或更新 Android System WebView 后重试。本地书库仍可使用。"
 internal const val WEB_INTERRUPTED = "网页进程已退出，请重新打开页面或手动重试。"
 internal class WebProblem(hint: String) : Problem(hint, hold = true)
+internal class MirrorProblem(val offer: MirrorSwitch) : Problem("已拦截跳转，可确认切换到已核验站点", hold = true)
 
 // Both WebView construction and CookieManager can initialize a missing or updating provider.
 internal inline fun <T> webComponent(block: () -> T): T = try {
@@ -73,7 +74,9 @@ open class SiteClient(private val app: LibraryApp, val site: String, private val
 
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
         if (!request.isForMainFrame || allowed(request.url.toString())) return false
-        error(Problem("已阻止跳转到其他站点，请检查站点地址", true))
+        val offer = if (request.method == "GET" && app.permitted(site) && site != SAMPLE_SITE)
+            app.registry.current.mirror(site, request.url.toString()) else null
+        error(offer?.let(::MirrorProblem) ?: Problem("已阻止跳转到其他站点，请检查站点地址", true))
         return true
     }
 
@@ -300,7 +303,7 @@ class SiteReader(private val app: LibraryApp) {
         if (!app.permitted(site) || site == SAMPLE_SITE) return UNCONFIRMED
         val probe = SessionProbe()
         var failure: Problem? = null
-        val client = object : SiteClient(app, site, { failure = it }) {
+        val client = object : SiteClient(app, site, { if (failure !is MirrorProblem) failure = it }) {
             override fun onPageStarted(view: WebView, url: String, icon: android.graphics.Bitmap?) {
                 probe.started()
                 super.onPageStarted(view, url, icon)
@@ -328,11 +331,11 @@ class SiteReader(private val app: LibraryApp) {
                 repeat(22) {
                     delay(if (it < 3) 350 else 700)
                     if (!app.permitted(site)) return@withTimeoutOrNull UNCONFIRMED
-                    failure?.let { return@withTimeoutOrNull it.account ?: it.hint }
+                    failure?.let { if (it is MirrorProblem) throw it else return@withTimeoutOrNull it.account ?: it.hint }
                     if (!probe.loaded) return@repeat
                     val document = probe.generation
                     val label = accountStatus(view, site)
-                    failure?.let { return@withTimeoutOrNull it.account ?: it.hint }
+                    failure?.let { if (it is MirrorProblem) throw it else return@withTimeoutOrNull it.account ?: it.hint }
                     probe.observe(document, label)?.let { return@withTimeoutOrNull it }
                 }
                 "登录检查超时，请检查网络或打开登录页"
@@ -347,7 +350,7 @@ class SiteReader(private val app: LibraryApp) {
         val loaded = CompletableDeferred<Unit>()
         var failure: Problem? = null
         val client = object : SiteClient(app, site, {
-            failure = it
+            if (failure !is MirrorProblem) failure = it
             loaded.complete(Unit)
         }) {
             override fun onPageFinished(view: WebView, url: String) { loaded.complete(Unit) }

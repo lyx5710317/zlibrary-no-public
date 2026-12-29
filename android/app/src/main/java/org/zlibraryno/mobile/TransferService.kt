@@ -14,7 +14,18 @@ import java.io.IOException
 
 data class Ticket(val book: Book, val link: String, val userAgent: String, val viaPage: Boolean = false,
                   val cloud: CloudItem? = null, val davScope: String = "", val confirmedRetry: Boolean = false)
-data class Progress(val id: String, val bytes: Long = 0, val total: Long = -1)
+data class Progress(val id: String, val bytes: Long = 0, val total: Long = -1,
+                    val sampledAt: Long = 0, val speed: Long = 0) {
+    val secondsLeft get() = if (speed > 0 && total > bytes) (total - bytes - 1) / speed + 1 else null
+}
+
+internal fun transferSample(previous: Progress?, id: String, bytes: Long, total: Long, now: Long): Progress {
+    // Start a fresh sample after resuming so bytes already on disk don't inflate the rate.
+    val speed = if (previous != null && id == previous.id && previous.sampledAt > 0 &&
+        now > previous.sampledAt && bytes > previous.bytes)
+        ((bytes - previous.bytes) * 1000.0 / (now - previous.sampledAt)).toLong() else 0L
+    return Progress(id, bytes, total, now, speed)
+}
 
 const val ACTION_TRANSFERS = "org.zlibraryno.mobile.SHOW_DOWNLOADS"
 internal const val CHANNEL = "downloads"
@@ -115,6 +126,8 @@ internal fun quotaFileProblem() = Problem("站点未返回文件（HTTP 513）�
 
 internal fun Entry.needsRetryConfirmation() = status == Status.FAILED && httpStatus == 513 &&
     !book.sample && book.id.usesSiteAccount()
+
+internal fun Entry.canClearFailure() = status == Status.FAILED && !needsRetryConfirmation()
 
 internal fun downloadFailure(e: Exception, webRetry: Boolean): String {
     val reason = e.message.orEmpty()
@@ -232,6 +245,8 @@ class TransferService : Service() {
         val queued = app.dao.get(book.id) ?: return
         if (queued.status != Status.WAITING) return
         val row = queued.copy(status = Status.RUNNING)
+        val transport = if (book.cloud || book.sample) null else runCatching { app.davNetwork }.getOrNull()
+        val startLink = transport?.state?.value
         try {
             if (app.dao.startWaiting(book.id) != 1) return
             if (book.opds) {
@@ -244,7 +259,7 @@ class TransferService : Service() {
                             val now = android.os.SystemClock.elapsedRealtime()
                             if (now - last >= app.progressInterval(350) || bytes == total) {
                                 last = now
-                                app.progress.value = Progress(book.id, bytes, total)
+                                app.progress.value = transferSample(app.progress.value, book.id, bytes, total, now)
                             }
                         }
                         validateFile(tmp, book.format)
@@ -268,7 +283,7 @@ class TransferService : Service() {
                                 val now = android.os.SystemClock.elapsedRealtime()
                                 if (now - last >= app.progressInterval(350) || bytes == total) {
                                     last = now
-                                    app.progress.value = Progress(book.id, bytes, total)
+                                    app.progress.value = transferSample(app.progress.value, book.id, bytes, total, now)
                                     manager.notify(NOTICE, notification(book.title, if (total > 0) (bytes * 100 / total).toInt() else null))
                                 }
                             }
@@ -325,6 +340,8 @@ class TransferService : Service() {
                 val failure = (e as? Problem)?.takeIf { status == Status.FAILED }
                 if (failure?.hold == true) app.hold("队列已暂停，请检查账号和网络后手动重试")
                 app.dao.finishUnpublished(book.id, row.added, status, message, failure?.httpStatus)
+                if (startLink != null && status == Status.FAILED && e is IOException && e.isDavDisconnect())
+                    transport.remindFailedDownload(startLink, row)
             }
         } finally {
             app.activeCall = null
@@ -382,14 +399,18 @@ class TransferService : Service() {
                 val body = response.body ?: throw Problem("未收到书籍文件")
                 val total = body.contentLength()
                 val limit = temp.stagingLimit()
-                if (total > limit) throw Problem("存储空间不足，请清理后重试")
+                if (total > limit) {
+                    fun size(n: Long) = android.text.format.Formatter.formatFileSize(this@TransferService, n)
+                    throw Problem("文件 " + size(total) + "，可用空间 " + size(android.os.StatFs(cacheDir.absolutePath).availableBytes) +
+                        "。临时文件与保存副本预计需要 " + size(total.coerceAtMost(Long.MAX_VALUE / 2) * 2) + "，请清理后重试")
+                }
                 var lastUpdate = 0L
                 val count = temp.outputStream().use { out ->
                     copyStream(body.byteStream(), out, if (total >= 0) total else limit) { bytes ->
                         val now = android.os.SystemClock.elapsedRealtime()
                         if (now - lastUpdate >= app.progressInterval(400) || bytes == total) {
                             lastUpdate = now
-                            app.progress.value = Progress(ticket.book.id, bytes, total)
+                            app.progress.value = transferSample(app.progress.value, ticket.book.id, bytes, total, now)
                             val percent = if (total > 0) (bytes * 100 / total).toInt().coerceAtMost(100) else null
                             manager.notify(NOTICE, notification(ticket.book.title, percent))
                         }

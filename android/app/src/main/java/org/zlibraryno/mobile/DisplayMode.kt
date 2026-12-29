@@ -33,11 +33,14 @@ internal fun paperDevice(vararg names: String) = names.any {
 }
 
 internal val LocalPaper = staticCompositionLocalOf { false }
+internal val LocalStrongCovers = staticCompositionLocalOf { false }
 
 internal val clearIntervals = listOf(0, 5, 10, 20)
 
 internal data class InkControls(val volume: Boolean = false, val arrows: Boolean = false,
-                                val reverse: Boolean = false, val interval: Int = 0) {
+                                val reverse: Boolean = false, val interval: Int = 0,
+                                val strongCovers: Boolean = false, val adaptive: Boolean = false,
+                                val browse: Boolean = false) {
     fun direction(code: Int, paper: Boolean): Boolean? {
         val normal = pageDirection(code, paper && volume) ?: if (paper && arrows) when (code) {
             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_UP -> false
@@ -61,6 +64,9 @@ internal fun InkSettings(model: LibraryModel) {
     option("音量键翻页", controls.volume) { controls.copy(volume = it) }
     option("方向键翻页", controls.arrows) { controls.copy(arrows = it) }
     option("反转翻页方向", controls.reverse) { controls.copy(reverse = it) }
+    option("书库和搜索结果按键翻屏", controls.browse) { controls.copy(browse = it) }
+    option("增强封面对比度", controls.strongCovers) { controls.copy(strongCovers = it) }
+    option("大屏书库自动增加列数", controls.adaptive) { controls.copy(adaptive = it) }
     if (model.app.inkDevice) {
         Text("分页清屏频率", fontWeight = FontWeight.SemiBold)
         Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -111,7 +117,7 @@ internal fun DisplaySettings(model: LibraryModel) {
         if (model.paper) {
             HorizontalDivider()
             Text("墨水屏设置", fontWeight = FontWeight.Bold)
-            Muted("按键设置仅在阅读正文时生效。")
+            Muted("默认仅在阅读正文时翻页。开启翻屏后，也可在本机书库和搜索结果中使用。")
             InkSettings(model)
         } else if (model.app.displayMode == DisplayMode.AUTO) {
             Muted("自动识别 BOOX，其他设备跟随系统明暗主题。")

@@ -27,7 +27,31 @@ import androidx.core.net.toUri
 import kotlinx.coroutines.*
 import java.io.File
 
-internal const val maxText = 4 * 1024 * 1024
+internal val maxText = if (Runtime.getRuntime().maxMemory() < 192L * 1024 * 1024) 4 * 1024 * 1024 else 8 * 1024 * 1024
+
+// Read a line at a time from the already validated private copy. On invalid UTF-8
+// restart with GB18030 so a partial first pass can never duplicate the prefix.
+internal suspend fun plainDocument(file: File): ReaderDocument {
+    val head = file.inputStream().use { input -> ByteArray(2).also { input.read(it) } }
+    suspend fun read(charset: java.nio.charset.Charset): ReaderDocument {
+        val builder = ReaderBuilder()
+        val decoder = charset.newDecoder()
+        java.io.InputStreamReader(file.inputStream(), decoder).buffered().use { reader ->
+            var first = true
+            while (true) {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                val line = reader.readLine() ?: break
+                builder.append(if (first && charset == Charsets.UTF_8) line.removePrefix("\uFEFF") else line)
+                first = false
+            }
+        }
+        return builder.build()
+    }
+    if (head.hasUtf16Bom()) return read(Charsets.UTF_16)
+    return try { read(Charsets.UTF_8) } catch (_: java.nio.charset.CharacterCodingException) {
+        read(charset("GB18030"))
+    }
+}
 
 internal fun pageDirection(code: Int, volume: Boolean): Boolean? = when (code) {
     KeyEvent.KEYCODE_PAGE_DOWN -> true
@@ -95,8 +119,7 @@ private suspend fun LibraryApp.readDocument(row: Entry): ReaderDocument = withCo
         }
         if (fingerprint(temp) != row.fingerprint) throw Problem("原件已更改，请重新关联文件")
         val document = if (row.book.format == "TXT") {
-            val text = temp.readBytes().decodeBookText(plainText = true)
-            ReaderBuilder().apply { append(text) }.build()
+            plainDocument(temp)
         } else epubDocument(temp) { Html.fromHtml(it, Html.FROM_HTML_MODE_COMPACT).toString() }
         if (document.blocks.isEmpty()) throw Problem("未找到可读文字，请使用外部阅读器")
         document
@@ -148,6 +171,7 @@ internal fun TextReader(model: LibraryModel, session: ReadingSession) {
     var document by remember(row) { mutableStateOf<ReaderDocument?>(null) }
     var error by remember(row) { mutableStateOf("") }
     var panel by remember(row) { mutableStateOf<ReaderPanel?>(null) }
+    val initialPoint = rememberSaveable(digest) { model.reading.load(digest)?.json()?.toString().orEmpty() }
     var current by remember(row) { mutableStateOf(model.reading.load(digest)) }
     var style by remember { mutableStateOf(prefs.style()) }
     var full by rememberSaveable(digest) { mutableStateOf(false) }
@@ -169,6 +193,9 @@ internal fun TextReader(model: LibraryModel, session: ReadingSession) {
         }
     }
     fun close() {
+        if (document != null) model.pushOnClose(digest, initialPoint.takeIf { it.isNotEmpty() }?.let {
+            ReadingPoint.parse(org.json.JSONObject(it))
+        })
         model.readingBook = null
         if (!session.fromShelf || error.isNotEmpty()) model.selected = row.book
     }

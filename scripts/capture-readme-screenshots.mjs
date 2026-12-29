@@ -64,6 +64,7 @@ try {
     if (url.pathname === '/api/state') return route.fulfill({ json: snapshot });
     if (url.pathname === '/api/events') return route.fulfill({ contentType: 'text/event-stream', body: ': fictional screenshot\n\n' });
     if (url.pathname === '/api/search/layout') return route.fulfill({ json: { layout: 'grid' } });
+    if (url.pathname === '/api/search/shelf') return route.fulfill({ json: { later: [], history: [] } });
     if (url.pathname === '/api/library/layout') return route.fulfill({ json: { layout: 'grid' } });
     if (url.pathname === '/api/library') return route.fulfill({ json: { items: library, page: 1, pages: 1, total: library.length } });
     if (url.pathname === '/api/ai/preference') return route.fulfill({ json: { source: 'rules', available: true, sources: {} } });

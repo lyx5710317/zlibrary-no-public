@@ -1,6 +1,6 @@
 {
   "name": "zlibrary-local-library",
-  "version": "1.1.26",
+  "version": "1.1.27",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -43,7 +43,7 @@
     "test": "node scripts/test-unit.mjs",
     "test:ui": "node scripts/check-ui.mjs",
     "test:views": "node scripts/check-result-views.mjs",
-    "test:search": "node scripts/check-search-workspace.mjs",
+    "test:search": "node scripts/check-search-workspace.mjs && node scripts/check-daily-use.mjs",
     "test:queue-controls": "node scripts/check-queue-controls.mjs",
     "test:release": "node --test test/release.test.js",
     "release:check": "node scripts/check-release.mjs",

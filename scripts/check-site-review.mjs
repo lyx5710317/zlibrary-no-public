@@ -6,6 +6,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { startLibrary } from '../src/server.js';
+import { LibraryProvider } from '../src/provider.js';
 import { siteTrustFixture } from '../test/fixtures/site-trust.js';
 
 const root = await mkdtemp(path.join(tmpdir(),'zlib-review-'));
@@ -20,11 +21,16 @@ try {
   const other='https://also.example';
   const fixture=siteTrustFixture(trusted);
   const requests=[];
+  let redirecting=false;
   const entries=[[trusted,'verified'],[other,'verified'],['https://paused.example','paused'],['https://gone.example','revoked']];
   service=await startLibrary({dataDir:root,defaultDirectory:path.join(root,'books'),
     siteTrustOptions:{...fixture,bootstrap:fixture.registry({entries}),
       fetchRegistry:async()=>new Response(fixture.registry({version:2,entries:[[trusted,'verified'],['https://added.example','verified']]})),
-      fetchSite:async(url,init)=>{requests.push([url,init.credentials,init.redirect]);return new Response(null,{status:url===other?200:503})}}});
+      fetchSite:async(url,init)=>{
+        requests.push([url,init.credentials,init.redirect]);
+        if(redirecting && url!==trusted) return Response.redirect(trusted+'/login?token=secret');
+        return new Response(null,{status:url===other?200:503});
+      }}});
   await page.goto(service.origin);
   await page.locator('.nav[data-view="settings"]').click();
   await page.locator('[data-settings="site-settings-title"]').click();
@@ -119,6 +125,69 @@ try {
   await page.locator('.nav[data-view="settings"]').click();
   await page.locator('[data-settings="site-settings-title"]').click();
   assert.equal(await input.inputValue(),'https://added.example');
+  redirecting=true;
+  await page.locator('#site-probe').click();
+  const switchSite=page.locator('#site-switch');
+  await switchSite.waitFor();
+  assert.match(await page.locator('#site-network').innerText(),/catalog\.example.*503/);
+  assert.doesNotMatch(await page.locator('#site-network').innerText(),/secret/);
+  const dismiss=page.waitForEvent('dialog').then(async dialog=>{
+    assert.match(dialog.message(),/重新登录/);
+    assert.doesNotMatch(dialog.message(),/secret/);
+    await dialog.dismiss();
+  });
+  await Promise.all([dismiss,switchSite.click()]);
+  assert.equal(await input.inputValue(),'https://added.example');
+  await Promise.all([page.waitForEvent('dialog').then(dialog=>dialog.accept()),switchSite.click()]);
+  await page.waitForFunction(()=>document.querySelector('#site-choice button:first-child').innerText.includes('当前'));
+  assert.equal(await input.inputValue(),trusted);
+  assert.equal(await switchSite.isVisible(),false);
+  redirecting=false;
+  // Use the real protected, persistent browser with local test pages only.
+  const open=LibraryProvider.prototype.browser;
+  const sessions=new Set(), requestsSeen=[];
+  try {
+    LibraryProvider.prototype.browser=async function(...args) {
+      this.headless=true;
+      const context=await open.apply(this,args);
+      if(!sessions.has(context)){
+        sessions.add(context);
+        const target='https://added.example';
+        // A cookie scoped to the destination in the old profile must never appear in the new one.
+        if(sessions.size===1) await context.addCookies([{name:'fixture',value:'old-profile',url:target}]);
+        else assert.equal((await context.cookies(target)).some(cookie=>cookie.name==='fixture'),false);
+        await context.route('**/*',async route=>{
+          const request=route.request();
+          if(!request.isNavigationRequest()) return route.abort();
+          requestsSeen.push(request.url());
+          return route.fulfill({contentType:'text/html',body:request.url()===trusted+'/'
+            ? '<script>location.replace("https://added.example/private?test=secret")</script>'
+            : '<p>New homepage</p>'});
+        });
+      }
+      return context;
+    };
+    const banner=page.locator('#mirror-notice');
+    for(const action of ['#mirror-ignore','#mirror-switch']){
+      await page.locator('#settings-login').click();
+      await banner.waitFor();
+      assert.match(await banner.innerText(),/catalog\.example.*added\.example/);
+      assert.doesNotMatch(await banner.innerText(),/private|secret/);
+      assert.equal(await input.inputValue(),trusted);
+      if(action==='#mirror-switch') {
+        const [response]=await Promise.all([page.waitForResponse(r=>r.url().endsWith('/api/settings')),
+          page.waitForEvent('dialog').then(dialog=>dialog.accept()),page.locator(action).click()]);
+        assert.equal(response.status(),200,await response.text());
+        await page.waitForFunction(()=>document.querySelector('#site-url').value==='https://added.example');
+      } else await page.locator(action).click();
+      await banner.waitFor({state:'hidden'});
+    }
+    assert.deepEqual(requestsSeen,[trusted+'/',trusted+'/']);
+    await page.locator('#settings-login').click();
+    await page.locator('#settings-login:enabled').waitFor();
+    assert.equal(sessions.size,2);
+    assert.deepEqual(requestsSeen,[trusted+'/',trusted+'/','https://added.example/']);
+  } finally { LibraryProvider.prototype.browser=open; }
   await page.locator('[data-settings="appearance-title"]').click();
   await page.getByRole('radio', { name: 'English' }).check();
   await page.locator('html[lang="en"] #appearance-title:visible').waitFor();
@@ -131,7 +200,7 @@ try {
   await page.locator('#site-batch:enabled').waitFor();
   assert.equal(await choices.locator('.site-result[data-ok="true"]').count(), 2);
   assert.equal(await choices.first().locator('.site-result').textContent(), 'HTTPS connected');
-  console.log('PASS desktop: offline address, public disclosure, verified-only probe, no private query in link');
+  console.log('PASS desktop: offline address, public disclosure, verified-only probe, mirror confirmation, isolated profiles and redaction');
   if(process.argv.includes('--manager')) {
     manager=spawn(process.execPath,['scripts/site-manager/server.mjs','--no-open'],{windowsHide:true,stdio:['ignore','pipe','inherit']});
     const [chunk]=await once(manager.stdout,'data');

@@ -16,6 +16,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -46,6 +48,7 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     private val model by viewModels<LibraryModel>()
     internal var turnPage: ((Boolean) -> Unit)? = null
+    internal var turnList: ((Boolean) -> Unit)? = null
 
     internal var paperReader = false
 
@@ -56,10 +59,11 @@ class MainActivity : ComponentActivity() {
         handleReaderKey(event) || super.onKeyUp(keyCode, event)
 
     internal fun handleReaderKey(event: KeyEvent): Boolean {
-        val turn = turnPage ?: return false
+        val reader = model.readingBook != null
+        val turn = (if (reader) turnPage else turnList) ?: return false
         if (event.action != KeyEvent.ACTION_DOWN && event.action != KeyEvent.ACTION_UP ||
-            !event.hasNoModifiers() || model.readingBook == null) return false
-        val forward = model.inkControls.direction(event.keyCode, paperReader) ?: return false
+            !event.hasNoModifiers()) return false
+        val forward = model.inkControls.direction(event.keyCode, if (reader) paperReader else model.paper) ?: return false
         // Intercept before a focused toolbar button can consume a hardware key.
         // Leaf can omit the first DOWN after a touch. Only turn on a non-cancelled release.
         if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) turn(forward)
@@ -114,7 +118,7 @@ class MainActivity : ComponentActivity() {
                 surfaceContainerLow = Color.White, secondaryContainer = Color(0xFFEAF4F9),
                 onSecondaryContainer = Color(0xFF244E65), outlineVariant = Color(0xFFE2E1DE)
             )
-            CompositionLocalProvider(LocalPaper provides model.paper) {
+            CompositionLocalProvider(LocalPaper provides model.paper, LocalStrongCovers provides model.inkControls.strongCovers) {
                 MaterialTheme(colorScheme = colors) { LibraryScreen(model) }
             }
         }
@@ -122,6 +126,23 @@ class MainActivity : ComponentActivity() {
 }
 
 val panelShape = RoundedCornerShape(12.dp)
+
+@Composable
+internal fun BrowseKeys(model: LibraryModel, list: LazyListState, enabled: Boolean) {
+    val activity = LocalActivity.current as? MainActivity ?: return
+    val scope = rememberCoroutineScope()
+    val active = model.paper && model.inkControls.browse && enabled && !model.multiSelect &&
+        model.selected == null && model.sharing.row == null
+    DisposableEffect(active, activity, list) {
+        if (active) activity.turnList = { forward ->
+            scope.launch {
+                val distance = list.layoutInfo.viewportSize.height * .9f
+                list.scrollBy(if (forward) distance else -distance)
+            }
+        }
+        onDispose { activity.turnList = null }
+    }
+}
 val palette @Composable get() = MaterialTheme.colorScheme
 
 // Some reader firmware omits DocumentsUI, and a managed profile can block it.
@@ -141,13 +162,28 @@ internal fun <T> ActivityResultLauncher<T>.openDocuments(input: T, model: Librar
 @Composable
 fun LibraryScreen(model: LibraryModel) {
     val loaded by model.rows.collectAsState(initial = null)
-    val rows = loaded.orEmpty()
+    val removal = model.pendingRemoval
+    val committing = model.committingRemoval
+    val hidden = removal ?: committing
+    val rows = remember(loaded, hidden) {
+        hidden?.visibleRows(loaded.orEmpty()) ?: loaded.orEmpty()
+    }
+    if (committing != null && removal == null && loaded?.size == rows.size) {
+        LaunchedEffect(committing) { model.removalObserved(committing) }
+    }
     LaunchedEffect(model) {
         withFrameNanos { }
         model.afterFirstFrame()
     }
     val progress by model.app.progress.collectAsState()
     val snack = remember { SnackbarHostState() }
+    LaunchedEffect(removal) {
+        if (removal != null) {
+            snack.currentSnackbarData?.dismiss()
+            if (snack.showSnackbar("已移出 " + removal.targets.size + " 本，原文件保留", "撤销",
+                    duration = SnackbarDuration.Indefinite) == SnackbarResult.ActionPerformed) model.undoRemoval(removal)
+        }
+    }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     var relink by rememberSaveable { mutableStateOf<String?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -172,15 +208,23 @@ fun LibraryScreen(model: LibraryModel) {
     }
     LaunchedEffect(model) {
         model.messages.collect { text ->
-            snack.currentSnackbarData?.dismiss()
+            if (model.pendingRemoval == null) snack.currentSnackbarData?.dismiss()
             launch { snack.showSnackbar(text, duration = SnackbarDuration.Short) }
         }
     }
     val cloud = model.cloud
+    LaunchedEffect(model.app) {
+        model.app.retryAvailable.collect {
+            if (model.pendingRemoval == null && model.page != Page.TRANSFERS) {
+                val result = snack.showSnackbar("网络已恢复，可检查中断的下载", "查看", duration = SnackbarDuration.Short)
+                if (result == SnackbarResult.ActionPerformed) model.visitDownloads()
+            }
+        }
+    }
     if (rows.any { it.status == Status.NETWORK_PAUSED }) {
         LaunchedEffect(model) {
             model.app.davNetwork.restored.collect {
-                if (model.page != Page.TRANSFERS || model.inDetail) {
+                if (model.pendingRemoval == null && (model.page != Page.TRANSFERS || model.inDetail)) {
                     snack.currentSnackbarData?.dismiss()
                     val result = snack.showSnackbar("网络已连接，网盘下载待继续", "查看", duration = SnackbarDuration.Short)
                     if (result == SnackbarResult.ActionPerformed) model.visitDownloads()
@@ -195,6 +239,15 @@ fun LibraryScreen(model: LibraryModel) {
             SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
         }
         return
+    }
+    model.mirror?.let { offer ->
+        AlertDialog(onDismissRequest = model::dismissMirror, title = { Text("切换到已核验站点？") },
+            text = { Text(offer.from + "\n→ " + offer.target +
+                "\n\n切换会清除应用内的网页登录状态。请在新站点重新登录。原请求不会重发。") },
+            confirmButton = { TextButton({ model.confirmMirror(offer) }, enabled = !model.checking && !model.switching) {
+                Text(if (model.switching) "正在切换…" else "清除会话并切换")
+            } },
+            dismissButton = { TextButton(model::dismissMirror, enabled = !model.switching) { Text("取消") } })
     }
     model.retryBook?.let { book ->
         AlertDialog(onDismissRequest = { model.retryBook = null }, title = { Text("通过网页重试？") },
@@ -353,6 +406,10 @@ internal fun MainBar(model: LibraryModel, actions: @Composable RowScope.(compact
         Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(start = 16.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Brand(Modifier.weight(1f))
+            if (model.paper && model.app.inkDevice && model.page in listOf(Page.SHELF, Page.SEARCH)) {
+                val view = androidx.compose.ui.platform.LocalView.current
+                IconButton({ clearPaperScreen(view) }) { Icon(Icons.Default.Refresh, "清屏") }
+            }
             actions(compact)
             if (model.page == Page.SEARCH) {
                 val label = accountLabel(model.registry?.check(model.site), model.account)

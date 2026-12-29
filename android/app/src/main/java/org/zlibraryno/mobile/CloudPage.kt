@@ -147,6 +147,26 @@ internal fun CloudSettings(model: LibraryModel, session: SettingsSession) {
                 }, enabled = !cloud.busy) { Text("保存并同步") }
             }
         }
+        if (saved != null && !edited && previous && candidate == saved && password.isEmpty()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("退出内置阅读器时上传新进度", Modifier.weight(1f))
+                Switch(cloud.pushProgress, cloud::enableProgress, enabled = !cloud.busy)
+            }
+            Muted("仅向此网盘上传进度。出现冲突时保留两端原值，需手动比较。")
+            var collection by remember { mutableStateOf("") }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton({ collection = "收藏" }, enabled = !cloud.busy && model.later.ready) { Text("合并收藏") }
+                OutlinedButton({ collection = "最近搜索" }, enabled = !cloud.busy) { Text("合并最近搜索") }
+            }
+            if (collection.isNotEmpty()) AlertDialog({ collection = "" }, title = { Text("与当前网盘合并" + collection + "？") },
+                text = { Text((if (collection == "收藏") "上传书名、作者、版本和书籍页地址，取回当前来源的收藏。"
+                    else "上传最近的搜索词，合并后保留 6 条。") + "记录以明文存放在网盘中，历史版本保留。仅在可信的私人目录中使用。") },
+                confirmButton = { TextButton({
+                    if (collection == "收藏") model.syncFavorites() else model.syncRecent()
+                    collection = ""
+                }) { Text("确认合并") } },
+                dismissButton = { TextButton({ collection = "" }) { Text("取消") } })
+        }
         if (saved != null) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton({ cloud.refresh(full = true) }, enabled = previous && !cloud.busy && !edited && candidate == saved && password.isEmpty()) { Text("完整核对书目") }
             TextButton({ forget = true }, enabled = !cloud.busy) { Text("断开 WebDAV", color = palette.error) }

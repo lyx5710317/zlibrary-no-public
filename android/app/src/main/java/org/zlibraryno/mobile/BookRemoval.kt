@@ -19,6 +19,11 @@ internal data class BookRemoval(
     val skipped = rows.size - targets.size
     val canProceed get() = samples.isNotEmpty() || targets.isNotEmpty()
 
+    fun visibleRows(current: List<Entry>): List<Entry> {
+        val hidden = targets.associateBy { it.book.id }
+        return current.filterNot { hidden[it.book.id]?.matchesSaved(it) == true }
+    }
+
     companion object {
         // A sample relinked to a user's document is never an app-owned sample file.
         fun samples(books: List<Book>, records: List<Entry>): BookRemoval {

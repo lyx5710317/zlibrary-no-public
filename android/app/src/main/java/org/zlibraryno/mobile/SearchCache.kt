@@ -26,7 +26,7 @@ internal data class SavedSearch(
                 .put("format", book.format).put("language", book.language).put("year", book.year).put("size", book.size))
         }
         return JSONObject().put("site", site).put("time", time).put("term", request.text)
-            .put("format", request.format).put("language", request.language).put("page", request.page)
+                .put("format", request.format).put("language", request.language).put("page", request.page).put("year", request.year)
             .put("next", result.next != null).put("incomplete", result.incomplete)
             .put("index", index).put("offset", offset).put("books", books)
             .toString().toByteArray().also { require(it.size <= MAX_PAGE_BYTES) }
@@ -40,7 +40,8 @@ internal data class SavedSearch(
             require(site == SAMPLE_SITE || site == verifiedSite)
             val time = obj.getLong("time")
             require(time in (now - MAX_AGE_MS)..now)
-            val query = Search(obj.getString("term"), obj.getString("format"), obj.getString("language"), obj.getInt("page"))
+            val query = Search(obj.getString("term"), obj.getString("format"), obj.getString("language"), obj.getInt("page"),
+                year = obj.optString("year"))
             require(query.text.length in 1..200 && query.page in 1..100000 &&
                 (query.format.isEmpty() || query.format in formats) && query.language in languages)
             query.url(site)
@@ -67,6 +68,8 @@ internal class SearchCache(private val app: LibraryApp) {
     @OptIn(ExperimentalCoroutinesApi::class)
     private val io = Dispatchers.IO.limitedParallelism(1)
     private val file by lazy { AtomicFile(File(app.cacheDir, "last-search.json")) }
+
+    suspend fun size(): Long = withContext(io) { file.baseFile.length() }
 
     suspend fun read(verifiedSite: String?): SavedSearch? = withContext(io) {
         runCatching {

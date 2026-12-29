@@ -11,6 +11,7 @@ import { pipeline } from 'node:stream/promises';
 import { LibraryProvider } from './provider.js';
 import { DownloadQueue } from './queue.js';
 import { atomicJson, browserMode, downloadConcurrency, downloadDirectoryPath, parseBooklist, filtersFrom, siteUrl, validateBook } from './utils.js';
+import { searchShelf } from './search-shelf.js';
 import { APP_ID, serviceProfile, startLocalServer, openBrowser } from './startup.js';
 import { browserPreference } from './browser-config.js';
 import { validateBooklistUrl } from './booklist.js';
@@ -84,6 +85,8 @@ export async function startLibrary({
   const profile = serviceProfile(dataDir);
   await mkdir(dataDir, { recursive: true });
   const configFile = path.join(dataDir, 'settings.json');
+  // A damaged optional file must never prevent opening the main library.
+  const savedSearch = await searchShelf(dataDir).catch(() => null);
   const appearanceFile = path.join(dataDir, 'appearance.json');
   let appearance = { theme: 'light', language: 'zh-CN', libraryLayout: 'cover' };
   try {
@@ -132,6 +135,7 @@ export async function startLibrary({
     settings = { site: siteUrl(saved.site), browser: browserPreference(saved.browser), browserMode: browserMode(saved.browserMode), restoreSessionOnStart: saved.restoreSessionOnStart === true, downloadDirectory: downloadDirectoryPath(saved.downloadDirectory || defaultDirectory), downloadConcurrency: downloadConcurrency(saved.downloadConcurrency), ...quotaRecoverySettings(saved) };
     hasSavedSettings = true;
     settings.autoUpdateSites = saved.autoUpdateSites === true;
+    if (saved.browserProfileSite) settings.browserProfileSite = siteUrl(saved.browserProfileSite);
   } catch (e) { if (e.code !== 'ENOENT') throw e; }
   if (!demo && !hasSavedSettings) {
     settings.restoreSessionOnStart = true;
@@ -164,6 +168,7 @@ export async function startLibrary({
   }
   const provider = new LibraryProvider({ getSettings: () => settings, dataDir, demo, siteTrust });
   const clients = new Map();
+  provider.onMirror = () => broadcast('account-session', {});
   const changedProgress = new Map();
   let queueEventTimer, needsQueueSnapshot = false;
   function broadcast(event, data, allow = () => true) {
@@ -446,6 +451,8 @@ export async function startLibrary({
       }
       if (req.method === 'GET' && url.pathname === '/api/library/layout') return json(res, 200, { layout: appearance.libraryLayout });
       if (req.method === 'GET' && url.pathname === '/api/search/layout') return json(res, 200, { layout: appearance.searchLayout ?? null });
+      if (req.method === 'GET' && url.pathname === '/api/search/shelf') return savedSearch
+        ? json(res, 200, savedSearch.read()) : json(res, 503, { error: '无法读取收藏和搜索记录，原文件已保留' });
       if (req.method === 'GET' && url.pathname === '/api/transfers') return json(res, 200, await transfers.snapshot());
       if (req.method === 'GET' && url.pathname === '/api/webdav') return json(res, 200, webdav.snapshot());
       if (req.method === 'GET' && url.pathname === '/api/calibreno-handoff') {
@@ -580,6 +587,10 @@ export async function startLibrary({
             if (!bookLayouts.has(input.layout)) throw new Error('请选择封面、网格或列表');
             const { libraryLayout } = await saveAppearance({ libraryLayout: input.layout });
             return json(res, 200, { layout: libraryLayout });
+          }
+          case '/api/search/shelf': {
+            if (!savedSearch) throw new Error('无法读取收藏和搜索记录，原文件已保留');
+            return json(res, 200, await savedSearch.update(input, settings.site));
           }
           case '/api/search/layout': {
             if (!bookLayouts.has(input.layout)) throw new Error('请选择封面、网格或列表');
@@ -717,7 +728,15 @@ export async function startLibrary({
             savingSettings = true;
             try {
               const site = input.site === undefined ? settings.site : siteUrl(input.site);
-              if (site !== settings.site) siteTrust.requireVerified(input.site);
+              const validateSite = () => {
+                const offer = input.mirror;
+                if (offer !== undefined && (!offer || offer.active !== settings.site || site === settings.site ||
+                    !Number.isSafeInteger(offer.version) || !siteTrust.mirror(offer.from, site, offer.version))) {
+                  throw new Error('站点或名单已变更，请重新检测。');
+                }
+                if (site !== settings.site) siteTrust.requireVerified(input.site);
+              };
+              validateSite();
               const browser = browserPreference(input.browser ?? settings.browser);
               const mode = browserMode(input.browserMode ?? settings.browserMode);
               const concurrency = downloadConcurrency(input.downloadConcurrency ?? settings.downloadConcurrency);
@@ -726,11 +745,13 @@ export async function startLibrary({
               const downloadDirectory = await prepareDownloadDirectory(input.downloadDirectory ?? settings.downloadDirectory);
               await stopStartupSessionCheck();
               await provider.close();
-              if (site !== settings.site) siteTrust.requireVerified(input.site);
+              validateSite();
               const autoUpdateSites = input.autoUpdateSites ?? settings.autoUpdateSites ?? false;
               if (typeof autoUpdateSites !== 'boolean') throw new Error('请选择是否自动更新站点名单');
               const updateChanged = autoUpdateSites !== settings.autoUpdateSites;
               const updated = { ...settings, site, browser, browserMode: mode, restoreSessionOnStart, autoUpdateSites, downloadDirectory, downloadConcurrency: concurrency };
+              // Keep the existing profile with the original site, even across restarts.
+              if (!demo && site !== settings.site) updated.browserProfileSite ??= settings.site;
               await atomicJson(configFile, updated);
               settings = updated; directory = downloadDirectory; queue.setDirectory(directory); queue.setConcurrency(concurrency);
               if (updateChanged) scheduleSiteUpdate();
@@ -903,7 +924,7 @@ export async function startLibrary({
       // Abort transfers before closing their browser and before joining the requests waiting on it.
       const queueStopped = queue.close();
       const browserStopped = provider.close({ shutdown: true });
-      const results = await Promise.allSettled([queueStopped, browserStopped, quotaRecovery.close(), transfers.close(),
+      const results = await Promise.allSettled([queueStopped, browserStopped, quotaRecovery.close(), transfers.close(), savedSearch?.flush(),
         opds?.close(), calibreNoHandoff.close(), webdav.close(), importer.close(), conversions.close(), mcp.close(),
         jupiterPreview.close(), jupiterModel.close(), jupiterRuntime.close(), stopStartupSessionCheck(),
         importTask, matchingTask, ...requests, stopped]);

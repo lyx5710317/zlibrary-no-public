@@ -26,6 +26,19 @@ function normalizeOrigin(value) {
   return origin;
 }
 
+// Only retain an origin. Never expose a path, query, userinfo or fragment from a blocked request.
+export function redirectOrigin(source, location) {
+  if (!location || /[\\\u0000-\u001f\u007f]/.test(location)) return;
+  try {
+    const raw = location.trim();
+    if (!raw || /^(?:https?:)?\/\/[^/?#]*[@%]/i.test(raw) || /^\/{3}/.test(raw)) return;
+    if (/^[a-z][\w+.-]*:/i.test(raw) && !/^https:\/\/[^/]/i.test(raw)) return;
+    const url = new URL(raw, source);
+    if (url.protocol !== 'https:' || url.username || url.password || url.port) return;
+    return normalizeOrigin(url.origin);
+  } catch { return; }
+}
+
 // Lists 74b746c and 43c6876 both predate the signed updatedAt field.
 export function registryDate(manifest) {
   return manifest.updatedAt ?? ([2, 3].includes(manifest.version) ? '2026-12-27' : '日期未知');
@@ -102,23 +115,26 @@ export async function createSiteTrust({ dataDir, demo = false, fetchRegistry = f
       alternatives: valid ? [...registry.entries.values()].filter(s => s.status === 'verified').map(s => s.origin) : [] };
   }
 
-  async function probe(value) {
-    const origin = requireVerified(value);
-    if (demo) return inspect(value);
+  function mirror(from, target, version = registry.version) {
+    if (registry.version !== version || from === target) return;
+    const source = classify(from), destination = classify(target);
+    if (source.status !== 'verified' || source.origin !== from ||
+        destination.status !== 'verified' || destination.origin !== target) return;
+    return { from, target, version };
+  }
+
+  async function head(origin, signal) {
     let network, networkOk = false;
     try {
-      const response = await fetchSite(origin, { method: 'HEAD', redirect: 'manual', credentials: 'omit',
-        signal: AbortSignal.timeout(5000) });
+      const response = await fetchSite(origin, { method: 'HEAD', redirect: 'manual', credentials: 'omit', signal });
       const code = response.status;
       if (code >= 300 && code < 400) {
-        let same = false;
-        try {
-          const location = response.headers.get('location');
-          const target = location && new URL(location, origin);
-          same = target && target.origin === origin && !target.username && !target.password;
-        } catch { /* Do not follow malformed destinations. */ }
-        networkOk = !!same;
-        network = same ? 'HTTPS 正常 · 站内跳转' : '异常跳转 · 目标不明或跨站，已停止检测。';
+        const target = [301, 302, 303, 307, 308].includes(code)
+          ? redirectOrigin(origin, response.headers.get('location')) : undefined;
+        if (target && target !== origin) return { target, networkOk: false };
+        if (target !== origin) return { network: '异常跳转 · 目标不明或跨站，已停止检测。', networkOk: false, failed: true };
+        networkOk = true;
+        network = 'HTTPS 正常 · 站内跳转';
       } else {
         networkOk = response.ok;
         network = response.ok ? 'HTTPS 连接正常' : ({
@@ -133,9 +149,28 @@ export async function createSiteTrust({ dataDir, demo = false, fetchRegistry = f
       else if (error.name === 'TimeoutError' || /TIMEDOUT|TIMEOUT/.test(code)) network = '站点连接超时，请稍后重试';
       else if (/ENETUNREACH|ENETDOWN/.test(code)) network = '网络不可达，请检查设备连接';
       else network = '连接失败，请检查网络或稍后重试。';
+      return { network, networkOk, failed: true };
     }
-    const result = inspect(value);
-    return result.status === 'verified' ? { ...result, network, networkOk } : result;
+    return { network, networkOk };
+  }
+
+  async function probe(value) {
+    const origin = requireVerified(value);
+    if (demo) return inspect(value);
+    const version = registry.version;
+    const signal = AbortSignal.timeout(5000);
+    const first = await head(origin, signal);
+    const { target } = first;
+    // At most one extra unauthenticated HEAD to the signed root, never to Location itself.
+    const next = target && mirror(origin, target, version) ? await head(target, signal) : null;
+    const result = inspect(origin);
+    if (result.status !== 'verified' || version !== registry.version) return result;
+    if (!target) return { ...result, ...first };
+    const offer = mirror(origin, target, version);
+    if (!offer || next?.target) return { ...result, networkOk: false, redirectOrigin: target,
+      network: offer ? '目标再次跳转，已停止检测' : '异常跳转 · 目标未通过核验，已阻止' };
+    return { ...result, networkOk: false, redirectOrigin: target, mirror: next.failed ? undefined : offer,
+      network: next.network, targetOk: next.networkOk };
   }
 
   function requireVerified(value) {
@@ -173,5 +208,5 @@ export async function createSiteTrust({ dataDir, demo = false, fetchRegistry = f
     })().finally(() => { updating = undefined; });
     return updating;
   }
-  return { inspect, requireVerified, refresh, probe };
+  return { inspect, requireVerified, refresh, probe, mirror };
 }

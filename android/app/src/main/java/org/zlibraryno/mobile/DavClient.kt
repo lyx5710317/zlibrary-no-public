@@ -249,6 +249,11 @@ internal class DavClient(val config: DavConfig, secret: String) : DavStore {
         return execute(request(relative).build()) { it.bounded(4096) }
     }
 
+    override suspend fun getReadingExtras(relative: String): ByteArray {
+        require(Regex("""\.zlibraryno/reader/(?:later|history|[0-9a-f]{64})/[0-9]{12}\.json""").matches(relative))
+        return execute(request(relative).build()) { it.bounded(extrasLimit) }
+    }
+
     private suspend fun verify(relative: String, payload: DavPayload, progress: (Long) -> Unit): DavCheck? =
         exchange(request(relative).build(), setOf(200, 404)) { response ->
             if (response.code == 404) return@exchange null

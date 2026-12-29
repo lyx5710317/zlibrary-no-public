@@ -12,6 +12,7 @@ let nextSearchTabId = 0;
 function makeSearchTab() {
   return {
     id: String(++nextSearchTabId), draft: { query: '', filters: {} }, filtersOpen: false, scrollY: 0,
+    appliedFilters: null,
     revision: 0, requestController: null, lastAttempt: null, searching: false,
     search: null, books: [], selected: new Map(), page: 1, hasNext: false, pageUrls: new Map(),
     editionGroups: new Map(), comparedEdition: null, warning: '', error: '', needsUser: false, ready: null,
@@ -308,16 +309,21 @@ function summarizeFilters() {
   summary.replaceChildren(...buttons);
   summary.hidden = !buttons.length;
 }
-searchFilters.addEventListener('input', summarizeFilters);
+searchFilters.addEventListener('input', event => {
+  const applied = activeSearchTab().appliedFilters;
+  if (applied) delete applied[event.target.name];
+  summarizeFilters();
+});
 searchFilters.addEventListener('change', summarizeFilters);
 searchFilters.addEventListener('invalid', () => {
   searchFilters.hidden = false;
   filterToggle.setAttribute('aria-expanded', 'true');
 }, true);
-$('#reset-filters').onclick = () => {
+function clearSearchFilters() {
   for (const field of searchFilters.querySelectorAll('[name]')) field.value = '';
   summarizeFilters();
-};
+}
+$('#reset-filters').onclick = clearSearchFilters;
 
 const knownLibraryBooks = new Map();
 const pendingKnownBooks = new Map();
@@ -517,7 +523,9 @@ function renderBooks() {
         <div class="book-author" title="${authorLabel}">${authorSearchButton(author)}</div>
         <div class="book-meta" title="${metadata}">${metadata}</div>
         <div class="book-bottom">
-          <div class="book-badges"><span class="format-tag" data-format="${escapeHtml(format)}">${escapeHtml(format || tr('未知格式'))}</span>${localEditionBadge(book)}</div>
+          <div class="book-badges"><span class="format-tag" data-format="${escapeHtml(format)}">${escapeHtml(format || tr('未知格式'))}</span>${localEditionBadge(book)}
+            <button class="text-button save-later" type="button" data-later-index="${index}">♡</button>
+          </div>
           ${compare}
           <button class="text-button" type="button" data-download-index="${index}">${icon('download')}下载</button>
         </div>
@@ -526,6 +534,7 @@ function renderBooks() {
   }).join('');
   applyLayout();
   renderSearchCovers(grid);
+  refreshSavedBooks();
   renderComparison(); selection();
 }
 function renderComparison(moveFocus = false) {
@@ -565,6 +574,14 @@ $('#close-edition-comparison').onclick = () => {
   $(`[data-edition-group="${previous}"]`)?.focus();
 };
 $('#book-grid').addEventListener('click', event => {
+  const later = event.target.closest('[data-later-index]');
+  if (later) {
+    const book = state.books[Number(later.dataset.laterIndex)];
+    if (book) task(later, () => updateSavedSearch(isSavedForLater(book)
+      ? { action: 'remove', url: book.url.split(/[?#]/)[0], format: book.format || '' }
+      : { action: 'save', book }));
+    return;
+  }
   const details = event.target.closest('[data-search-book-index]');
   if (details) {
     showSearchBookDetails(state.books[Number(details.dataset.searchBookIndex)]);
@@ -588,6 +605,8 @@ bindBookMenus($('#book-grid'), '[data-result-index]', card => {
   return [
     { label: tr('下载'), icon: 'download', disabled: download.disabled, run: () => download.click() },
     { label: tr('查看详情'), icon: 'bookopen', run: () => card.querySelector('.book-cover-link').click() },
+    { label: isSavedForLater(state.books[Number(card.dataset.resultIndex)]) ? tr('取消收藏') : tr('稍后下载'),
+      icon: 'layers', run: () => card.querySelector('[data-later-index]').click() },
     ...(compare ? [{ label: tr('比较版本'), icon: 'layers', run: () => compare.click() }] : []),
   ];
 });
@@ -605,7 +624,7 @@ function showSearchBookDetails(book) {
   if (!book || searchBookDialog.open) return;
   closeSearchBookDetails();
   const tab = activeSearchTab();
-  searchBookDetail = { book, tab, revision: tab.revision };
+  searchBookDetail = { book, tab, revision: tab.revision, scrollY: window.scrollY };
   const cover = coverUrl(book.cover);
   const format = escapeHtml(book.format || tr('未知格式'));
   const metadata = [languages[book.language] || book.language, book.year, book.size].filter(Boolean).map(escapeHtml).join(' · ');
@@ -676,7 +695,12 @@ async function loadSearchBookDetails() {
 }
 
 searchBookDialog.addEventListener('close', () => {
-  if (!searchBookDialog.open) closeSearchBookDetails();
+  if (searchBookDialog.open) return;
+  const detail = searchBookDetail;
+  closeSearchBookDetails();
+  // The queue notice above the results may have appeared while the dialog was open.
+  if (detail && detail.tab === activeSearchTab() && detail.revision === detail.tab.revision)
+    window.scrollTo(0, detail.scrollY);
 });
 $('#search-book-retry').onclick = loadSearchBookDetails;
 $('#search-book-download').onclick = event => {
@@ -715,6 +739,106 @@ $('#select-all').onchange = event => {
 const searchTabList = $('#search-tabs');
 const searchTabPanel = $('#search-tab-panel');
 const searchQuery = $('#query');
+// Clear inherited choices when editing the keyword, before the user picks new filters.
+// The submitted request remains unchanged for pagination and retries.
+searchQuery.addEventListener('input', () => {
+  const tab = activeSearchTab();
+  if (!tab.appliedFilters || searchQuery.value.trim() === tab.lastAttempt?.request.query) return;
+  for (const field of searchFilters.querySelectorAll('[name]')) {
+    if (Object.hasOwn(tab.appliedFilters, field.name)) field.value = '';
+  }
+  tab.appliedFilters = null;
+  summarizeFilters();
+});
+let savedSearch = { later: [], history: [] };
+let savedWrites = Promise.resolve();
+function isSavedForLater(book) {
+  const url = book.url.split(/[?#]/)[0];
+  return savedSearch.later.some(b => b.url === url && b.format === (book.format || ''));
+}
+function refreshSavedBooks() {
+  for (const button of $$('[data-later-index]')) {
+    const book = state.books[Number(button.dataset.laterIndex)];
+    if (!book) continue;
+    const saved = isSavedForLater(book);
+    button.textContent = saved ? '♥' : '♡';
+    button.title = saved ? tr('取消收藏') : tr('稍后下载');
+    button.setAttribute('aria-label', button.title + ' · ' + book.title);
+    button.setAttribute('aria-pressed', String(saved));
+  }
+  $('#show-later').textContent = tr('稍后下载') + (savedSearch.later.length ? ' · ' + savedSearch.later.length : '');
+}
+function renderSavedSearch() {
+  refreshSavedBooks();
+  const history = $('#recent-searches');
+  history.hidden = !savedSearch.history.length || !!activeSearchTab().search;
+  history.replaceChildren();
+  for (const term of savedSearch.history) {
+    const pill = document.createElement('span');
+    const run = document.createElement('button'), forget = document.createElement('button');
+    run.type = forget.type = 'button';
+    run.className = forget.className = 'text-button';
+    run.textContent = run.title = term;
+    run.onclick = () => { searchQuery.value = term; $('#search-form').requestSubmit(); };
+    forget.textContent = '×';
+    forget.setAttribute('aria-label', tr('删除搜索记录') + ' · ' + term);
+    forget.onclick = () => task(forget, () => updateSavedSearch({ action: 'forget', term }));
+    pill.append(run, forget);
+    history.append(pill);
+  }
+  if (savedSearch.history.length) {
+    const clear = document.createElement('button');
+    clear.className = 'text-button';
+    clear.textContent = tr('清除历史');
+    clear.onclick = () => task(clear, () => updateSavedSearch({ action: 'clear' }));
+    history.append(clear);
+  }
+  if ($('#later-dialog').open) renderLater();
+}
+function updateSavedSearch(change) {
+  const save = savedWrites.then(async () => {
+    savedSearch = await api('search/shelf', change);
+    renderSavedSearch();
+  });
+  savedWrites = save.catch(() => {});
+  return save;
+}
+function renderLater() {
+  const list = $('#later-list');
+  list.replaceChildren();
+  if (!savedSearch.later.length) list.textContent = tr('点击搜索结果中的爱心，收藏到这里。');
+  for (const book of savedSearch.later) {
+    const row = document.createElement('div'), info = document.createElement('div'), meta = document.createElement('small');
+    row.className = 'later-row';
+    info.textContent = book.title;
+    meta.textContent = [book.author, book.format, book.year, book.size, isKnownEdition(book) && tr('本地已有')].filter(Boolean).join(' · ');
+    info.append(meta);
+    const open = document.createElement('button'), remove = document.createElement('button');
+    open.className = remove.className = 'text-button';
+    const same = new URL(book.url).origin === state.app?.settings.site;
+    open.textContent = same ? tr('查看详情') : tr('按书名重新查找');
+    open.onclick = () => {
+      $('#later-dialog').close();
+      if (same) showSearchBookDetails(book); else openSearchTab(book.title.slice(0, 300));
+    };
+    remove.textContent = tr('取消收藏');
+    remove.onclick = () => task(remove, () => updateSavedSearch({ action: 'remove', url: book.url, format: book.format }));
+    row.append(info, open, remove);
+    list.append(row);
+  }
+}
+$('#show-later').onclick = async () => {
+  await savedWrites;
+  renderLater();
+  if (!$('#later-dialog').open) $('#later-dialog').showModal();
+  await checkKnownEditions(savedSearch.later);
+  if ($('#later-dialog').open) renderLater();
+};
+$('#close-later').onclick = () => $('#later-dialog').close();
+savedWrites = api('search/shelf').then(data => {
+  savedSearch = data;
+  renderSavedSearch();
+}).catch(error => toast(error.message, true));
 
 function saveSearchTabView() {
   const tab = activeSearchTab();
@@ -748,6 +872,7 @@ function renderSearchStatus(tab) {
   $('#results-toolbar .result-actions').hidden = !books.length && !selected.size;
   $('#results-title').textContent = request ? tr`“${request.query}” 的搜索结果` : tr('搜索结果');
   $('#results-meta').textContent = request ? tr`本页 ${books.length} 个版本` : '';
+  $('#recent-searches').hidden = !!request || !savedSearch.history.length;
   $('#search-empty').hidden = !request || searching || !!error || !!books.length;
   $('#pagination').hidden = !request || (!books.length && page === 1 && !hasNext);
   $('#page-number').textContent = request ? tr`第 ${page} 页` : '';
@@ -804,6 +929,7 @@ function cancelSearch(tab) {
   tab.requestController?.abort();
   tab.requestController = null;
   tab.searching = false;
+  syncMirrorButtons();
 }
 
 function closeSearchTab(tab) {
@@ -852,6 +978,7 @@ function resetSearchResults(tab) {
   tab.comparedEdition = null;
   tab.editionGroups.clear();
   tab.lastAttempt = null;
+  tab.appliedFilters = null;
   tab.warning = '';
   tab.error = '';
   tab.needsUser = false;
@@ -877,12 +1004,16 @@ async function search(page = 1, fresh = false, previousRequest) {
   if (tab.searching) return;
   const request = previousRequest || (fresh ? { query: searchQuery.value.trim(), filters: filters('#search-filters') } : tab.search);
   if (!request?.query) return;
-  if (fresh) resetSearchResults(tab);
+  if (fresh) {
+    resetSearchResults(tab);
+    tab.appliedFilters = { ...request.filters };
+  }
   const pageUrl = tab.pageUrls.get(page);
   const revision = tab.revision;
   const controller = new AbortController();
   tab.requestController = controller;
   tab.searching = true;
+  syncMirrorButtons();
   tab.lastAttempt = { request, page, fresh };
   tab.comparedEdition = null;
   tab.error = '';
@@ -897,6 +1028,8 @@ async function search(page = 1, fresh = false, previousRequest) {
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(120_000)]);
     const result = await api('search', { ...request, page, pageUrl }, signal);
     if (tab.revision !== revision) return;
+    if (fresh && page === 1) void updateSavedSearch({ action: 'search', term: request.query })
+      .catch(error => toast(error.message, true));
     tab.search = request;
     tab.books = result.books;
     tab.page = result.page;
@@ -921,6 +1054,7 @@ async function search(page = 1, fresh = false, previousRequest) {
   } finally {
     if (tab.revision === revision) {
       tab.searching = false;
+      syncMirrorButtons();
       tab.requestController = null;
       if (tab === activeSearchTab()) {
         if (booksUpdated) {
@@ -1093,6 +1227,7 @@ for (const button of checkSessionButtons) {
 async function openLoginBrowser() {
   if (pendingButtons.has(loginButton)) return;
   await task(loginButton, async () => {
+    syncMirrorButtons();
     const previousStatus = sessionStatus;
     invalidateSessionStatus();
     const revision = sessionRevision;
@@ -1149,7 +1284,9 @@ function fileProgress(job) {
   const p = job.progress;
   const percent = Number.isFinite(p?.percent) ? Math.max(0, Math.min(100, p.percent)) : null;
   const text = p?.transferStarted && !p.receivedBytes ? tr('文件传输已开始，等待 Chrome 报告完成…') : p ? `${bytes(p.receivedBytes || 0)}${p.totalBytes ? ` / ${bytes(p.totalBytes)}` : tr(' · 总大小未知')}${percent === null ? '' : ` · ${percent}%`}` : tr('等待文件传输…');
-  return tr`<div class="file-progress"><progress max="100" ${percent === null ? '' : `value="${percent}"`} aria-label="当前文件下载进度"></progress><span>${escapeHtml(text)}</span></div>`;
+  const rate = p?.speed > 0 && (!p.totalBytes || p.receivedBytes < p.totalBytes)
+    ? ' · ' + bytes(p.speed) + '/s' + (p.totalBytes ? tr(' · 约剩 ') + Math.ceil((p.totalBytes - p.receivedBytes) / p.speed) + ' s' : '') : '';
+  return tr`<div class="file-progress"><progress max="100" ${percent === null ? '' : `value="${percent}"`} aria-label="当前文件下载进度"></progress><span>${escapeHtml(text + rate)}</span></div>`;
 }
 function overallProgress(summary, title) {
   if (!summary?.total) return '';
@@ -1586,6 +1723,7 @@ function updateBatchSelection() {
 // Keep settings submissions out of that window, including across page changes.
 let pendingQueueWrites = 0;
 function syncSettingsButtons() {
+  syncMirrorButtons();
   for (const selector of ['#settings-form', '#download-settings-form']) {
     const invalid = selector === '#settings-form' && !['verified', 'demo'].includes(lastSiteCheck?.status);
     setDisabled(selector + ' button[type="submit"]', pendingQueueWrites > 0 || invalid);
@@ -1880,6 +2018,61 @@ function bindSettingsForm(selector, readValues, applySaved, message) {
 const siteInput = $('#site-url');
 const siteRegistryRefresh = $('#site-registry-refresh');
 const siteProbe = $('#site-probe');
+const siteSwitch = $('#site-switch');
+const mirrorNotice = $('#mirror-notice');
+let ignoredMirror;
+
+function syncMirrorButtons() {
+  // A blocked request can signal its redirect before login/search releases the settings lock.
+  const busy = pendingButtons.has(loginButton) || searchTabs.some(tab => tab.searching) ||
+    pendingButtons.has($('#mirror-switch')) || pendingButtons.has($('#site-switch'));
+  setDisabled('#mirror-switch', busy);
+  setDisabled('#site-switch', busy);
+}
+
+function probeLabel(result) {
+  const status = serviceText(result?.network);
+  return result?.redirectOrigin ? tr('跳转目标 ') + result.redirectOrigin + ' · ' + status : status;
+}
+
+function showMirrorNotice(offer) {
+  mirrorNotice.hidden = !offer || ignoredMirror === offer.id;
+  if (!mirrorNotice.hidden) mirrorNotice.querySelector('span').textContent =
+    tr('已拦截跨站跳转，两个站点均已核验。') + ' ' + offer.from + ' → ' + offer.target;
+}
+$('#mirror-ignore').onclick = () => {
+  ignoredMirror = state.app.browserSession?.mirror?.id;
+  mirrorNotice.hidden = true;
+};
+
+function switchMirror(button, offer) {
+  if (!offer) return;
+  const { from, target, version } = offer;
+  const active = state.app.settings.site;
+  const current = active === from ? '' : tr('当前站点 ') + active + '\n';
+  if (!confirm(current + from + ' → ' + target + '\n\n' + tr('确认切换到目标首页？各站点使用独立的登录会话，可能需要重新登录。不会重发原请求。'))) return;
+  void task(button, async () => {
+    syncMirrorButtons();
+    if (pendingQueueWrites) throw new Error(tr('正在保存下载记录，请稍后重试。'));
+    const draft = siteInput.value;
+    const { settings } = await api('settings', { site: target, mirror: { active, from, version } });
+    invalidateSessionStatus();
+    resetAllSearchResults();
+    clearDiagnostics();
+    // Commit only the site. Keep other unsaved account choices and concurrent edits.
+    const form = siteInput.form;
+    const saved = JSON.parse(savedForms.get(form));
+    saved[Array.from(form.querySelectorAll('input, select, textarea')).indexOf(siteInput)] = settings.site;
+    savedForms.set(form, JSON.stringify(saved));
+    if (siteInput.value === draft && (button === siteSwitch || draft === active)) siteInput.value = settings.site;
+    checkDraft();
+    showMirrorNotice();
+    toast(tr('已切换到 ') + settings.site);
+    await refresh();
+  });
+}
+$('#mirror-switch').onclick = event => switchMirror(event.currentTarget, state.app.browserSession?.mirror);
+siteSwitch.onclick = () => switchMirror(siteSwitch, lastSiteCheck?.mirror);
 const siteChoice = $('#site-choice');
 let lastSiteCheck;
 let siteCheckRevision = 0;
@@ -1911,7 +2104,7 @@ function renderDirectory(result) {
         siteInput.value = url;
         closeDirectory();
         siteInput.focus({ preventScroll: true });
-        checkDraft(0, true);
+        checkDraft(0, true, button.probe);
       };
       siteChoice.append(button);
     });
@@ -1996,6 +2189,7 @@ siteBatch.onclick = async () => {
   batchRunning = siteBatch.disabled = true;
   siteBatch.textContent = tr('检测中…');
   for (const note of siteChoice.querySelectorAll('.site-result')) {
+    note.parentElement.probe = undefined;
     note.hidden = false;
     note.dataset.ok = 'false';
     note.textContent = tr('等待检测');
@@ -2008,7 +2202,8 @@ siteBatch.onclick = async () => {
         note.textContent = tr('检测中…');
         try {
           const result = await api('site/probe', { site: row.dataset.url });
-          note.textContent = serviceText(result.network) || serviceText(result.message);
+          row.probe = result;
+          note.textContent = probeLabel(result) || serviceText(result.message);
           note.dataset.ok = String(result.networkOk === true);
         } catch { note.textContent = tr('检测失败，请稍后重试'); }
       }));
@@ -2035,7 +2230,8 @@ function showSiteCheck(result) {
   syncSettingsButtons();
   siteProbe.style.visibility = '';
   siteProbe.hidden = result?.status !== 'verified';
-  $('#site-network').textContent = serviceText(result?.network) || (result?.status === 'verified' ? tr('网络连接未检测') : '');
+  siteSwitch.hidden = !result?.mirror || result.mirror.target === state.app?.settings.site;
+  $('#site-network').textContent = probeLabel(result) || (result?.status === 'verified' ? tr('网络连接未检测') : '');
   if (result) {
     const nearExpiry = Date.parse(result.expiresAt) - Date.now() <= 14 * 86400000;
     $('#site-version').textContent = result.version && result.status !== 'demo'
@@ -2059,7 +2255,8 @@ function showSiteCheck(result) {
 }
 
 let siteDebounce;
-function checkDraft(delay = 0, selecting = false) {
+function checkDraft(delay = 0, selecting = false, probe) {
+  siteSwitch.hidden = true;
   const revision = ++siteCheckRevision;
   clearTimeout(siteDebounce);
   if (selecting && lastSiteCheck?.status === 'verified') {
@@ -2076,7 +2273,8 @@ function checkDraft(delay = 0, selecting = false) {
     if (revision !== siteCheckRevision) return;
     try {
       const result = await api('site/check', { site: siteInput.value.trim() });
-      if (revision === siteCheckRevision) showSiteCheck(result);
+      if (revision === siteCheckRevision) showSiteCheck(probe?.origin === result.origin && result.status === 'verified' &&
+        probe?.version === result.version ? { ...probe, ...result } : result);
     } catch {
       if (revision === siteCheckRevision) {
         showSiteCheck();
@@ -2088,6 +2286,7 @@ function checkDraft(delay = 0, selecting = false) {
 siteInput.oninput = () => { closeDirectory(); checkDraft(300); };
 for (const [button, route] of [[siteRegistryRefresh, 'site/refresh'], [siteProbe, 'site/probe']]) {
   button.onclick = () => task(button, async () => {
+    siteSwitch.hidden = true;
     const revision = ++siteCheckRevision;
     let response;
     try {
@@ -2229,6 +2428,7 @@ async function readState() {
       applyTheme(savedTheme);
     }
     notice('#connection-error', '');
+    showMirrorNotice(data.browserSession?.mirror);
     $('#demo-banner').hidden = !data.demo;
     for (const button of checkSessionButtons) button.hidden = !!data.demo;
     const sessionChanged = previous && (previous.demo !== data.demo || previous.settings.site !== data.settings.site

@@ -118,6 +118,15 @@ internal fun SavedBookActions(model: LibraryModel, entry: Entry, dismiss: () -> 
     }
     if (more) {
         HorizontalDivider()
+        if (digest != null && model.cloud.saved != null) {
+            var merge by remember { mutableStateOf(false) }
+            TextButton({ merge = true }, enabled = !model.cloud.busy) { Text("合并书签与阅读状态") }
+            if (model.cloud.note.isNotEmpty()) Muted(model.cloud.note)
+            if (merge) AlertDialog({ merge = false }, title = { Text("与 WebDAV 合并本书记录？") },
+                text = { Text("同一版本的书签按位置合并，不同步删除。手动标记有冲突时使用本机状态，阅读进度另行比较。网盘以明文保留历史版本，请使用私人目录。") },
+                confirmButton = { TextButton({ merge = false; model.syncMarks(digest) }) { Text("合并") } },
+                dismissButton = { TextButton({ merge = false }) { Text("取消") } })
+        }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton({ external(true) }) { Text("换阅读器") }
             if (relink != null) TextButton(relink, enabled = !model.importing) { Text("重新关联文件") }

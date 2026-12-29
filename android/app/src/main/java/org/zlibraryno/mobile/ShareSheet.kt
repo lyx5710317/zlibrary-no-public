@@ -19,6 +19,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 internal fun RecordStatus(record: ShareRecord, sharing: BookSharing) {
@@ -35,20 +37,43 @@ internal fun RecordStatus(record: ShareRecord, sharing: BookSharing) {
 }
 
 @Composable
-internal fun ShareHistory(sharing: BookSharing) {
+internal fun ShareHistory(sharing: BookSharing, rows: List<Entry>) {
     var clear by remember { mutableStateOf(false) }
-        LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(20.dp, 0.dp, 20.dp, 32.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            item {
-                Header("传书记录", if (sharing.records.isEmpty()) null else "清空") { clear = true }
-                Muted("仅保留最近 $SHARE_HISTORY_LIMIT 条传书记录。")
-            }
-            if (sharing.records.isEmpty()) item { Text("暂无传书记录") }
-            items(sharing.records, key = { it.id }) {
-                Text(it.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                RecordStatus(it, sharing)
+    val retryKeys = remember(sharing.records) {
+        sharing.records.filter { it.result in setOf(Delivery.FAILED, Delivery.OFFLINE, Delivery.COPY_FAILED,
+            Delivery.SKIPPED, Delivery.INTERRUPTED, Delivery.CANCELLED) }.mapTo(hashSetOf()) { it.id }
+    }
+    val local by produceState<Map<String, Entry>>(emptyMap(), rows, retryKeys) {
+        value = emptyMap()
+        if (retryKeys.isNotEmpty()) {
+            val keys = sharing.records.filter { it.id in retryKeys }.mapTo(hashSetOf()) { it.key }
+            value = withContext(Dispatchers.Default) {
+                buildMap {
+                    for (row in rows) {
+                        if (row.status != Status.SAVED) continue
+                        val key = row.book.shareKey()
+                        if (key in keys) put(key, row)
+                        if (size == keys.size) break
+                    }
+                }
             }
         }
+    }
+    LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(20.dp, 0.dp, 20.dp, 32.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item {
+            Header("传书记录", if (sharing.records.isEmpty()) null else "清空") { clear = true }
+            Muted("仅保留最近 $SHARE_HISTORY_LIMIT 条传书记录。")
+        }
+        if (sharing.records.isEmpty()) item { Text("暂无传书记录") }
+        items(sharing.records, key = { it.id }) {
+            Text(it.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            RecordStatus(it, sharing)
+            val entry = local[it.key]
+            if (entry != null && it.id in retryKeys)
+                TextButton({ sharing.show(entry) }, enabled = !sharing.busy) { Text("重新传书") }
+        }
+    }
     if (clear) AlertDialog({ clear = false }, title = { Text("清空本机传书记录？") },
         text = { Text("书库和原文件都会保留。") },
         confirmButton = { TextButton({ sharing.clear(); clear = false }) { Text("清空") } },
@@ -65,7 +90,8 @@ internal fun ShareSheet(model: LibraryModel, row: Entry, relink: () -> Unit) {
     val batch = sharing.batch
     var destination by rememberSaveable(row.book.id) { mutableStateOf<Destination?>(null) }
     val boox = destination == Destination.BOOX
-    val ko = batch.isNotEmpty() || destination == Destination.KOREADER
+    val ko = destination == Destination.KOREADER
+    var confirmBatch by remember { mutableStateOf(false) }
     var duplicate by remember { mutableStateOf<Destination?>(null) }
     val last = sharing.last(row.book, destination)
     fun choose(target: Destination) {
@@ -82,7 +108,7 @@ internal fun ShareSheet(model: LibraryModel, row: Entry, relink: () -> Unit) {
         skipPartiallyExpanded = true, confirmValueChange = { !sharing.sending || it != SheetValue.Hidden })) {
         Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState())
             .padding(20.dp, 0.dp, 20.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            val back = destination != null && batch.isEmpty()
+            val back = destination != null
             Header(when {
                 sharing.error.isNotBlank() -> "找回文件"
                 boox -> "传到 BOOX"
@@ -96,7 +122,16 @@ internal fun ShareSheet(model: LibraryModel, row: Entry, relink: () -> Unit) {
                 KODirectory(model, transfer = true)
                 return@Column
             }
-            if (file == null) {
+            if (batch.isNotEmpty() && !boox) {
+                OutlinedButton({ destination = Destination.KOREADER }, Modifier.fillMaxWidth(), enabled = !sharing.busy) {
+                    Text("KOReader · 目录传书")
+                }
+                OutlinedButton({ destination = Destination.BOOX }, Modifier.fillMaxWidth(), enabled = !sharing.busy) {
+                    Text("BOOXDrop · 逐本发送")
+                }
+                return@Column
+            }
+            if (file == null && batch.isEmpty()) {
                 if (sharing.error.isNotBlank()) {
                     Text(sharing.error, color = palette.error)
                     Button(relink) { Text("重新关联文件") }
@@ -106,13 +141,26 @@ internal fun ShareSheet(model: LibraryModel, row: Entry, relink: () -> Unit) {
                 }
                 return@Column
             }
-            Muted("${file.format} · ${Formatter.formatFileSize(context, file.bytes)}")
-            val location = if (row.isAppDownload()) "Download/ZlibraryNo" else "所选文件"
-            Text("$location / ${file.name}", color = palette.onSurfaceVariant, fontSize = 13.sp,
-                maxLines = 3, overflow = TextOverflow.Ellipsis)
-            if (last != null && !sharing.sending) RecordStatus(last, sharing)
+            if (file != null) {
+                Muted("${file.format} · ${Formatter.formatFileSize(context, file.bytes)}")
+                val location = if (row.isAppDownload()) "Download/ZlibraryNo" else "所选文件"
+                Text("$location / ${file.name}", color = palette.onSurfaceVariant, fontSize = 13.sp,
+                    maxLines = 3, overflow = TextOverflow.Ellipsis)
+                if (last != null && !sharing.sending) RecordStatus(last, sharing)
+            }
             if (sharing.note.isNotBlank()) Text(sharing.note, color = if (sharing.busy) palette.primary else palette.error)
-            if (!boox) {
+            else if (boox) sharing.batchResult?.let { result ->
+                Text(result.summary, color = if (result.problem == null) palette.primary else palette.error)
+            }
+            if (!boox && file != null) {
+                val recent = sharing.records.firstOrNull { it.result in setOf(Delivery.RECEIVED, Delivery.COPIED,
+                    Delivery.EXISTS, Delivery.FORWARDED, Delivery.IMPORTED) }?.target
+                if (recent != null && recent != Destination.OTHER) FilledTonalButton({
+                    when (recent) {
+                        Destination.KOREADER, Destination.BOOX -> destination = recent
+                        else -> choose(recent)
+                    }
+                }, enabled = !sharing.busy, modifier = Modifier.fillMaxWidth()) { Text("上次使用 · " + recent.title) }
                 Text("阅读器", fontWeight = FontWeight.SemiBold)
                 OutlinedButton({ sharing.resetDirectoryResult(); destination = Destination.KOREADER; sharing.note = "" },
                     Modifier.fillMaxWidth(), enabled = !sharing.busy && model.canManageBooks) {
@@ -139,11 +187,15 @@ internal fun ShareSheet(model: LibraryModel, row: Entry, relink: () -> Unit) {
                 Muted("在阅读器上开启 BOOXDrop，填写设备显示的地址。局域网传输未加密，请仅使用可信 Wi-Fi。")
                 OutlinedTextField(sharing.address, sharing::editAddress, Modifier.fillMaxWidth(), singleLine = true,
                     label = { Text("BOOXDrop 地址") }, placeholder = { Text("192.168.1.20:8085") }, enabled = !sharing.busy)
+                if (sharing.rememberedAddress.isNotEmpty() && !sharing.busy)
+                    TextButton(sharing::forgetAddress) { Text("忘记上次地址") }
                 when {
                     sharing.sending -> {
-                        val fraction = (sharing.sent.toFloat() / file.bytes).coerceIn(0f, 1f)
-                        LinearProgressIndicator({ fraction }, Modifier.fillMaxWidth())
-                        Muted(if (sharing.sent == file.bytes) "等待设备回执…" else "正在传书 · ${(fraction * 100).toInt()}%")
+                        if (file != null) {
+                            val fraction = (sharing.sent.toFloat() / file.bytes).coerceIn(0f, 1f)
+                            LinearProgressIndicator({ fraction }, Modifier.fillMaxWidth())
+                            Muted(if (sharing.sent == file.bytes) "等待设备回执…" else "正在传书 · ${(fraction * 100).toInt()}%")
+                        }
                         OutlinedButton(sharing::cancel) { Text("取消传书") }
                     }
                     sharing.device.isEmpty() -> Button({ focus.clearFocus(); sharing.identify() },
@@ -151,7 +203,8 @@ internal fun ShareSheet(model: LibraryModel, row: Entry, relink: () -> Unit) {
                     else -> {
                         Text("请核对设备 · ${sharing.device}", fontWeight = FontWeight.SemiBold)
                         Muted("请先检查同名文件，接收端可能覆盖或重命名。")
-                        Button({ choose(Destination.BOOX) }, Modifier.fillMaxWidth(), enabled = !sharing.busy) { Text("确认发送") }
+                        Button({ if (batch.isNotEmpty()) confirmBatch = true else choose(Destination.BOOX) },
+                            Modifier.fillMaxWidth(), enabled = !sharing.busy) { Text("确认发送") }
                     }
                 }
                 if (!sharing.busy) {
@@ -160,6 +213,13 @@ internal fun ShareSheet(model: LibraryModel, row: Entry, relink: () -> Unit) {
                 }
             }
         }
+    }
+    if (confirmBatch) {
+        val previous = batch.count { sharing.last(it.book, Destination.BOOX) != null }
+        AlertDialog({ confirmBatch = false }, title = { Text("发送到 " + sharing.device + "？") },
+            text = { Text("共 " + batch.size + " 本，其中 " + previous + " 本有 BOOX 传书记录。请先核对接收端文件。本批同名文件仅发送第一本，未收到明确回执时停止。") },
+            confirmButton = { TextButton({ confirmBatch = false; sharing.sendBatchToBoox() }) { Text("开始发送") } },
+            dismissButton = { TextButton({ confirmBatch = false }) { Text("取消") } })
     }
     duplicate?.let { target ->
         AlertDialog({ duplicate = null }, title = { Text("再次传到${target.title}？") },

@@ -102,6 +102,7 @@ internal fun SettingsPage(model: LibraryModel, session: SettingsSession) {
                     model.switchTab(Page.SHELF)
                 }) { Text("管理本机书籍") }
             }
+            StorageTools(model)
             if (model.hiddenSamples.isNotEmpty()) {
                 Notice("离线样书", "在搜索页重新显示已隐藏的样书。") {
                     OutlinedButton(model::restoreSamples, enabled = !model.deleting) { Text("恢复离线样书") }

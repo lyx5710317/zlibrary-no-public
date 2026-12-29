@@ -20,11 +20,30 @@ internal class ReaderDocument(val blocks: List<String>, val joins: List<String>,
     // Keep the historical 160-character block numbers for saved positions. A block
     // boundary inside a paragraph is neither a line break nor a search boundary.
     private val starts = IntArray(blocks.size)
-    private val text = buildString {
+    // The blocks already own the text. Keep only offsets and materialize bounded windows on demand.
+    private val length = run {
+        var size = 0
         for (i in blocks.indices) {
-            append(joins[i])
-            starts[i] = length
-            append(blocks[i])
+            size += joins[i].length
+            starts[i] = size
+            size += blocks[i].length
+        }
+        size
+    }
+
+    private fun blockAt(at: Int) = starts.binarySearch(at).let { if (it < 0) -it - 2 else it }
+
+    private fun slice(from: Int, until: Int) = buildString(until - from) {
+        var i = blockAt(from)
+        fun part(value: String, base: Int) {
+            val start = maxOf(from - base, 0)
+            val end = minOf(until - base, value.length)
+            if (end > start) append(value, start, end)
+        }
+        while (i in blocks.indices && starts[i] - joins[i].length < until) {
+            part(joins[i], starts[i] - joins[i].length)
+            part(blocks[i], starts[i])
+            i++
         }
     }
     val paragraphs = buildList<Int> {
@@ -67,24 +86,30 @@ internal class ReaderDocument(val blocks: List<String>, val joins: List<String>,
 
     fun excerpt(point: ReadingPoint, length: Int = 55): String {
         val at = absolute(point)
-        var end = minOf(at + length, text.length)
-        if (end < text.length && text[end].isLowSurrogate()) end--
-        return text.substring(at, end).replace('\n', ' ')
+        val text = slice(at, at + length.coerceIn(0, this.length - at))
+        return (if (text.lastOrNull()?.isHighSurrogate() == true) text.dropLast(1) else text).replace('\n', ' ')
     }
 
     suspend fun find(query: String, from: Int = 0, limit: Int = 100): List<ReaderHit> {
         val needle = query.trim()
-        if (needle.isEmpty()) return emptyList()
-        var start = from
+        if (needle.isEmpty() || needle.length > length) return emptyList()
+        var start = maxOf(0, from)
         val matches = mutableListOf<ReaderHit>()
-        while (matches.size < limit && start < text.length) {
+        while (matches.size < limit && start <= length - needle.length) {
             currentCoroutineContext().ensureActive()
-            val found = text.indexOf(needle, start, ignoreCase = true)
-            if (found < 0) break
-            val pos = starts.binarySearch(found)
-            val block = if (pos < 0) -pos - 2 else pos
-            matches += ReaderHit(point(block, found - starts[block]), needle.length)
-            start = found + needle.length
+            val end = minOf(length, start + 32768)
+            // Look ahead far enough to match a word straddling the next window.
+            val text = slice(start, minOf(length, end + needle.length - 1))
+            var cursor = 0
+            while (matches.size < limit) {
+                val found = text.indexOf(needle, cursor, ignoreCase = true)
+                if (found < 0) break
+                val at = start + found
+                val block = blockAt(at)
+                matches += ReaderHit(point(block, at - starts[block]), needle.length)
+                cursor = found + needle.length
+            }
+            start = maxOf(end, start + cursor)
         }
         return matches
     }

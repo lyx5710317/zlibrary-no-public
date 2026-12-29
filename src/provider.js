@@ -5,6 +5,8 @@ import { chromium } from 'playwright-core';
 import { mkdir, writeFile, stat, unlink } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { redirectOrigin } from './site-trust.js';
 import { buildSearchUrl, validateBookUrl } from './utils.js';
 import { demoBooks } from './demo.js';
 import { resolveBrowser, pageAccessProblem } from './browser-config.js';
@@ -191,6 +193,12 @@ export class LibraryProvider {
     return create;
   }
 
+  profileDirectory(profile) {
+    const { site, browserProfileSite } = this.getSettings();
+    if (!browserProfileSite || site === browserProfileSite) return path.join(this.dataDir, profile);
+    return path.join(this.dataDir, profile + '-sites', createHash('sha256').update(site).digest('hex').slice(0, 32));
+  }
+
   async browser(interactive = false, forceBackground = false) {
     this.siteTrust?.requireVerified(this.getSettings().site);
     if (this.closed || this.closing) throw browserClosingError();
@@ -202,7 +210,7 @@ export class LibraryProvider {
       const selected = await resolveBrowser(this.getSettings().browser || 'chrome');
       if (this.closed || this.closing) throw browserClosingError();
       const background = !this.headless && !interactive && (forceBackground || this.backgroundMode());
-      this.context = await chromium.launchPersistentContext(path.join(this.dataDir, selected.profile), { executablePath: selected.executablePath, headless: this.headless, args: background ? ['--start-minimized', '--window-position=-32000,-32000', '--window-size=1280,900', '--no-first-run', '--no-default-browser-check'] : [], acceptDownloads: true, downloadsPath: path.join(this.dataDir, 'transfers'), viewport: { width: 1280, height: 900 }, locale: 'zh-CN', ...(this.siteTrust && { serviceWorkers: 'block' }), ...(forceBackground ? { timeout: 10000 } : {}) });
+      this.context = await chromium.launchPersistentContext(this.profileDirectory(selected.profile), { executablePath: selected.executablePath, headless: this.headless, args: background ? ['--start-minimized', '--window-position=-32000,-32000', '--window-size=1280,900', '--no-first-run', '--no-default-browser-check'] : [], acceptDownloads: true, downloadsPath: path.join(this.dataDir, 'transfers'), viewport: { width: 1280, height: 900 }, locale: 'zh-CN', ...(this.siteTrust && { serviceWorkers: 'block' }), ...(forceBackground ? { timeout: 10000 } : {}) });
       this.browserName = selected.name;
       this.sessionProbeFailed = false;
       this.visible = !background && !this.headless;
@@ -212,9 +220,17 @@ export class LibraryProvider {
       if (this.closed || this.closing) return context;
       if (this.siteTrust) {
         try {
+          const from = this.getSettings().site;
           this.siteNavigation = await createSiteNavigation(context, url => {
-            try { return new URL(url).origin === this.siteTrust.requireVerified(this.getSettings().site); }
+            try { return from === this.siteTrust.requireVerified(this.getSettings().site) && new URL(url).origin === from; }
             catch { return false; }
+          }, url => {
+            if (this.context !== context || this.closing || from !== this.getSettings().site) return;
+            const target = redirectOrigin(from, url);
+            const offer = target && this.siteTrust.mirror?.(from, target);
+            if (!offer && !this.mirror) return;
+            this.mirror = offer ? { ...offer, id: ++this.mirrorId } : undefined;
+            this.onMirror?.();
           });
         } catch (error) { await context.close().catch(() => {}); throw error; }
       }
@@ -236,6 +252,7 @@ export class LibraryProvider {
 
   async openLogin() {
     if (this.demo) return { message: '演示模式不需要登录' };
+    this.mirror = undefined;
     const context = await this.browser(true);
     const site = this.getSettings().site;
     const existing = [this.recoveryPage, this.loginPage, this.sessionProbePage]
@@ -283,7 +300,13 @@ export class LibraryProvider {
     });
   }
 
-  sessionStatus() { return { open: !!this.context, browser: this.browserName, message: this.sessionMessage }; }
+  mirrorId = 0;
+  sessionStatus() {
+    const offer = this.mirror;
+    if (offer && (offer.from !== this.getSettings().site ||
+        !this.siteTrust.mirror(offer.from, offer.target, offer.version))) this.mirror = undefined;
+    return { open: !!this.context, browser: this.browserName, message: this.sessionMessage, mirror: this.mirror };
+  }
 
   async restoreSession(signal) {
     if (this.demo || signal?.aborted || this.launching || this.active || this.sessionPage()) return;
@@ -293,7 +316,7 @@ export class LibraryProvider {
     const abort = () => { void closePage(page); };
     try {
       const { profile } = await resolveBrowser(browser || 'chrome');
-      const saved = await stat(path.join(this.dataDir, profile)).catch(error => {
+      const saved = await stat(this.profileDirectory(profile)).catch(error => {
         if (error.code !== 'ENOENT') throw error;
         return null;
       });
@@ -482,12 +505,14 @@ export class LibraryProvider {
       const { books } = result;
       if (!books.length && !result.noResults) await this.checkPage(page);
       if (!books.length && !result.noResults) throw new Error('未能识别搜索结果。请检查网页是否加载完成、登录或验证后重试。');
+      this.mirror = undefined;
       this.sessionMessage = '搜索成功，正在使用当前浏览器会话。';
       const pagination = adjacentSearchPages(result.pageLinks, landing, initial, pageNumber);
       const warning = books.length && result.incomplete ? '网页结果尚未完整载入，已显示可读取的书籍。' : '';
       return { books, page: pageNumber, ...pagination, source: 'website', incomplete: result.incomplete, warning };
     } catch (error) {
       signal?.throwIfAborted();
+      if (this.siteNavigation?.wasBlocked(page)) throw new Error('搜索页面跳转到了其他站点，请检查站点地址。');
       retained = await this.holdForUser(page, error);
       throw error;
     } finally {
@@ -859,6 +884,7 @@ export class LibraryProvider {
   }
 
   close({ shutdown = false } = {}) {
+    this.mirror = undefined;
     if (shutdown) this.closed = true;
     if (this.closing) return this.closing;
     const launching = this.launching;

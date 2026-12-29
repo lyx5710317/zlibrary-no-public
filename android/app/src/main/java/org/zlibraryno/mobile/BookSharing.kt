@@ -30,6 +30,48 @@ internal enum class Delivery(val label: String) {
 
 internal const val SHARE_HISTORY_LIMIT = 50
 
+internal fun Receipt.delivery() = when (this) {
+    Receipt.ACCEPTED -> Delivery.RECEIVED
+    Receipt.REJECTED -> Delivery.FAILED
+    Receipt.UNKNOWN -> Delivery.UNKNOWN
+}
+
+internal data class BooxBatchResult(val received: Int, val skipped: Int, val problem: String? = null) {
+    val summary get() = "设备已接收 $received 本" +
+        (if (skipped > 0) "，跳过同名文件 $skipped 本" else "") +
+        (if (problem != null) "，已停止 · $problem" else "")
+}
+
+internal suspend fun <T> deliverBooxBatch(
+    entries: List<Entry>, inspect: suspend (Entry) -> T, filename: (T) -> String,
+    send: suspend (Entry, T) -> Delivery
+): BooxBatchResult {
+    val names = mutableSetOf<String>()
+    var received = 0
+    var skipped = 0
+    for (item in entries) {
+        currentCoroutineContext().ensureActive()
+        val outcome = try {
+            val file = inspect(item)
+            if (!names.add(filename(file).lowercase())) {
+                skipped++
+                continue
+            }
+            currentCoroutineContext().ensureActive()
+            send(item, file)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return BooxBatchResult(received, skipped, (e as? Problem)?.hint ?: "文件核对或传输失败，请检查接收设备")
+        }
+        if (outcome != Delivery.RECEIVED) {
+            return BooxBatchResult(received, skipped, item.book.title.take(24) + " · " + outcome.label)
+        }
+        received++
+    }
+    return BooxBatchResult(received, skipped)
+}
+
 internal fun Book.shareKey(): String =
     encodeHash(MessageDigest.getInstance("SHA-256").apply { update(id.toByteArray()) })
 
@@ -68,6 +110,19 @@ internal data class ShareFile(val uri: Uri, val name: String, val format: String
     }
 }
 
+internal fun ByteArray.matchesBookHeader(format: String, length: Long): Boolean {
+    val start by lazy { decodeToString() }
+    return when (format) {
+        "TXT" -> validTextHeader(length)
+        "PDF" -> start.startsWith("%PDF-")
+        "EPUB" -> start.startsWith("PK\u0003\u0004")
+        "FB2" -> Regex("""<(?:\w+:)?FictionBook(?:\s|>)""").containsMatchIn(start)
+        "MOBI", "AZW3" -> size >= 68 && decodeToString(60, 68) == "BOOKMOBI"
+        "DJVU" -> start.startsWith("AT&TFORM")
+        else -> false
+    }
+}
+
 internal suspend fun LibraryApp.inspect(row: Entry, maxSize: Long = Long.MAX_VALUE): ShareFile = withContext(Dispatchers.IO) {
     val uri = requireNotNull(row.uri).toUri()
     require(row.status == Status.SAVED && uri.scheme == "content" && row.book.format in davFormats)
@@ -78,23 +133,17 @@ internal suspend fun LibraryApp.inspect(row: Entry, maxSize: Long = Long.MAX_VAL
         Regex("""[\\/"\p{Cc}]""").containsMatchIn(name)) throw Problem("文件名或扩展名有误，请重新关联原文件")
     val digest = MessageDigest.getInstance("SHA-256")
     var bytes = 0L
+    val header = ByteArray(8192)
     requireNotNull(contentResolver.openInputStream(uri)).buffered().use { input ->
         val buffer = ByteArray(65536)
         while (true) {
             ensureActive()
             val n = input.read(buffer)
             if (n == -1) break
-            if (bytes == 0L) {
-                val start = buffer.decodeToString(0, minOf(n, 8192))
-                val valid = when (row.book.format) {
-                    "PDF" -> start.startsWith("%PDF-")
-                    "EPUB" -> start.startsWith("PK\u0003\u0004")
-                    "FB2" -> Regex("""<(?:\w+:)?FictionBook(?:\s|>)""").containsMatchIn(start)
-                    "MOBI", "AZW3" -> n >= 68 && buffer.decodeToString(60, 68) == "BOOKMOBI"
-                    "DJVU" -> start.startsWith("AT&TFORM")
-                    else -> '\u0000' !in start && !start.startsWith("%PDF-")
-                }
-                if (!valid) throw Problem("内容与原格式不符，请重新关联原文件")
+            // A document provider may return a first chunk shorter than the format signature.
+            if (bytes < header.size) {
+                val offset = bytes.toInt()
+                buffer.copyInto(header, offset, 0, minOf(n, header.size - offset))
             }
             digest.update(buffer, 0, n)
             bytes += n
@@ -104,6 +153,8 @@ internal suspend fun LibraryApp.inspect(row: Entry, maxSize: Long = Long.MAX_VAL
     val sha = digest.digest().hex()
     if (bytes == 0L || row.fingerprint?.let { it != localDigest(sha) } == true)
         throw Problem("文件为空或内容已变化，请重新关联原文件")
+    val probe = if (bytes < header.size) header.copyOf(bytes.toInt()) else header
+    if (!probe.matchesBookHeader(row.book.format, bytes)) throw Problem("内容与原格式不符，请重新关联原文件")
     ShareFile(uri, name, row.book.format, bytes, sha)
 }
 
@@ -122,8 +173,17 @@ internal class BookSharing(private val app: LibraryApp, private val scope: Corou
     var error by mutableStateOf("")
         private set
     var note by mutableStateOf("")
+    var batchResult by mutableStateOf<BooxBatchResult?>(null)
+        private set
     var address by mutableStateOf("")
         private set
+    var rememberedAddress by mutableStateOf(app.prefs.getString("lastBoox", "").orEmpty())
+        private set
+    fun forgetAddress() {
+        rememberedAddress = ""
+        app.prefs.edit { remove("lastBoox") }
+        editAddress("")
+    }
     var device by mutableStateOf("")
         private set
     var busy by mutableStateOf(false)
@@ -143,7 +203,7 @@ internal class BookSharing(private val app: LibraryApp, private val scope: Corou
         note = ""
         error = ""
         file = null
-        editAddress("")
+        editAddress(rememberedAddress)
         busy = true
         work = scope.launch {
             try {
@@ -155,8 +215,9 @@ internal class BookSharing(private val app: LibraryApp, private val scope: Corou
     }
 
     fun showBatch(entries: List<Entry>) {
-        if (busy || row != null || entries.size !in 1..50) return
+        if (busy || row != null || entries.size !in 1..50 || entries.any { it.status != Status.SAVED }) return
         batch = entries.toList()
+        editAddress(rememberedAddress)
         file = null
         error = ""
         note = ""
@@ -227,6 +288,7 @@ internal class BookSharing(private val app: LibraryApp, private val scope: Corou
 
     fun editAddress(value: String) {
         if (busy) return
+        batchResult = null
         address = value.take(120)
         peer = null
         device = ""
@@ -235,6 +297,7 @@ internal class BookSharing(private val app: LibraryApp, private val scope: Corou
 
     fun identify() {
         if (busy) return
+        batchResult = null
         val target = BooxAddress.parse(address)
         if (target == null) {
             note = "请填阅读器显示的局域网地址，例如 192.168.1.20:8085"
@@ -247,6 +310,8 @@ internal class BookSharing(private val app: LibraryApp, private val scope: Corou
                 val client = app.localBoox(target)
                 device = client.identify()
                 peer = client
+                rememberedAddress = target.authority
+                app.prefs.edit { putString("lastBoox", rememberedAddress) }
                 note = ""
             } catch (e: Exception) {
                 note = (e as? Problem)?.hint ?: "连接失败，请检查 Wi-Fi、地址和 BOOXDrop 开关"
@@ -309,26 +374,64 @@ internal class BookSharing(private val app: LibraryApp, private val scope: Corou
         }
     }
 
-    private suspend fun upload(verified: ShareFile, record: ShareRecord) {
-        val client = peer ?: return
+    fun sendBatchToBoox() {
+        if (busy || peer == null || batch.isEmpty()) return
+        val entries = batch
+        busy = true
+        sending = true
+        work = scope.launch {
+            var index = 0
+            try {
+                batchResult = deliverBooxBatch(entries, inspect = { item ->
+                    note = "正在发送 " + (++index) + " / " + entries.size
+                    try {
+                        app.inspect(item)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        save(listOf(ShareRecord(item.book.shareKey(), item.book.title, Destination.BOOX, Delivery.COPY_FAILED)) + records)
+                        throw e
+                    }
+                }, filename = { it.name }) { item, verified ->
+                    val record = ShareRecord(item.book.shareKey(), item.book.title, Destination.BOOX, Delivery.SENDING)
+                    upload(verified, record, batchMode = true)
+                }
+                note = ""
+            } catch (e: CancellationException) {
+                note = "已停止，请先在设备上核对已收到的文件"
+                throw e
+            } finally {
+                peer = null
+                device = ""
+                busy = false
+                sending = false
+            }
+        }
+    }
+
+    private suspend fun upload(verified: ShareFile, record: ShareRecord, batchMode: Boolean = false): Delivery {
+        val client = peer ?: return Delivery.OFFLINE
         val name = device
         sending = true
         sent = 0L
-        note = ""
+        if (!batchMode) note = ""
         save(listOf(record) + records)
         val started = AtomicBoolean()
         var outcome = Delivery.UNKNOWN
         try {
             val result = withContext(Dispatchers.IO) {
                 requireNotNull(app.contentResolver.openInputStream(verified.uri)).use {
-                    client.send(name, verified.name, verified.bytes, it, { started.set(true) }) { n -> sent = n }
+                    var last = 0L
+                    client.send(name, verified.name, verified.bytes, it, { started.set(true) }) { n ->
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        if (now - last >= app.progressInterval(300) || n == verified.bytes) {
+                            last = now
+                            sent = n
+                        }
+                    }
                 }
             }
-            outcome = when (result) {
-                Receipt.ACCEPTED -> Delivery.RECEIVED
-                Receipt.REJECTED -> Delivery.FAILED
-                Receipt.UNKNOWN -> Delivery.UNKNOWN
-            }
+            outcome = result.delivery()
         } catch (e: Exception) {
             if (!started.get()) {
                 outcome = if (!currentCoroutineContext().isActive) Delivery.CANCELLED else Delivery.OFFLINE
@@ -336,10 +439,14 @@ internal class BookSharing(private val app: LibraryApp, private val scope: Corou
             }
         } finally {
             update(record, outcome)
-            peer = null
-            device = ""
-            sending = false
+            if (!batchMode) {
+                peer = null
+                device = ""
+                sending = false
+            }
         }
+        currentCoroutineContext().ensureActive()
+        return outcome
     }
 
     fun cancel() { work?.cancel() }

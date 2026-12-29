@@ -7,6 +7,7 @@ import androidx.core.content.edit
 import androidx.room.withTransaction
 import kotlinx.coroutines.*
 import org.json.JSONObject
+import org.json.JSONArray
 import java.io.File
 import java.security.KeyStore
 import java.util.Base64
@@ -70,6 +71,29 @@ internal class CloudLibrary(private val app: LibraryApp, private val scope: Coro
     private var action: Job? = null
     private val starting = mutableSetOf<String>()
     private val prefs = app.getSharedPreferences("webdav", 0)
+    var pushProgress by mutableStateOf(prefs.getBoolean("pushProgress", false))
+        private set
+    fun enableProgress(enabled: Boolean) {
+        if (saved == null || busy) return
+        prefs.edit { putBoolean("pushProgress", enabled) }
+        pushProgress = enabled
+    }
+
+    fun syncExtra(key: String, local: JSONArray, apply: (JSONArray) -> Unit) =
+        work("正在合并阅读记录…") {
+            val target = saved?.scope() ?: throw Problem("请先连接 WebDAV")
+            val result = withContext(Dispatchers.IO) {
+                val client = app.cloudClient(target)
+                client.mergeExtras(key, local, when (key) {
+                    "later" -> ::mergeLater
+                    "history" -> ::mergeHistory
+                    else -> ::mergeReaderExtras
+                })
+            }
+            if (saved?.scope() != target) throw Problem("同步目录已变化，请重新核对")
+            apply(result)
+            "已合并，其他设备可手动获取"
+        }
     private val root = File(app.filesDir, "cloud")
     val hasPassword: Boolean get() = !prefs.getString("secret", null).isNullOrBlank()
 
@@ -205,11 +229,13 @@ internal class CloudLibrary(private val app: LibraryApp, private val scope: Coro
         withContext(NonCancellable) {
             withContext(Dispatchers.IO) {
                 check(prefs.edit().putString("config", json.toString()).putString("secret", secret)
+                    .putBoolean("pushProgress", !reset && pushProgress)
                     .putLong("updated", if (reset) 0 else updated).commit())
                 if (reset && old != null) CloudCatalog(old, root).clear()
             }
             saved = config
             if (reset) {
+                pushProgress = false
                 if (old != null) app.davNetwork.clearReminder()
                 items = emptyList(); updated = 0; selection = null; syncStats = ""
             }
@@ -231,6 +257,7 @@ internal class CloudLibrary(private val app: LibraryApp, private val scope: Coro
                 CloudCatalog(old, root).clear()
             }
             saved = null
+            pushProgress = false
             app.davNetwork.clearReminder()
             selection = null
             items = emptyList()

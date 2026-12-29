@@ -172,6 +172,7 @@ class LibraryApp : Application() {
     val dao by lazy { db.books() }
     internal val updates by lazy { AppUpdates(this) }
     internal val davNetwork by lazy { DavNetwork(this) }
+    internal val retryAvailable = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val progress = MutableStateFlow<Progress?>(null)
     val pending = linkedMapOf<String, Ticket>()
     var activeTransfer: Job? = null
@@ -244,19 +245,35 @@ internal fun searchTerm(raw: String): String {
     return if (isbn.matches(Regex("""(?:97[89]\d{10}|\d{9}[\dX])"""))) isbn else text
 }
 
+// Filters belong to the current search, never to the account or the next keyword.
+internal data class SearchFilters(val format: String = "", val language: String = "", val year: String = "") {
+    val active get() = format.isNotEmpty() || language.isNotEmpty() || year.isNotEmpty()
+    fun request(input: String) = Search(searchTerm(input), format, language, year = year)
+    fun editing(previous: Search?, input: String): SearchFilters =
+        if (previous != null && searchTerm(input) != previous.text) SearchFilters() else this
+}
+
 data class Search(val text: String, val format: String, val language: String, val page: Int = 1,
-                  val pageLink: String? = null) {
+                  val pageLink: String? = null, val year: String = "") {
+    internal val filters get() = SearchFilters(format, language, year)
+
     fun url(site: String): String {
         require(page > 0 && text.isNotBlank() && text.trim() !in listOf(".", ".."))
         val builder = requireNotNull(site.toHttpUrlOrNull()).newBuilder().addPathSegment("s").addPathSegment(text.trim())
         if (format.isNotEmpty()) builder.addQueryParameter("extensions[]", format.lowercase())
         if (language.isNotEmpty()) builder.addQueryParameter("languages[]", language)
+        if (year.isNotEmpty()) {
+            require(year.matches(Regex("[12][0-9]{3}")))
+            builder.addQueryParameter("yearFrom", year).addQueryParameter("yearTo", year)
+        }
         val expected = builder.addQueryParameter("page", page.toString()).build()
         if (pageLink == null) return expected.toString()
         val link = requireNotNull(pageLink.toHttpUrlOrNull())
         require(originOf(pageLink) == site && link.encodedPath.trimEnd('/') == expected.encodedPath)
         val pages = link.queryParameterValues("page")
         require(pages.isEmpty() || pages.singleOrNull()?.toIntOrNull() == page)
+        for (key in listOf("yearFrom", "yearTo"))
+            require(link.queryParameterValues(key) == expected.queryParameterValues(key))
         for (name in listOf("extensions", "languages")) {
             // Match the website's indexed spelling without adding a second copy.
             val keys = link.queryParameterNames.filter { it == name || it.startsWith("$name[") }

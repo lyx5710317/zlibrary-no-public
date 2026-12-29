@@ -18,6 +18,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -54,12 +55,18 @@ enum class ShelfView(val label: String, val columns: Int) {
     }
 }
 
+internal fun ShelfView.columnCount(width: Int, adaptive: Boolean): Int {
+    if (!adaptive || width < 600 || this == ShelfView.LIST) return columns
+    return (width.coerceAtMost(880) / if (this == ShelfView.COVERS) 108 else 142).coerceAtLeast(columns)
+}
+
 enum class ShelfColumn(val label: String) { TITLE("书名"), AUTHOR("作者"), FORMAT("格式"), ADDED("加入时间") }
 
 enum class ShelfSource(val label: String) { ALL("全部来源"), DOWNLOADED("下载"), IMPORTED("本地导入"), CLOUD("WebDAV"), OPDS("OPDS") }
 
-data class ShelfFilter(val format: String = "", val source: ShelfSource = ShelfSource.ALL, val recent: Boolean = false) {
-    fun applyTo(rows: List<Entry>): List<Entry> {
+data class ShelfFilter(val format: String = "", val source: ShelfSource = ShelfSource.ALL,
+                       val recent: Boolean = false, val reading: ReadingState = ReadingState.ALL) {
+    fun applyTo(rows: List<Entry>, status: (Entry) -> ReadingState = { readingState(it.opened, null) }): List<Entry> {
         val matches = rows.filter { row ->
             (format.isEmpty() || format == row.book.format) &&
                 (source == ShelfSource.ALL || source == when {
@@ -68,7 +75,7 @@ data class ShelfFilter(val format: String = "", val source: ShelfSource = ShelfS
                     row.book.url.isEmpty() -> ShelfSource.IMPORTED
                     else -> ShelfSource.DOWNLOADED
                 }) &&
-                (!recent || row.opened != null)
+                (!recent || row.opened != null) && (reading == ReadingState.ALL || status(row) == reading)
         }
         return if (recent) matches.sortedByDescending { it.opened } else matches
     }
@@ -136,8 +143,8 @@ internal class ShelfIndex(private val records: List<Entry>, private val cloud: L
         order.arrange(shelf, "")
     }
 
-    fun prepare(query: String, filter: ShelfFilter): Result {
-        val entries = filter.applyTo(order.matching(sorted, query))
+    fun prepare(query: String, filter: ShelfFilter, status: (Entry) -> ReadingState = { readingState(it.opened, null) }): Result {
+        val entries = filter.applyTo(order.matching(sorted, query), status)
         val available = if (cloud == null) entries.mapTo(linkedSetOf()) { it.book.id }
             else availableBooks(entries.mapNotNull { catalog[it.book.id] }, records).mapTo(linkedSetOf()) { it.book.id }
         return Result(this, query, filter, entries, available, recentBook(records, cloud != null, query, filter))
@@ -212,36 +219,58 @@ private fun ContinueReading(model: LibraryModel, row: Entry) {
 
 @Composable
 fun ShelfPage(model: LibraryModel, records: List<Entry>, importFile: () -> Unit, requestNotifications: () -> Unit) {
-    val cloud = model.cloud
-    if (model.opds.visible) {
-        MainBar(model)
-        CloudTabs(model)
-        OpdsShelf(model, records, requestNotifications)
-        return
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        if (model.opds.visible) {
+            Column(Modifier.fillMaxSize()) {
+                MainBar(model)
+                CloudTabs(model)
+                OpdsShelf(model, records, requestNotifications)
+            }
+            return@BoxWithConstraints
+        }
+        // Keep a usable book viewport when the navigation bars and large type fill a short window.
+        val panel = if (maxHeight < 340.dp && maxWidth >= 600.dp) {
+            val preferred = if (LocalDensity.current.fontScale > 1.25f) 412.dp else 328.dp
+            preferred.coerceAtMost(maxWidth - 312.dp)
+        } else 0.dp
+        ShelfContent(model, records, importFile, requestNotifications, (maxWidth - panel).value.toInt(), panel, maxHeight)
     }
+}
+
+@Composable
+private fun ShelfContent(model: LibraryModel, records: List<Entry>, importFile: () -> Unit,
+                         requestNotifications: () -> Unit, screenWidth: Int, panel: Dp, height: Dp) {
+    val cloud = model.cloud
     val remote = cloud.visible
     val items = if (remote) cloud.items else null
     val count = remember(records) { records.count { it.status == Status.SAVED } }
     val hasBooks = if (remote) !items.isNullOrEmpty() else count > 0
     val view = model.shelfView
+    val adaptive = model.paper && model.inkControls.adaptive
+    val columns = view.columnCount(screenWidth, adaptive)
     val order = model.shelfOrder
-    val filter = if (remote) model.shelfFilter.copy(source = ShelfSource.ALL) else model.shelfFilter
+    val filter = if (remote) model.shelfFilter.copy(source = ShelfSource.ALL, reading = ReadingState.ALL) else model.shelfFilter
     val query = model.shelfQuery
     val index = remember(records, items, order) { ShelfIndex(records, items, order) }
     var prepared by remember(remote, cloud.saved) { mutableStateOf<ShelfIndex.Result?>(null) }
-    LaunchedEffect(index, query, filter) {
-        prepared = withContext(Dispatchers.Default) { index.prepare(query, filter) }
+    LaunchedEffect(index, query, filter, model.reading.revision) {
+        prepared = withContext(Dispatchers.Default) { index.prepare(query, filter, model.reading::state) }
     }
     val result = prepared
     val ready = result != null && result.index === index && result.query == query && result.filter == filter
     val entries = result?.entries.orEmpty()
     val latest = result?.latest
     var filtersOpen by remember { mutableStateOf(false) }
+    var showLater by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
+    if (showLater) LaterDialog(model, records) { showLater = false }
     val focus = LocalFocusManager.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val available = if (ready) result?.available.orEmpty() else emptySet()
     var choosing by remember(remote, items, hasBooks) { mutableStateOf(false) }
+    BrowseKeys(model, model.shelfList, ready && !choosing && !remote && !editing &&
+        !filtersOpen && !showLater && entries.isNotEmpty())
     var selected by remember(remote, items, query, filter) { mutableStateOf(emptySet<String>()) }
     val chosen = remember(selected, available) { selected.intersect(available) }
     val picked = remember(chosen, index) {
@@ -264,38 +293,54 @@ fun ShelfPage(model: LibraryModel, records: List<Entry>, importFile: () -> Unit,
         }
     }
     val koImport = rememberKOImport(model, importFile)
-    MainBar(model) { compact ->
-        if (remote) {
-            if (cloud.saved != null) IconButton(onClick = { if (cloud.busy) cloud.cancel() else cloud.refresh() }) {
-                if (cloud.busy) Icon(Icons.Default.Close, "停止刷新")
-                else Icon(Icons.Default.Refresh, "刷新云端书库")
-            }
-            if (cloud.saved != null) TextButton({ model.settingsPage = SettingsSection.WEBDAV }) {
-                Text(if (compact) "管理" else "管理连接")
-            }
-        } else
-        Row(Modifier.widthIn(min = 48.dp).heightIn(min = 48.dp)
-            .clickable(enabled = !model.importing && !model.deleting && !choosing, role = Role.Button, onClick = koImport)
-            .padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center) {
-            if (model.importing && model.paper) Text("导入中", fontSize = 12.sp)
-            else if (model.importing) {
-                CircularProgressIndicator(Modifier.size(16.dp).semantics { contentDescription = "导入中" }, strokeWidth = 2.dp)
-            } else {
-                Icon(Icons.Default.Add, "导入文件", Modifier.size(18.dp), tint = palette.primary)
-                if (!compact) Text("导入", Modifier.clearAndSetSemantics {}, color = palette.primary, fontSize = 13.sp)
+    val controls: @Composable () -> Unit = {
+        MainBar(model) { compact ->
+            if (remote) {
+                if (cloud.saved != null) IconButton(onClick = { if (cloud.busy) cloud.cancel() else cloud.refresh() }) {
+                    if (cloud.busy) Icon(Icons.Default.Close, "停止刷新")
+                    else Icon(Icons.Default.Refresh, "刷新云端书库")
+                }
+                if (cloud.saved != null) TextButton({ model.settingsPage = SettingsSection.WEBDAV }) {
+                    Text(if (compact) "管理" else "管理连接")
+                }
+            } else
+            Row(Modifier.widthIn(min = 48.dp).heightIn(min = 48.dp)
+                .clickable(enabled = model.canManageBooks && !choosing, role = Role.Button, onClick = koImport)
+                .padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center) {
+                if (model.importing && model.paper) Text("导入中", fontSize = 12.sp)
+                else if (model.importing) {
+                    CircularProgressIndicator(Modifier.size(16.dp).semantics { contentDescription = "导入中" }, strokeWidth = 2.dp)
+                } else {
+                    Icon(Icons.Default.Add, "导入文件", Modifier.size(18.dp), tint = palette.primary)
+                    if (!compact) Text("导入", Modifier.clearAndSetSemantics {}, color = palette.primary, fontSize = 13.sp)
+                }
             }
         }
-    }
-    if (!choosing) CloudTabs(model)
-    if (hasBooks || choosing) Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-        ShelfSwitcher(view) { focus.clearFocus(); model.showShelf(it, entries) }
-        Spacer(Modifier.weight(1f))
-        TextButton({
-            focus.clearFocus()
-            choosing = !choosing
-            selected = emptySet()
-        }) { Text(if (choosing) "取消" else "多选") }
+        if (!choosing) CloudTabs(model)
+        if (hasBooks || choosing || !remote && model.later.books.isNotEmpty()) FlowRow(
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp), horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            if (hasBooks) ShelfSwitcher(view) { focus.clearFocus(); model.showShelf(it, entries, it.columnCount(screenWidth, adaptive)) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (!remote && !choosing) TextButton({ showLater = true }, enabled = model.later.ready) {
+                    Text("稍后下载", fontSize = 13.sp)
+                }
+                if (hasBooks || choosing) TextButton({
+                    focus.clearFocus()
+                    choosing = !choosing
+                    selected = emptySet()
+                }) { Text(if (choosing) "取消" else "多选") }
+            }
+        }
+        if (model.deleting) LoadingLine("正在处理书库…")
+        if (hasBooks) {
+            ShelfSearch(model.shelfQuery, model::searchShelf, entries.size,
+                filter != ShelfFilter() || order != ShelfOrder(), { editing = it }) {
+                focus.clearFocus()
+                filtersOpen = true
+            }
+        }
     }
     DisposableEffect(choosing) {
         model.multiSelect = choosing
@@ -331,120 +376,134 @@ fun ShelfPage(model: LibraryModel, records: List<Entry>, importFile: () -> Unit,
             }
         }
     }
-    if (model.deleting) LoadingLine("正在处理书库…")
-    if (hasBooks) {
-        ShelfSearch(model.shelfQuery, model::searchShelf, entries.size,
-            filter != ShelfFilter() || order != ShelfOrder()) {
-            focus.clearFocus()
-            filtersOpen = true
-        }
-    }
     if (filtersOpen) {
         ShelfOptions(filter, order, remote, dismiss = { filtersOpen = false }) { newFilter, newOrder ->
-            model.filterShelf(if (remote) newFilter.copy(source = model.shelfFilter.source) else newFilter, newOrder)
+            model.filterShelf(if (remote) newFilter.copy(source = model.shelfFilter.source, reading = model.shelfFilter.reading)
+                else newFilter, newOrder)
             filtersOpen = false
         }
     }
-    if (!ready && entries.isEmpty()) { if (choosing) selectionBar(); return }
-    Column(Modifier.fillMaxSize()) {
-    Box(Modifier.weight(1f)) {
-    if (entries.isEmpty()) {
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-            verticalArrangement = if (!remote && !hasBooks) Arrangement.Center else Arrangement.Top) {
-            if (remote && !hasBooks && cloud.busy) {
-                return@Column
-            } else if (remote && !hasBooks) {
-                Notice(if (cloud.saved == null) "连接桌面书库" else "暂无云端书籍",
-                    if (cloud.saved == null) "同步书目和封面，按需下载。"
-                    else "在桌面端上传书籍后，点右上角刷新。") {
-                    if (cloud.saved == null) FilledTonalButton({ model.settingsPage = SettingsSection.WEBDAV }) {
-                        Text("连接 WebDAV")
+    ShelfLayout(panel, height, controls, if (choosing) selectionBar else null) {
+        if (!ready && entries.isEmpty()) return@ShelfLayout
+        if (entries.isEmpty()) {
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                verticalArrangement = if (!remote && !hasBooks) Arrangement.Center else Arrangement.Top) {
+                if (remote && !hasBooks && cloud.busy) {
+                    return@Column
+                } else if (remote && !hasBooks) {
+                    Notice(if (cloud.saved == null) "连接桌面书库" else "暂无云端书籍",
+                        if (cloud.saved == null) "同步书目和封面，按需下载。"
+                        else "在桌面端上传书籍后，点右上角刷新。") {
+                        if (cloud.saved == null) FilledTonalButton({ model.settingsPage = SettingsSection.WEBDAV }) {
+                            Text("连接 WebDAV")
+                        }
                     }
-                }
-            } else if (!hasBooks && !remote) {
-                Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Icon(painterResource(R.drawable.ic_shelf), null, Modifier.size(36.dp), tint = palette.primary)
-                    Text("暂无书籍", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                    Muted("下载或导入书籍后在这里查看")
-                    FilledTonalButton(onClick = koImport, enabled = !model.importing && !model.deleting) { Text("导入书籍") }
-                }
-            } else {
-                Notice("没有找到匹配的书籍", "可以试试书名、作者或文件格式。") {
-                    TextButton(onClick = {
-                        model.searchShelf("")
-                        model.filterShelf(ShelfFilter(source = if (remote) model.shelfFilter.source else ShelfSource.ALL))
-                        focus.clearFocus()
-                    }) { Text("清空筛选") }
-                }
-            }
-        }
-        return@Box
-    }
-
-    LaunchedEffect(result) { if (ready) model.restoreShelfAnchor(entries) }
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val coverWidth = if (view == ShelfView.GRID) ((maxWidth - 48.dp) / 3).coerceIn(40.dp, 155.dp)
-            else ((maxWidth - 22.dp) / 4 - 10.dp).coerceIn(40.dp, 135.dp)
-        val side = when (view) {
-            ShelfView.COVERS -> 11.dp
-            ShelfView.GRID -> 13.dp
-            ShelfView.LIST -> 16.dp
-        }
-        val rows = (entries.size + view.columns - 1) / view.columns
-        LazyColumn(Modifier.fillMaxSize(), state = model.shelfList,
-            contentPadding = PaddingValues(side, if (view == ShelfView.LIST) 0.dp else 10.dp, side, 20.dp),
-            verticalArrangement = Arrangement.spacedBy(if (view == ShelfView.LIST) 0.dp else 10.dp)) {
-            items(rows, key = { entries[it * view.columns].book.id }, contentType = { view }) { row ->
-                // Keep the first book's key and row index when changing shelf layouts.
-                if (row == 0 && latest != null && !choosing) ContinueReading(model, latest)
-                val start = row * view.columns
-                if (view == ShelfView.LIST) {
-                    val entry = entries[start]
-                    ListBook(entry, remote, result?.index?.badge(entry), longPress(entry), choosing, entry.book.id in available,
-                        entry.book.id in chosen, { details(entry) }) {
-                        focus.clearFocus()
-                        if (!ready) return@ListBook
-                        if (remote) details(entry)
-                        else if (model.preferText(entry)) model.readingBook = ReadingSession(entry, fromShelf = true)
-                        else scope.launch { openBook(context, entry, model) }
+                } else if (!hasBooks && !remote) {
+                    Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(painterResource(R.drawable.ic_shelf), null, Modifier.size(36.dp), tint = palette.primary)
+                        Text("暂无书籍", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                        Muted("下载或导入书籍后在这里查看")
+                        FilledTonalButton(onClick = koImport, enabled = !model.importing && !model.deleting) { Text("导入书籍") }
                     }
                 } else {
-                    Column {
-                        Row(Modifier.fillMaxWidth().then(if (view == ShelfView.GRID) Modifier.height(IntrinsicSize.Min) else Modifier),
-                            horizontalArrangement = Arrangement.spacedBy(if (view == ShelfView.GRID) 8.dp else 0.dp)) {
-                            repeat(view.columns) { col ->
-                                val entry = entries.getOrNull(start + col)
-                                val cell = Modifier.weight(1f)
-                                when {
-                                    entry == null -> Spacer(cell)
-                                    else -> Box(cell) {
-                                        if (view == ShelfView.COVERS) CoverBook(entry.book, Modifier.fillMaxWidth(), coverWidth, longPress(entry)) { details(entry) }
-                                        else GridBook(entry.book, Modifier.fillMaxWidth(), coverWidth, longPress(entry)) { details(entry) }
-                                        val corner = if (view == ShelfView.COVERS) Alignment.BottomStart else Alignment.TopStart
-                                        if (choosing && entry.book.id in available) Checkbox(entry.book.id in chosen, null,
-                                            Modifier.align(corner).background(palette.surface, RoundedCornerShape(5.dp)))
-                                        val badge = result?.index?.badge(entry)
-                                        if (badge != null && (!choosing || entry.book.id !in available)) Text(badge, Modifier.align(
-                                            if (view == ShelfView.COVERS) Alignment.BottomEnd else Alignment.TopEnd)
-                                            .background(palette.primary, RoundedCornerShape(5.dp)).padding(3.dp, 1.dp),
-                                            color = palette.onPrimary, fontSize = 10.sp, maxLines = 1)
+                    Notice("没有找到匹配的书籍", "可以试试书名、作者或文件格式。") {
+                        TextButton(onClick = {
+                            model.searchShelf("")
+                            model.filterShelf(if (remote) ShelfFilter(source = model.shelfFilter.source, reading = model.shelfFilter.reading)
+                                else ShelfFilter())
+                            focus.clearFocus()
+                        }) { Text("清空筛选") }
+                    }
+                }
+            }
+            return@ShelfLayout
+        }
+
+        LaunchedEffect(result, columns) { if (ready) model.restoreShelfAnchor(entries, columns) }
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val coverWidth = if (view == ShelfView.GRID) ((maxWidth - 32.dp) / columns - 8.dp).coerceIn(40.dp, 155.dp)
+                else ((maxWidth - 22.dp) / columns - 10.dp).coerceIn(40.dp, 135.dp)
+            val side = when (view) {
+                ShelfView.COVERS -> 11.dp
+                ShelfView.GRID -> 13.dp
+                ShelfView.LIST -> 16.dp
+            }
+            val rows = (entries.size + columns - 1) / columns
+            LazyColumn(Modifier.fillMaxSize(), state = model.shelfList,
+                contentPadding = PaddingValues(side, if (view == ShelfView.LIST) 0.dp else 10.dp, side, 20.dp),
+                verticalArrangement = Arrangement.spacedBy(if (view == ShelfView.LIST) 0.dp else 10.dp)) {
+                items(rows, key = { entries[it * columns].book.id }, contentType = { view }) { row ->
+                    // Keep the first book's key and row index when changing shelf layouts.
+                    if (row == 0 && latest != null && !choosing) ContinueReading(model, latest)
+                    val start = row * columns
+                    if (view == ShelfView.LIST) {
+                        val entry = entries[start]
+                        ListBook(entry, remote, result?.index?.badge(entry), longPress(entry), choosing, entry.book.id in available,
+                            entry.book.id in chosen, { details(entry) }) {
+                            focus.clearFocus()
+                            if (!ready) return@ListBook
+                            if (remote) details(entry)
+                            else if (model.preferText(entry)) model.readingBook = ReadingSession(entry, fromShelf = true)
+                            else scope.launch { openBook(context, entry, model) }
+                        }
+                    } else {
+                        Column {
+                            Row(Modifier.fillMaxWidth().then(if (view == ShelfView.GRID) Modifier.height(IntrinsicSize.Min) else Modifier),
+                                horizontalArrangement = Arrangement.spacedBy(if (view == ShelfView.GRID) 8.dp else 0.dp)) {
+                                repeat(columns) { col ->
+                                    val entry = entries.getOrNull(start + col)
+                                    val cell = Modifier.weight(1f)
+                                    when {
+                                        entry == null -> Spacer(cell)
+                                        else -> Box(cell) {
+                                            if (view == ShelfView.COVERS) CoverBook(entry.book, Modifier.fillMaxWidth(), coverWidth, longPress(entry)) { details(entry) }
+                                            else GridBook(entry.book, Modifier.fillMaxWidth(), coverWidth, longPress(entry)) { details(entry) }
+                                            val corner = if (view == ShelfView.COVERS) Alignment.BottomStart else Alignment.TopStart
+                                            if (choosing && entry.book.id in available) Checkbox(entry.book.id in chosen, null,
+                                                Modifier.align(corner).background(palette.surface, RoundedCornerShape(5.dp)))
+                                            val badge = result?.index?.badge(entry)
+                                            if (badge != null && (!choosing || entry.book.id !in available)) Text(badge, Modifier.align(
+                                                if (view == ShelfView.COVERS) Alignment.BottomEnd else Alignment.TopEnd)
+                                                .background(palette.primary, RoundedCornerShape(5.dp)).padding(3.dp, 1.dp),
+                                                color = palette.onPrimary, fontSize = 10.sp, maxLines = 1)
+                                        }
                                     }
                                 }
                             }
-                        }
-                        if (view == ShelfView.COVERS) {
-                            Spacer(Modifier.height(2.dp))
-                            if (LocalPaper.current) HorizontalDivider()
-                            else Spacer(Modifier.fillMaxWidth().height(4.dp).shadow(2.dp).background(palette.outlineVariant))
+                            if (view == ShelfView.COVERS) {
+                                Spacer(Modifier.height(2.dp))
+                                if (LocalPaper.current) HorizontalDivider()
+                                else Spacer(Modifier.fillMaxWidth().height(4.dp).shadow(2.dp).background(palette.outlineVariant))
+                            }
                         }
                     }
                 }
             }
         }
     }
-    }
-    if (choosing) selectionBar()
+}
+
+@Composable
+private fun ShelfLayout(panel: Dp, height: Dp, controls: @Composable () -> Unit,
+                        selection: (@Composable () -> Unit)?, books: @Composable () -> Unit) {
+    val scroll = rememberScrollState()
+    Row(Modifier.fillMaxSize()) {
+        if (panel > 0.dp) {
+            Column(Modifier.width(panel).verticalScroll(scroll)) { controls() }
+            VerticalDivider()
+        }
+        Column(Modifier.weight(1f).fillMaxHeight()) {
+            if (panel == 0.dp) {
+                val limit = height * if (selection == null) .68f else .46f
+                Column(Modifier.heightIn(max = limit).verticalScroll(scroll)) { controls() }
+            }
+            Box(Modifier.weight(1f)) { books() }
+            if (selection != null) {
+                val limit = height * if (panel > 0.dp) .55f else .30f
+                Column(Modifier.heightIn(max = limit).verticalScroll(rememberScrollState())) { selection() }
+            }
+        }
     }
 }
 
@@ -496,12 +555,13 @@ private fun ListBook(entry: Entry, remote: Boolean, badge: String?, hold: (() ->
 }
 
 @Composable
-private fun ShelfSearch(query: String, change: (String) -> Unit, count: Int, active: Boolean, filters: () -> Unit) {
+private fun ShelfSearch(query: String, change: (String) -> Unit, count: Int, active: Boolean,
+                        editing: (Boolean) -> Unit, filters: () -> Unit) {
     val focus = LocalFocusManager.current
     val color = if (active) palette.primary else palette.onSurface
     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        BasicTextField(query, change, Modifier.weight(1f)
+        BasicTextField(query, change, Modifier.weight(1f).onFocusChanged { editing(it.isFocused) }
             .semantics { contentDescription = "搜索书名、作者或格式" },
             textStyle = MaterialTheme.typography.bodyMedium.copy(color = palette.onSurface),
             singleLine = true, cursorBrush = SolidColor(palette.primary),
@@ -563,6 +623,13 @@ private fun ShelfOptions(filter: ShelfFilter, order: ShelfOrder, remote: Boolean
                     for (format in listOf("") + davFormats) {
                         FilterChip(draft.format == format, { draft = draft.copy(format = format) },
                             label = { Text(format.ifBlank { "全部" }) })
+                    }
+                }
+                if (!remote) {
+                    Muted("阅读状态")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for (state in ReadingState.entries) FilterChip(draft.reading == state,
+                            { draft = draft.copy(reading = state) }, label = { Text(state.label) })
                     }
                 }
                 if (!remote) Muted("来源")

@@ -48,11 +48,13 @@ class SharingTest {
     private fun reply(value: String) = "HTTP/1.1 200 OK\r\nContent-Length: ${value.toByteArray().size}\r\n\r\n$value"
 
     // No connection to the LAN. Every request terminates on a disposable loopback server.
-    private suspend fun simulate(answers: List<String>, block: suspend (BooxDrop) -> Unit) = coroutineScope {
+    private suspend fun simulate(answers: List<String>, files: List<String> = listOf("中文样书.epub"),
+                                 block: suspend (BooxDrop) -> Unit) = coroutineScope {
         ServerSocket(0, 4, InetAddress.getLoopbackAddress()).use { listener ->
             listener.soTimeout = 4500
             val books = ByteArray(155000) { (it % 255).toByte() }
             val server = async(Dispatchers.IO) {
+                val expected = files.iterator()
                 for (answer in answers) listener.accept().use { socket ->
                     socket.soTimeout = 4000
                     val input = socket.getInputStream().buffered()
@@ -70,7 +72,7 @@ class SharingTest {
                         val body = input.readNBytes(size)
                         assertEquals(size, body.size)
                         val boundary = headers.toString().substringAfter("boundary=").substringBefore("\r")
-                        val head = "--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"中文样书.epub\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+                        val head = "--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"${expected.next()}\"\r\nContent-Type: application/octet-stream\r\n\r\n"
                         assertArrayEquals(head.toByteArray() + books + "\r\n--$boundary--\r\n".toByteArray(), body)
                     } else assertTrue(headers.startsWith("GET /api/device HTTP/1.1"))
                     if (answer == "WAIT") assertEquals(-1, input.read())
@@ -89,11 +91,11 @@ class SharingTest {
         }
     }
 
-    private suspend fun send(client: BooxDrop): Receipt {
+    private suspend fun send(client: BooxDrop, name: String = "中文样书.epub"): Receipt {
         val data = ByteArray(155000) { (it % 255).toByte() }
         var started = false
         var total = 0L
-        val result = client.send("Note Air", "中文样书.epub", data.size.toLong(), data.inputStream(),
+        val result = client.send("Note Air", name, data.size.toLong(), data.inputStream(),
             { started = true }) { assertTrue(started); assertTrue(it > total); total = it }
         assertEquals(data.size.toLong(), total)
         return result
@@ -118,6 +120,44 @@ class SharingTest {
             assertTrue(runCatching { it.identify() }.isFailure)
         }
         simulate(listOf(reply(device), "")) { assertTrue(runCatching { send(it) }.isFailure) }
+    }
+
+    private val batch = listOf("山.epub", "山.EPUB", "海.epub", "林.epub").mapIndexed { i, title ->
+        Entry(Book("test-$i", title, "", "EPUB", ""), Status.SAVED)
+    }
+
+    @Test fun batchSkipsDuplicateNamesAndStopsAtFirstUnconfirmedReceipt() = runBlocking {
+        val yes = reply("{\"successful\":true}")
+        for (second in listOf(yes, reply("{}"), reply("{\"successful\":false}"), "")) {
+            val success = second == yes
+            val files = if (success) listOf("山.epub", "海.epub", "林.epub") else listOf("山.epub", "海.epub")
+            val replies = listOf(reply(device), yes, reply(device), second) +
+                if (success) listOf(reply(device), yes) else emptyList()
+            simulate(replies, files) { client ->
+                val sent = mutableListOf<String>()
+                val result = deliverBooxBatch(batch, { it.book.title }, { it }) { _, name ->
+                    sent += name
+                    send(client, name).delivery()
+                }
+                assertEquals(files, sent)
+                assertEquals(1, result.skipped)
+                assertEquals(if (success) 3 else 1, result.received)
+                assertEquals(success, result.problem == null)
+                assertTrue(result.summary.contains("跳过同名文件 1 本"))
+            }
+        }
+    }
+
+    @Test fun batchPreservesReceiptsOnFileErrorAndPropagatesCancellation() = runBlocking {
+        val result = deliverBooxBatch(batch, {
+            if (it == batch[2]) throw Problem("原文件已变化")
+            it.book.title
+        }, { it }) { _, _ -> Delivery.RECEIVED }
+        assertEquals(BooxBatchResult(1, 1, "原文件已变化"), result)
+        val failure = runCatching {
+            deliverBooxBatch(batch, { it.book.title }, { it }) { _, _ -> throw CancellationException() }
+        }.exceptionOrNull()
+        assertTrue(failure is CancellationException)
     }
 
     @Test fun cancellationClosesSocketWhileAwaitingReceipt() = runBlocking {

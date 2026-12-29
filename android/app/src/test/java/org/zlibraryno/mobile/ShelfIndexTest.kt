@@ -29,6 +29,9 @@ class ShelfIndexTest {
             row(4).copy(status = Status.RUNNING), row(5).copy(added = 0), row(6).copy(downloaded = 1), row(7))
         assertEquals(listOf(current.first()), unchangedSelection(expected, current))
         assertTrue(unchangedSelection(emptyMap(), current).isEmpty())
+        val removal = BookRemoval(expected.values.toList(), deleteFiles = false)
+        assertEquals(current.drop(1), removal.visibleRows(current))
+        assertEquals(current.drop(1), removal.visibleRows(current.drop(1)))
     }
 
     @Test fun cloudDistinguishesLocalCopiesAndActiveTransfersByContent() {

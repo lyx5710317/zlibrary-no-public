@@ -9,6 +9,7 @@ import androidx.compose.runtime.*
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.room.withTransaction
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.emitAll
@@ -69,6 +70,8 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
     internal val inDetail get() = settingsPage != null || login
     internal val cloud = CloudLibrary(app, viewModelScope)
     internal val reading = ReadingHistory(app)
+    internal val later = ReadingList(app, viewModelScope)
+    internal val maintenance = ShelfMaintenance(app, viewModelScope)
     internal val readerPreferences = ReaderPreferences(app)
     internal var readingBook by mutableStateOf<ReadingSession?>(null)
     private var resumeJob: Job? = null
@@ -77,7 +80,10 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
         volume = app.prefs.getBoolean("volumePages", false),
         arrows = app.prefs.getBoolean("arrowPages", false),
         reverse = app.prefs.getBoolean("reversePages", false),
-        interval = app.prefs.getInt("clearPages", 0).takeIf { it in clearIntervals } ?: 0
+        interval = app.prefs.getInt("clearPages", 0).takeIf { it in clearIntervals } ?: 0,
+        strongCovers = app.prefs.getBoolean("strongCovers", false),
+        adaptive = app.prefs.getBoolean("adaptiveShelf", false),
+        browse = app.prefs.getBoolean("browseKeys", false)
     ))
         private set
     internal val homePage get() = if (paper) Page.SHELF else Page.SEARCH
@@ -105,6 +111,12 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
     var login by mutableStateOf(false)
     var account by mutableStateOf(UNCONFIRMED)
     var network by mutableStateOf("未检测")
+    internal var networkProbe by mutableStateOf<SiteProbe?>(null)
+        private set
+    internal var mirror by mutableStateOf<MirrorSwitch?>(null)
+        private set
+    internal var switching by mutableStateOf(false)
+        private set
     var site by mutableStateOf(app.site)
     var registry by mutableStateOf<SiteList?>(null)
     var checking by mutableStateOf(false)
@@ -125,9 +137,8 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
     var registryNotice by mutableStateOf("")
         private set
     var input by mutableStateOf("")
-    var format by mutableStateOf(app.prefs.getString("searchFormat", "").orEmpty().takeIf { it in formats }.orEmpty())
         private set
-    var language by mutableStateOf(app.prefs.getString("searchLanguage", "").orEmpty().takeIf { it in languages }.orEmpty())
+    internal var filters by mutableStateOf(SearchFilters())
         private set
     var searchList by mutableStateOf(LazyListState())
         private set
@@ -139,6 +150,28 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
     val shelfList = if (sameShelf) savedList("shelf") else LazyListState()
     private var shelfAnchor = if (sameShelf) app.prefs.getString("shelfAnchor", null) else null
     val downloadsList = savedList("downloads")
+    internal var archiveBefore by mutableLongStateOf(app.prefs.getLong("archiveBefore", 0L))
+        private set
+
+    internal fun archiveFinished(before: Long) {
+        archiveBefore = before
+        app.prefs.edit { putLong("archiveBefore", before) }
+        if (before > 0) message("已隐藏完成记录，书库和文件均保留")
+    }
+
+    internal fun clearFailed(snapshot: List<Entry>) {
+        viewModelScope.launch {
+            try {
+                val removed = app.db.withTransaction {
+                    snapshot.filter(Entry::canClearFailure).sumOf {
+                        if (app.dao.get(it.book.id) != it) 0 else app.dao.removeTask(it.book.id, it.added, Status.FAILED)
+                    }
+                }
+                message("已移除 " + removed + " 条失败记录")
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { message("未能移除失败记录，请稍后重试") }
+        }
+    }
     internal var downloadFilter by mutableStateOf(DownloadFilter.entries.find {
         it.name == app.prefs.getString("downloadFilter", null)
     } ?: DownloadFilter.ALL)
@@ -151,7 +184,8 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
     var shelfFilter by mutableStateOf(ShelfFilter(
         app.prefs.getString("shelfFormat", "").orEmpty().takeIf { it in davFormats }.orEmpty(),
         ShelfSource.entries.find { it.name == app.prefs.getString("shelfSource", null) } ?: ShelfSource.ALL,
-        app.prefs.getBoolean("shelfRecent", false)))
+        app.prefs.getBoolean("shelfRecent", false),
+        ReadingState.entries.find { it.name == app.prefs.getString("shelfReading", null) } ?: ReadingState.ALL))
         private set
     var shelfView by mutableStateOf(ShelfView.restore(app.prefs.getString("shelfView", if (paper) "LIST" else "GRID")))
         private set
@@ -181,6 +215,7 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
     private var firstFrame = false
     private var restoringSearch = true
     private var resultTime = 0L
+    internal val cachedAt get() = resultTime
     var cachedResults by mutableStateOf(false)
         private set
 
@@ -206,12 +241,12 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
             }
             val verified = site.takeIf { registry?.check(it) == SiteState.VERIFIED }
             val cached = if (restoringSearch) app.searchCache.read(verified) else null
-            if (restoringSearch && cached != null && input.isEmpty() && query == null &&
-                cached.request.format == format && cached.request.language == language &&
+            if (restoringSearch && cached != null && input.isEmpty() && query == null && !filters.active &&
                 (cached.site == SAMPLE_SITE || cached.site == site && registry?.check(site) == SiteState.VERIFIED)) {
                 samples = cached.site == SAMPLE_SITE
                 if (!samples) input = cached.request.text
                 query = cached.request
+                filters = cached.request.filters
                 result = cached.result.withoutSamples(hiddenSamples)
                 resultTime = cached.time
                 cachedResults = true
@@ -256,11 +291,11 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
     private fun LazyListState.firstKey() =
         layoutInfo.visibleItemsInfo.firstOrNull { it.index == firstVisibleItemIndex }?.key as? String
 
-    internal fun restoreShelfAnchor(entries: List<Entry>) {
+    internal fun restoreShelfAnchor(entries: List<Entry>, columns: Int = shelfView.columns) {
         val key = shelfAnchor ?: return
         shelfAnchor = null
         val index = entries.indexOfFirst { it.book.id == key }
-        if (index >= 0) shelfList.requestScrollToItem(index / shelfView.columns, shelfList.firstVisibleItemScrollOffset)
+        if (index >= 0) shelfList.requestScrollToItem(index / columns, shelfList.firstVisibleItemScrollOffset)
     }
 
     internal fun resetShelfPosition() {
@@ -290,6 +325,10 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
             val state = try {
                 reader.restore(target)
             } catch (e: CancellationException) { throw e }
+            catch (e: MirrorProblem) {
+                if (force && isActive && !login && site == target) suggestMirror(e.offer)
+                "已拦截跨站跳转，请检查连接"
+            }
             catch (e: WebProblem) { e.hint }
             catch (_: Exception) { UNCONFIRMED }
             if (isActive && !login && site == target && app.permitted(target)) {
@@ -300,6 +339,7 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openLogin() {
+        if (switching) return
         if (registry?.check(site) != SiteState.VERIFIED) {
             settingsPage = SettingsSection.ACCOUNT
             return message("请先选择已核验的站点")
@@ -374,23 +414,100 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
             putString("shelfFormat", filter.format)
             putString("shelfSource", filter.source.name)
             putBoolean("shelfRecent", filter.recent)
+            putString("shelfReading", filter.reading.name)
         }
     }
 
-    fun searchFilters(format: String = this.format, language: String = this.language) {
-        this.format = format
-        this.language = language
-        app.prefs.edit {
-            putString("searchFormat", format)
-            putString("searchLanguage", language)
+    internal fun editSearch(value: String) {
+        val previous = query?.takeIf { samples || it.text == searchTerm(input) }
+        input = value.take(200)
+        filters = filters.editing(previous, input)
+    }
+
+    internal fun filterSearch(next: SearchFilters) {
+        filters = next
+        val current = query ?: return
+        if (samples) search(next.request(current.text), true)
+        else if (searchTerm(input) == current.text) search(next.request(input))
+    }
+
+    internal fun forgetTerm(term: String) {
+        recent = recent - term
+        app.prefs.edit { putString("recent", recent.joinToString("\n")) }
+    }
+
+    internal fun syncFavorites() {
+        if (!later.ready) return message("正在读取收藏，请稍候")
+        val snapshot = later.books
+        val local = org.json.JSONArray()
+        snapshot.values.forEach { local.put(it.laterJson(0)) }
+        cloud.syncExtra("later", local) { data ->
+            if (later.books != snapshot) return@syncExtra message("本机收藏已变更，请再合并一次")
+            // Only restore books from a currently permitted origin. Never navigate on merge.
+            val incoming = List(data.length()) { requireNotNull(laterBook(data.getJSONObject(it))) }
+            val allowed = incoming.filter { originOf(it.url) == site && app.permitted(site) }
+            later.addMissing(allowed)
+            message("已合并收藏，跳过其他来源 " + (incoming.size - allowed.size) + " 本")
         }
     }
 
-    fun showShelf(view: ShelfView, entries: List<Entry>) {
+    internal fun syncRecent() {
+        val original = recent
+        cloud.syncExtra("history", org.json.JSONArray(original)) { data ->
+            if (recent != original) return@syncExtra message("本机记录已变更，请再合并一次")
+            recent = List(data.length()) { data.getString(it) }
+            app.prefs.edit { putString("recent", recent.joinToString("\n")) }
+            message("已合并最近搜索")
+        }
+    }
+
+    internal fun syncMarks(digest: String) {
+        fun snapshot() = ReaderExtras(readerPreferences.bookmarks(digest), reading.override(digest))
+        val original = snapshot()
+        cloud.syncExtra(digest, original.array()) { data ->
+            if (snapshot() != original) return@syncExtra message("本机阅读记录已变更，请再合并一次")
+            val merged = ReaderExtras.parse(data)
+            readerPreferences.save(digest, merged.marks)
+            reading.mark(digest, merged.state)
+            message("已合并 " + merged.marks.size + " 个书签和阅读状态")
+        }
+    }
+
+    internal fun pushOnClose(digest: String, previous: ReadingPoint?) {
+        if (!cloud.pushProgress) return
+        val target = cloud.saved?.scope() ?: return
+        val point = reading.load(digest) ?: return
+        if (point == previous) return
+        viewModelScope.launch {
+            try {
+                val done = withContext(Dispatchers.IO) {
+                    val client = app.cloudClient(target)
+                    val current = client.readPoint(digest)
+                    if (current.point == point) return@withContext true
+                    if (!cloud.pushProgress || cloud.saved?.scope() != target || reading.load(digest) != point ||
+                        !canPublishProgress(previous, point, current.point)) return@withContext false
+                    client.publishPoint(digest, current, point)
+                    true
+                }
+                if (!done) message("进度存在差异，请在书籍详情中比较后再同步")
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { message("进度已保存在本机，网盘未更新") }
+        }
+    }
+
+    internal fun findAgain(book: Book) {
+        selected = null
+        input = book.title.take(200)
+        filters = SearchFilters()
+        switchTab(Page.SEARCH)
+        search()
+    }
+
+    fun showShelf(view: ShelfView, entries: List<Entry>, columns: Int = view.columns) {
         if (shelfView == view) return
         val firstId = shelfList.firstKey()
         shelfAnchor = null
-        shelfList.requestScrollToItem(view.rowFor(entries, firstId))
+        shelfList.requestScrollToItem(entries.indexOfFirst { it.book.id == firstId }.coerceAtLeast(0) / columns)
         shelfView = view
         app.prefs.edit { putString("shelfView", view.name) }
     }
@@ -410,6 +527,9 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
             putBoolean("arrowPages", options.arrows)
             putBoolean("reversePages", options.reverse)
             putInt("clearPages", options.interval)
+            putBoolean("strongCovers", options.strongCovers)
+            putBoolean("adaptiveShelf", options.adaptive)
+            putBoolean("browseKeys", options.browse)
         }
     }
 
@@ -421,6 +541,7 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun resetSearch() {
+        filters = SearchFilters()
         restoringSearch = false
         cachedResults = false
         app.searchCache.replace(null)
@@ -453,7 +574,8 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
         searchList = cached.list
     }
 
-    fun search(request: Search = Search(searchTerm(input), format, language), sample: Boolean = false) {
+    fun search(request: Search = filters.request(input), sample: Boolean = false) {
+        if (switching) return
         if (request.text.isBlank() || request.text in listOf(".", "..")) return message("请输入书名、作者或 ISBN")
         if (!sample && registry?.check(site) != SiteState.VERIFIED) {
             settingsPage = SettingsSection.ACCOUNT
@@ -463,7 +585,11 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
         val previous = result
         val sameSearch = current != null && sample == samples &&
             current.copy(page = request.page, pageLink = request.pageLink) == request
-        if (!sameSearch) resetSearch() else {
+        if (!sameSearch) {
+            resetSearch()
+            filters = request.filters
+        } else {
+            // Paging and retry use the submitted request, leaving any new keyword draft untouched.
             lookup?.cancel()
             if (request.page != current.page) {
                 if (request.page > current.page && previous != null) {
@@ -493,11 +619,15 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
                 result = found.withoutSamples(hiddenSamples)
                 resultTime = System.currentTimeMillis()
                 cachedResults = false
-                if (!sample) network = "连接正常"
+                if (!sample) {
+                    network = "连接正常"
+                    networkProbe = null
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 problem = e as? Problem ?: Problem("读取结果失败，请重试")
+                if (!sample && e is MirrorProblem && isActive) suggestMirror(e.offer)
                 if (!sample) problem?.account?.let { session?.cancel(); account = it }
             } finally {
                 if (isActive) searching = false
@@ -508,6 +638,7 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
     fun retrySearch() { query?.let { search(it, samples) } }
 
     fun download(book: Book, confirmedRetry: Boolean = false) {
+        if (switching) return
         if (deleting) return message("正在处理书库，请稍后再试")
         if (book.opds) {
             selected = null
@@ -552,6 +683,7 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
                 if (registered) app.dao.finishUnpublished(book.id, row.added, Status.FAILED, hint, failure.httpStatus)
                 if (failure.hold) app.hold("队列已暂停，请检查账号和网络后手动重试")
                 failure.account?.let { session?.cancel(); account = it }
+                if (failure is MirrorProblem && isActive) suggestMirror(failure.offer)
                 message(hint)
             } finally {
                 preparing = null
@@ -562,7 +694,7 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
     fun stopPreparing() { preparation?.cancel() }
 
     fun import(uri: Uri, replace: String? = null) {
-        if (importing || deleting) return
+        if (importing || deleting || maintenance.busy || pendingRemoval != null) return
         viewModelScope.launch {
             importing = true
             try {
@@ -575,11 +707,47 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    internal fun suggestMirror(offer: MirrorSwitch) {
+        if (switching || mirror != null) return
+        if (!offer.valid(app.registry.current) || offer.from != site) return message("站点或名单已变更，请重新检测")
+        mirror = offer
+    }
+
+    internal fun dismissMirror() { if (!switching) mirror = null }
+
+    private fun transferBusy() = preparing != null || app.activeTransfer != null || app.pending.isNotEmpty()
+
+    internal fun confirmMirror(offer: MirrorSwitch) {
+        if (mirror != offer || switching || checking) return
+        if (!offer.valid(app.registry.current) || site != offer.from) {
+            mirror = null
+            return message("站点或名单已变更，请重新检测")
+        }
+        if (transferBusy()) {
+            mirror = null
+            return message("请在当前下载结束后更改站点")
+        }
+        // WebView shares a cookie jar, including parent-domain cookies. Clear it
+        // before changing the allowed origin. Never replay the blocked request.
+        switching = true
+        login = false
+        clearSession { cleared ->
+            switching = false
+            mirror = null
+            when {
+                !cleared -> message("未能清除网页登录状态，已取消切换")
+                offer.from != site || !offer.valid(app.registry.current) -> message("站点或名单已变更，请重新检测")
+                else -> saveSite(offer.target)
+            }
+        }
+    }
+
     fun saveSite(value: String) {
+        if (switching) return
         val address = siteAddress(value) ?: return
         if (registry?.check(address) != SiteState.VERIFIED) return
         if (site == address) return
-        if (preparing != null || app.activeTransfer != null || app.pending.isNotEmpty()) {
+        if (transferBusy()) {
             message("请在当前下载结束后更改站点")
             return
         }
@@ -588,6 +756,8 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
         session?.cancel()
         checkedAt = 0
         network = "未检测"
+        networkProbe = null
+        mirror = null
         account = "登录状态待确认"
         site = address
         app.prefs.edit { putString("site", address) }
@@ -596,7 +766,7 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refresh(local: Uri? = null) {
-        if (checking) return
+        if (checking || switching) return
         checking = true
         viewModelScope.launch {
             registryNotice = ""
@@ -611,7 +781,14 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 registry = app.registry.current
-                if (registry?.version != previousVersion) siteResults.clear()
+                if (registry?.version != previousVersion) {
+                    siteResults.clear()
+                    check?.cancel()
+                    network = "未检测"
+                    networkProbe = null
+                    if (mirror != null) message("名单已更新，请重新检测")
+                    mirror = null
+                }
                 sitesChecked = if (local == null) System.currentTimeMillis() else 0L
                 app.prefs.edit { putLong("sitesChecked", sitesChecked) }
                 if (registry?.check(site) != SiteState.VERIFIED) {
@@ -651,23 +828,18 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun probeSite(target: String) = withContext(Dispatchers.IO) {
-        if (app.registry.current.check(target) != SiteState.VERIFIED) return@withContext "不可检测"
         try {
             val manager = app.getSystemService(android.net.ConnectivityManager::class.java)
-            if (manager?.activeNetwork == null) return@withContext "当前设备未连接网络"
-            probeClient.newCall(Request.Builder().url(target).head().build()).execute().use {
-                when (it.code) {
-                    in 200..299 -> "连接正常"
-                    401 -> "网站要求登录"
-                    403, 517 -> "请在登录页检查网页验证"
-                    429 -> "请求受限，请稍后再试"
-                    503 -> "连接检测返回 503，网页仍可能打开，请在登录页确认"
-                    in 300..399 -> "站点有跳转，请在登录页确认"
-                    else -> "站点响应异常（HTTP ${it.code}）"
-                }
+            if (manager?.activeNetwork == null) return@withContext SiteProbe("当前设备未连接网络")
+        } catch (_: SecurityException) {
+            // If network state is unavailable, rely on the actual HEAD response.
+        }
+        probeRoots(target, { app.registry.current }) { origin ->
+            ensureActive()
+            probeClient.newCall(Request.Builder().url(origin).head().build()).execute().use {
+                SiteHead(it.code, it.header("Location"))
             }
-        } catch (e: java.io.InterruptedIOException) { "连接超时" }
-        catch (e: Exception) { networkFailure(e) }
+        }
     }
 
     fun testNetwork() {
@@ -675,10 +847,18 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
         if (!app.permitted(target)) return
         check?.cancel()
         network = "检测中…"
-        check = viewModelScope.launch { network = probeSite(target) }
+        networkProbe = null
+        check = viewModelScope.launch {
+            val result = probeSite(target)
+            if (site == target) {
+                networkProbe = result
+                // The diagnostic export intentionally contains no domain names.
+                network = if (result.target == null) result.status else "跳转目标 · " + result.status
+            }
+        }
     }
 
-    val siteResults = mutableStateMapOf<String, String>()
+    internal val siteResults = mutableStateMapOf<String, SiteProbe>()
     var testingSites by mutableStateOf(false)
         private set
 
@@ -705,7 +885,9 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun logout() {
+    fun logout() { if (!switching) clearSession {} }
+
+    private fun clearSession(done: (Boolean) -> Unit) {
         resetSearch()
         session?.cancel()
         checkedAt = 0
@@ -714,17 +896,24 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
             webComponent {
                 val cookies = CookieManager.getInstance()
                 cookies.removeAllCookies {
-                    account = try {
+                    val cleared = try {
                         webComponent {
                             cookies.flush()
                             WebStorage.getInstance().deleteAllData()
+                            if (switching && cookies.hasCookies()) throw WebProblem("未能清除网页登录状态")
                         }
-                        "本机会话已清除"
-                    } catch (e: WebProblem) { e.hint }
+                        account = "本机会话已清除"
+                        true
+                    } catch (e: WebProblem) {
+                        account = e.hint
+                        false
+                    }
+                    done(cleared)
                 }
             }
         } catch (e: WebProblem) {
             account = e.hint
+            done(false)
         }
     }
 
@@ -733,7 +922,18 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
         app.scope.launch { app.dao.markOpened(row.book.id, System.currentTimeMillis()) }
     }
 
-    internal val canManageBooks get() = !deleting && !importing && !cloud.busy && !sharing.sending
+    internal var pendingRemoval by mutableStateOf<BookRemoval?>(null)
+        private set
+    internal var committingRemoval by mutableStateOf<BookRemoval?>(null)
+        private set
+    internal fun undoRemoval(request: BookRemoval) {
+        if (pendingRemoval === request) pendingRemoval = null
+    }
+    internal fun removalObserved(request: BookRemoval) {
+        if (committingRemoval === request) committingRemoval = null
+    }
+    internal val canManageBooks get() = pendingRemoval == null && committingRemoval == null && !deleting && !importing &&
+        !maintenance.busy && !cloud.busy && !sharing.sending
 
     private fun saveHiddenSamples(ids: Set<String>) {
         hiddenSamples = ids
@@ -749,8 +949,18 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
 
     internal fun manageBooks(request: BookRemoval, documents: Set<String>) {
         if (!canManageBooks || !request.canProceed) return
-        deleting = true
         viewModelScope.launch {
+            // Defer releasing file grants and covers until the undo window closes.
+            if (!request.deleteFiles) {
+                pendingRemoval = request
+                delay(6500)
+                if (pendingRemoval !== request) return@launch
+                pendingRemoval = null
+                if (!canManageBooks) return@launch message("书库正在使用，已取消移出")
+                // The undo action expires before Room emits the committed list.
+                committingRemoval = request
+            }
+            deleting = true
             try {
                 if (!request.deleteFiles) {
                     val count = app.removeFromShelf(request.targets)
@@ -765,8 +975,10 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
                     message(result.summary(request, hidden.size))
                 }
             } catch (e: CancellationException) {
+                removalObserved(request)
                 throw e
             } catch (_: Exception) {
+                removalObserved(request)
                 message("未能完成书库操作，请检查文件和权限")
             } finally { deleting = false }
         }

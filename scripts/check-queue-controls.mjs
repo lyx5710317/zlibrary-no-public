@@ -56,6 +56,7 @@ try {
     if (pathname === '/api/state') return route.fulfill({ json: fixture });
     if (pathname === '/api/events') return route.fulfill({ contentType: 'text/event-stream', body: ': fixture\n\n' });
     if (pathname === '/api/search/layout') return route.fulfill({ json: { layout: 'grid' } });
+    if (pathname === '/api/search/shelf') return route.fulfill({ json: { later: [], history: [] } });
     if (pathname === '/api/library/layout') return route.fulfill({ json: { layout: 'cover' } });
     if (pathname === '/api/transfers') return route.fulfill({ json: { demo: true, credentials: 'environment', targets: [], history: [] } });
     if (pathname === '/api/mcp/activity') return route.fulfill({ json: { available: false, enabled: false, ready: false, activeCalls: [], agentActivity: [], agents: [] } });

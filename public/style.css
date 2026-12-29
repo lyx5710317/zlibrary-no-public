@@ -370,6 +370,18 @@ p{color:var(--muted);line-height:1.8;margin:0}
 .year-range input{border:0;background:transparent;width:60px;min-width:0;color:var(--muted);font-size:11px}
 .year-range input::-webkit-inner-spin-button{-webkit-appearance:none}
 .filters .text-button{margin-left:auto;font-size:10px;color:var(--muted)}
+.saved-search-line,#recent-searches:not([hidden]),.later-row { display:flex;align-items:center;gap:14px;flex-wrap:wrap }
+.saved-search-line { margin:8px 0;font-size:12px }
+#recent-searches { gap:6px;min-width:0;flex:1 }
+#recent-searches span { display:flex;align-items:center;max-width:190px;background:var(--paper);border-radius:6px;border:1px solid var(--line) }
+#recent-searches button { padding:5px 7px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap }
+#later-dialog { width:min(660px,94vw);max-height:80vh;overflow:auto;color:var(--ink) }
+#later-dialog::backdrop { background:rgba(0,0,0,.32) }
+.later-row { border-top:1px solid var(--line);padding:12px 0;font-size:13px }
+.later-row > div { flex:1 1 240px;overflow-wrap:anywhere }
+.later-row small { display:block;color:var(--muted);margin-top:5px }
+.book-card .save-later { min-width:24px;padding:3px;font-size:17px;line-height:1 }
+.book-card .save-later[aria-pressed=true] { color:var(--accent) }
 .results-top{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:33px 0 18px}
 h2{font-size:16px;font-weight:600;margin:0 0 7px}
 .results-top>div>span{font-size:10px;color:var(--muted)}
@@ -751,6 +763,8 @@ progress:not([value]){opacity:.5}
   white-space: nowrap;
 }
 .grid-view .book-bottom [data-download-index] { grid-column: 2; justify-self: end; }
+#book-grid .book-card .save-later { font-size:17px; min-width:22px; height:24px; padding:1px 3px }
+.grid-view .book-badges .save-later { margin-left:auto }
 .book-cover-link { position: absolute; inset: 0; padding: 0; border: 0; border-radius: inherit; background: none; outline-offset: -4px; }
 .search-book-title-link, .search-author-link { border: 0; padding: 0; background: none; text-align: inherit; overflow-wrap: anywhere; }
 .search-book-title-link { color: inherit; font-weight: inherit; line-height: inherit; }
@@ -1631,7 +1645,10 @@ main > .settings-view {
 #site-choice button { background:transparent; border:0; border-radius:6px; color:var(--ink); width:100%; text-align:start; padding:8px; display:flex; flex-wrap:wrap; gap:4px 8px; align-items:center; justify-content:space-between; font-size:13px; overflow-wrap:anywhere; }
 #site-choice button:is(:hover,:focus-visible,[aria-pressed=true]) { background:var(--accent-soft); }
 #site-choice small { color:var(--accent); }
-#site-choice .site-result { color:var(--muted); flex-basis:100%; }
+#site-choice .site-result { color:var(--muted); flex-basis:100%; overflow-wrap:anywhere; white-space:normal; }
+#site-network { overflow-wrap:anywhere; }
+#mirror-notice:not([hidden]) { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+#mirror-notice span { flex:1 1 260px; }
 #site-choice .site-result[data-ok=true] { color:var(--success); }
 #site-check-result:not(:empty)::before { content:'●'; font-size:10px; margin-inline-end:6px; }
 

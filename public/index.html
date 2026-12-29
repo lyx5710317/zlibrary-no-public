@@ -94,6 +94,11 @@
         </footer>
       </section>
     <div id="connection-error" class="notice danger" hidden></div>
+    <div id="mirror-notice" class="notice" role="status" hidden>
+      <span></span>
+      <button class="button small" type="button" id="mirror-switch">切换站点</button>
+      <button class="text-button" type="button" id="mirror-ignore">暂不切换</button>
+    </div>
     <div id="demo-banner" class="notice" hidden>演示模式 · 书籍信息为示例；下载生成 .demo.txt 占位文件，不是真实电子书。</div>
     <section id="view-search" aria-label="搜索书籍" class="view">
       <div id="search-tab-panel" role="tabpanel">
@@ -107,6 +112,14 @@
           <button type="button" class="text-button" id="reset-filters">重置筛选</button>
         </div>
       </form>
+      <div class="saved-search-line">
+        <button type="button" class="text-button" id="show-later">稍后下载</button>
+        <div id="recent-searches" hidden></div>
+      </div>
+      <dialog id="later-dialog" class="panel" aria-labelledby="later-title">
+        <div class="panel-title"><h2 id="later-title">稍后下载</h2><button type="button" class="text-button" id="close-later">关闭</button></div>
+        <div id="later-list"></div>
+      </dialog>
       <div id="search-ready" class="workflow-result" hidden><span id="search-ready-text" role="status"></span><button type="button" class="button" data-view="queue">查看下载管理</button></div>
       <div id="results-toolbar" class="results-top" hidden>
         <div><h2 id="results-title">搜索结果</h2><span id="results-meta"></span></div>
@@ -911,6 +924,7 @@
                   <div class="site-check-feedback">
                     <p class="setting-description" id="site-check-result" role="status"></p>
                     <p class="setting-description" id="site-network" role="status"></p>
+                    <button class="text-button" id="site-switch" type="button" hidden>切换站点</button>
                     <span class="setting-description" id="site-version"></span>
                     <div id="site-application" hidden>
                       <p class="setting-description">请在 GitHub 提交公开首页，公告链接选填。申请将公开，请勿填写账号、密码或私人链接。审核通常需要约 3 天，通过并发布后，下次更新名单即可选择。</p>

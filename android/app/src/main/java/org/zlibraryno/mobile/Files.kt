@@ -32,7 +32,7 @@ fun fileName(book: Book): String {
     return name.dropLastWhile { it.isHighSurrogate() }.ifBlank { "电子书" } + "." + book.format.lowercase()
 }
 
-private fun ByteArray.hasUtf16Bom() = size >= 2 &&
+internal fun ByteArray.hasUtf16Bom() = size >= 2 &&
     ((this[0] == 0xff.toByte() && this[1] == 0xfe.toByte()) ||
         (this[0] == 0xfe.toByte() && this[1] == 0xff.toByte()))
 
@@ -48,18 +48,21 @@ internal fun ByteArray.decodeBookText(plainText: Boolean = false): String {
     }
 }
 
+// A bounded probe can end in the middle of a character. Decode strictly only
+// when the reader has the complete file. Use the same rules for import and inspection.
+internal fun ByteArray.validTextHeader(length: Long): Boolean {
+    val utf16 = hasUtf16Bom()
+    val prefix = if (utf16) toString(Charsets.UTF_16) else decodeToString().removePrefix("\uFEFF")
+    return prefix.isNotEmpty() && (!utf16 || length % 2L == 0L) &&
+        '\u0000' !in prefix && !prefix.startsWith("%PDF-") && !prefix.startsWith("PK\u0003\u0004") &&
+        !Regex("""(?i)<(!doctype\s+html|html\b|head\b|body\b|form\b|script\b)""").containsMatchIn(prefix)
+}
+
 fun validateFile(file: File, format: String) {
     if (file.length() == 0L) throw Problem("文件为空")
     val data = ByteArray(minOf(file.length(), 8192L).toInt())
     file.inputStream().use { java.io.DataInputStream(it).readFully(data) }
-    val utf16 = format == "TXT" && data.hasUtf16Bom()
-    // A bounded probe can end in the middle of a character. Decode strictly
-    // only when the reader has the complete file.
-    val prefix = when {
-        utf16 -> data.toString(Charsets.UTF_16)
-        format == "TXT" -> data.decodeToString().removePrefix("\uFEFF")
-        else -> data.decodeToString()
-    }
+    val prefix by lazy { data.decodeToString() }
     val valid = when (format) {
         "EPUB" -> runCatching {
             ZipFile(file).use { archive ->
@@ -83,9 +86,7 @@ fun validateFile(file: File, format: String) {
             it.readFully(tail)
             tail.decodeToString().contains("%%EOF")
         }
-        "TXT" -> prefix.isNotEmpty() && (!utf16 || file.length() % 2L == 0L) &&
-            '\u0000' !in prefix && !prefix.startsWith("%PDF-") && !prefix.startsWith("PK\u0003\u0004") &&
-            !Regex("""(?i)<(!doctype\s+html|html\b|head\b|body\b|form\b|script\b)""").containsMatchIn(prefix)
+        "TXT" -> data.validTextHeader(file.length())
         "FB2" -> Regex("""<(?:\w+:)?FictionBook(?:\s|>)""").containsMatchIn(prefix)
         "MOBI", "AZW3" -> java.io.RandomAccessFile(file, "r").use {
             it.seek(60)
@@ -286,10 +287,12 @@ suspend fun LibraryApp.importFile(uri: Uri, replace: String? = null): String {
     return if (replace == null) "已导入书库" else "文件已重新关联"
 }
 
-internal suspend fun LibraryApp.importDocument(uri: Uri, replace: String? = null, fromTree: Boolean = false):
+internal suspend fun LibraryApp.importDocument(uri: Uri, replace: String? = null, fromTree: Boolean = false,
+    expectedRow: Entry? = null):
     ImportedDocument = withContext(Dispatchers.IO) {
     ready.await()
     val old = if (replace != null) dao.get(replace) ?: throw Problem("原记录已移除") else null
+    expectedRow?.currentForRelink(old)
     val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
         if (it.moveToFirst()) it.getString(0) else null
     } ?: throw Problem("无法读取文件名")

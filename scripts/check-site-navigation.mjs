@@ -32,7 +32,8 @@ let browser;
 try {
   browser = await chromium.launch({ channel: 'chrome', headless: true });
   const context = await browser.newContext({ serviceWorkers: 'block' });
-  const guard = await createSiteNavigation(context, url => new URL(url).origin === source.origin);
+  const blocked = [];
+  const guard = await createSiteNavigation(context, url => new URL(url).origin === source.origin, url => blocked.push(url));
   async function newPage() {
     const page = await context.newPage();
     page.setDefaultTimeout(5000);
@@ -44,6 +45,7 @@ try {
   assert.equal(await page.title(), 'Trust fixture');
   await assert.rejects(page.goto(source.origin + '/redirect'), /ERR_BLOCKED_BY_CLIENT/);
   assert.equal(guard.wasBlocked(page), true);
+  assert.deepEqual(blocked, [other.origin + '/']);
   assert.equal(targetHits, 0);
   for (const [name, url] of [['Unexpected popup', other.origin + '/popup'], ['Redirecting popup', source.origin + '/redirect']]) {
     await page.close();
@@ -64,6 +66,7 @@ try {
       page.getByRole('button', { name }).click(),
     ]);
     assert.equal(guard.wasBlocked(page), true);
+    assert.equal(blocked.at(-1), endpoint === '/script' ? other.origin + endpoint : null);
     assert.equal(targetHits, 0);
   }
   console.log('PASS: same-origin redirects work, and the untrusted server received no requests from redirects, scripts, forms, or popups.');

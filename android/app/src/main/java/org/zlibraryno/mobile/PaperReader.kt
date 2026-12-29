@@ -125,10 +125,7 @@ internal class PaperRefresh(private val view: View) {
         mode != "default"
     }.getOrDefault(false)
 
-    private fun refresh() {
-        runCatching { EpdController.refreshScreen(view, UpdateMode.GC) }
-            .onFailure { view.invalidate() }
-    }
+    private fun refresh() = clearPaperScreen(view)
 
     fun clear() {
         view.removeCallbacks(automatic)
@@ -151,6 +148,10 @@ internal class PaperRefresh(private val view: View) {
         }.getOrDefault(false)
         if (!restored) runCatching { EpdController.resetViewUpdateMode(view) }
     }
+}
+
+internal fun clearPaperScreen(view: android.view.View) {
+    runCatching { EpdController.refreshScreen(view, UpdateMode.GC) }.onFailure { view.invalidate() }
 }
 
 @Composable
