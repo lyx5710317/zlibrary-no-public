@@ -130,6 +130,11 @@ export function conversionOutputFormat(format) {
   return outputs.get(format);
 }
 
+export async function batchConversionTargets(items) {
+  const { targets } = await request();
+  return [...new Set(items.flatMap(({ format }) => (targets[format] || []).filter(target => format !== target)))];
+}
+
 function selectedPdfAi(view) {
   const source = view.aiChoice ?? view.pdfAi?.source;
   return aiProviderLabels.has(source) ? source : 'rules';
@@ -587,7 +592,7 @@ function renderJob(view, job) {
   const rerun = job.format === 'PDF_PAGE' || batch;
   const arrangement = job.outputLayout === 'vertical-rtl' ? tr(' · 竖排') : job.outputLayout === 'horizontal' ? tr(' · 横排') : '';
   const target = exported ? job.exportFormats?.map(format => format === 'markdown' && job.markdownLayout === 'chapters'
-    ? tr('Markdown（按章）') : exportNames.get(format)).join(' + ') || tr('文档') : job.format;
+    ? tr('Markdown（按章）') : exportNames.get(format)).join(' + ') || tr('文档') : job.previewTarget || job.format;
   const formats = corpus ? tr`${job.sourceCount} 本书 · JSONL` : batch ? tr`PDF · ${job.aiModel ? tr('API 整理') : tr('多页重跑')} · ${job.pages.join('、')} 页` : rerun ? tr`PDF · 第 ${job.page} 页`
     : `${job.sourceFormat} → ${target}${arrangement}${job.preview ? tr(' · 选页试转') : job.pdfJobId && !exported ? tr(' · 从逐页结果生成') : ''}`;
   info.append(createNode('strong', '', job.sourceTitle || tr('书库文件')),
@@ -822,7 +827,7 @@ function render(view) {
       const count = view.jobs.filter(item => active.has(item.status)).length;
       tab.dataset.count = count || '';
     }
-    tab.setAttribute('aria-pressed', String(tabActive));
+    tab.setAttribute('aria-pressed', String(Boolean(tabActive)));
     if (tabActive) dialog.querySelector('#conversion-title').textContent = tab.textContent;
     if (key === 'export') tab.hidden = !chooseExportDirectory;
     tab.disabled = Boolean(view.busy || (key === 'export' && !view.exportAvailable));
@@ -852,7 +857,6 @@ function render(view) {
   if (editing && !exporting) renderTargets(view);
   form.querySelector('#conversion-save-summary').hidden = exporting;
   sampleButton.hidden = exporting || !isPdf || selectedPdfAi(view) === 'model';
-  sampleButton.disabled = view.busy || !view.available || !view.pdfAvailable || !outputAllowed(view, format);
   dialog.querySelector('#convert-pages-field').hidden = sampleButton.hidden;
   sampleButton.textContent = samplePages.value.trim() ? tr('试转所选页') : tr('试转首页');
   form.dataset.pdf = String(isPdf);
@@ -898,7 +902,7 @@ function render(view) {
   startButton.textContent = exporting ? tr('开始导出') : tr('开始转换') + (format ? ' · ' + format : '');
   const pdfOutputUnavailable = !exporting && format === 'PDF' && !view.epubPdfAvailable;
   const azw3OutputUnavailable = !exporting && kindleBooks.has(format) && !view.epubAzw3Available;
-  sampleButton.disabled ||= aiUnavailable;
+  sampleButton.disabled = view.busy || !view.available || !view.pdfAvailable || !outputAllowed(view, format) || aiUnavailable;
   startButton.disabled = form.hidden || !view.available || (isPdf && (!view.pdfAvailable || aiUnavailable)) || (!exporting && !outputAllowed(view, format)) || view.busy ||
     (exporting && (!view.exportAvailable || !view.destination || !selected.length));
   previewPane.hidden = !preview;
@@ -1066,6 +1070,9 @@ function setSource(view, book, mode = 'convert') {
     cover.append(img);
   }
   bookName.title = book?.title || '';
+  const size = book?.bytes;
+  form.querySelector('#convert-size').textContent = !size ? '' : size < 1048576
+    ? Math.ceil(size / 1024) + ' KB' : (size / 1048576).toFixed(1) + ' MB';
   pdfLayout.value = 'horizontal';
   pdfLanguage.value = 'auto';
   pdfAdvanced.open = false;
@@ -1299,6 +1306,8 @@ function submitSource(trial = false) {
   const outputLayout = view.outputLayout;
   const aiSource = selectedPdfAi(view);
   const aiRevision = aiSource === 'api' && view.pdfAi?.sources?.api?.revision;
+  if (book.format === 'PDF' && aiSource === 'api' && view.pdfAi?.sources?.api?.location !== 'local'
+      && !window.confirm(trial ? tr('将把所选页面的文字发送至已配置的远程 API。继续吗？') : tr('将把全书文字发送至已配置的远程 API。继续吗？'))) return;
   const options = book.format === 'PDF' ? {
     aiSource,
     ...(forceOcr.checked && { ocr: true }),
@@ -1315,7 +1324,7 @@ function submitSource(trial = false) {
 
 form.addEventListener('submit', event => {
   event.preventDefault();
-  submitSource();
+  submitSource(document.activeElement === samplePages);
 });
 aiProvider.addEventListener('change', () => {
   if (!current) return;
@@ -1533,6 +1542,8 @@ previewImage.addEventListener('error', () => {
 previewFull.addEventListener('click', () => {
   const view = current;
   if (!view?.preview || previewFull.disabled || previewFull.hidden) return;
+  if (view.preview.job.aiModel && view.preview.job.aiLocation !== 'local'
+      && !window.confirm(tr('将把全书文字发送至试转时使用的远程 API。继续吗？'))) return;
   submit(view, 'preview-full', { previewJobId: view.preview.job.id, format: view.preview.job.previewTarget || 'EPUB' }, previewFull);
 });
 document.addEventListener('zlib:conversion-leave', () => {

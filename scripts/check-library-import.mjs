@@ -257,6 +257,11 @@ try {
   await page.waitForSelector('#local-library-results[data-display=list]');
   await selectPair();
   await snapshot('light');
+  await batch('convert');
+  await page.waitForSelector('#library-target:visible');
+  const choices = await page.locator('#library-target option').allTextContents();
+  assert.ok(choices.includes('EPUB') && choices.includes('FB2') && !choices.includes('TXT'));
+  await click('#library-action-back');
   await batch('export');
   await click('#library-action-go');
   await report('已提交导出 2 本');

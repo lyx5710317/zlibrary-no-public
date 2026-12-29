@@ -279,4 +279,6 @@ test('MCP rejects a foreign or redirected endpoint and limits desktop results wi
   mode = 'error';
   assert.ok(!JSON.stringify(await query()).includes(token));
   assert.equal(validMcpArguments('submit_conversion', { previewJobId: randomUUID(), ocr: true }), false);
+  assert.equal(validMcpArguments('submit_conversion', { previewJobId: randomUUID(), format: 'MOBI' }), true);
+  assert.equal(validMcpArguments('submit_conversion', { previewJobId: randomUUID(), format: 'PDF' }), false);
 });

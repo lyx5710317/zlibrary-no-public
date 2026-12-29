@@ -2,7 +2,7 @@ import { serviceText, tr } from './i18n.js';
 import { openWebdavImport, uploadToWebdav } from './webdav.js';
 import { openBatchTransfer } from './transfer.js';
 import { sendCalibreBatch, supportsCalibreNoHandoff } from './calibreno-handoff.js';
-import { openConversion, invalidateExportDirectory, forgetRemovedBooks } from './conversion.js';
+import { batchConversionTargets, openConversion, invalidateExportDirectory, forgetRemovedBooks } from './conversion.js';
 
 const bridge = window.desktopLibrary;
 const el = id => document.getElementById('library-' + id);
@@ -104,7 +104,7 @@ export function removeBook(book) {
   if (!working) configureAction('remove', [book]);
 }
 
-function configureAction(kind, items) {
+function configureAction(kind, items, targets) {
   pendingBooks = items;
   action = kind;
   const converting = kind === 'convert', exporting = kind === 'export';
@@ -118,9 +118,6 @@ function configureAction(kind, items) {
   el('trash-wrap').hidden = kind !== 'remove' || !bridge?.trashLibraryBooks || items.length > 50 || !items.every(book => book.canTrash);
   el('trash').checked = false;
   if (converting) {
-    const epub = [...selected.values()].some(book => book.format === 'EPUB');
-    const targets = [...selected.values()].some(book => !['EPUB', 'DJVU'].includes(book.format)) ? ['EPUB'] : [];
-    if (epub) targets.push('TXT', 'PDF', 'AZW3');
     if (!targets.length) throw new Error(tr('所选文件暂不支持转换。'));
     el('target').replaceChildren(...targets.map(name => new Option(name, name)));
   }
@@ -227,7 +224,11 @@ export function installLibraryTools({ books, criteria, search, reload, render, c
       if (!items.length) return;
       if (['convert', 'export'].includes(kind) && items.length > 20) throw new Error(tr('转换或导出每批最多选择 20 本。'));
       if (kind === 'webdav' && items.length > 50) throw new Error(tr('WebDAV 每批最多选择 50 本。'));
-      if (['convert', 'export', 'remove'].includes(kind) && !confirmed) return configureAction(kind, items);
+      if (['convert', 'export', 'remove'].includes(kind) && !confirmed) {
+        const targets = kind === 'convert' ? await batchConversionTargets(items) : undefined;
+        if (revision === selectionRevision) configureAction(kind, items, targets);
+        return;
+      }
       let results, description;
       if (kind === 'remove') {
         if (!el('trash-wrap').hidden && el('trash').checked) {

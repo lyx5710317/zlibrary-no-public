@@ -65,6 +65,7 @@ jobs:
           --app "${{ matrix.app }}" --installer "${{ matrix.installer }}"
           --output "out/release-evidence/${{ matrix.target }}" --smoke
       - name: Exercise all 30 ebook conversions offline
+        if: matrix.platform == 'win32' # macOS runs them inside the DMG check on the installed copy.
         run: node scripts/check-conversion-matrix.mjs "${{ matrix.binary }}"
       - name: Check bundled offline conversions
         run: node scripts/check-offline-conversion.mjs "${{ matrix.binary }}"

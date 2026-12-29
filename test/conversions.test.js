@@ -276,7 +276,7 @@ test('AZW3 output is independent from the Kindle reader and preserves job histor
   const { open, dataDir } = await fixture(t);
   const file = path.join(dataDir, '書店.epub');
   const kindleWriterPath = path.join(dataDir, 'writer.exe');
-  await writeFile(kindleWriterPath, 'test worker');
+  await writeFile(kindleWriterPath, 'test worker', { mode: 0o755 });
   await writeEpub(file, [{ text: '繁體中文與日本語。' }]);
   const canonicalFile = await realpath(file);
   const original = await readFile(file);
@@ -506,7 +506,7 @@ test('only a native selection can queue an unindexed file and its path stays out
   const request = { format: 'EPUB', requestId: randomUUID() };
   await assert.rejects(service.start({ ...request, selectionId: randomUUID(), file }), /请重新选择本地文件/);
   const picked = await service.selectLocalFile(file);
-  assert.deepEqual(Object.keys(picked).sort(), ['format', 'selectionId', 'title']);
+  assert.deepEqual(Object.keys(picked).sort(), ['bytes', 'format', 'selectionId', 'title']);
   assert.equal(picked.format, 'TXT');
   request.selectionId = picked.selectionId;
   await assert.rejects(service.start({ ...request, format: 'TXT' }), /不支持所选的转换方式/);

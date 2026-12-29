@@ -1912,6 +1912,9 @@ html:lang(en) .library-toolbar-actions { flex-wrap: wrap; }
   content:attr(data-count);border-radius:20px;background:var(--accent-soft);padding:0 6px;color:var(--accent);
 }
 #conversion-dialog .settings-content { min-width:0; width:100%; margin:0 auto; max-width:1080px; padding:clamp(12px,2.3vw,28px); }
+#conversion-notice:not(.danger) {background:var(--accent-soft);border-color:var(--accent-border);color:var(--accent)}
+#convert-size:not(:empty)::before {content:" · "}
+#convert-size {color:var(--muted);font-size:12px;white-space:nowrap}
 #convert-recent {margin:24px 0 0;font-size:14px}
 #convert-pages-field {display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-block:12px;font-size:13px}
 #convert-pages-field input {width:132px}

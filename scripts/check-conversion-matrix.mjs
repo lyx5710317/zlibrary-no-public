@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, realpath, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -16,6 +18,7 @@ const mac = process.platform === 'darwin';
 const resources = source ? path.resolve('.local/kindle-runtime/dist') : mac
   ? path.resolve(executablePath, '../../Resources') : path.join(path.dirname(executablePath), 'resources');
 const workerPath = path.join(resources, 'kindle-runtime', mac ? 'mobitool' : 'mobitool.exe');
+const pdfWorker = path.join(source ? path.resolve('.local/pdf-runtime/dist') : resources, 'pdf-ocr', mac ? 'pdf-ocr' : 'pdf-ocr.exe');
 const profile = await mkdtemp(path.join(await realpath(tmpdir()), 'zlib-matrix-'));
 const root = path.join(profile, 'live');
 const original = 'Chapter One\n\nOrchard lantern 427. Hello world. 你好世界。\n\nAnother line.\n';
@@ -63,8 +66,11 @@ try {
       input = path.join(profile, job.id + '.epub');
       await convertKindleToEpub({ input: output.file, output: input, workerPath, signal: new AbortController().signal });
     }
-    if (to === 'PDF') assert.equal((await readFile(input)).subarray(0, 5).toString(), '%PDF-');
-    else if (to === 'FB2') {
+    if (to === 'PDF') {
+      const { stdout } = await promisify(execFile)(pdfWorker, [input, 'auto'], { windowsHide: true, timeout: 60000 });
+      const pages = stdout.trim().split(/\r?\n/).map(line => JSON.parse(line));
+      assert.match(pages.map(page => page.text).join(' '), /Orchard/i, key);
+    } else if (to === 'FB2') {
       await readFb2Publication(input);
       assert.match(await readFile(input, 'utf8'), /Orchard/i);
     } else if (to === 'TXT') assert.match(await readFile(input, 'utf8'), /Orchard/i);

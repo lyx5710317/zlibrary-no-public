@@ -74,7 +74,7 @@ export const mcpTools = [
       { required: ['libraryId', 'format'], not: { required: ['previewJobId'] } },
       {
         required: ['previewJobId'],
-        properties: { format: { const: 'EPUB' } },
+        properties: { format: { not: { const: 'PDF' } } },
         not: { anyOf: ['libraryId', 'layout', 'language', 'ocr', 'outputLayout'].map(key => ({ required: [key] })) },
       },
     ],
@@ -228,7 +228,7 @@ export function validMcpArguments(name, args) {
   if (name === 'list_calibreno_handoffs') return !args.libraryId || !args.jobId;
   if (name !== 'submit_conversion') return true;
   if (!args.previewJobId) return Boolean(args.libraryId && args.format);
-  return !args.libraryId && (!args.format || args.format === 'EPUB')
+  return !args.libraryId && args.format !== 'PDF'
     && ['layout', 'language', 'ocr', 'outputLayout'].every(key => !Object.hasOwn(args, key));
 }
 

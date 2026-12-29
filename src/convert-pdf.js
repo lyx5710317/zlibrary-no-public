@@ -69,7 +69,8 @@ export async function pdfWorkerAvailable(executable) {
   const [worker, ...models] = await Promise.all([executable, ...[
     'PP-OCRv6_det_small.onnx', 'PP-OCRv6_rec_small.onnx', 'ch_ppocr_mobile_v2.0_cls_mobile.onnx',
   ].map(model => path.join(path.dirname(executable), '_internal', 'rapidocr', 'models', model))].map(file => stat(file).catch(() => null)));
-  return Boolean(worker?.isFile() && worker.size && models.every(model => model?.isFile() && model.size));
+  return Boolean(worker?.isFile() && worker.size && (process.platform === 'win32' || (worker.mode & 0o111))
+    && models.every(model => model?.isFile() && model.size));
 }
 
 function validNoteGeometry({ lines, boxes }) {

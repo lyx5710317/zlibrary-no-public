@@ -50,7 +50,7 @@ async function fixture(t, extractPdf) {
   await mkdir(exportRoot);
   const originalBytes = '%PDF-1.4\nOriginal PDF mock for exercising the saved source digest.\n';
   await Promise.all([
-    writeFile(source, originalBytes), writeFile(pdfWorkerPath, 'fake'),
+    writeFile(source, originalBytes), writeFile(pdfWorkerPath, 'fake', { mode: 0o755 }),
     ...['PP-OCRv6_det_small.onnx', 'PP-OCRv6_rec_small.onnx', 'ch_ppocr_mobile_v2.0_cls_mobile.onnx']
       .map(name => writeFile(path.join(modelDir, name), 'fake')),
   ]);

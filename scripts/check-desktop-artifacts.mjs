@@ -227,7 +227,13 @@ async function checkMac(options, expected) {
     const appArchiveSha256 = await digest(archive);
     if (appArchiveSha256 !== await digest(path.join(app, relativeArchive))) throw new Error('Installed DMG app differs from the checked package');
     const appSignature = await macSignature(installed, requireSigned);
-    if (smoke) await smokeTest(executable);
+    if (smoke) {
+      await smokeTest(executable);
+      // Run against the installed bundle so missing or broken DMG resources fail validation.
+      const script = fileURLToPath(new URL('check-conversion-matrix.mjs', import.meta.url));
+      const { stdout } = await command(process.execPath, [script, executable], process.env, 480000);
+      process.stdout.write(stdout);
+    }
     return { appVersion: version, signatures: { app: appSignature, installer: installerSignature }, appArchiveSha256, appIconSha256 };
   } finally {
     // Detach the image before touching the temporary directory.

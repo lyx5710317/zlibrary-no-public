@@ -582,7 +582,7 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
     if (closing) return null;
     const selectionId = randomUUID();
     localSelection = { selectionId, source };
-    return { selectionId, title: source.title, format: source.format };
+    return { selectionId, title: source.title, format: source.format, bytes: source.bytes };
   }
 
   async function selectExportDirectory(file) {

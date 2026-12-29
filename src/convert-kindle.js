@@ -20,7 +20,7 @@ const maxInput = 256 * 1024 * 1024;
 export async function kindleWorkerAvailable(workerPath) {
   if (!workerPath || !path.isAbsolute(workerPath)) return false;
   const file = await stat(workerPath).catch(() => null);
-  return Boolean(file?.isFile() && file.size);
+  return Boolean(file?.isFile() && file.size && (process.platform === 'win32' || (file.mode & 0o111)));
 }
 
 async function kindleHeader(input, azw3Output = false) {
@@ -122,12 +122,12 @@ export async function convertEpubToAzw3({ input, output, workerPath, signal, for
     signal?.throwIfAborted();
     return outcome;
   } catch (error) {
-    if (format === 'MOBI') error.message = error.message.replaceAll('AZW3', 'MOBI');
+    if (format === 'MOBI' && error.message !== kindleWriterUnavailable) error.message = error.message.replaceAll('AZW3', 'MOBI');
     if (created) await unlink(output).catch(() => {});
     signal?.throwIfAborted();
     if (error.code === 'EEXIST') throw new Error('输出文件已存在，请选择新的位置。', { cause: error });
     if (/^(?:EPUB\s+)?[\p{Script=Han}]/u.test(error.message)) throw error;
-    throw new Error(noAzw3, { cause: error });
+    throw new Error(noAzw3.replace('AZW3', format), { cause: error });
   } finally {
     if (work) await rm(work, { force: true, recursive: true, maxRetries: 4, retryDelay: 100 }).catch(() => {});
   }
