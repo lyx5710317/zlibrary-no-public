@@ -23,6 +23,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -213,9 +214,7 @@ private fun ContinueReading(model: LibraryModel, row: Entry) {
 fun ShelfPage(model: LibraryModel, records: List<Entry>, importFile: () -> Unit, requestNotifications: () -> Unit) {
     val cloud = model.cloud
     if (model.opds.visible) {
-        MainBar(model) {
-            Text("书库", Modifier.weight(1f), fontWeight = FontWeight.Bold, fontSize = 21.sp)
-        }
+        MainBar(model)
         CloudTabs(model)
         OpdsShelf(model, records, requestNotifications)
         return
@@ -266,13 +265,14 @@ fun ShelfPage(model: LibraryModel, records: List<Entry>, importFile: () -> Unit,
     }
     val koImport = rememberKOImport(model, importFile)
     MainBar(model) { compact ->
-        Text("书库", Modifier.weight(1f), fontWeight = FontWeight.Bold, fontSize = 21.sp)
         if (remote) {
             if (cloud.saved != null) IconButton(onClick = { if (cloud.busy) cloud.cancel() else cloud.refresh() }) {
                 if (cloud.busy) Icon(Icons.Default.Close, "停止刷新")
                 else Icon(Icons.Default.Refresh, "刷新云端书库")
             }
-            TextButton({ cloud.settings = true }) { Text("WebDAV 设置") }
+            if (cloud.saved != null) TextButton({ model.settingsPage = SettingsSection.WEBDAV }) {
+                Text(if (compact) "管理" else "管理连接")
+            }
         } else
         Row(Modifier.widthIn(min = 48.dp).heightIn(min = 48.dp)
             .clickable(enabled = !model.importing && !model.deleting && !choosing, role = Role.Button, onClick = koImport)
@@ -288,10 +288,10 @@ fun ShelfPage(model: LibraryModel, records: List<Entry>, importFile: () -> Unit,
         }
     }
     if (!choosing) CloudTabs(model)
-    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+    if (hasBooks || choosing) Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
         ShelfSwitcher(view) { focus.clearFocus(); model.showShelf(it, entries) }
         Spacer(Modifier.weight(1f))
-        if (hasBooks) TextButton({
+        TextButton({
             focus.clearFocus()
             choosing = !choosing
             selected = emptySet()
@@ -349,18 +349,25 @@ fun ShelfPage(model: LibraryModel, records: List<Entry>, importFile: () -> Unit,
     Column(Modifier.fillMaxSize()) {
     Box(Modifier.weight(1f)) {
     if (entries.isEmpty()) {
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+            verticalArrangement = if (!remote && !hasBooks) Arrangement.Center else Arrangement.Top) {
             if (remote && !hasBooks && cloud.busy) {
                 return@Column
             } else if (remote && !hasBooks) {
                 Notice(if (cloud.saved == null) "连接桌面书库" else "暂无云端书籍",
-                    if (cloud.saved == null) "同步书目与封面，选好书再下载。已下载的书可在本机离线阅读。"
+                    if (cloud.saved == null) "同步书目和封面，按需下载。"
                     else "在桌面端上传书籍后，点右上角刷新。") {
-                    FilledTonalButton({ cloud.settings = true }) { Text("WebDAV 设置") }
+                    if (cloud.saved == null) FilledTonalButton({ model.settingsPage = SettingsSection.WEBDAV }) {
+                        Text("连接 WebDAV")
+                    }
                 }
             } else if (!hasBooks && !remote) {
-                Notice("书库里还没有书", "下载的书会自动加入，也可以从本机导入电子书。") {
-                    FilledTonalButton(onClick = importFile, enabled = !model.importing) { Text("选择本地文件") }
+                Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(painterResource(R.drawable.ic_shelf), null, Modifier.size(36.dp), tint = palette.primary)
+                    Text("暂无书籍", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                    Muted("下载或导入书籍后在这里查看")
+                    FilledTonalButton(onClick = koImport, enabled = !model.importing && !model.deleting) { Text("导入书籍") }
                 }
             } else {
                 Notice("没有找到匹配的书籍", "可以试试书名、作者或文件格式。") {

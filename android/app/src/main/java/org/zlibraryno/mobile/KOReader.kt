@@ -143,7 +143,7 @@ internal fun KODirectory(model: LibraryModel, transfer: Boolean) {
         sendAfter = send
         picker.openDocuments(initial, model) { folderError = it }
     }
-    Text("KOReader · 目录传书")
+    Text(if (transfer) "KOReader · 目录传书" else "传书目录")
     Muted(folder?.let { runCatching { Documents.getTreeDocumentId(it) }.getOrDefault("请重新选择目录") }
         ?: "首次发送时选择书籍目录")
     if (folderError.isNotEmpty()) Text(folderError, color = palette.error)

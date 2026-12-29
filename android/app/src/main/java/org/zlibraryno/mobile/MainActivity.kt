@@ -17,6 +17,8 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -178,7 +180,7 @@ fun LibraryScreen(model: LibraryModel) {
     if (rows.any { it.status == Status.NETWORK_PAUSED }) {
         LaunchedEffect(model) {
             model.app.davNetwork.restored.collect {
-                if (model.page != Page.TRANSFERS || model.settings || cloud.settings) {
+                if (model.page != Page.TRANSFERS || model.inDetail) {
                     snack.currentSnackbarData?.dismiss()
                     val result = snack.showSnackbar("网络已连接，网盘下载待继续", "查看", duration = SnackbarDuration.Short)
                     if (result == SnackbarResult.ActionPerformed) model.visitDownloads()
@@ -200,88 +202,56 @@ fun LibraryScreen(model: LibraryModel) {
             confirmButton = { TextButton({ model.retryBook = null; model.download(book, confirmedRetry = true) }) { Text("网页重试") } },
             dismissButton = { TextButton({ model.retryBook = null }) { Text("取消") } })
     }
-    fun backSettings() {
-        when {
-            cloud.settings -> cloud.settings = false
-            model.login -> model.login = false
-            model.settingsPage.isNotEmpty() -> {
-                if (model.settingsPage == "OPDS") model.opds.stop()
-                model.settingsPage = ""
-            }
-            else -> model.settings = false
-        }
-    }
+    val session = model.settingsSession
+    val section = session?.section
     val viewingSearch = model.page == Page.SEARCH && model.query != null
-    BackHandler(cloud.settings || model.login || model.settings || model.page != model.homePage || viewingSearch) {
+    val back: () -> Unit = {
         when {
-            cloud.settings || model.settings -> backSettings()
+            model.inDetail || model.page == Page.SETTINGS -> model.leaveSettings()
             viewingSearch && (model.query?.page ?: 1) > 1 -> model.previousPage()
             viewingSearch -> model.resetSearch()
             else -> model.page = model.homePage
         }
     }
+    session?.pendingExit?.let { target ->
+        AlertDialog(onDismissRequest = { session.pendingExit = null },
+            title = { Text("放弃未保存的更改？") },
+            confirmButton = { TextButton({
+                when (target) {
+                    SettingsExit.BACK -> model.leaveSettings(discard = true)
+                    SettingsExit.DOWNLOADS -> model.visitDownloads(discard = true)
+                }
+            }) { Text(if (target == SettingsExit.DOWNLOADS) "放弃并查看下载" else "放弃更改") } },
+            dismissButton = { TextButton({ session.pendingExit = null }) { Text("继续编辑") } })
+    }
+    BackHandler(model.inDetail || model.page != model.homePage || viewingSearch, back)
+    val settingsScroll = rememberScrollState()
     Scaffold(
-        containerColor = if (model.settings || cloud.settings) palette.background else palette.surface,
+        containerColor = if (model.inDetail || model.page == Page.SETTINGS) palette.background else palette.surface,
         snackbarHost = { SnackbarHost(snack) },
         bottomBar = {
-            if (!model.settings && !cloud.settings && !model.multiSelect) {
-                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    HorizontalDivider(thickness = .5.dp, color = palette.outlineVariant)
-                    NavigationBar(containerColor = palette.surface, tonalElevation = 0.dp,
-                        modifier = Modifier.widthIn(max = 840.dp).windowInsetsPadding(NavigationBarDefaults.windowInsets)
-                            .height(if (LocalDensity.current.fontScale > 1.3f) 80.dp else 66.dp),
-                        windowInsets = WindowInsets(0)) {
-                        Page.entries.forEach { tab ->
-                            val chosen = tab == model.page
-                            NavigationBarItem(selected = chosen, onClick = { model.page = tab }, icon = {
-                                when (tab) {
-                                    Page.SEARCH -> Icon(Icons.Default.Search, null)
-                                    Page.TRANSFERS -> BadgedBox(badge = {
-                                        val count = rows.count { it.status == Status.RUNNING || it.status == Status.WAITING }
-                                        if (count > 0) Badge { Text("$count") }
-                                    }) { Icon(painterResource(R.drawable.ic_transfer), null) }
-                                    Page.SHELF -> Icon(painterResource(R.drawable.ic_shelf), null)
-                                }
-                            }, label = { Text(tab.title, fontSize = 12.sp) })
-                        }
-                    }
-                }
+            if (!model.inDetail && !model.multiSelect) {
+                LibraryTabs(model, rows.count { it.status == Status.RUNNING || it.status == Status.WAITING })
             }
         }
     ) { insets ->
         Column(Modifier.padding(insets).fillMaxSize().wrapContentWidth(Alignment.CenterHorizontally)
-            .widthIn(max = if (model.page == Page.SHELF && !model.settings && !cloud.settings) 880.dp else 760.dp)
+            .widthIn(max = if (model.page == Page.SHELF && !model.inDetail) 880.dp else 760.dp)
             .fillMaxWidth().imePadding()) {
-            if (model.settings || cloud.settings) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+            if (model.inDetail) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = ::backSettings) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
-                    }
-                    Text(if (cloud.settings) "WebDAV" else if (model.login) model.site.removePrefix("https://") else model.settingsPage.ifEmpty { "设置" },
-                        fontWeight = FontWeight.Bold, fontSize = 20.sp, modifier = Modifier.weight(1f))
+                    IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
+                    Text(if (model.login) model.site.removePrefix("https://") else section?.title.orEmpty(),
+                        fontWeight = FontWeight.Bold, fontSize = 19.sp, modifier = Modifier.weight(1f))
                 }
             } else if (model.page != Page.SHELF) {
-                MainBar(model) { _ ->
-                    val history = model.page == Page.TRANSFERS
-                    if (!history) {
-                        val brand = androidx.compose.ui.text.buildAnnotatedString {
-                            append("ZlibraryNo")
-                            val blue = androidx.compose.ui.text.SpanStyle(color = if (model.paper) Color.Black else Color(0xFF02A0E4))
-                            addStyle(blue, 0, 1)
-                            addStyle(blue, length - 1, length)
-                        }
-                        Text(brand, Modifier.weight(1f), fontSize = 20.sp, color = palette.onSurface,
-                            fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    } else {
-                        Text("下载", Modifier.weight(1f), fontSize = 21.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
+                MainBar(model)
             }
             when {
-                cloud.settings -> CloudSettings(model)
                 model.login -> LoginPage(model)
-                model.settings -> SettingsPage(model)
+                session != null -> SettingsPage(model, session)
+                model.page == Page.SETTINGS -> SettingsHome(model, settingsScroll)
                 model.page == Page.SEARCH -> SearchPage(model, rows, download)
                 loaded == null -> LoadingLine("正在读取本机记录…")
                 model.page == Page.TRANSFERS -> TransferPage(model, rows, progress, download, requestNotifications)
@@ -321,25 +291,76 @@ internal fun accountLabel(state: SiteState?, account: String) = when {
 }
 
 @Composable
-fun MainBar(model: LibraryModel, switcher: (@Composable () -> Unit)? = null,
-            content: @Composable RowScope.(compact: Boolean) -> Unit) {
+private fun LibraryTabs(model: LibraryModel, active: Int) {
     val focus = LocalFocusManager.current
-    val label = accountLabel(model.registry?.check(model.site), model.account)
-    val openSettings = { focus.clearFocus(); model.settingsPage = ""; model.settings = true }
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val scale = LocalDensity.current.fontScale
-        val compact = maxWidth < 352.dp || scale > 1.15f
-        val wrap = switcher != null && (maxWidth < (268 + 36 * scale).dp || (scale > 1.6f && maxWidth < 372.dp))
-        Column(Modifier.fillMaxWidth().padding(start = if (compact) 8.dp else 16.dp, end = 2.dp)) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 54.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                if (!wrap) switcher?.invoke()
-                content(compact && !wrap)
-                if (model.page == Page.SEARCH) Row(Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp)
+    Column(Modifier.fillMaxWidth().background(palette.surface).windowInsetsPadding(NavigationBarDefaults.windowInsets),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        HorizontalDivider(thickness = .5.dp, color = palette.outlineVariant)
+        Row(Modifier.widthIn(max = 840.dp).fillMaxWidth().selectableGroup()) {
+            for (tab in Page.entries) {
+                val selected = model.page == tab
+                val icon = when (tab) {
+                    Page.SEARCH -> R.drawable.ic_search
+                    Page.TRANSFERS -> R.drawable.ic_transfer
+                    Page.SHELF -> R.drawable.ic_shelf
+                    Page.SETTINGS -> R.drawable.ic_settings
+                }
+                val tint = if (selected) palette.primary else palette.onSurfaceVariant
+                Column(Modifier.weight(1f).heightIn(min = 64.dp).selectable(selected, role = Role.Tab) {
+                    focus.clearFocus()
+                    model.switchTab(tab)
+                }.padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)) {
+                    Box(Modifier.size(54.dp, 30.dp).background(
+                        if (selected) palette.secondaryContainer else Color.Transparent, RoundedCornerShape(16.dp)),
+                        contentAlignment = Alignment.Center) {
+                        BadgedBox(badge = {
+                            if (tab == Page.TRANSFERS && active > 0)
+                                Badge { Text(if (active > 99) "99+" else active.toString()) }
+                            if (tab == Page.SETTINGS && model.updates.dot)
+                                Badge(Modifier.semantics { contentDescription = "有新版本" })
+                        }) {
+                            Icon(painterResource(icon), null, Modifier.size(22.dp),
+                                tint = if (selected && model.paper) palette.onSecondaryContainer else tint)
+                        }
+                    }
+                    Text(tab.title, color = tint, fontSize = 12.sp, lineHeight = 17.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun Brand(modifier: Modifier = Modifier) {
+    val accent = if (LocalPaper.current) Color.Black else Color(0xFF02A0E4)
+    val brand = androidx.compose.ui.text.buildAnnotatedString {
+        append("ZlibraryNo")
+        val blue = androidx.compose.ui.text.SpanStyle(color = accent)
+        addStyle(blue, 0, 1)
+        addStyle(blue, length - 1, length)
+    }
+    Text(brand, modifier, fontSize = 20.sp, color = palette.onSurface,
+        fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+}
+
+@Composable
+internal fun MainBar(model: LibraryModel, actions: @Composable RowScope.(compact: Boolean) -> Unit = {}) {
+    val focus = LocalFocusManager.current
+    BoxWithConstraints(Modifier.fillMaxWidth().background(palette.surface)) {
+        val compact = maxWidth < 352.dp || LocalDensity.current.fontScale > 1.15f
+        Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(start = 16.dp, end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Brand(Modifier.weight(1f))
+            actions(compact)
+            if (model.page == Page.SEARCH) {
+                val label = accountLabel(model.registry?.check(model.site), model.account)
+                Row(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                     .clickable(role = Role.Button, onClickLabel = "打开账号与站点") {
-                        openSettings()
-                        model.settingsPage = "账号与站点"
-                    },
+                        focus.clearFocus()
+                        model.settingsPage = SettingsSection.ACCOUNT
+                    }.padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
                     if (label == SIGNED_IN) {
                         Spacer(Modifier.size(6.dp).background(
@@ -350,20 +371,11 @@ fun MainBar(model: LibraryModel, switcher: (@Composable () -> Unit)? = null,
                     if (label.endsWith("中") && !model.paper) {
                         CircularProgressIndicator(Modifier.size(16.dp).semantics { contentDescription = label }, strokeWidth = 2.dp)
                     } else {
-                        Text(label, fontSize = 12.sp, maxLines = 1, color = if (label == SIGNED_IN)
+                        Text(label, fontSize = 13.sp, maxLines = 1, color = if (label == SIGNED_IN)
                             palette.onSurfaceVariant else palette.primary)
                     }
                 }
-                IconButton(onClick = openSettings) {
-                    Box {
-                        Icon(Icons.Default.Settings, "设置", Modifier.size(21.dp), tint = palette.onSurface)
-                        if (model.updates.dot) Spacer(Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-2).dp)
-                            .size(7.dp).background(palette.primary, androidx.compose.foundation.shape.CircleShape)
-                            .semantics { contentDescription = "有新版本" })
-                    }
-                }
             }
-            if (wrap) switcher?.invoke()
         }
     }
 }

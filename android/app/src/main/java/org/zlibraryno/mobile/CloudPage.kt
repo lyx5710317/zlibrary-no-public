@@ -6,8 +6,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -79,14 +77,16 @@ internal fun CloudTabs(model: LibraryModel) {
 }
 
 @Composable
-internal fun CloudSettings(model: LibraryModel) {
+internal fun CloudSettings(model: LibraryModel, session: SettingsSession) {
     val cloud = model.cloud
     val saved = cloud.saved
-    var form by remember(saved) { mutableStateOf(saved ?: DavConfig(managed = false)) }
-    var password by remember { mutableStateOf("") }
+    var draft by session.dav
+    val form = draft ?: saved ?: DavConfig(managed = false)
+    var password by session.password
     var forget by remember { mutableStateOf(false) }
     val candidate = form.copy(server = form.server.trim(), folder = form.folder.trim(), user = form.user.trim(),
         pin = form.pin.replace(Regex("[:\\s]"), "").lowercase())
+    SideEffect { session.dirty = form != (saved ?: DavConfig(managed = false)) || password.isNotEmpty() }
     val previous = cloud.hasPassword && saved?.sameConnection(candidate) == true
     var edited by remember(cloud.busy, saved) { mutableStateOf(false) }
     @Composable fun field(label: String, text: String, type: KeyboardType = KeyboardType.Text, change: (String) -> Unit) {
@@ -106,19 +106,19 @@ internal fun CloudSettings(model: LibraryModel) {
         Column(Modifier.fillMaxWidth().background(palette.surface, panelShape).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(9.dp)) {
             Muted("各设备的服务器、目录和托管模式需一致。")
-            field("HTTPS 服务器", form.server, KeyboardType.Uri) { form = form.copy(server = it, pin = ""); password = "" }
-            field("远程书籍目录", form.folder) { form = form.copy(folder = it) }
+            field("HTTPS 服务器", form.server, KeyboardType.Uri) { draft = form.copy(server = it, pin = ""); password = "" }
+            field("远程书籍目录", form.folder) { draft = form.copy(folder = it) }
             if (DavConfig.isLan(form.server.trim().toHttpUrlOrNull()?.host.orEmpty())) {
-                field("NAS 证书指纹（可选）", form.pin) { form = form.copy(pin = it); password = "" }
+                field("NAS 证书指纹（可选）", form.pin) { draft = form.copy(pin = it); password = "" }
                 Muted("私有证书请填经 NAS 核实的 SHA-256 指纹。")
             }
-            field("用户名", form.user) { form = form.copy(user = it); password = "" }
+            field("用户名", form.user) { draft = form.copy(user = it); password = "" }
             field(if (previous && password.isEmpty()) "应用密码（已保存）" else "应用密码", password, KeyboardType.Password) { password = it }
-            toggle("使用托管目录", form.managed) { form = form.copy(managed = it) }
+            toggle("使用托管目录", form.managed) { draft = form.copy(managed = it) }
             val folder = form.folder.trim().trim('/')
             Muted("将读取 /" + listOf(folder, if (form.managed) "Books" else "").filter { it.isNotEmpty() }.joinToString("/"))
             HorizontalDivider()
-            toggle("同步封面", form.covers) { form = form.copy(covers = it) }
+            toggle("同步封面", form.covers) { draft = form.copy(covers = it) }
             Muted("原书按需下载，上传和双向合并需写入权限。")
             if (!edited) {
                 CloudStatus(cloud)
@@ -136,8 +136,8 @@ internal fun CloudSettings(model: LibraryModel) {
                     edited = false
                     cloud.connect(candidate, password, true) {
                         password = ""
-                        cloud.settings = false
-                        model.settings = false
+                        if (model.settingsSession !== session) return@connect
+                        model.settingsPage = null
                         model.page = Page.SHELF
                         model.searchShelf("")
                         model.resetShelfPosition()
@@ -154,7 +154,7 @@ internal fun CloudSettings(model: LibraryModel) {
     }
     if (forget) AlertDialog({ forget = false }, title = { Text("断开 WebDAV？") },
         text = { Text("清除本机的同步设置、应用密码和书目缓存。已下载的书与网盘文件都会保留。") },
-        confirmButton = { TextButton({ forget = false; password = ""; cloud.disconnect() }) { Text("断开") } },
+        confirmButton = { TextButton({ forget = false; password = ""; draft = null; cloud.disconnect() }) { Text("断开") } },
         dismissButton = { TextButton({ forget = false }) { Text("取消") } })
 }
 

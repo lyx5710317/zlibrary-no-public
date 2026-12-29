@@ -138,7 +138,7 @@ fun TransferPage(model: LibraryModel, rows: List<Entry>, progress: Progress?, do
             }
         }
         if (jobs.isEmpty() && current == null) item {
-            Notice("暂无下载任务", "在搜索结果中选好版本，点「下载」就能在这里查看进度。") {
+            Notice("暂无下载任务", "从搜索结果下载后，在这里查看进度。") {
                 FilledTonalButton(onClick = { model.page = Page.SEARCH }) { Text("去搜索") }
             }
         } else if (visible.isEmpty() && preparing == null) item {
@@ -203,14 +203,14 @@ fun TransferPage(model: LibraryModel, rows: List<Entry>, progress: Progress?, do
                                 Text(if (viaPage) "网页重试" else if ((book.cloud || book.opds) &&
                                     (row.status == Status.PAUSED || row.status == Status.NETWORK_PAUSED)) "继续" else "重试")
                             }
-                            if (book.opds) TextButton({ model.settings = true; model.settingsPage = "OPDS" }) { Text("OPDS 设置") }
-                            else if (book.cloud) TextButton(onClick = { model.cloud.settings = true }) { Text("同步设置") }
+                            if (book.opds) TextButton({ model.settingsPage = SettingsSection.OPDS }) { Text("OPDS 设置") }
+                            else if (book.cloud) TextButton(onClick = { model.settingsPage = SettingsSection.WEBDAV }) { Text("同步设置") }
                             else if (row.httpStatus in listOf(401, 403, 517) && model.registry?.check(model.site) == SiteState.VERIFIED &&
                                 originOf(book.url) == model.site) {
-                                TextButton(onClick = { model.settings = true; model.openLogin() }) {
+                                TextButton(onClick = { model.openLogin() }) {
                                     Text(if (row.httpStatus == 401) "重新登录" else "去验证")
                                 }
-                            } else if (!book.sample) TextButton(onClick = { model.settings = true; model.settingsPage = "账号与站点" }) { Text("账号与站点") }
+                            } else if (!book.sample) TextButton(onClick = { model.settingsPage = SettingsSection.ACCOUNT }) { Text("账号与站点") }
                             TextButton(onClick = { model.removeTask(row) }) { Text("移除") }
                         }
                     }

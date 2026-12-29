@@ -30,13 +30,18 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 
 @Composable
-internal fun OpdsSettings(model: LibraryModel) {
+internal fun OpdsSettings(model: LibraryModel, session: SettingsSession) {
     val library = model.opds
-    var name by remember { mutableStateOf("") }
-    var url by remember { mutableStateOf("") }
-    var user by remember { mutableStateOf("reader") }
-    var password by remember { mutableStateOf("") }
+    var name by session.opdsName
+    var url by session.opdsUrl
+    var user by session.opdsUser
+    var password by session.password
+    SideEffect { session.dirty = name.isNotBlank() || url.isNotBlank() || user != "reader" || password.isNotEmpty() }
     var forget by remember { mutableStateOf<Catalog?>(null) }
+    var replaceDraft by remember { mutableStateOf<(() -> Unit)?>(null) }
+    fun replace(action: () -> Unit) {
+        if (session.dirty) replaceDraft = action else action()
+    }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { image ->
         if (image == null) return@rememberLauncherForActivityResult
         try {
@@ -46,8 +51,11 @@ internal fun OpdsSettings(model: LibraryModel) {
             val pixels = IntArray(w * h)
             image.getPixels(pixels, 0, w, 0, 0, w, h)
             val code = QRCodeReader().decode(BinaryBitmap(HybridBinarizer(RGBLuminanceSource(w, h, pixels))))
-            url = Catalog.from("", code.text, "").url.toString()
-            password = ""
+            val address = Catalog.from("", code.text, "").url.toString()
+            if (url != address) {
+                url = address
+                password = ""
+            }
         } catch (_: Exception) { model.message("无法识别书目地址，请靠近二维码或手动填写") }
     }
     @Composable fun input(label: String, text: String, type: KeyboardType, change: (String) -> Unit) {
@@ -57,8 +65,7 @@ internal fun OpdsSettings(model: LibraryModel) {
             visualTransformation = if (type == KeyboardType.Password) PasswordVisualTransformation() else VisualTransformation.None)
     }
     fun show() {
-        model.settingsPage = ""
-        model.settings = false
+        model.settingsPage = null
         model.page = Page.SHELF
         model.cloud.visible = false
         library.visible = true
@@ -70,14 +77,18 @@ internal fun OpdsSettings(model: LibraryModel) {
             Row(Modifier.fillMaxWidth().background(palette.surface, panelShape).padding(8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).clickable(enabled = !library.busy) {
-                    library.select(catalog)
-                    show()
+                    replace {
+                        library.select(catalog)
+                        show()
+                    }
                 }.padding(6.dp)) {
                     Text(catalog.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Muted(catalog.url.host)
                 }
                 TextButton({
-                    name = catalog.name; url = catalog.url.toString(); user = catalog.user; password = ""
+                    replace {
+                        name = catalog.name; url = catalog.url.toString(); user = catalog.user; password = ""
+                    }
                 }, enabled = !library.busy) { Text("填入") }
                 IconButton({ forget = catalog }, enabled = !library.busy) { Icon(Icons.Default.Delete, "移除书库") }
             }
@@ -90,16 +101,21 @@ internal fun OpdsSettings(model: LibraryModel) {
         }
         input("书库名称", name, KeyboardType.Text) { name = it.take(60) }
         input("书目地址", url, KeyboardType.Uri) { url = it; password = "" }
-        input("账号", user, KeyboardType.Text) { user = it.take(160) }
+        input("账号", user, KeyboardType.Text) { user = it.take(160); password = "" }
         input("专用密码", password, KeyboardType.Password) { password = it }
         Muted("电脑端在「设置 → 同步 → OPDS」开启共享。HTTP 未加密，仅限可信局域网。")
         if (library.error.isNotBlank()) Text(library.error, color = palette.error)
         Button({
             if (library.busy) library.stop()
-            else library.connect(name, url, user, password) { if (model.settingsPage == "OPDS") show() }
+            else library.connect(name, url, user, password) { if (model.settingsSession === session) show() }
         }, Modifier.fillMaxWidth(), enabled = library.busy || url.isNotBlank()) {
             Text(if (library.busy) "取消连接" else "验证并打开")
         }
+    }
+    replaceDraft?.let { proceed ->
+        AlertDialog({ replaceDraft = null }, title = { Text("放弃未保存的更改？") },
+            confirmButton = { TextButton({ replaceDraft = null; proceed() }) { Text("放弃更改") } },
+            dismissButton = { TextButton({ replaceDraft = null }) { Text("继续编辑") } })
     }
     forget?.let { item ->
         AlertDialog({ forget = null }, title = { Text("移除 " + item.name + "？") },
@@ -132,7 +148,7 @@ internal fun OpdsShelf(model: LibraryModel, records: List<Entry>, notify: () -> 
     val current = library.current
     val page = library.page
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
-    fun settings() { model.settings = true; model.settingsPage = "OPDS" }
+    fun settings() { model.settingsPage = SettingsSection.OPDS }
     if (current == null) {
         Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically)) {

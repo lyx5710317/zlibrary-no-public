@@ -9,6 +9,10 @@ import android.widget.FrameLayout
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -20,10 +24,13 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.net.toUri
+import androidx.core.content.edit
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -58,10 +65,15 @@ private fun AddressPicker(value: String, model: LibraryModel, setValue: (String)
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
     val success = siteColor(model, SiteState.VERIFIED)
     Box {
-        OutlinedTextField(value, { setValue(it.take(512)) }, singleLine = true,
+        OutlinedTextField(value, { setValue(it.take(512)) }, maxLines = 3,
+            textStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
             modifier = Modifier.fillMaxWidth().focusRequester(focus),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), shape = panelShape,
-            trailingIcon = { if (choices.isNotEmpty()) TextButton({ expanded = true }) { Text("选择 ▾") } })
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done), shape = panelShape,
+            trailingIcon = {
+                if (choices.isNotEmpty()) IconButton({ expanded = true }) {
+                    Icon(Icons.Default.ArrowDropDown, "选择站点")
+                }
+            })
         DropdownMenu(expanded, { expanded = false }, modifier = Modifier.heightIn(max = 400.dp)) {
             choices.forEachIndexed { i, url ->
                 DropdownMenuItem(text = {
@@ -91,13 +103,13 @@ private fun AddressPicker(value: String, model: LibraryModel, setValue: (String)
 
 @Composable
 private fun RequestReview(model: LibraryModel, origin: String) {
-    Muted("请在 GitHub 提交公开首页，公告链接选填。申请内容公开，请勿填写账号、密码或私人链接。审核通常需要约 3 天，核验通过并发布后，下次更新名单即可选择。")
+    Muted("申请将在 GitHub 公开，请勿填写账号、密码或私人链接。审核约需 3 天，通过并发布后可更新名单选择。")
     val link = "$SITE_DIRECTORY/issues/new".toUri().buildUpon()
         .appendQueryParameter("template", "site-review.md")
         .appendQueryParameter("title", "申请核验站点 $origin")
         .appendQueryParameter("body", "站点首页 $origin\n\n公开公告链接（选填）。申请将公开，请勿填写个人信息。")
         .build()
-    Row {
+    FlowRow {
         SiteLink(model, "申请核验", link.toString())
         SiteLink(model, "查看申请进度", "$SITE_DIRECTORY/issues")
     }
@@ -126,7 +138,7 @@ private fun BrowserOptions(model: LibraryModel, active: Boolean) {
                 .onFailure { model.message(WEB_UNAVAILABLE) }
         }, enabled = engine != null && model.app.activeTransfer == null) { Text("清除网页缓存") }
     }
-    Notice("外部浏览器", "仅用于排查网页加载问题，登录不会同步到应用。请在「账号与站点」登录。") {
+    Notice("外部浏览器", "仅用于排查问题。外部登录不会同步，请在应用内登录。") {
         Box {
             TextButton({ expanded = true }) { Text((handlers[selected] ?: "系统默认") + " ▾") }
             DropdownMenu(expanded, { expanded = false }) {
@@ -134,7 +146,7 @@ private fun BrowserOptions(model: LibraryModel, active: Boolean) {
                     DropdownMenuItem(text = { Text(label) }, onClick = {
                         expanded = false
                         selected = pkg
-                        prefs.edit().putString("siteBrowser", pkg).apply()
+                        prefs.edit { putString("siteBrowser", pkg) }
                     })
                 }
             }
@@ -159,57 +171,122 @@ private fun BrowserOptions(model: LibraryModel, active: Boolean) {
 }
 
 @Composable
-fun SettingsPage(model: LibraryModel) {
-    when (model.settingsPage) {
-        "" -> return SettingsHome(model)
-        "版本更新" -> return UpdatePage(model)
-        "OPDS" -> return OpdsSettings(model)
-        "KOReader" -> return Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) { KODirectory(model, transfer = false) }
-        "阅读与显示" -> return Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) { DisplaySettings(model) }
+internal fun NetworkSettings(model: LibraryModel) {
+    val active = model.registry?.check(model.site) == SiteState.VERIFIED
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Notice("网络连接", if (active) model.network else "请先保存已核验的站点") {
+            OutlinedButton(onClick = model::testNetwork, enabled = active && model.network != "检测中…") {
+                Text("检查连接")
+            }
+        }
+        BrowserOptions(model, active)
     }
-    val registryPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) model.refresh(uri)
+}
+
+@Composable
+private fun StatusLabel(text: String, color: Color, emphasis: Boolean = false) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Spacer(Modifier.size(7.dp).background(color, androidx.compose.foundation.shape.CircleShape))
+        Text(text, fontWeight = if (emphasis) FontWeight.SemiBold else FontWeight.Normal, color = color)
     }
+}
+
+@Composable
+internal fun AccountSettings(model: LibraryModel, onDraft: (Boolean) -> Unit) {
+    LaunchedEffect(Unit) { model.checkSiteUpdates() }
     var draft by rememberSaveable(model.site) { mutableStateOf(model.site) }
+    var switchTo by remember { mutableStateOf<String?>(null) }
+    var askLogout by remember { mutableStateOf(false) }
     val registry = model.registry
     val state = registry?.check(draft)
-    val active = state == SiteState.VERIFIED && siteAddress(draft) == model.site
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        if (model.settingsPage == "账号与站点") {
-        LaunchedEffect(Unit) { model.checkSiteUpdates() }
-        var switchTo by remember { mutableStateOf<String?>(null) }
-        switchTo?.let { target ->
-            AlertDialog(onDismissRequest = { switchTo = null }, title = { Text("切换站点？") },
-                text = { Text("切换到 $target 后可能需要重新登录。") },
-                confirmButton = { TextButton({ switchTo = null; model.saveSite(target) }) { Text("切换") } },
-                dismissButton = { TextButton({ switchTo = null }) { Text("取消") } })
-        }
-        Notice("站点账号", if (active) model.account else if (state == SiteState.VERIFIED) "请先保存新地址" else "请检查站点地址") {
-            Button(onClick = model::openLogin, enabled = active) { Text("登录账号") }
-            TextButton(onClick = { model.restoreAccount(true) }, enabled = active && model.account != "检查登录中…") {
-                Text("检查")
+    val changed = siteAddress(draft) != model.site
+    val active = !changed && state == SiteState.VERIFIED
+    val busy = model.account == "正在清除会话…"
+    val canClearSession = model.account !in listOf(SIGN_IN, "本机会话已清除", UNCONFIRMED, "检查登录中…")
+    val signedIn = model.account == SIGNED_IN
+    val canLogout = !busy && model.preparing == null && model.app.activeTransfer == null
+    SideEffect { onDraft(changed) }
+    switchTo?.let { target ->
+        AlertDialog(onDismissRequest = { switchTo = null }, title = { Text("切换站点？") },
+            text = { Text("切换到 $target 后可能需要重新登录。") },
+            confirmButton = { TextButton({ switchTo = null; model.saveSite(target) }) { Text("切换") } },
+            dismissButton = { TextButton({ switchTo = null }) { Text("取消") } })
+    }
+    if (askLogout) AlertDialog(onDismissRequest = { askLogout = false }, title = { Text(if (signedIn) "退出登录？" else "清除会话？") },
+        text = { Text("清除本机登录会话，已下载的书籍会保留。") },
+        confirmButton = { TextButton({ askLogout = false; model.logout() }, enabled = canLogout) { Text(if (signedIn) "退出登录" else "清除会话") } },
+        dismissButton = { TextButton({ askLogout = false }) { Text("取消") } })
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.fillMaxWidth().background(palette.surface, panelShape).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            val label = when {
+                changed -> "地址尚未保存"
+                !active -> "请先选择已核验的站点"
+                model.account == SIGN_IN || model.account == "本机会话已清除" -> "未登录"
+                else -> model.account
             }
-            TextButton(onClick = model::logout, enabled = model.preparing == null && model.app.activeTransfer == null) {
-                Text("清除会话")
+            StatusLabel(label, if (active && signedIn) siteColor(model, state) else palette.onSurface, emphasis = true)
+            if (active && !signedIn) {
+                Button(onClick = model::openLogin, modifier = Modifier.fillMaxWidth(), enabled = !busy) {
+                    Text(if (model.account == VERIFY) "完成网页验证" else "登录账号")
+                }
+            }
+            if (active || canClearSession) FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                if (active) TextButton({ model.restoreAccount(true) }, enabled = !busy && model.account != "检查登录中…") {
+                    Text("检查登录状态")
+                }
+                if (canClearSession) {
+                    TextButton({ askLogout = true }, enabled = canLogout) { Text(if (signedIn) "退出登录" else "清除会话") }
+                }
             }
         }
         Column(Modifier.fillMaxWidth().background(palette.surface, panelShape).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("站点地址", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text("当前站点", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                 SiteLink(model, "已核验站点", "$SITE_DIRECTORY#已核验站点")
             }
             AddressPicker(draft, model) { draft = it }
-            if (state != SiteState.UNKNOWN) Muted("可选择已核验站点，或输入 HTTPS 首页申请核验。")
-            Text("● " + (state?.label ?: "正在核验…"), color = siteColor(model, state))
+            StatusLabel(state?.label ?: "正在核验…", siteColor(model, state))
             if (state == SiteState.UNKNOWN) siteAddress(draft)?.let { RequestReview(model, it) }
-            if (active) TextButton(onClick = model::testNetwork, enabled = model.network != "检测中…") { Text("检查连接 · " + model.network) }
-            if (registry != null && registry.expires <= java.time.LocalDate.now(java.time.ZoneOffset.UTC).plusDays(14)) {
-                Text(if (state == SiteState.EXPIRED) "名单已过期，本地书库仍可使用" else "名单即将到期，请更新",
-                    color = palette.error)
+            if (changed) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (state == SiteState.VERIFIED) FilledTonalButton({
+                        if (signedIn) switchTo = siteAddress(draft) else model.saveSite(draft)
+                    }, enabled = !busy) { Text("保存地址") }
+                    TextButton({ draft = model.site }) { Text("取消修改") }
+                }
+            } else if (active) {
+                Muted("可选择已核验站点，或输入其他地址申请核验。")
             }
+        }
+        SiteManagement(model)
+    }
+}
+
+@Composable
+private fun SiteManagement(model: LibraryModel) {
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) model.refresh(uri)
+    }
+    val registry = model.registry
+    val expiring = registry != null && registry.expires <= java.time.LocalDate.now(java.time.ZoneOffset.UTC).plusDays(14)
+    var expanded by rememberSaveable { mutableStateOf(expiring) }
+    Column(Modifier.fillMaxWidth().background(palette.surface, panelShape)) {
+        Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }.heightIn(min = 54.dp).padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text("站点管理", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+            Icon(if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                if (expanded) "收起" else "展开")
+        }
+        if (expiring) {
+            Text(if (registry?.check(model.site) == SiteState.EXPIRED) "名单已过期，本机书库仍可使用" else "名单即将到期，请更新",
+                Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), color = palette.error)
+        }
+        if (expanded) Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (registry != null) {
                 val last = if (model.sitesChecked > 0) " · 上次核对 " +
                     java.text.DateFormat.getDateTimeInstance(3, 3).format(java.util.Date(model.sitesChecked)) else ""
@@ -219,36 +296,16 @@ fun SettingsPage(model: LibraryModel) {
                 Text("自动更新名单", Modifier.weight(1f))
                 Switch(model.autoSites, model::setSiteUpdates)
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                FilledTonalButton(onClick = {
-                    if (model.account == SIGNED_IN) switchTo = siteAddress(draft) else model.saveSite(draft)
-                },
-                    enabled = !active && state == SiteState.VERIFIED) { Text("保存地址") }
-                TextButton(onClick = { model.refresh() }, enabled = !model.checking) {
+            if (model.registryNotice.isNotEmpty()) {
+                Text(model.registryNotice, color = if (model.registryNotice.startsWith("已")) palette.onSurfaceVariant else palette.error)
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton({ model.refresh() }, enabled = !model.checking) {
                     Text(if (model.checking) "更新中…" else "更新名单")
                 }
+                TextButton({ picker.openDocuments(arrayOf("application/json", "text/plain", "application/octet-stream"), model) },
+                    enabled = !model.checking) { Text("导入签名名单") }
             }
-            if (model.registryNotice.isNotEmpty()) {
-                Text(model.registryNotice, color = if (model.registryNotice.startsWith("已")) palette.primary else palette.error)
-            }
-            var advanced by remember { mutableStateOf(false) }
-            TextButton({ advanced = !advanced }) { Text(if (advanced) "收起高级设置" else "高级设置 ▾") }
-            if (advanced) OutlinedButton(onClick = {
-                registryPicker.openDocuments(arrayOf("application/json", "text/plain", "application/octet-stream"), model)
-            }, enabled = !model.checking) { Text("从文件导入签名名单") }
-        }
-        } else {
-        if (model.hiddenSamples.isNotEmpty()) {
-            Notice("离线样书", "在搜索页重新显示样书。") {
-                OutlinedButton(model::restoreSamples, enabled = !model.deleting) { Text("恢复离线样书") }
-            }
-        }
-        Notice("网络连接", if (active) model.network else "请先保存已核验的站点") {
-            OutlinedButton(onClick = model::testNetwork, enabled = active) { Text("检查连接") }
-        }
-        BrowserOptions(model, active)
-        Muted("下载位置　Download / ZlibraryNo")
-        TextButton({ model.settingsPage = "版本更新" }) { Text("当前版本 " + BuildConfig.VERSION_NAME + "　检查更新") }
         }
     }
 }
@@ -308,7 +365,7 @@ fun LoginPage(model: LibraryModel) {
     if (failure != null) {
         Notice("网页暂时不可用", failure.orEmpty()) {
             Button(onClick = { message = ""; loading = true; failure = null }) { Text("重新打开") }
-            TextButton(onClick = { model.login = false }) { Text("返回设置") }
+            TextButton(onClick = { model.login = false }) { Text(if (model.settingsPage != null) "返回设置" else "返回应用") }
         }
         return
     }
@@ -337,8 +394,7 @@ fun LoginPage(model: LibraryModel) {
                     message = model.account
                     if (model.account == SIGNED_IN && model.app.permitted(site)) {
                         model.login = false
-                        model.settingsPage = ""
-                        model.settings = false
+                        model.settingsPage = null
                         if (model.problem != null) model.retrySearch()
                     }
                 }
@@ -383,8 +439,7 @@ fun LoginPage(model: LibraryModel) {
                                 model.login && model.app.permitted(site)) {
                                 model.account = SIGNED_IN
                                 model.login = false
-                                model.settingsPage = ""
-                                model.settings = false
+                                model.settingsPage = null
                                 if (model.problem != null) model.retrySearch()
                                 break
                             }
@@ -414,40 +469,7 @@ fun LoginPage(model: LibraryModel) {
         }, modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds())
         TextButton(onClick = {
             model.login = false
-            model.settingsPage = ""
-            model.settings = false
+            model.settingsPage = null
         }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("返回应用") }
-    }
-}
-
-@Composable
-private fun SettingsHome(model: LibraryModel) {
-    @Composable fun option(label: String, value: String, go: () -> Unit = { model.settingsPage = label }) {
-        Row(Modifier.fillMaxWidth().background(palette.surface, panelShape).clickable(onClick = go)
-            .heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(label, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-            Muted(value)
-            Text("›", color = palette.onSurfaceVariant)
-        }
-    }
-    @Composable fun heading(text: String) {
-        Text(text, Modifier.padding(top = 12.dp, bottom = 3.dp), color = palette.primary, fontWeight = FontWeight.SemiBold)
-    }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        heading("账号")
-        option("账号与站点", accountLabel(model.registry?.check(model.site), model.account))
-        heading("同步与书库")
-        option("WebDAV", if (model.cloud.saved != null) "已配置" else "未配置") { model.cloud.settings = true }
-        option("OPDS", if (model.opds.saved.isEmpty()) "未添加" else "已保存 " + model.opds.saved.size + " 个")
-        option("KOReader", if (model.app.prefs.contains("ko.folder")) "更换传书目录" else "选择传书目录")
-        heading("偏好")
-        option("阅读与显示", model.app.displayMode.label)
-        heading("其他")
-        option("诊断与网络", "检查连接")
-        option("版本更新", if (model.updates.dot) "●  有新版本" else BuildConfig.VERSION_NAME)
-        Spacer(Modifier.height(16.dp))
-        Muted("ZlibraryNo　" + BuildConfig.VERSION_NAME)
     }
 }

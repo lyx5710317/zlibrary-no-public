@@ -6,7 +6,14 @@ import androidx.core.net.toUri
 import android.util.AtomicFile
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -129,9 +136,32 @@ private suspend fun LibraryApp.importKOFolder(tree: Uri): String = withContext(D
             catch (_: Exception) { failed++ }
         }
     }
-    "新增 $added 本 · 重复 $repeated 本 · 阅读记录 $reading 本 · 失败 $failed 项"
+    importSummary(added, repeated, reading, failed)
 }
 
+internal fun importSummary(added: Int, repeated: Int, reading: Int, failed: Int): String =
+    buildList {
+        if (added > 0) add("新增 $added 本")
+        if (repeated > 0) add("重复 $repeated 本")
+        if (reading > 0) add("阅读记录 $reading 本")
+        if (failed > 0) add("失败 $failed 项")
+    }.joinToString(" · ").ifEmpty { "未找到可导入的书籍" }
+
+@Composable
+private fun ImportOption(icon: Int, title: String, detail: String? = null, enabled: Boolean, choose: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(enabled = enabled, role = Role.Button, onClick = choose)
+        .heightIn(min = 62.dp).padding(horizontal = 22.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Icon(painterResource(icon), null, Modifier.size(22.dp), tint = palette.primary)
+        Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+            Text(title, fontWeight = FontWeight.Medium)
+            if (detail != null) Muted(detail)
+        }
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = palette.onSurfaceVariant)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun rememberKOImport(model: LibraryModel, importFile: () -> Unit): () -> Unit {
     var visible by remember { mutableStateOf(false) }
@@ -144,15 +174,26 @@ internal fun rememberKOImport(model: LibraryModel, importFile: () -> Unit): () -
             finally { model.importing = false }
         }
     }
-    if (visible) AlertDialog({ visible = false }, title = { Text("导入书籍") }, text = {
-        Column {
-            TextButton({ visible = false; importFile() }) { Text("选择本地文件…") }
-            TextButton({ visible = false; picker.openDocuments(null, model) }, enabled = model.canManageBooks) {
-                Text("从 KOReader 导入书籍和记录…")
+    if (visible) ModalBottomSheet(
+        onDismissRequest = { visible = false },
+        containerColor = palette.surface,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+            Text("导入书籍", Modifier.padding(horizontal = 22.dp, vertical = 6.dp),
+                style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            ImportOption(R.drawable.ic_document, "本地文件", enabled = !model.importing && !model.deleting) {
+                visible = false
+                importFile()
             }
-            Muted("关联目录及子目录，读取同名 .sdr。保留原书。")
+            ImportOption(R.drawable.ic_folder, "KOReader 目录", "同时导入阅读记录", model.canManageBooks) {
+                visible = false
+                picker.openDocuments(null, model)
+            }
+            HorizontalDivider(color = palette.outlineVariant)
+            TextButton({ visible = false }, Modifier.fillMaxWidth().heightIn(min = 54.dp)) { Text("取消") }
         }
-    }, confirmButton = { TextButton({ visible = false }) { Text("取消") } })
+    }
     return { visible = true }
 }
 

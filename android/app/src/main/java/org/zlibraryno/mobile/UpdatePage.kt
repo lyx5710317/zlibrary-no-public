@@ -32,7 +32,7 @@ internal fun UpdatePage(model: LibraryModel) {
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.fillMaxWidth().background(palette.surface, panelShape).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("ZlibraryNo", fontWeight = FontWeight.Bold)
+            Brand()
             Muted("当前版本 " + BuildConfig.VERSION_NAME)
             if (updates.last > 0) Muted("上次检查　" + DateFormat.getDateTimeInstance(
                 DateFormat.SHORT, DateFormat.SHORT).format(Date(updates.last)))
@@ -87,6 +87,11 @@ internal fun UpdatePage(model: LibraryModel) {
             }
             Switch(updates.automatic, updates::setAuto)
         }
+        val project = "https://github.com/$updateRepository"
+        TextButton({ open(project) }) { Text("GitHub 项目主页 ↗") }
+        TextButton({ open("$project/issues") }) { Text("问题反馈 ↗") }
+        TextButton({ open("$project/blob/main/LICENSE") }) { Text("开源协议 ↗") }
+        TextButton({ open("https://github.com/lcyy052/Zlib-downloader-public") }) { Text("致谢 · 原始下载项目 ↗") }
         TextButton({ open(item?.let { releasePage + "/tag/" + it.tag } ?: releasePage) }) { Text("查看发布记录 ↗") }
     }
 }

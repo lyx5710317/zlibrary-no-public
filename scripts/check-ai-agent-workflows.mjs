@@ -300,7 +300,11 @@ try {
 
   await page.locator('#mcp-permissions input[name="conversionWrite"]').check();
   await page.locator('#mcp-save-permissions').click();
-  await until(async () => (await request('/api/mcp')).permissions.conversionWrite, 'MCP write permission was not saved');
+  // Permission changes suspend authorization until the new registration is durable.
+  await until(async () => {
+    const status = await request('/api/mcp');
+    return status.ready && status.permissions.conversionWrite;
+  }, 'MCP write permission was not registered');
   const writeTools = await client.names();
   const afterWrite = await request('/api/mcp');
   assert.ok(writeTools.includes('submit_conversion'));
@@ -311,7 +315,10 @@ try {
   assert.ok((await client.tool('get_conversion_job', { id: trial.id, previewText: true })).isError);
   await page.locator('#mcp-permissions input[name="previewText"]').check();
   await page.locator('#mcp-save-permissions').click();
-  await until(async () => (await request('/api/mcp')).permissions.previewText, 'MCP preview-text permission was not saved');
+  await until(async () => {
+    const status = await request('/api/mcp');
+    return status.ready && status.permissions.previewText;
+  }, 'MCP preview-text permission was not registered');
   const recovered = success(await client.tool('get_conversion_job', { id: trial.id, previewText: true }));
   assert.match(recovered.preview[0].text, /First line continues/);
   const full = success(await client.tool('submit_conversion', { previewJobId: trial.id })).job;

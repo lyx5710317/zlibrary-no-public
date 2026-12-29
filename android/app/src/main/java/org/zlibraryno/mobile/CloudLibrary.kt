@@ -3,6 +3,7 @@ package org.zlibraryno.mobile
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import androidx.compose.runtime.*
+import androidx.core.content.edit
 import androidx.room.withTransaction
 import kotlinx.coroutines.*
 import org.json.JSONObject
@@ -45,7 +46,6 @@ internal fun openSecret(binding: String, value: String): String = try {
 } catch (_: Exception) { throw Problem("无法读取应用密码，请重新填写") }
 
 internal class CloudLibrary(private val app: LibraryApp, private val scope: CoroutineScope) {
-    var settings by mutableStateOf(false)
     var visible by mutableStateOf(false)
     var saved by mutableStateOf<DavConfig?>(null)
         private set
@@ -86,9 +86,12 @@ internal class CloudLibrary(private val app: LibraryApp, private val scope: Coro
         }
     }
 
-    private fun work(message: String, operation: suspend () -> String) {
+    private var connecting = false
+
+    private fun work(message: String, connection: Boolean = false, operation: suspend () -> String) {
         if (busy) return
         busy = true
+        connecting = connection
         issue = false
         note = message
         action = scope.launch {
@@ -105,11 +108,12 @@ internal class CloudLibrary(private val app: LibraryApp, private val scope: Coro
                     is java.io.IOException -> "传输未完成，请检查原文件、网络和可用空间"
                     else -> "书库信息无效或无法保存，请检查目录后重试"
                 }
-            } finally { busy = false }
+            } finally { connecting = false; busy = false }
         }
     }
 
     fun cancel() { action?.cancel() }
+    fun cancelConnection() { if (connecting) cancel() }
 
     fun requestUpload(entry: Entry) {
         if (busy || saved == null) return
@@ -135,7 +139,7 @@ internal class CloudLibrary(private val app: LibraryApp, private val scope: Coro
                     ?.readBytes()
                 val client = DavClient(config, password(config))
                 val id = prefs.getString("device", null) ?: java.util.UUID.randomUUID().toString().also {
-                    prefs.edit().putString("device", it).apply()
+                    prefs.edit { putString("device", it) }
                 }
                 var last = 0L
                 client.upload(config, (id + config.scope()).toByteArray().sha(), file.name, entry.book, data, cover,
@@ -181,7 +185,7 @@ internal class CloudLibrary(private val app: LibraryApp, private val scope: Coro
         }
     }
 
-    fun connect(config: DavConfig, input: String, save: Boolean, done: () -> Unit) = work("正在测试连接…") {
+    fun connect(config: DavConfig, input: String, save: Boolean, done: () -> Unit) = work("正在测试连接…", connection = true) {
         checkConnection(config)
         val (secret, count) = withContext(Dispatchers.IO) {
             config.root()
@@ -192,6 +196,7 @@ internal class CloudLibrary(private val app: LibraryApp, private val scope: Coro
         }
         if (!save) return@work "连接成功 · " + (if (config.managed) "Books 子目录" else "当前目录") + " · $count 本"
         checkTransfers()
+        connecting = false
         val old = saved
         val reset = old?.scope() != config.scope()
         val json = JSONObject().put("server", config.server).put("user", config.user).put("folder", config.folder)
@@ -262,7 +267,7 @@ internal class CloudLibrary(private val app: LibraryApp, private val scope: Coro
         items = next
         syncStats = stats
         updated = System.currentTimeMillis()
-        prefs.edit().putLong("updated", updated).apply()
+        prefs.edit { putLong("updated", updated) }
         return summary
     }
 

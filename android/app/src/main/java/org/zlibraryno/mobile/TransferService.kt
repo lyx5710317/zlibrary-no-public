@@ -381,10 +381,11 @@ class TransferService : Service() {
                 }
                 val body = response.body ?: throw Problem("未收到书籍文件")
                 val total = body.contentLength()
-                if (total > 0 && total > temp.usableSpace / 2) throw Problem("存储空间不足，请清理后重试")
+                val limit = temp.stagingLimit()
+                if (total > limit) throw Problem("存储空间不足，请清理后重试")
                 var lastUpdate = 0L
                 val count = temp.outputStream().use { out ->
-                    copyStream(body.byteStream(), out) { bytes ->
+                    copyStream(body.byteStream(), out, if (total >= 0) total else limit) { bytes ->
                         val now = android.os.SystemClock.elapsedRealtime()
                         if (now - lastUpdate >= app.progressInterval(400) || bytes == total) {
                             lastUpdate = now

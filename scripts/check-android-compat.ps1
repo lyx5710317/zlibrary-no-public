@@ -59,13 +59,47 @@ function Get-TestProcess {
 function Assert-SameProcess([string]$Original) {
     if (!$Original -or (Get-TestProcess) -ne $Original) { throw 'Unexpected app process change' }
 }
+function Test-SettingsDraft {
+    Invoke-TestTap '设置'
+    Invoke-TestTap 'OPDS'
+    try {
+        Invoke-TestTap '书库名称'
+        [void](Invoke-TestShell 'input text Proof046; settings put system accelerometer_rotation 0;settings put system user_rotation 1')
+        Start-Sleep -Milliseconds 1650
+        if ('Proof046' -notin @(Get-TestLabels 1).Label) { throw 'Draft lost on landscape rotation' }
+    } finally {
+        [void](Invoke-TestShell 'settings put system user_rotation 0')
+    }
+    Start-Sleep -Milliseconds 1650
+    if ('Proof046' -notin @(Get-TestLabels 0).Label) { throw 'Draft lost on portrait rotation' }
+    'Passed OPDS draft rotation'
+    [void](Invoke-TestShell "am start -W -a org.zlibraryno.mobile.SHOW_DOWNLOADS -n $package/.MainActivity")
+    Start-Sleep -Milliseconds 450
+    Invoke-TestTap '继续编辑'
+    [void](Assert-TestView 'Proof046')
+    [void](Invoke-TestShell "am start -W -a org.zlibraryno.mobile.SHOW_DOWNLOADS -n $package/.MainActivity")
+    Start-Sleep -Milliseconds 450
+    Invoke-TestTap '放弃并查看下载'
+    [void](Assert-TestView '下载任务')
+    Invoke-TestTap '设置'
+    Invoke-TestTap 'OPDS'
+    if ('Proof046' -in @(Get-TestLabels).Label) { throw 'Abandoned draft still present' }
+    Invoke-TestTap '返回'
+    [void](Invoke-TestShell 'input keyevent BACK')
+    Start-Sleep -Milliseconds 500
+    [void](Assert-TestView '下载任务')
+    Invoke-TestTap '书库'
+    'Passed notification draft protection, explicit discard, and tab return'
+}
 function Test-MissingPicker([string]$Original) {
     $state = Invoke-TestShell 'dumpsys package com.android.documentsui | grep "User 0:"'
     if ($state -notmatch '\benabled=([01])\b') { throw 'Expected an enabled AOSP DocumentsUI for user 0' }
     $restore = if ($Matches[1] -eq '0') { 'default-state' } else { 'enable' }
     try {
         [void](Invoke-TestShell 'pm disable-user --user 0 com.android.documentsui')
-        $options = if ([version]$version -ge [version]'0.4.2') {
+        $options = if ([version]$version -ge [version]'0.4.6') {
+            '本地文件','KOReader 目录'
+        } elseif ([version]$version -ge [version]'0.4.2') {
             '选择本地文件…','从 KOReader 导入书籍和记录…'
         } else { '' }
         foreach ($option in $options) {
@@ -104,7 +138,8 @@ try {
     # The last active shelf can be WebDAV. Import belongs to the local shelf.
     $local = (Get-TestLabels).Label | Where-Object { $_ -match '^本机( \d+)?$' } | Select-Object -First 1
     if ($local) { Invoke-TestTap $local }
-    if ('书库里还没有书' -in @(Get-TestLabels).Label) {
+    $emptyLabel = if ([version]$version -ge [version]'0.4.6') { '暂无书籍' } else { '书库里还没有书' }
+    if ($emptyLabel -in @(Get-TestLabels).Label) {
         Invoke-TestTap '搜索'
         Invoke-TestTap '桃花源记'
         Invoke-TestTap '下载此版本'
@@ -113,6 +148,10 @@ try {
             if ('筛选与排序' -in @(Get-TestLabels).Label) { break }
             Start-Sleep -Milliseconds 500
         }
+    }
+    if ([version]$version -ge [version]'0.4.6') {
+        Test-SettingsDraft
+        Assert-SameProcess $original
     }
     if ($CheckMissingPicker) { Test-MissingPicker $original }
     if ([version]$version -ge [version]'0.3.7') {
@@ -155,6 +194,13 @@ try {
     Assert-SameProcess $original
     'Passed shelf, settings, WebView and four rotations'
     Invoke-TestTap '返回应用'
+    if ([version]$version -ge [version]'0.4.6') {
+        [void](Assert-TestView '阅读与显示')
+        [void](Invoke-TestShell 'input keyevent BACK')
+        Start-Sleep -Milliseconds 550
+        [void](Assert-TestView '筛选与排序')
+        'Passed returning from the settings tab to the previous shelf'
+    }
     foreach ($font in '1.3','2.0','1.0') {
         [void](Invoke-TestShell "settings put system font_scale $font")
         Start-Sleep -Milliseconds 950

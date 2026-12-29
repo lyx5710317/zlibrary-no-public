@@ -19,7 +19,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 internal enum class DisplayMode(val label: String) {
-    AUTO("自动"), STANDARD("普通"), PAPER("墨水屏");
+    AUTO("自动识别"), STANDARD("手机模式"), PAPER("墨水屏模式");
 
     fun paper(device: Boolean) = this == PAPER || (this == AUTO && device)
 
@@ -58,9 +58,9 @@ internal fun InkSettings(model: LibraryModel) {
             Switch(checked, null)
         }
     }
-    option("用音量键翻页", controls.volume) { controls.copy(volume = it) }
-    option("用方向键翻页", controls.arrows) { controls.copy(arrows = it) }
-    option("反转实体翻页键", controls.reverse) { controls.copy(reverse = it) }
+    option("音量键翻页", controls.volume) { controls.copy(volume = it) }
+    option("方向键翻页", controls.arrows) { controls.copy(arrows = it) }
+    option("反转翻页方向", controls.reverse) { controls.copy(reverse = it) }
     if (model.app.inkDevice) {
         Text("分页清屏频率", fontWeight = FontWeight.SemiBold)
         Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -97,19 +97,21 @@ internal fun DisplaySettings(model: LibraryModel) {
     Column(Modifier.fillMaxWidth().background(palette.surface, panelShape).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("显示模式", fontWeight = FontWeight.Bold)
-        Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.fillMaxWidth().selectableGroup()) {
             DisplayMode.entries.forEach { mode ->
                 val chosen = mode == model.app.displayMode
-                Box(Modifier.weight(1f).heightIn(min = 48.dp)
-                    .background(if (chosen) palette.primary else palette.surfaceContainer, RoundedCornerShape(10.dp))
+                Row(Modifier.fillMaxWidth().heightIn(min = 50.dp)
                     .selectable(chosen, role = Role.RadioButton) { model.changeDisplay(mode) },
-                    contentAlignment = Alignment.Center) {
-                    Text(mode.label, fontSize = 14.sp, color = if (chosen) palette.onPrimary else palette.onSurface)
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(mode.label, Modifier.weight(1f))
+                    RadioButton(chosen, onClick = null)
                 }
             }
         }
         if (model.paper) {
-            Muted("以下按键设置只在墨水屏阅读正文时生效。")
+            HorizontalDivider()
+            Text("墨水屏设置", fontWeight = FontWeight.Bold)
+            Muted("按键设置仅在阅读正文时生效。")
             InkSettings(model)
         } else if (model.app.displayMode == DisplayMode.AUTO) {
             Muted("自动识别 BOOX，其他设备跟随系统明暗主题。")

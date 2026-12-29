@@ -102,13 +102,25 @@ fun validateFile(file: File, format: String) {
     if (!valid) throw Problem("文件与 $format 格式不符，请检查文件或重新登录")
 }
 
-suspend fun copyStream(input: InputStream, output: OutputStream, report: (Long) -> Unit = {}): Long {
+// Staging a download also needs room for the final MediaStore copy. Do not
+// count reclaimable cache space as available, even when the size is unknown.
+internal fun stagingLimit(available: Long, publish: Boolean): Long {
+    val reserve = 32L * 1024 * 1024
+    if (available <= reserve) throw Problem("可用存储空间不足")
+    return if (publish) (available - reserve) / 2 else available - reserve
+}
+
+internal fun File.stagingLimit(publish: Boolean = true) = stagingLimit(usableSpace, publish)
+
+suspend fun copyStream(input: InputStream, output: OutputStream, limit: Long = Long.MAX_VALUE,
+    report: (Long) -> Unit = {}): Long {
     val buf = ByteArray(65536)
     var bytes = 0L
     while (true) {
         currentCoroutineContext().ensureActive()
         val read = input.read(buf)
         if (read < 0) break
+        if (read > limit - bytes) throw Problem("文件大小异常或可用空间不足")
         output.write(buf, 0, read)
         bytes += read
         report(bytes)
@@ -270,8 +282,8 @@ internal fun Entry.currentForRelink(current: Entry?): Entry {
 internal data class ImportedDocument(val digest: String, val duplicate: Boolean)
 
 suspend fun LibraryApp.importFile(uri: Uri, replace: String? = null): String {
-    if (importDocument(uri, replace).duplicate) return "书库中已有这本书，请在详情中重新关联"
-    return if (replace == null) "已加入书库" else "文件已重新关联"
+    if (importDocument(uri, replace).duplicate) return if (replace == null) "书库中已存在" else "文件已关联到其他书籍"
+    return if (replace == null) "已导入书库" else "文件已重新关联"
 }
 
 internal suspend fun LibraryApp.importDocument(uri: Uri, replace: String? = null, fromTree: Boolean = false):
@@ -289,7 +301,9 @@ internal suspend fun LibraryApp.importDocument(uri: Uri, replace: String? = null
         val input = contentResolver.openInputStream(uri) ?: throw Problem("无法打开所选文件")
         input.use { stream ->
             temp.outputStream().use { target ->
-                java.security.DigestInputStream(stream, digest).use { copyStream(it, target) }
+                java.security.DigestInputStream(stream, digest).use {
+                    copyStream(it, target, temp.stagingLimit(publish = false))
+                }
             }
         }
         validateFile(temp, format)
@@ -299,7 +313,7 @@ internal suspend fun LibraryApp.importDocument(uri: Uri, replace: String? = null
         if (old != null) {
             if (old.status != Status.SAVED || old.book.format != format) throw Problem("请重新选择同格式的原文件")
             val expected = old.fingerprint ?: old.book.id.takeIf { it.startsWith("local-") }?.removePrefix("local-")
-            if (expected != null && expected != hash) throw Problem("与原文件内容不同，请改用「导入文件」")
+            if (expected != null && expected != hash) throw Problem("与原文件内容不同，请从书库选择「导入 → 本地文件」")
             if (expected == null && name != fileName(old.book)) throw Problem("旧记录缺少校验信息，请选取原文件名")
         }
         val location = uri.toString()

@@ -320,15 +320,13 @@ internal suspend fun saveDavBook(body: ResponseBody, item: CloudItem, target: Fi
     val length = body.contentLength()
     val expected = if (item.bytes > 0) item.bytes else length
     if (length >= 0 && length != expected) throw Problem("网盘文件已变化，请刷新")
-    if (expected > maxDavBytes || expected > target.usableSpace / 2) throw Problem("书籍超过 2 GiB 或本机空间不足")
+    val limit = minOf(maxDavBytes, target.stagingLimit())
+    if (expected > limit) throw Problem("书籍超过 2 GiB 或本机空间不足")
     val digest = MessageDigest.getInstance("SHA-256")
-    val bound = minOf(maxDavBytes, target.usableSpace / 2, if (expected > 0) expected else maxDavBytes)
+    val bound = if (expected >= 0) expected else limit
     val count = target.outputStream().use { out ->
         java.security.DigestInputStream(body.byteStream(), digest).use { input ->
-            copyStream(input, out) { n ->
-                if (n > bound) throw Problem("文件大小异常或可用空间不足")
-                report(n, expected)
-            }
+            copyStream(input, out, bound) { n -> report(n, expected) }
         }
     }
     val hash = digest.digest().hex()

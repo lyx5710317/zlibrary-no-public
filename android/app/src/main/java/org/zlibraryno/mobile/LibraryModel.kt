@@ -17,7 +17,35 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.receiveAsFlow
 import okhttp3.Request
 
-enum class Page(val title: String) { SEARCH("搜索"), TRANSFERS("下载"), SHELF("书库") }
+enum class Page(val title: String) { SEARCH("搜索"), TRANSFERS("下载"), SHELF("书库"), SETTINGS("设置") }
+
+internal enum class SettingsSection(val title: String) {
+    ACCOUNT("账号与站点"), DISPLAY("阅读与显示"), WEBDAV("WebDAV"), OPDS("OPDS"),
+    KO("KOReader"), STORAGE("下载与存储"), NETWORK("网络与诊断"), ABOUT("关于 ZlibraryNo")
+}
+
+internal enum class SettingsExit { BACK, DOWNLOADS }
+
+// Owned by the ViewModel for one visit only. Credentials survive rotation
+// without entering the Activity's saved state, preferences or navigation history.
+internal class SettingsSession(val section: SettingsSection) {
+    var dirty = false
+    var pendingExit by mutableStateOf<SettingsExit?>(null)
+    val password = mutableStateOf("")
+    val dav = mutableStateOf<DavConfig?>(null)
+    val opdsName = mutableStateOf("")
+    val opdsUrl = mutableStateOf("")
+    val opdsUser = mutableStateOf("reader")
+
+    fun needsConfirmation(target: SettingsExit): Boolean {
+        if (!dirty) return false
+        pendingExit = target
+        return true
+    }
+}
+
+internal fun previousTab(saved: String?, home: Page): Page =
+    Page.entries.firstOrNull { it != Page.SETTINGS && it.name == saved } ?: home
 
 class LibraryModel(application: Application) : AndroidViewModel(application) {
     val app = application as LibraryApp
@@ -29,7 +57,16 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
     internal val updates = app.updates
     internal val sharing = BookSharing(app, viewModelScope)
     internal val opds = OpdsLibrary(app, viewModelScope)
-    internal var settingsPage by mutableStateOf("")
+    // A detail sits above the current tab. Direct links from a task or shelf
+    // return to that tab without passing through the settings home.
+    internal var settingsSession by mutableStateOf<SettingsSession?>(null)
+        private set
+    internal var settingsPage: SettingsSection?
+        get() = settingsSession?.section
+        set(value) {
+            if (value != settingsPage) settingsSession = value?.let(::SettingsSession)
+        }
+    internal val inDetail get() = settingsPage != null || login
     internal val cloud = CloudLibrary(app, viewModelScope)
     internal val reading = ReadingHistory(app)
     internal val readerPreferences = ReaderPreferences(app)
@@ -47,7 +84,24 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
     var page by mutableStateOf(Page.entries.find { it.name == app.prefs.getString("lastTab", null) } ?: homePage)
     internal var retryBook by mutableStateOf<Book?>(null)
     internal var multiSelect by mutableStateOf(false)
-    var settings by mutableStateOf(false)
+    private var beforeSettings = previousTab(app.prefs.getString("beforeSettings", null), homePage)
+    internal fun switchTab(target: Page) {
+        if (target == Page.SETTINGS && page != target) beforeSettings = page
+        page = target
+    }
+
+    internal fun leaveSettings(discard: Boolean = false) {
+        when {
+            login -> login = false
+            !discard && settingsSession?.needsConfirmation(SettingsExit.BACK) == true -> return
+            settingsPage != null -> {
+                if (settingsPage == SettingsSection.OPDS) opds.stop()
+                if (settingsPage == SettingsSection.WEBDAV) cloud.cancelConnection()
+                settingsPage = null
+            }
+            page == Page.SETTINGS -> page = beforeSettings
+        }
+    }
     var login by mutableStateOf(false)
     var account by mutableStateOf(UNCONFIRMED)
     var network by mutableStateOf("未检测")
@@ -178,6 +232,7 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
         val key = shelfList.firstKey() ?: shelfAnchor
         app.prefs.edit {
             putString("lastTab", page.name)
+            putString("beforeSettings", beforeSettings.name)
             putString("remoteScope", if (cloud.visible) cloud.saved?.scope() else null)
             putString("shelfQuery", shelfQuery.take(200))
             putString("shelfAnchor", key)
@@ -245,6 +300,10 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openLogin() {
+        if (registry?.check(site) != SiteState.VERIFIED) {
+            settingsPage = SettingsSection.ACCOUNT
+            return message("请先选择已核验的站点")
+        }
         session?.cancel()
         if (account == "检查登录中…") account = UNCONFIRMED
         login = true
@@ -256,8 +315,8 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
         resumeJob = viewModelScope.launch {
             val row = withContext(Dispatchers.IO) { app.dao.get(id) } ?: return@launch
             if (row.status == Status.SAVED && row.bookDigest == digest && row.uri != null &&
-                row.book.format in listOf("EPUB", "TXT") && page == tab && !settings &&
-                !cloud.settings && selected == null && readingBook == null) {
+                row.book.format in listOf("EPUB", "TXT") && page == tab && !inDetail &&
+                selected == null && readingBook == null) {
                 readingBook = ReadingSession(row, fromShelf)
             }
         }
@@ -281,15 +340,16 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun visitDownloads() {
+    fun visitDownloads(discard: Boolean = false) {
+        if (!discard && settingsSession?.needsConfirmation(SettingsExit.DOWNLOADS) == true) return
         sharing.history = false
         filterDownloads(DownloadFilter.ALL)
         resumeJob?.cancel()
         readingBook = null
-        settingsPage = ""
-        cloud.settings = false
+        if (settingsPage == SettingsSection.OPDS) opds.stop()
+        if (settingsPage == SettingsSection.WEBDAV) cloud.cancelConnection()
+        settingsPage = null
         cloud.selection = null
-        settings = false
         login = false
         selected = null
         page = Page.TRANSFERS
@@ -396,8 +456,7 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
     fun search(request: Search = Search(searchTerm(input), format, language), sample: Boolean = false) {
         if (request.text.isBlank() || request.text in listOf(".", "..")) return message("请输入书名、作者或 ISBN")
         if (!sample && registry?.check(site) != SiteState.VERIFIED) {
-            settings = true
-            settingsPage = "账号与站点"
+            settingsPage = SettingsSection.ACCOUNT
             return message("请核验站点")
         }
         val current = query

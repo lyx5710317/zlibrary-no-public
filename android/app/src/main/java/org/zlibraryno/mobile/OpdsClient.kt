@@ -118,8 +118,7 @@ internal class OpdsClient(private val app: LibraryApp, val catalog: Catalog, pas
     suspend fun download(book: Book, tmp: File, progress: (Long, Long) -> Unit) {
         val target = catalog.resolve(catalog.url, book.url) ?: throw Problem("书库地址已改变")
         require(book.id == "opds-" + opdsKey(catalog.key + "|" + target))
-        val available = tmp.usableSpace - 32L * 1024 * 1024
-        if (available <= 0) throw Problem("可用存储空间不足")
-        tmp.sink().buffer().use { get(target, minOf(available / 2, maxDavBytes), it, progress) }
+        val limit = minOf(tmp.stagingLimit(), maxDavBytes)
+        tmp.sink().buffer().use { get(target, limit, it, progress) }
     }
 }

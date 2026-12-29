@@ -121,7 +121,7 @@ internal fun SavedBookActions(model: LibraryModel, entry: Entry, dismiss: () -> 
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton({ external(true) }) { Text("换阅读器") }
             if (relink != null) TextButton(relink, enabled = !model.importing) { Text("重新关联文件") }
-            if (model.cloud.saved == null) TextButton({ dismiss(); model.cloud.settings = true }) { Text("连接 WebDAV 书库") }
+            if (model.cloud.saved == null) TextButton({ dismiss(); model.settingsPage = SettingsSection.WEBDAV }) { Text("连接 WebDAV 书库") }
         }
         Muted("来源　" + entry.book.sourceLabel())
         entry.opened?.let { Muted("最近打开　" + timeText(it)) }

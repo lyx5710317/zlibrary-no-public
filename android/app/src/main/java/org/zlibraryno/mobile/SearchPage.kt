@@ -136,13 +136,13 @@ fun SearchPage(model: LibraryModel, rows: List<Entry>, download: (Book) -> Unit)
                 val hint = if (result?.books?.isNotEmpty() == true) problem.hint + "。下方为上次搜索结果。" else problem.hint
                 Notice("搜索遇到问题", hint) {
                     TextButton(onClick = model::retrySearch) { Text("重试") }
-                    if (problem.account != null) TextButton(onClick = { model.settings = true; model.openLogin() }) {
+                    if (problem.account != null) TextButton(onClick = { model.openLogin() }) {
                         Text(when (problem.account) {
                             SIGN_IN -> "重新登录"
                             ACCESS_DENIED -> "查看站点"
                             else -> "去验证"
                         })
-                    } else TextButton(onClick = { model.settings = true }) { Text("检查账号") }
+                    } else TextButton(onClick = { model.settingsPage = SettingsSection.ACCOUNT }) { Text("检查账号") }
                 }
             }
             if (status == SearchNotice.INCOMPLETE) item {
