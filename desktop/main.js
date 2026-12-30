@@ -12,6 +12,7 @@ import { epubPdfRenderer } from './epub-pdf.js';
 import { createUpdater } from './updates.js';
 import { acknowledgeMacUpdate, installMacUpdate, macRestartArgs, macUpdateStart } from './mac-update.js';
 import { fetchDesktopModel } from './model-download.js';
+import { macDownloadFetch } from './mac-download-fetch.js';
 import { jupiterAsset } from '../src/jupiter-model.js';
 import { calibreNoHandoffPreferences } from '../src/calibreno-handoff.js';
 import { migrateLegacyData, recoverInterruptedLegacyImport } from '../src/desktop-migration.js';
@@ -193,6 +194,7 @@ function startService() {
       localModelRuntime: bundledLocalModelRuntime(),
       jupiterModelSource: jupiterModelSource(),
       jupiterModelFetch: fetchDesktopModel,
+      systemDownloadFetch: process.platform === 'darwin' ? macDownloadFetch : undefined,
       allowExports: true,
       calibreNoHandoffDirectory: demo ? undefined : process.env.ZLIB_CALIBRENO_HANDOFF_DIR,
       calibreNoHandoffPreferencesPath: demo ? undefined : calibreNoHandoffPreferences(app.getPath('appData')),

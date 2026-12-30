@@ -77,7 +77,7 @@ export async function startLibrary({
   calibreNoHandoffDirectory,
   calibreNoHandoffPreferencesPath,
   calibreNoHandoffLegacyDirectory,
-  siteTrustOptions, autoUpdateSitesByDefault = false,
+  siteTrustOptions, autoUpdateSitesByDefault = false, systemDownloadFetch,
 } = {}) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('PORT 必须为 0–65535');
   let closing = null;
@@ -172,7 +172,9 @@ export async function startLibrary({
     registryTimer.unref();
     return backgroundUpdate;
   }
-  const provider = new LibraryProvider({ getSettings: () => settings, dataDir, demo, siteTrust });
+  const downloadFetch = downloadNetwork.source === 'direct' ? systemDownloadFetch : undefined;
+  if (downloadFetch) Object.assign(downloadNetwork, { source: 'macos', message: '内置下载使用 macOS 系统网络设置。' });
+  const provider = new LibraryProvider({ getSettings: () => settings, dataDir, demo, siteTrust, downloadFetch });
   const clients = new Map();
   provider.onMirror = () => broadcast('account-session', {});
   const changedProgress = new Map();
@@ -767,7 +769,7 @@ export async function startLibrary({
             return json(res, 200, await addBooks(input.books.map(b => validateBook(b, settings.site))));
           }
           case '/api/queue/action': {
-            if (!['pause', 'resume', 'clear', 'clear-selected', 'cancel', 'retry', 'batch-pause', 'batch-resume', 'batch-cancel', 'batch-delete', 'batch-delete-selected', 'batch-cancel-delete'].includes(input.action)) throw new Error('无效的队列操作');
+            if (!['pause', 'resume', 'job-pause', 'job-resume', 'clear', 'clear-selected', 'cancel', 'retry', 'batch-pause', 'batch-resume', 'batch-cancel', 'batch-delete', 'batch-delete-selected', 'batch-cancel-delete'].includes(input.action)) throw new Error('无效的队列操作');
             await queue.action(input.action, input.id, input.ids); return json(res, 200, queue.snapshot());
           }
           case '/api/shutdown': {

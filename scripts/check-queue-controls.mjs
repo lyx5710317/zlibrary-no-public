@@ -1,4 +1,5 @@
 import { rendererAssets } from '../src/renderer-assets.js';
+import { englishPage } from '../public/i18n.js';
 import { chromium } from 'playwright-core';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -48,7 +49,7 @@ try {
   };
   const startEligible = () => {
     if (fixture.queue.paused) return;
-    const next = jobs.find(job => job.status === 'queued' && (!job.sources.length || job.sources.some(source => source.state === 'active')));
+    const next = jobs.find(job => job.status === 'queued' && !job.paused && (!job.sources.length || job.sources.some(source => source.state === 'active')));
     if (next) { next.status = 'running'; next.message = '正在传输文件…'; }
   };
   update();
@@ -87,6 +88,20 @@ try {
           const index = jobs.findIndex(job => job.id === id);
           assert.ok(index >= 0 && !jobs[index].sources?.length);
           jobs.splice(index, 1);
+        }
+      } else if (action === 'job-pause' || action === 'job-resume') {
+        const job = jobs.find(item => item.id === id);
+        assert.ok(job);
+        if (action === 'job-pause') {
+          job.paused = true;
+          job.status = 'queued';
+          job.message = job.progress?.resumable === false ? '已暂停，继续时将重新下载' : '本书已暂停，等待继续';
+          if (job.progress?.resumable === false) job.progress = null;
+          else if (job.progress?.resumable) job.progress.saved = true;
+        } else {
+          assert.ok(job.paused);
+          delete job.paused;
+          startEligible();
         }
       } else if (action === 'cancel') {
         cancelCalls++;
@@ -186,6 +201,96 @@ try {
   await page.locator('.nav[data-view="booklist"]').click();
   assert.equal(await page.locator('#website-download-gate').isVisible(), false);
   await page.locator('.nav[data-view="queue"]').click();
+
+  // Real progress is shared by the overview and the expanded list. A temporary
+  // change in total size must not leave a percentage or an ETA behind.
+  const currentBook = page.locator('#queue-attention [data-queue-job="a1"]');
+  const historyBook = list('a').locator('[data-queue-job="a1"]');
+  const secondTransfer = page.locator('#queue-list [data-queue-job="single"]');
+  const MiB = 1024 ** 2;
+  jobs[0].progress = { receivedBytes: 32 * MiB, totalBytes: 128 * MiB, percent: 25, speed: 4 * MiB, transfer: 'internal', resumable: true };
+  jobs[3].status = 'running';
+  jobs[3].message = '正在传输文件…';
+  jobs[3].progress = { receivedBytes: 12 * MiB, totalBytes: 0, percent: null, speed: 2 * MiB, transfer: 'browser', resumable: false };
+  const transferMessage = jobs[0].message;
+  jobs[0].message = '网络连接中断，已保留下载进度。 5 秒后自动重试（1/2）…';
+  await page.route(origin + '/', async route => {
+    const html = await readFile(new URL('../public/index.html', import.meta.url), 'utf-8');
+    await route.fulfill({ contentType: 'text/html; charset=utf-8', body: englishPage(html) });
+  }, { times: 1 });
+  update(); await page.reload();
+  await page.locator('.nav[data-view="queue"]').click();
+  assert.match(await currentBook.locator('.queue-transfer p').innerText(), /Download progress saved\. Retrying in 5 s \(1\/2\)…/);
+  assert.match(await currentBook.locator('.file-progress').innerText(), /In-app download.*25%.*24 s/s);
+  assert.match(await secondTransfer.locator('.file-progress').innerText(), /Browser transfer.*Size unknown/s);
+  assert.match(await page.locator('#queue-speed').innerText(), /Total speed.*6.00 MB\/s/);
+  assert.equal(await currentBook.locator('[data-action="job-pause"]').innerText(), 'Pause book');
+  jobs[0].message = transferMessage;
+  await page.reload();
+  await page.locator('.nav[data-view="queue"]').click();
+  await list('a').locator('summary').click();
+  await historyBook.locator('.file-progress[data-transfer="internal"]').waitFor({ timeout: 5000 });
+  assert.equal(await currentBook.locator('.file-progress progress').getAttribute('value'), '25');
+  assert.equal(await page.locator('#queue-progress progress').evaluate(meter => meter.value % 1), 0.25);
+  const details = await currentBook.locator('.file-progress').innerText();
+  assert.match(details, /内置下载/);
+  assert.match(details, /32.00 MB.*128.00 MB.*25%/s);
+  assert.match(details, /4.00 MB\/s.*24 秒/s);
+  assert.equal(details, await historyBook.locator('.file-progress').innerText());
+  assert.match(await page.locator('#queue-speed').innerText(), /6.00 MB\/s/);
+  assert.equal(await secondTransfer.locator('.file-progress progress').getAttribute('value'), null);
+  assert.match(await secondTransfer.locator('.file-progress').innerText(), /浏览器传输.*12.00 MB.*总大小未知.*2.00 MB\/s/s);
+  assert.doesNotMatch(await secondTransfer.locator('.file-progress').innerText(), /%|约剩/);
+  await page.screenshot({ path: 'test-results/queue-transfer-progress.png' });
+  await page.setViewportSize({ width: 320, height: 780 });
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Transfer controls fit a narrow screen');
+  await currentBook.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: 'test-results/queue-transfer-mobile.png' });
+  await page.setViewportSize({ width: 1360, height: 1000 });
+  jobs[0].progress.totalBytes = 0;
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await currentBook.locator('progress:not([value])').waitFor();
+  assert.doesNotMatch(await historyBook.locator('.file-progress').innerText(), /%|约剩/);
+  jobs[0].progress.totalBytes = 128 * MiB;
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await currentBook.locator('progress[value="25"]').waitFor();
+  await historyBook.locator('[data-action="job-pause"]').focus();
+  await page.keyboard.press('Enter');
+  await currentBook.locator('[data-action="job-resume"]:enabled').waitFor();
+  assert.equal(await historyBook.locator('[data-action="job-resume"]').evaluate(node => node === document.activeElement), true);
+  assert.equal(jobs[0].paused, true);
+  assert.equal(jobs[3].status, 'running');
+  assert.match(await historyBook.locator('.status-pill').innerText(), /已暂停/);
+  assert.equal(await currentBook.locator('.file-progress progress').getAttribute('value'), '25');
+  assert.doesNotMatch(await currentBook.locator('.file-progress').innerText(), /MB\/s|约剩/);
+  assert.match(await currentBook.locator('.file-progress[data-retained]').innerText(), /已保留进度/);
+  assert.match(await page.locator('#queue-speed').innerText(), /2.00 MB\/s/);
+  await page.locator('#queue-status-filter').selectOption('paused');
+  assert.equal(await list('a').locator('[data-queue-job]').count(), 1);
+  assert.equal(await secondTransfer.count(), 0);
+  await page.locator('#queue-status-filter').selectOption('all');
+  await currentBook.locator('[data-action="job-resume"]').click();
+  await historyBook.locator('[data-action="job-pause"]:enabled').waitFor();
+  assert.equal(jobs[0].status, 'running');
+  await secondTransfer.locator('[data-action="job-pause"]').click();
+  await secondTransfer.locator('[data-action="job-resume"]:enabled').waitFor();
+  assert.equal(jobs[3].paused, true);
+  assert.match(await secondTransfer.innerText(), /继续时将重新下载/);
+  assert.equal(await secondTransfer.locator('.file-progress').count(), 0);
+  await page.locator('#pause-queue').click();
+  await waitTitle('总队列已暂停');
+  await page.locator('#resume-queue').click();
+  await page.waitForFunction(() => document.querySelector('#queue-control-title').textContent.startsWith('正在下载'));
+  assert.equal(jobs[3].paused, true, 'A global resume respects the hold on a single book');
+  await page.locator('#pause-queue').click();
+  await waitTitle('总队列已暂停');
+  await secondTransfer.locator('[data-action="job-resume"]').click();
+  await page.waitForFunction(() => !document.querySelector('#queue-list [data-action="job-resume"]'));
+  assert.equal(fixture.queue.paused, true, 'A single book cannot resume a manually paused queue');
+  assert.equal(jobs[3].status, 'queued');
+  jobs[0].progress = jobs[3].progress = null;
+  await page.locator('#resume-queue').click();
+  await page.waitForFunction(() => document.querySelector('#queue-control-title').textContent.startsWith('正在下载'));
 
   // Explicit explanation when every remaining booklist is individually paused.
   await page.locator('#pause-queue').click();

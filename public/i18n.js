@@ -1,6 +1,51 @@
 import { english as sharedEnglish } from './english.js';
 
 const english = { ...sharedEnglish, ...{
+  "总速度": "Total speed",
+  "下载总进度": "Overall download progress",
+  "内置下载": "In-app download",
+  "浏览器传输": "Browser transfer",
+  "已保留进度": "Progress saved",
+  "约剩": "Time left ≈",
+  "分钟": "min",
+  "小时": "h",
+  "暂停本书": "Pause book",
+  "继续本书": "Resume book",
+  "解除本书暂停": "Unpause book",
+  "单独暂停": "Individually paused",
+  "书籍已单独暂停": "Books individually paused",
+  "待下载任务均已暂停": "All pending downloads paused",
+  "总队列已开启。请单独继续需要下载的书籍或书单。": "Queue active. Resume individual books or lists to download them.",
+  "本。单独暂停的书籍和书单仍保持暂停。": "books. Individually paused books and lists stay paused.",
+  "总队列已开启。单独暂停的书籍和书单仍保持暂停。": "Queue active. Individually paused books and lists stay paused.",
+  "待下载任务按顺序处理。单独暂停的书籍和书单不会自动恢复。": "Tasks run in order. Individually paused books and lists stay paused.",
+  "本书已解除暂停，总队列仍暂停。": "Book unpaused. Resume the queue to start downloading.",
+  "本书已解除暂停，所属书单仍暂停。": "Book unpaused. Resume the list to start downloading.",
+  "本书已暂停，等待继续": "Book paused. Ready to resume.",
+  "已暂停，继续时将重新下载": "Paused. Resuming will restart this download.",
+  "上次传输不支持续传，继续时将重新下载": "The previous transfer cannot resume. Continuing will restart the download.",
+  "正在校验已下载部分…": "Verifying the partial download…",
+  "正在续传文件…": "Resuming download…",
+  "服务器不支持续传或文件已变化，已从头下载": "The server cannot resume or the file changed. Download restarted.",
+  "已下载部分校验失败，已从头下载": "The partial download did not pass verification. Download restarted.",
+  "服务器返回的续传范围无效或文件已变化，请重新下载。": "The server returned an invalid range or the file changed. Download again.",
+  "正在传输文件，服务器未提供可靠的续传信息": "Downloading. The server did not provide enough information to resume safely.",
+  "下载临时文件已变化，请重新下载。": "The temporary file changed. Download again.",
+  "文件校验失败，请重新下载。": "File verification failed. Download again.",
+  "网络连接中断，已保留下载进度。": "Connection lost. Download progress saved.",
+  "正在使用内置下载器…": "Starting the in-app downloader…",
+  "正在通过浏览器兼容模式传输…": "Downloading in browser compatibility mode…",
+  "下载地址无效或不安全，请重新获取下载链接。": "Invalid or unsafe download address. Request a new link.",
+  "下载页面过大，请在专用浏览器中检查站点提示。": "The download page is too large. Check the site notice in the dedicated browser.",
+  "下载连接中断，已保留进度，请稍后继续。": "Connection lost. Your progress is saved. Resume later.",
+  "文件传输已开始，正在等待进度…": "Transfer started. Waiting for progress…",
+  "链接已被站点接受，后续连接中断。为避免重复扣减额度，请确认后手动重试。": "The connection dropped after the site accepted the link. Check your quota before retrying manually to avoid using it twice.",
+  "下载需要网站验证，请在专用浏览器中完成验证后重试。": "Complete the site's verification in the dedicated browser, then retry the download.",
+  "网络连接中断，请检查网络后重试。": "Connection lost. Check your network and try again.",
+  "内置下载使用 macOS 系统网络设置。": "Built-in downloads use the macOS network settings.",
+  "正在通过 Chrome 分块传输文件…": "Transferring the file in chunks through Chrome…",
+  "浏览器报告文件传输已取消或中断，请稍后重试。其他书籍会继续下载。": "The browser reported a canceled or interrupted transfer. Retry later. Other downloads will continue.",
+  "直连下载服务器超时，将尝试改用 Chrome 的网络连接下载。": "The download server timed out. Trying Chrome's connection.",
   "重启并更新": "Restart and update",
   "稍后更新": "Update later",
   "已下载。点「重启并更新」后，应用会自动安装新版并重新打开。": "Download complete. Choose “Restart and update” to install the new version and reopen the app.",
@@ -170,6 +215,14 @@ export function englishPage(page) {
 // Translate only application-owned messages, leaving user and site data alone.
 export function serviceText(value) {
   if (locale !== 'en' || typeof value !== 'string') return value;
+  const retry = / (\d+) 秒后自动重试（(\d+)\/(\d+)）…$/.exec(value);
+  if (retry) {
+    return translatedMessage(value.slice(0, retry.index)) + ' Retrying in ' + retry[1] + ' s (' + retry[2] + '/' + retry[3] + ')…';
+  }
+  return translatedMessage(value);
+}
+
+function translatedMessage(value) {
   const http = /^下载服务器返回 HTTP (\d{3})（[^）]+）。.+其他书籍会继续下载。$/.exec(value);
   if (http) {
     const code = Number(http[1]);
@@ -180,6 +233,14 @@ export function serviceText(value) {
     return 'Download failed (HTTP ' + code + '). ' + advice + ' Other downloads will continue.';
   }
   return lookup(value)
+    .replace(/^直连下载服务器超时（(\d+) 秒未收到响应）$/, 'No response from the download server for $1 s.')
+    .replace(/^直连文件传输连续 (\d+) 秒没有收到新数据$/, 'No data received for $1 s.')
+    .replace(/^直连文件传输超过 (\d+) 分钟仍未完成$/, 'The download timed out after $1 min.')
+    .replace(/^文件传输连续 (\d+) 秒没有收到新数据，已停止此任务；可稍后重试，其他书籍会继续下载。$/, 'No data received for $1 s. Retry later. Other downloads will continue.')
+    .replace(/^文件传输超过 (\d+) 分钟仍未完成，已停止此任务，请稍后重试。其他书籍会继续下载。$/, 'Transfer timed out after $1 min. Retry later. Other downloads will continue.')
+    .replace(/^直连失败（([^）]+)），正在排队通过 Chrome 稳定传输文件…$/, 'Direct download failed ($1). Waiting for a Chrome transfer…')
+    .replace(/^连接下载服务器失败（([A-Z_]+)），将尝试改用 Chrome 的网络连接下载。$/, 'Could not connect to the download server ($1). Trying Chrome’s connection.')
+    .replace(/^无法解析下载服务器域名( [^，]+)?，请检查 DNS、代理或网络连接。$/, 'Cannot resolve the download host$1. Check your DNS, proxy or network.')
     .replace(/^HTTPS 已连接，站点返回 HTTP (\d{3})$/, 'Connected · HTTP $1')
     .replace(/^每次可检查最多 (\d+) 个书籍版本$/, 'Check up to $1 editions at a time.')
     .replace(/^下载磁盘剩余 (.+)，少于 100 MiB。$/, 'Only $1 free (below 100 MiB).')

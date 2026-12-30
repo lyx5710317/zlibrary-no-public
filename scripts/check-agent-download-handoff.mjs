@@ -46,6 +46,14 @@ async function installBrowserFixture() {
     const intercepted = new WeakSet();
     LibraryProvider.prototype.browser = async function (...args) {
       this.headless = true;
+      // The queue now saves files in the application. Keep this synthetic
+      // edition offline on that transport too, independent of browser routes.
+      this.downloadFetch = async address => {
+        if (address !== fixtureOrigin + '/dl/2/traditional') throw Error('Unexpected fixture download');
+        return new Response(content, { headers: {
+          'content-type': 'text/plain; charset=utf-8', 'content-disposition': 'attachment; filename="fixture.txt"',
+        } });
+      };
       const context = await original.apply(this, args);
       if (!intercepted.has(context)) {
         await context.route('**/*', route => {
@@ -57,9 +65,6 @@ async function installBrowserFixture() {
             <div class="book-item"><z-bookcard href="/book/2/traditional" title="${title}" author="Fixture Author" year="2026" language="chinese" extension="TXT" filesize="64 KB"></z-bookcard></div>
           </div>`);
           if (url.pathname === '/book/2/traditional') return page('<a class="btn dlButton addDownloadedBook" href="/dl/2/traditional">TXT, 64 KB</a>');
-          if (url.pathname === '/dl/2/traditional') return route.fulfill({ body: content, headers: {
-            'content-type': 'text/plain; charset=utf-8', 'content-disposition': 'attachment; filename="fixture.txt"',
-          } });
           return route.abort();
         });
         intercepted.add(context);

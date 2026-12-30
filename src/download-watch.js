@@ -93,3 +93,56 @@ export function watchDownload(context, page, { idleTimeoutMs = 120000, totalTime
     },
   };
 }
+
+// Playwright saveAs resolves after the file is complete. For script-created
+// attachment popups, match native events by owner, URL and GUID. Never infer a
+// task's progress from other files in the browser's shared downloads folder.
+export async function observeBrowserDownload(context, page) {
+  const sessions = new Set(), entries = new Map();
+  let closed = false, selected, emit;
+  async function attach(tab) {
+    let session;
+    try {
+      session = await context.newCDPSession(tab);
+      if (closed) return await session.detach();
+      sessions.add(session);
+      session.on('Page.downloadWillBegin', event => {
+        entries.set(event.guid, { tab, url: event.url, guid: event.guid });
+        publish(entries.get(event.guid));
+      });
+      session.on('Page.downloadProgress', event => {
+        const entry = entries.get(event.guid);
+        if (!entry || closed) return;
+        entry.event = event;
+        publish(entry);
+      });
+      await session.send('Page.enable');
+    } catch { /* Older browser versions may only provide a completion signal. */ }
+  }
+  function publish(entry) {
+    if (!emit || closed || selected.url !== entry.url || selected.tab !== entry.tab) return;
+    selected.guid ??= entry.guid;
+    if (entry.guid !== selected.guid || !entry.event) return;
+    const { receivedBytes, totalBytes, state } = entry.event;
+    if (state === 'canceled') return emit({ state });
+    if (!Number.isFinite(receivedBytes) || (receivedBytes <= 0 && state !== 'completed')) return;
+    const total = totalBytes >= receivedBytes ? totalBytes : 0;
+    emit({ state, transfer: 'browser', resumable: false,
+      message: '正在通过浏览器兼容模式传输…', receivedBytes, totalBytes: total,
+      percent: total ? Math.min(99, Math.floor(receivedBytes * 100 / total)) : null });
+  }
+  page.on('popup', attach);
+  await attach(page);
+  return {
+    follow(download, callback) {
+      selected = { tab: download.page(), url: download.url() };
+      emit = callback;
+      for (const entry of entries.values()) publish(entry);
+    },
+    async dispose() {
+      closed = true;
+      page.off('popup', attach);
+      await Promise.all([...sessions].map(session => session.detach().catch(() => {})));
+    },
+  };
+}

@@ -92,7 +92,9 @@ Online search is optional. ZlibraryNo is an independent project with no affiliat
 1. On desktop, install Chrome or Edge. Open **Settings → Account → Choose site** and select a [reviewed address](https://github.com/lyx5710317/zlibraryno-sites). Use **Check connection**, then **Save account settings**. A reviewed address may still be unreachable on your network.
 2. Choose **Open sign-in browser**, sign in there, then return to the app and select **Check sign-in**. If a site redirects you, the app asks before switching between reviewed sites. Switching this way on Android requires a fresh sign-in.
 3. Open **Search books** to browse editions in the order the source provides. Filter by language, format or year. Select the heart to save a result to **Download later**. For a list, open **Book lists → Paste or import → Choose TXT / CSV** and load the [English classics CSV](examples/english-classics.csv). Click **Find editions** and review the matches before queuing anything.
-4. Open **Downloads** to see progress, transfer speeds and estimated time remaining when available. You can pause a single list or the whole queue. If you reach a quota, the queue keeps your remaining tasks.
+4. Open **Downloads** to see progress, individual and combined speeds, and estimated time remaining when available. You can pause a single book, a list or the whole queue. Resuming the queue leaves individually paused books on hold. If you reach a quota, the queue keeps your remaining tasks.
+
+The desktop app uses the dedicated browser for sign-in and to obtain download links. The built-in downloader handles ordinary files. Downloads that require the browser are labeled separately. After a pause, disconnection or restart, the app checks the saved bytes before resuming. This requires a known file size, a matching strong ETag and support for byte ranges. Other transfers restart from the beginning. Canceling a task removes its temporary files.
 
 The CSV contains book information and links. To get the exact editions pictured above, open the Project Gutenberg links and import the EPUB files. **Find editions** searches the configured site and may return other editions.
 

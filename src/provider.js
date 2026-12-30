@@ -14,8 +14,9 @@ import { findDownloadButton } from './download-link.js';
 import { bookFilename, publishDownload } from './download-name.js';
 import { validateBooklistUrl } from './booklist.js';
 import { booklistPageState, booklistResponseInfo, readBooklistResponse, booklistResponseDiagnostic, booklistDomDiagnostic, booklistApiCursor, fetchBooklistApiPage, booklistApiRecords } from './booklist-pagination.js';
-import { watchDownload } from './download-watch.js';
-import { downloadHttp, isDownloadNetworkError } from './http-download.js';
+import { watchDownload, observeBrowserDownload } from './download-watch.js';
+import { interceptBookFile } from './book-transfer.js';
+import { downloadHttp, isDownloadNetworkError, discardPartial, readPartial, checkBrowserFile } from './http-download.js';
 import { atDownloadStage } from './download-errors.js';
 import { downloadWithBrowserStream } from './browser-stream-download.js';
 import { waitForDownloadStart } from './download-start.js';
@@ -82,8 +83,8 @@ export class LibraryProvider {
   searchNotice = null;
   searchAccess = null;
 
-  constructor({ getSettings, dataDir, demo, headless = false, siteTrust }) {
-    Object.assign(this, { getSettings, dataDir, demo, headless, siteTrust });
+  constructor({ getSettings, dataDir, demo, headless = false, siteTrust, downloadFetch }) {
+    Object.assign(this, { getSettings, dataDir, demo, headless, siteTrust, downloadFetch });
     this.context = null;
     this.launching = null;
     this.active = 0;
@@ -100,6 +101,8 @@ export class LibraryProvider {
 
   runBrowserTransfer(task, signal) { return this.browserTransfers.run(task, signal); }
   transferHttp(options) { return downloadHttp(options); }
+  readPartial(directory, key) { return readPartial(directory, key); }
+  discardPartial(directory, key) { return discardPartial(directory, key); }
   runChromeTransfer(task, signal) { return this.chromeTransfers.run(task, signal); }
 
   backgroundMode() { return !this.headless && (this.getSettings().browserMode || 'background') === 'background'; }
@@ -764,18 +767,23 @@ export class LibraryProvider {
     } finally { signal.removeEventListener('abort', stop); this.active--; if (!retained) await closePage(page); }
   }
 
-  async download(book, directory, signal, onProgress) {
+  async download(book, directory, signal, onProgress, resumeKey) {
     const staged = path.join(directory, '.' + randomUUID() + '.part');
     let published;
     try {
-      const result = await this.transferBook(book, directory, signal, onProgress, staged);
-      if (result.reused) return result;
+      const result = await this.transferBook(book, directory, signal, onProgress, staged, resumeKey);
+      if (result.reused) {
+        await discardPartial(directory, resumeKey).catch(() => {});
+        return result;
+      }
       const { bytes } = result;
       published = await publishDownload(staged, result.filename, bytes, signal);
       signal.throwIfAborted();
       onProgress(this.demo ? '演示文件已保存' : {
         state: 'completed', message: '文件已保存', receivedBytes: bytes, totalBytes: bytes, percent: 100,
       });
+      signal.throwIfAborted();
+      await discardPartial(directory, resumeKey).catch(() => {});
       signal.throwIfAborted();
       return { filename: published.filename, bytes };
     } catch (error) {
@@ -786,7 +794,7 @@ export class LibraryProvider {
     }
   }
 
-  async transferBook(book, directory, signal, onProgress, staged) {
+  async transferBook(book, directory, signal, onProgress, staged, resumeKey) {
     try {
       if (this.siteTrust && !this.demo) validateBookUrl(book.url, this.siteTrust.requireVerified(this.getSettings().site));
       await mkdir(directory, { recursive: true });
@@ -807,7 +815,7 @@ export class LibraryProvider {
     const context = await this.browser().catch(error => { throw atDownloadStage(error, 'starting'); });
     this.active++;
     let stage = 'starting';
-    let page, download, saveTask, watch, retained = false, directRoute, chromeFallback = false;
+    let page, download, saveTask, watch, nativeProgress, retained = false, fileRequest, directRoute, chromeFallback = false;
     const cancel = () => { download?.cancel().catch(() => {}); void closePage(page); };
     signal.addEventListener('abort', cancel, { once: true });
     try {
@@ -840,21 +848,34 @@ export class LibraryProvider {
         'accept-language': 'zh-CN,zh;q=0.9,en;q=0.8',
         referer: page.url(),
       };
-      let armDirectRoute = false, resolveDirect;
-      const directTransfer = new Promise(resolve => { resolveDirect = resolve; });
-      directRoute = async route => {
+      // Queue jobs own a stable checkpoint and can take over a same-site
+      // download before Chrome starts its native download manager.
+      if (resumeKey) {
+        fileRequest = interceptBookFile({
+          context, page, site: book.url, referer: page.url(), signal, headers: requestHeaders, onProgress, fetchImpl: this.downloadFetch,
+          transfer: options => this.transferHttp({
+            ...this.downloadTimeouts, ...options, destination: staged, resumeKey, onProgress,
+          }),
+        });
+        await button.evaluate(link => {
+          link.target = '_self';
+          link.removeAttribute('download');
+        });
+      }
+      const standalone = Promise.withResolvers();
+      let armDirectRoute = false;
+      directRoute = fileRequest?.handler ?? (async route => {
         const request = route.request();
-        try {
-          if (armDirectRoute && request.isNavigationRequest() && new URL(request.url()).origin !== new URL(book.url).origin) {
-            armDirectRoute = false;
-            resolveDirect({ url: request.url(), headers: request.headers() });
-            await route.abort('aborted');
-            return;
-          }
-        } catch { /* Let malformed or closing requests continue normally. */ }
+        if (armDirectRoute && request.isNavigationRequest() && new URL(request.url()).origin !== new URL(book.url).origin) {
+          armDirectRoute = false;
+          standalone.resolve({ url: request.url(), headers: request.headers() });
+          await route.abort('aborted').catch(() => {});
+          return;
+        }
         await route.fallback().catch(() => {});
-      };
+      });
       await page.route('**/*', directRoute);
+      nativeProgress = await observeBrowserDownload(context, page);
       onProgress('正在排队等待请求文件…');
       const outcome = await this.runBrowserTransfer(async () => {
         if (signal.aborted) throw new Error('已取消');
@@ -865,13 +886,14 @@ export class LibraryProvider {
         // In particular, a late download from a timed-out attempt can otherwise
         // make a new request incorrectly display "saving" and someone else's bytes.
         armDirectRoute = true;
+        fileRequest?.arm();
         await this.siteNavigation?.allowFileTransfer(page);
         onProgress('正在请求文件…');
         return waitForDownloadStart({
-          page, context, signal, watch, directTransfer,
+          page, context, signal, watch, directTransfer: fileRequest?.result ?? standalone.promise,
           timeoutMs: this.downloadTimeouts?.startTimeoutMs,
           trigger: () => button.click({ noWaitAfter: true, timeout: 120000 }),
-        });
+        }).catch(error => { throw fileRequest?.startFailure(error) ?? error; });
       }, signal);
       download = outcome.download;
       if (signal.aborted) { await download?.cancel(); throw new Error('已取消'); }
@@ -888,10 +910,11 @@ export class LibraryProvider {
         await watch.dispose(); watch = null;
         let directFailure;
         try {
-          saveTask = this.transferHttp({ url: outcome.direct.url, destination: staged, headers: requestHeaders, signal, onProgress });
+          if (outcome.direct.error) throw outcome.direct.error;
+          saveTask = outcome.direct.task ?? this.transferHttp({ url: outcome.direct.url, destination: staged, headers: requestHeaders, signal, onProgress });
           info = await saveTask;
         } catch (error) {
-          if (!isDownloadNetworkError(error) || signal.aborted) throw error;
+          if (outcome.direct.fileResponse || error.partial || !isDownloadNetworkError(error) || signal.aborted) throw error;
           directFailure = error;
         }
         if (!info) {
@@ -908,14 +931,19 @@ export class LibraryProvider {
               url: outcome.direct.url,
               destination: staged,
               signal,
-              onProgress,
+              onProgress: update => onProgress(typeof update === 'string' ? update : { ...update, transfer: 'browser', resumable: false }),
               timeouts: this.downloadTimeouts,
             });
             return saveTask;
           }, signal);
         }
       } else {
-        onProgress({ state: 'inProgress', message: 'Chrome 正在传输文件，等待浏览器报告完成…', transferStarted: true, receivedBytes: 0, totalBytes: 0, percent: null });
+        onProgress({ state: 'inProgress', message: '正在通过浏览器兼容模式传输…', transferStarted: true,
+          transfer: 'browser', resumable: false, receivedBytes: 0, totalBytes: 0, percent: null });
+        nativeProgress.follow(download, update => {
+          watch.progress(update);
+          if (update.state !== 'canceled') onProgress(update);
+        });
         saveTask = download.saveAs(staged);
         await watch.race(saveTask);
         const failure = await watch.race(download.failure());
@@ -924,9 +952,11 @@ export class LibraryProvider {
         info = await stat(staged);
       }
       if (!info.size) throw new Error('下载的文件为空');
+      if (download || chromeFallback) await checkBrowserFile(staged, info.size);
       return { filename: bookFilename(book, suggested), bytes: info.size };
     } catch (error) {
       const failure = atDownloadStage(watch?.error || error, stage);
+      await fileRequest?.close();
       await download?.cancel().catch(() => {});
       await saveTask?.catch(() => {});
       if (signal.aborted) throw new Error('已取消');
@@ -940,7 +970,15 @@ export class LibraryProvider {
       retained = await this.holdForUser(page, failure);
       if (/Timeout/.test(failure.name)) throw atDownloadStage(new Error('下载等待超时：请在登录浏览器中检查额度、验证页面或下载按钮是否跳转到其他页面'), failure.downloadStage);
       throw failure;
-    } finally { if (directRoute) await page?.unroute('**/*', directRoute).catch(() => {}); await watch?.dispose(); signal.removeEventListener('abort', cancel); this.active--; if (!retained) await closePage(page); }
+    } finally {
+      if (directRoute) await page?.unroute('**/*', directRoute).catch(() => {});
+      await fileRequest?.close();
+      await nativeProgress?.dispose();
+      await watch?.dispose();
+      signal.removeEventListener('abort', cancel);
+      this.active--;
+      if (!retained) await closePage(page);
+    }
   }
 
   close({ shutdown = false } = {}) {

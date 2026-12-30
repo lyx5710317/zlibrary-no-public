@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, realpath, rename, stat } from 'node:fs/promises';
+import { lstat, mkdir, realpath, rename, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { atomicJson, downloadConcurrency, safeFilename } from './utils.js';
 import { summarizeJobs, summarizeBatches } from './booklist.js';
@@ -17,8 +17,12 @@ function normalizedSource(source) {
   return { ...source, state: ['active', 'paused', 'cancelled'].includes(source?.state) ? source.state : 'active' };
 }
 
-function runnable(job) {
+function activeSource(job) {
   return !job.sources?.length || job.sources.some(source => (source.state || 'active') === 'active');
+}
+
+function runnable(job) {
+  return !job.paused && activeSource(job);
 }
 
 function hasRemainingBatch(job) {
@@ -35,7 +39,7 @@ function validFilename(value) {
 }
 
 export function isRetryableDownloadError(error) {
-  return isRetryableDownloadHttpError(error) || ['DOWNLOAD_START_TIMEOUT', 'DOWNLOAD_HTTP_TIMEOUT'].includes(error?.code) || /Chrome (?:网络请求|文件传输|下载页面连接)超时|文件传输连续 \d+ 秒没有收到新数据|Chrome 文件传输中断|Chrome 网络请求失败（[^）]*(?:TIMED_OUT|CONNECTION_RESET|CONNECTION_CLOSED|HTTP_RESPONSE_CODE_FAILURE|ConnectionReset|ConnectionClosed|TimedOut)[^）]*）/i.test(error?.message || '');
+  return isRetryableDownloadHttpError(error) || ['DOWNLOAD_START_TIMEOUT', 'DOWNLOAD_HTTP_TIMEOUT', 'DOWNLOAD_INTERRUPTED'].includes(error?.code) || /Chrome (?:网络请求|文件传输|下载页面连接)超时|文件传输连续 \d+ 秒没有收到新数据|Chrome 文件传输中断|Chrome 网络请求失败（[^）]*(?:TIMED_OUT|CONNECTION_RESET|CONNECTION_CLOSED|HTTP_RESPONSE_CODE_FAILURE|ConnectionReset|ConnectionClosed|TimedOut)[^）]*）/i.test(error?.message || '');
 }
 
 async function waitForRetry(delayMs, signal) {
@@ -89,6 +93,12 @@ export class DownloadQueue {
       }
     }
     await this.migrateLegacyBooklistFiles();
+    // The last saved queue snapshot can predate writes to disk or contain
+    // stale throughput. Only the provider can confirm an actual checkpoint.
+    const pending = this.jobs.filter(job => ['queued', 'failed'].includes(job.status) && (job.attempts || job.progress));
+    for (let offset = 0; offset < pending.length; offset += 16) {
+      await Promise.all(pending.slice(offset, offset + 16).map(job => this.refreshPartial(job)));
+    }
   }
   setDirectory(directory) {
     if (!path.isAbsolute(directory)) throw new Error('下载目录必须是绝对路径');
@@ -106,6 +116,33 @@ export class DownloadQueue {
     if (!job?.folder) return root;
     if (!validFilename(job.folder) || safeFilename(job.folder) !== job.folder) throw new Error('书单文件夹名称无效');
     return path.join(root, job.folder);
+  }
+  async transferDirectory(job) {
+    const directory = this.directoryFor(job);
+    if (job.folder) {
+      // A replaced booklist folder must not redirect checkpoint deletion.
+      const folder = await lstat(directory).catch(error => { if (error.code !== 'ENOENT') throw error; });
+      if (folder && !folder.isDirectory()) throw Error('书单文件夹名称无效');
+    }
+    return directory;
+  }
+  async refreshPartial(job) {
+    let partial;
+    try {
+      if (this.provider.readPartial) partial = await this.provider.readPartial(await this.transferDirectory(job), job.id);
+    } catch { /* A disconnected drive must not block queue recovery. */ }
+    if (job.status === 'cancelled') return;
+    const interrupted = job.progress?.receivedBytes > 0 || job.progress?.transferStarted;
+    job.progress = partial ? { receivedBytes: partial.receivedBytes, totalBytes: partial.totalBytes,
+      percent: partial.percent, transfer: 'internal', resumable: true, saved: true } : null;
+    if (interrupted && !partial && job.status === 'queued' && !job.autoPause) {
+      job.message = this.closing ? '上次传输不支持续传，继续时将重新下载' : '已暂停，继续时将重新下载';
+    }
+  }
+  async discardPartial(job) {
+    if (!this.provider.discardPartial || job.linkedFile) return;
+    try { await this.provider.discardPartial(await this.transferDirectory(job), job.id); }
+    catch { /* Do not make an inaccessible drive prevent cancellation. */ }
   }
   filePath(job) {
     if (!validFilename(job?.filename)) return null;
@@ -191,6 +228,7 @@ export class DownloadQueue {
       (preservePause && this.jobs.some(job => job.status === 'queued')));
     const jobIds = includeJobs ? [] : null;
     const failedUrls = [];
+    const cleanup = [];
     const folder = folderForSource(source);
     const batchSource = source ? normalizedSource({ ...source, createdAt: source.createdAt || new Date().toISOString(), state: 'active' }) : null;
     const jobsByUrl = new Map(books.map(book => [book.url, []]));
@@ -242,6 +280,7 @@ export class DownloadQueue {
         continue;
       }
       if (local) {
+        if (previous?.status === 'failed') cleanup.push(this.discardPartial({ ...previous }));
         const target = previous || {
           id: randomUUID(), book, attempts: 0, sources: [], createdAt: new Date().toISOString(),
         };
@@ -267,7 +306,7 @@ export class DownloadQueue {
         const linked = batchSource && previous.sources?.find(item => item.id === batchSource.id);
         if (linked) linked.state = 'active'; else if (batchSource) (previous.sources ||= []).push({ ...batchSource });
         jobIds?.push(previous.id);
-        previous.status = 'queued'; previous.progress = null; previous.message = '等待重试'; added++; continue;
+        previous.status = 'queued'; previous.message = '等待重试'; added++; continue;
       }
       const id = randomUUID();
       const job = { id, book, status: 'queued', message: '等待下载', attempts: 0, sources: batchSource ? [{ ...batchSource }] : [], downloadRoot: this.directory, ...(folder ? { folder } : {}), createdAt: new Date().toISOString() };
@@ -276,7 +315,7 @@ export class DownloadQueue {
       jobIds?.push(id);
       added++;
     }
-    await this.save();
+    await Promise.all([this.save(), ...cleanup]);
     if (!this.closing && this.controlVersion === controlVersion && !this.autoPause && !this.recovery && !preserveExistingPause) {
       this.paused = false;
       this.manualPause = false;
@@ -285,25 +324,50 @@ export class DownloadQueue {
     return { added, skipped: books.length - added, ...(reused ? { reused } : {}), ...(jobIds && { jobIds }),
       ...(failedUrls.length && { failedUrls }) };
   }
+  hasRunnableJobs() { return this.jobs.some(job => job.status === 'queued' && runnable(job)); }
   kick() {
-    if (this.closing || this.pumpTask || this.paused) return;
+    if (this.closing || this.paused) return;
+    if (this.pumpTask) {
+      if (this.tasks.size < this.concurrency && this.hasRunnableJobs()) this.wakePump?.();
+      return;
+    }
     this.pumpTask = this.pump().catch(error => { this.lastError = error.message; this.paused = true; }).finally(() => {
       this.pumpTask = null; this.busy = false; this.onChange();
-      if (!this.closing && !this.paused && this.jobs.some(job => job.status === 'queued' && runnable(job))) this.kick();
+      if (!this.closing && !this.paused && this.hasRunnableJobs()) this.kick();
     });
   }
   async action(action, id, ids = []) {
     if (this.closing) throw new Error('下载队列正在退出');
+    const cleanup = [];
+    const discard = job => {
+      delete job.paused;
+      job.progress = null;
+      // An active writer owns its checkpoint until its transfer settles.
+      if (this.controllers.has(job.id) || this.removingJobs.has(job.id) || !this.provider.discardPartial) return;
+      const done = this.discardPartial(job).finally(() => {
+        if (this.removingJobs.get(job.id)?.done === done) this.removingJobs.delete(job.id);
+      });
+      this.removingJobs.set(job.id, { url: job.book.url, done });
+      cleanup.push(done);
+    };
+    const hold = (job, message) => {
+      job.status = 'queued';
+      job.message = message;
+      if (job.progress) delete job.progress.speed;
+      this.controllers.get(job.id)?.abort();
+    };
+    const cancel = (job, message) => {
+      job.status = 'cancelled';
+      job.message = message;
+      this.controllers.get(job.id)?.abort();
+      discard(job);
+    };
     if (action === 'pause') {
       this.controlVersion++;
       this.paused = true;
       this.manualPause = true;
       if (this.autoPause) this.autoPause = { ...this.autoPause, manual: true };
-      for (const [jobId, controller] of this.controllers) {
-        const job = this.jobs.find(item => item.id === jobId);
-        if (job?.status === 'running') { job.status = 'queued'; job.message = '已暂停，等待继续'; job.progress = null; }
-        controller.abort();
-      }
+      for (const job of this.jobs) if (job.status === 'running') hold(job, '已暂停，等待继续');
     }
     else if (action === 'resume') {
       this.controlVersion++;
@@ -311,11 +375,14 @@ export class DownloadQueue {
       this.manualPause = false;
       for (const job of this.jobs) if (job.autoPause) { delete job.autoPause; if (job.status === 'queued') job.message = '等待继续下载'; }
     }
-    else if (action === 'clear') this.jobs = this.jobs.filter(j => j.sources?.length || ['queued', 'running'].includes(j.status));
-    else if (action === 'clear-selected') {
-      if (!Array.isArray(ids) || !ids.length || ids.length > 5000 || ids.some(value => typeof value !== 'string')) throw new Error('请选择要清理的下载记录');
-      const selected = new Set(ids);
-      this.jobs = this.jobs.filter(job => job.sources?.length || !selected.has(job.id) || ['queued', 'running'].includes(job.status));
+    else if (action === 'clear' || action === 'clear-selected') {
+      if (action === 'clear-selected' && (!Array.isArray(ids) || !ids.length || ids.length > 5000 || ids.some(value => typeof value !== 'string'))) throw new Error('请选择要清理的下载记录');
+      const selected = action === 'clear-selected' ? new Set(ids) : null;
+      this.jobs = this.jobs.filter(job => {
+        if (job.sources?.length || (selected && !selected.has(job.id)) || ['queued', 'running'].includes(job.status)) return true;
+        if (job.status === 'failed') discard(job);
+        return false;
+      });
     }
     else if (['batch-pause', 'batch-resume', 'batch-cancel', 'batch-delete', 'batch-delete-selected', 'batch-cancel-delete'].includes(action)) {
       const batchIds = ['batch-delete-selected', 'batch-cancel-delete'].includes(action) ? ids : [id];
@@ -325,9 +392,8 @@ export class DownloadQueue {
       if (!matched.length) throw new Error('书单下载记录不存在');
       if (action === 'batch-pause') {
         for (const job of matched) for (const source of job.sources) if (selected.has(source.id) && source.state !== 'cancelled') source.state = 'paused';
-        for (const job of matched) if (!runnable(job) && ['queued', 'running'].includes(job.status)) {
-          if (job.status === 'running') this.controllers.get(job.id)?.abort();
-          job.status = 'queued'; job.message = '书单已暂停，等待继续'; job.progress = null;
+        for (const job of matched) if (!activeSource(job) && ['queued', 'running'].includes(job.status)) {
+          hold(job, '书单已暂停，等待继续');
         }
       } else if (action === 'batch-resume') {
         let resumed = false;
@@ -336,12 +402,9 @@ export class DownloadQueue {
         if (!this.autoPause && !this.recovery) this.lastError = '';
       } else if (action === 'batch-cancel') {
         for (const job of matched) for (const source of job.sources) if (selected.has(source.id)) source.state = 'cancelled';
-        for (const job of matched) if (['queued', 'running'].includes(job.status) && !runnable(job)) {
-          const cancelled = !hasRemainingBatch(job);
-          if (job.status === 'running') this.controllers.get(job.id)?.abort();
-          job.status = cancelled ? 'cancelled' : 'queued';
-          job.message = cancelled ? '书单下载已取消' : '等待其他书单继续';
-          job.progress = null;
+        for (const job of matched) if (['queued', 'running'].includes(job.status) && !activeSource(job)) {
+          if (!hasRemainingBatch(job)) cancel(job, '书单下载已取消');
+          else hold(job, '等待其他书单继续');
         }
       } else {
         if (action !== 'batch-cancel-delete' && matched.some(job => ['queued', 'running'].includes(job.status))) {
@@ -354,18 +417,17 @@ export class DownloadQueue {
           job.sources = job.sources.filter(source => !selected.has(source.id));
           if (!job.sources.length) {
             removeJobs.add(job.id);
+            const pending = this.removingJobs.get(job.id);
+            if (pending) waitFor.push(pending.done);
             this.removingJobs.set(job.id, { url: job.book.url, done: removal.promise });
             if (['queued', 'running'].includes(job.status)) {
-              job.status = 'cancelled'; job.message = '书单记录已删除';
-              this.controllers.get(job.id)?.abort();
+              cancel(job, '书单记录已删除');
             }
             if (this.tasks.has(job.id)) waitFor.push(this.tasks.get(job.id));
-          } else if (!runnable(job) && ['queued', 'running'].includes(job.status)) {
-            const remaining = hasRemainingBatch(job);
-            job.status = remaining ? 'queued' : 'cancelled';
-            job.message = remaining ? '等待其他书单继续' : '书单下载已取消';
-            job.progress = null;
-            this.controllers.get(job.id)?.abort();
+            if (!pending && !this.controllers.has(job.id) && ['cancelled', 'failed'].includes(job.status)) waitFor.push(this.discardPartial(job));
+          } else if (!activeSource(job) && ['queued', 'running'].includes(job.status)) {
+            if (hasRemainingBatch(job)) hold(job, '等待其他书单继续');
+            else cancel(job, '书单下载已取消');
           }
         }
         try {
@@ -381,71 +443,92 @@ export class DownloadQueue {
       const job = this.jobs.find(j => j.id === id);
       if (!job) throw new Error('任务不存在');
       if (this.removingJobs.has(id)) throw new Error('任务正在删除，请稍后重试');
-      if (action === 'cancel' && ['queued', 'running'].includes(job.status)) {
-        job.status = 'cancelled'; job.message = '已取消';
-        this.controllers.get(id)?.abort();
+      if (action === 'job-pause' && !job.paused && ['queued', 'running'].includes(job.status)) {
+        job.paused = true;
+        hold(job, '本书已暂停，等待继续');
+      } else if (action === 'job-resume' && job.paused && job.status === 'queued') {
+        delete job.paused;
+        job.message = activeSource(job) ? '等待继续下载' : '书单已暂停，等待继续';
+      } else if (action === 'cancel' && ['queued', 'running'].includes(job.status)) {
+        cancel(job, '已取消');
       } else if (action === 'retry' && ['failed', 'cancelled'].includes(job.status)) {
         if (this.controllers.has(id)) throw new Error('任务正在取消，请稍后重试');
         if (!runnable(job)) throw new Error('所属书单已暂停或取消，请先继续书单或重新添加书籍');
-        job.status = 'queued'; job.message = '等待重试'; job.progress = null;
+        job.status = 'queued'; job.message = '等待重试';
         delete job.finishedAt;
         delete job.failureStage;
         this.paused = Boolean(this.manualPause || this.autoPause || this.recovery || this.lastError);
       } else throw new Error('当前任务状态不支持此操作');
     }
-    await this.save(); this.kick();
+    await Promise.all([this.save(), ...cleanup]); this.kick();
   }
   run(job) {
     const controller = new AbortController();
     this.controllers.set(job.id, controller);
-    job.status = 'running'; job.attempts++; job.message = '正在打开书籍页面…'; job.progress = null;
+    job.status = 'running'; job.attempts = (job.attempts || 0) + 1; job.message = '正在打开书籍页面…';
     delete job.failureStage;
     const task = (async () => {
       try {
         await this.save();
-        const jobDirectory = this.directoryFor(job);
+        const jobDirectory = await this.transferDirectory(job);
         let result;
         for (let retry = 0; ; retry++) {
+          let staleSpeed;
           try {
             controller.signal.throwIfAborted();
             let sample;
             result = await this.provider.download(job.book, jobDirectory, controller.signal, update => {
-              if (job.status !== 'running') return;
+              if (job.status !== 'running' || controller.signal.aborted) return;
               if (typeof update === 'string') job.message = update;
               else {
                 const { receivedBytes, totalBytes, percent } = update;
                 const now = performance.now();
                 if (Number.isFinite(receivedBytes)) {
-                  if (!sample || receivedBytes < sample.bytes) sample = { bytes: receivedBytes, now };
+                  if (!sample || receivedBytes < sample.bytes || update.transfer !== sample.transfer) {
+                    sample = { bytes: receivedBytes, now, transfer: update.transfer };
+                  }
                   else if (now - sample.now >= 350) {
                     const speed = Math.round((receivedBytes - sample.bytes) * 1000 / (now - sample.now));
-                    sample = { bytes: receivedBytes, now, speed };
+                    sample = { bytes: receivedBytes, now, speed, transfer: update.transfer };
+                    clearTimeout(staleSpeed);
+                    if (speed) {
+                      staleSpeed = setTimeout(() => {
+                        if (job.status !== 'running' || controller.signal.aborted || !job.progress?.speed) return;
+                        delete job.progress.speed;
+                        this.onChange(job);
+                      }, 2500);
+                      staleSpeed.unref();
+                    }
                   }
                 }
                 job.message = update.message;
                 job.progress = { receivedBytes, totalBytes, percent, ...(sample?.speed && { speed: sample.speed }),
+                  ...(['internal', 'browser'].includes(update.transfer) && { transfer: update.transfer }),
+                  ...(typeof update.resumable === 'boolean' && { resumable: update.resumable }),
                   ...(update.transferStarted ? { transferStarted: true } : {}) };
               }
               this.onChange(job);
-            });
+            }, job.id);
             break;
           } catch (error) {
             if (isDownloadLimit(error)) throw error;
             const delays = downloadHttpStatus(error) === 522 ? this.originRetryDelays : this.retryDelays;
             if (controller.signal.aborted || !isRetryableDownloadError(error) || retry >= delays.length) throw error;
+            await this.refreshPartial(job);
+            controller.signal.throwIfAborted();
             const delay = delays[retry];
             job.message = `${userFacingError(error)} ${Math.ceil(delay / 1000)} 秒后自动重试（${retry + 1}/${delays.length}）…`;
-            job.progress = null;
             await this.save();
             await waitForRetry(delay, controller.signal);
             if (controller.signal.aborted) throw new Error('已取消');
             job.attempts++;
             job.message = '正在重新打开书籍页面…';
             await this.save();
-          }
+          } finally { clearTimeout(staleSpeed); }
         }
         // Only the provider can verify ownership of a late result. Never delete by filename.
         if (job.status !== 'cancelled') {
+          delete job.paused;
           Object.assign(job, result);
           job.status = 'completed';
           job.message = result.reused ? '文件已存在，已跳过下载' : '已保存';
@@ -457,14 +540,17 @@ export class DownloadQueue {
           this.pauseForDownloadLimit(job, e);
         } else if (this.closing && job.status !== 'cancelled') {
           job.status = 'queued'; job.message = '服务已停止，等待继续';
-        } else if (controller.signal.aborted && job.status === 'queued') {
-          job.message = '已暂停，等待继续'; job.progress = null;
-        } else if (job.status !== 'cancelled') {
+        } else if (job.status !== 'cancelled' && !(controller.signal.aborted && job.status === 'queued')) {
           job.status = 'failed'; job.message = userFacingError(e);
           job.failureStage = downloadFailureStage(e);
           job.finishedAt = new Date().toISOString();
         }
       } finally {
+        if (job.status === 'queued' || job.status === 'failed') await this.refreshPartial(job);
+        // Successful transfers clean up as part of publication. A failed
+        // record can be cleared while its final checkpoint is being read.
+        if (job.status === 'cancelled' || (job.status === 'failed' &&
+          (this.removingJobs.has(job.id) || !this.jobs.includes(job)))) await this.discardPartial(job);
         this.controllers.delete(job.id);
         await this.save();
       }
@@ -486,7 +572,7 @@ export class DownloadQueue {
       if (id === job.id) continue;
       const other = this.jobs.find(item => item.id === id);
       // Preserve already-received bytes: these files may finish despite the next-request limit.
-      if (other?.status === 'running' && !other.progress?.receivedBytes && !other.progress?.transferStarted) {
+      if (other?.status === 'running' && (other.progress?.saved || (!other.progress?.receivedBytes && !other.progress?.transferStarted))) {
         other.status = 'queued'; other.message = this.autoPause.message; other.autoPause = this.autoPause; other.progress = null;
         controller.abort();
       }
@@ -503,7 +589,7 @@ export class DownloadQueue {
     if (this.closing || !this.paused || this.busy || this.controllers.size || controlVersion !== this.controlVersion) throw new Error('队列状态已变化，请先暂停下载后重新设置');
     if (this.lastError && this.lastError !== this.autoPause?.message) throw new Error('请先处理队列错误，再设置额度等待');
     if (!Number.isInteger(quota?.used) || !Number.isInteger(quota?.limit) || quota.limit <= 0 || quota.used < quota.limit) throw new Error('未确认每日额度已满，保持原队列状态');
-    if (!this.jobs.some(job => job.status === 'queued' && runnable(job))) throw new Error('没有可自动继续的待下载任务，单独暂停的书单需手动解除');
+    if (!this.hasRunnableJobs()) throw new Error('没有可自动继续的待下载任务，单独暂停的书单需手动解除');
     this.controlVersion++;
     this.manualPause = false;
     this.autoPause = { kind: 'quota', message: downloadLimitError().message, quota: { used: quota.used, limit: quota.limit }, detectedAt: new Date().toISOString() };
@@ -522,12 +608,18 @@ export class DownloadQueue {
         }
       }
       if (!this.tasks.size) break;
-      try { await Promise.race(this.tasks.values()); }
+      // While a neighbouring transfer is running, a resumed book can take
+      // a free slot without waiting for that transfer to complete.
+      const wake = Promise.withResolvers();
+      this.wakePump = () => wake.resolve(true);
+      try {
+        if (await Promise.race([...this.tasks.values(), wake.promise])) continue;
+      }
       catch (error) {
         this.lastError ||= error.message;
         this.paused = true;
-      }
-      if (!this.paused && this.jobs.some(job => job.status === 'queued' && runnable(job))) {
+      } finally { this.wakePump = null; }
+      if (!this.paused && this.hasRunnableJobs()) {
         await waitForRetry(this.delayMs, this.shutdownSignal.signal);
       }
     }

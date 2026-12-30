@@ -1,4 +1,18 @@
-import { downloadLimitError } from './download-limit.js';
+import { downloadLimitError, downloadLimitFromText } from './download-limit.js';
+import { accessScreen } from './site-access.js';
+
+// The site can already be counting the current download. Only an explicit
+// limit notice (not a full counter) should stop the file the user just chose.
+export function downloadNoticeError(text, status) {
+  const limit = downloadLimitFromText(text, status, { allowCounter: false });
+  if (limit) return limit;
+  if (status === 429) return downloadHttpError(status);
+  const title = text.match(/<title[^>]*>(.*?)<\/title>/is)?.[1];
+  const screen = accessScreen(title, text.replace(/<[^>]+>/g, ' '));
+  if (screen === 'denied') return Object.assign(Error('站点拒绝了本次访问。请用普通浏览器打开同一首页对照，稍后在「设置 → 账号」重新连接。'), { code: 'SITE_ACCESS_DENIED' });
+  if (screen === 'verification') return Object.assign(Error('下载需要网站验证，请在专用浏览器中完成验证后重试。'), { code: 'SITE_VERIFICATION_REQUIRED' });
+  if (/<input\b[^>]*\btype\s*=\s*["']?password\b/i.test(text)) return Object.assign(Error('网站要求登录，请在应用打开的浏览器中登录后重试。'), { code: 'LOGIN_REQUIRED' });
+}
 
 const retryableStatuses = new Set([410, 502, 503, 504, 522]);
 const failureStages = new Set(['starting', 'transferring', 'saving']);

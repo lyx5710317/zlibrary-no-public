@@ -218,7 +218,10 @@
       </section>
       <div class="download-overview">
         <section class="panel download-work" aria-labelledby="queue-work-title">
-          <h2 id="queue-work-title" tabindex="-1">当前任务</h2>
+          <div class="queue-work-heading">
+            <h2 id="queue-work-title" tabindex="-1">当前任务</h2>
+            <span id="queue-speed" hidden>总速度 <strong></strong></span>
+          </div>
           <div id="queue-progress"></div>
           <div id="queue-stats" class="download-statuses"></div>
           <div id="queue-attention"><p>暂无需关注的任务</p></div>
@@ -230,7 +233,7 @@
       </div>
       <label class="queue-filter">任务状态
         <select id="queue-status-filter">
-          <option value="all">全部</option><option value="queued">排队</option><option value="running">下载中</option>
+          <option value="all">全部</option><option value="queued">排队或暂停</option><option value="paused">单独暂停</option><option value="running">下载中</option>
           <option value="completed">已完成</option><option value="failed">失败</option><option value="cancelled">已取消</option>
         </select>
       </label>

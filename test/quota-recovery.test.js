@@ -61,6 +61,18 @@ test('manual pause, disabled option, request limits and local-only paused lists 
   queue.autoPause.manual = false; queue.jobs[0].sources[0].state = 'paused'; monitor.tick(); await fixture.due(); assert.equal(fixture.checks, 0);
 });
 
+test('quota checks stop when all remaining books are individually or batch paused', async t => {
+  const fixture = await setup(t); const { monitor, queue } = fixture;
+  await queue.action('job-pause', queue.jobs[0].id);
+  monitor.tick(); await fixture.due();
+  assert.equal(fixture.checks, 0);
+  assert.equal(monitor.snapshot().nextCheckAt, null);
+  await queue.action('job-resume', queue.jobs[0].id);
+  assert.equal(queue.paused, true);
+  monitor.tick(); await fixture.due();
+  assert.equal(fixture.checks, 1);
+});
+
 test('network errors, changed guest allowance, nonpositive and unknown quota cannot resume', async t => {
   const fixture = await setup(t); const { monitor, provider, queue } = fixture;
   monitor.tick(); provider.checkDownloadQuota = async () => { throw new Error('HTTP 503'); };

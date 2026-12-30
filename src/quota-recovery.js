@@ -15,7 +15,9 @@ export class QuotaRecovery {
   }
   snapshot() { return { ...this.state }; }
   eligible() {
-    return this.getSettings().quotaAutoResume && this.queue.paused && this.queue.autoPause?.kind === 'quota' && !this.queue.autoPause.manual && this.queue.lastError === this.queue.autoPause.message && !this.queue.closing && this.queue.jobs.some(job => job.status === 'queued' && (!job.sources?.length || job.sources.some(source => (source.state || 'active') === 'active')));
+    return this.getSettings().quotaAutoResume && this.queue.paused && this.queue.autoPause?.kind === 'quota' &&
+      !this.queue.autoPause.manual && this.queue.lastError === this.queue.autoPause.message &&
+      !this.queue.closing && this.queue.hasRunnableJobs();
   }
   publish() { this.onChange(); }
   configure() {

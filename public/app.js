@@ -1367,15 +1367,43 @@ const textBooklist = installTextBooklist({
   editionKey, isKnownEdition, checkKnownEditions, editionMetadata, localEditionBadge, statuses,
 });
 
-function bytes(value) { return value >= 1024 * 1024 ? `${(value / 1024 / 1024).toFixed(2)} MB` : `${(value / 1024).toFixed(1)} KB`; }
-function fileProgress(job) {
-  if (job.status !== 'running') return '';
+function bytes(value) {
+  if (value >= 1024 ** 3) return (value / 1024 ** 3).toFixed(2) + ' GB';
+  if (value >= 1024 ** 2) return (value / 1024 ** 2).toFixed(2) + ' MB';
+  if (value >= 1024) return (value / 1024).toFixed(1) + ' KB';
+  return Math.round(value) + ' B';
+}
+function remainingTime(seconds) {
+  const minutes = Math.floor(seconds / 60);
+  if (!minutes) return seconds + ' ' + tr('秒');
+  if (minutes < 60) return minutes + ' ' + tr('分钟') + (seconds % 60 ? ' ' + seconds % 60 + ' ' + tr('秒') : '');
+  return Math.floor(minutes / 60) + ' ' + tr('小时') + (minutes % 60 ? ' ' + minutes % 60 + ' ' + tr('分钟') : '');
+}
+function transferSpeed(job) {
   const p = job.progress;
-  const percent = Number.isFinite(p?.percent) ? Math.max(0, Math.min(100, p.percent)) : null;
-  const text = p?.transferStarted && !p.receivedBytes ? tr('文件传输已开始，等待 Chrome 报告完成…') : p ? `${bytes(p.receivedBytes || 0)}${p.totalBytes ? ` / ${bytes(p.totalBytes)}` : tr(' · 总大小未知')}${percent === null ? '' : ` · ${percent}%`}` : tr('等待文件传输…');
-  const rate = p?.speed > 0 && (!p.totalBytes || p.receivedBytes < p.totalBytes)
-    ? ' · ' + bytes(p.speed) + '/s' + (p.totalBytes ? tr(' · 约剩 ') + Math.ceil((p.totalBytes - p.receivedBytes) / p.speed) + ' s' : '') : '';
-  return tr`<div class="file-progress"><progress max="100" ${percent === null ? '' : `value="${percent}"`} aria-label="当前文件下载进度"></progress><span>${escapeHtml(text + rate)}</span></div>`;
+  return job.status === 'running' && Number.isFinite(p?.speed) && p.speed > 0 && (!p.totalBytes || p.receivedBytes < p.totalBytes)
+    ? p.speed : 0;
+}
+function fileProgress(job) {
+  const p = job.progress;
+  const running = job.status === 'running';
+  const retained = !running && ['queued', 'failed'].includes(job.status) && p?.receivedBytes > 0 && p.saved === true;
+  if (!running && !retained) return '';
+  const received = Number.isFinite(p?.receivedBytes) ? Math.max(0, p.receivedBytes) : 0;
+  const total = Number.isFinite(p?.totalBytes) && p.totalBytes > 0 ? p.totalBytes : 0;
+  const percent = total && Number.isFinite(p?.percent) ? Math.max(0, Math.min(100, p.percent)) : null;
+  const transfer = p?.transfer === 'internal' ? 'internal' : p?.transfer === 'browser' ? 'browser' : '';
+  const mode = retained ? tr('已保留进度') : transfer === 'internal' ? tr('内置下载') : transfer === 'browser' ? tr('浏览器传输') : '';
+  const size = received || total ? bytes(received) + (total ? ' / ' + bytes(total) : tr(' · 总大小未知'))
+    : p?.transferStarted ? tr('文件传输已开始，正在等待进度…') : tr('等待文件传输…');
+  const speed = transferSpeed(job);
+  const eta = speed && total ? tr('约剩') + ' ' + remainingTime(Math.ceil((total - received) / speed)) : '';
+  const value = size + (percent === null ? '' : ' · ' + percent + '%');
+  const metrics = [mode, value, speed && bytes(speed) + '/s', eta].filter(Boolean);
+  return `<div class="file-progress" data-transfer="${transfer}"${retained ? ' data-retained' : ''}>
+    <progress max="100" ${percent === null ? '' : `value="${percent}"`} aria-label="${escapeHtml(tr('当前文件下载进度') + ' · ' + job.book.title)}" aria-valuetext="${escapeHtml(metrics.join(' · '))}"></progress>
+    <span>${mode ? `<b class="file-method">${mode}</b>` : ''}<b class="file-size">${escapeHtml(size)}${percent === null ? '' : `<strong> · ${percent}%</strong>`}</b>${speed ? `<b class="file-rate">${bytes(speed)}/s</b>` : ''}${eta ? `<b>${eta}</b>` : ''}</span>
+  </div>`;
 }
 function overallProgress(summary, title) {
   if (!summary?.total) return '';
@@ -1432,14 +1460,14 @@ function renderWebsiteBooklist(job) {
   for (const item of jobs) if (item.sources?.some(source => source.id === job.id)) relevant.set(item.book.url, item);
   const signature = JSON.stringify([job.id, queue?.paused, batch?.state, state.websitePage, current.map(book => {
     const item = relevant.get(book.url);
-    return [book, state.websiteSelected.has(book.id), item?.id, item?.status, serviceText(item?.message), item?.progress];
+    return [book, state.websiteSelected.has(book.id), item?.id, item?.status, item?.paused, serviceText(item?.message), item?.progress];
   })]);
   if (signature !== websiteSignature) {
     websiteSignature = signature;
     const focusedBook = document.activeElement?.dataset.websiteBook;
     $('#website-booklist-books').innerHTML = current.length ? current.map((book, i) => {
       const task = relevant.get(book.url);
-      return tr`<article class="website-book-row"${task ? ` data-queue-job="${escapeHtml(task.id)}"` : ''}><input type="checkbox" data-website-book="${escapeHtml(book.id)}" aria-label="选择 ${escapeHtml(book.title)}" ${state.websiteSelected.has(book.id) ? 'checked' : ''}><span class="row-number">${(state.websitePage - 1) * 50 + i + 1}</span><div class="row-body"><h3><a href="${escapeHtml(book.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(book.title)}</a></h3><p>${escapeHtml([book.author, editionMetadata(book)].filter(Boolean).join(' · '))}</p>${localEditionBadge(book)}${task ? `<div class="queue-transfer">${websiteTaskDetails(task, batch, queue)}</div>` : ''}</div><span class="status-pill status-${task?.status || 'pending'}">${task ? task.status === 'queued' ? batchStatus({ ...batch, queued: 1, running: 0 }, queue) : statuses[task.status] : tr('未加入队列')}</span></article>`;
+      return tr`<article class="website-book-row"${task ? ` data-queue-job="${escapeHtml(task.id)}"` : ''}><input type="checkbox" data-website-book="${escapeHtml(book.id)}" aria-label="选择 ${escapeHtml(book.title)}" ${state.websiteSelected.has(book.id) ? 'checked' : ''}><span class="row-number">${(state.websitePage - 1) * 50 + i + 1}</span><div class="row-body"><h3><a href="${escapeHtml(book.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(book.title)}</a></h3><p>${escapeHtml([book.author, editionMetadata(book)].filter(Boolean).join(' · '))}</p>${localEditionBadge(book)}${task ? `<div class="queue-transfer">${websiteTaskDetails(task, batch, queue)}</div>` : ''}</div><span class="status-pill status-${task?.paused ? 'paused' : task?.status || 'pending'}">${task ? jobStatus(task, batch, queue) : tr('未加入队列')}</span></article>`;
     }).join('') : tr('<div class="empty-inline">尚未读取到书籍</div>');
     if (focusedBook) $('#website-booklist-books [data-website-book="' + CSS.escape(focusedBook) + '"]')?.focus({ preventScroll: true });
   }
@@ -1528,12 +1556,14 @@ const queuePageSize = 100;
 const queuePages = new Map();
 let queueFilter = 'all';
 let queueJobsById = new Map();
+let runningJobs = [];
 let completionReviewBatch = null;
 let pendingCompletion = null;
 let completionSignature = '';
 
 function queuePage(jobs, key, renderRow, filter = queueFilter) {
-  const filtered = filter === 'all' ? jobs : jobs.filter(job => job.status === filter);
+  const filtered = filter === 'all' ? jobs : jobs.filter(job =>
+    filter === 'paused' ? job.status === 'queued' && job.paused : job.status === filter);
   if (!filtered.length) return tr('<div class="empty-inline">没有符合当前条件的任务</div>');
   const total = Math.ceil(filtered.length / queuePageSize);
   const page = Math.min(queuePages.get(key) || 1, total);
@@ -1548,19 +1578,11 @@ function queuePage(jobs, key, renderRow, filter = queueFilter) {
   </div>`;
 }
 
-function currentJobMessage(job, batch, queue) {
-  if (job.status !== 'queued') return queuedJobMessage(job, batch, queue);
-  if (batch?.state === 'paused') return tr('本书单已暂停');
-  if (queue.autoPause?.kind === 'quota') return tr('等待额度恢复');
-  if (queue.autoPause) return tr('等待网站限制解除');
-  return queue.paused ? tr('随总队列暂停') : tr('已加入队列，等待下载');
-}
-
 function transferDetails(job, batch, queue, compact = false) {
-  if (compact) return `<p>${escapeHtml(currentJobMessage(job, batch, queue))}</p>${fileProgress(job)}`;
+  if (compact) return `<p>${escapeHtml(queuedJobMessage(job, batch, queue, true))}</p>${fileProgress(job)}`;
   const metadata = batch
     ? [job.book.author, job.book.year, queuedJobMessage(job, batch, queue), job.filename]
-    : [queuedJobMessage(job, null, queue), job.bytes && `${(job.bytes / 1024).toFixed(1)} KB`, job.filename];
+    : [queuedJobMessage(job, null, queue), job.bytes && bytes(job.bytes), job.filename];
   return `<p>${escapeHtml(metadata.filter(Boolean).join(' · '))}</p>${fileProgress(job)}`;
 }
 
@@ -1595,15 +1617,37 @@ function renderProgress(updates) {
     Object.assign(job, { message, progress });
     if (queueVisible || booklistVisible) updateTransferRows(job, queue, websiteBooklist, queueVisible, booklistVisible);
   }
+  if (queueVisible) renderQueueMetrics();
 }
 
-function queueActionKey(action, id) {
-  return `${action}:${id}`;
+function bookFraction(job) {
+  const p = job.progress;
+  return p?.totalBytes > 0 && p.receivedBytes > 0 ? Math.min(0.99, p.receivedBytes / p.totalBytes) : 0;
+}
+
+function renderQueueMetrics() {
+  // Count each book once. Incremental updates only need the active jobs.
+  const meter = $('#queue-progress progress');
+  if (meter) meter.value = runningJobs.reduce((value, job) => value + bookFraction(job), Number(meter.dataset.base));
+  const element = $('#queue-speed');
+  element.hidden = !runningJobs.length;
+  if (element.hidden) return;
+  const speed = runningJobs.reduce((sum, job) => sum + transferSpeed(job), 0);
+  const text = speed ? bytes(speed) + '/s' : '—';
+  const label = element.querySelector('strong');
+  if (label.textContent !== text) label.textContent = text;
+}
+
+function jobStatus(job, batch, queue) {
+  if (job.status !== 'queued') return statuses[job.status];
+  if (job.paused) return tr('已暂停');
+  return batch ? batchStatus({ ...batch, running: 0, queued: 1 }, queue) : statuses.queued;
 }
 
 function queueJobButton(job, action, label) {
-  const disabled = pendingQueueActions.has(queueActionKey(action, job.id)) ? ' disabled' : '';
-  return `<button type="button" class="text-button" data-action="${action}" data-id="${escapeHtml(job.id)}"${disabled}>${action === 'retry' ? icon('refresh') : ''}${label}</button>`;
+  const disabled = pendingQueueActions.has(job.id) ? ' disabled' : '';
+  const symbol = { retry: 'refresh', 'job-pause': 'pause', 'job-resume': 'play' }[action];
+  return `<button type="button" class="text-button" data-action="${action}" data-id="${escapeHtml(job.id)}"${disabled}>${symbol ? icon(symbol) : ''}${label}</button>`;
 }
 
 function jobControls(job, batch) {
@@ -1617,7 +1661,12 @@ function jobControls(job, batch) {
       : '';
     return tr`<a class="text-button" href="/api/files/${job.id}">另存文件 ↗</a>${reveal}<button type="button" class="text-button" data-transfer-job="${escapeHtml(job.id)}">发送到…</button>${handoff}`;
   }
-  if (['queued', 'running'].includes(job.status)) return queueJobButton(job, 'cancel', tr('取消本书'));
+  if (['queued', 'running'].includes(job.status)) {
+    const blocked = state.app.queue.paused || batch.state !== 'active';
+    const toggle = job.paused ? queueJobButton(job, 'job-resume', blocked ? tr('解除本书暂停') : tr('继续本书'))
+      : job.status === 'running' || batch.state === 'active' ? queueJobButton(job, 'job-pause', tr('暂停本书')) : '';
+    return toggle + queueJobButton(job, 'cancel', tr('取消本书'));
+  }
   const retry = batch.state === 'active' ? queueJobButton(job, 'retry', tr('重试')) : '';
   return tr`<a class="text-button" href="${escapeHtml(job.book.url)}" target="_blank" rel="noopener noreferrer">查看原页面 ↗</a><button class="text-button" data-search-title="${escapeHtml(job.book.title)}">搜索同名</button>${retry}`;
 }
@@ -1654,8 +1703,9 @@ function renderDownloadOverview(queue, batchesById, summary) {
   const rows = [...attention.running, ...attention.failed.slice(0, 2), ...attention.queued].slice(0, 5);
   const remaining = summary.queued - rows.filter(({ job }) => job.status === 'queued').length;
   const processed = summary.completed + summary.failed + summary.cancelled;
+  const base = queue.jobs.reduce((sum, job) => job.status === 'queued' && job.progress?.saved ? sum + bookFraction(job) : sum, processed);
   $('#queue-progress').innerHTML = summary.total
-    ? tr`<div class="download-overall"><span>已处理 <strong>${processed}</strong> / ${tr`${summary.total} 本`}</span><span>成功 ${summary.completed} · 失败 ${summary.failed} · 已取消 ${summary.cancelled}</span></div><progress class="download-overall-meter" max="${summary.total}" value="${processed}" aria-label="已处理的下载任务"></progress>`
+    ? tr`<div class="download-overall"><span>已处理 <strong>${processed}</strong> / ${tr`${summary.total} 本`}</span><span>成功 ${summary.completed} · 失败 ${summary.failed} · 已取消 ${summary.cancelled}</span></div><progress class="download-overall-meter" max="${summary.total}" data-base="${base}" value="${base}" aria-label="${tr('下载总进度')}"></progress>`
     : '';
   $('#queue-stats').innerHTML = [['running', tr('下载中')], ['queued', tr('排队或暂停')], ['failed', tr('失败')]].map(([status, label]) =>
     `<span class="download-stat" data-job-status="${status}"><strong>${summary[status]}</strong> ${label}</span>`).join('');
@@ -1799,7 +1849,7 @@ document.addEventListener('zlib:locate-download', async event => {
 
 function renderBatchBooks(batch, queue, jobs) {
   const reviewing = completionReviewBatch === batch.id;
-  const rows = queuePage(jobs, `batch:${batch.id}`, (job, index) => `<div class="batch-book-row" data-queue-job="${escapeHtml(job.id)}"><span class="row-number">${index + 1}</span><span class="format-tag" data-format="${escapeHtml(job.book.format)}">${escapeHtml(job.book.format || 'FILE')}</span><div class="row-body"><h3>${escapeHtml(job.book.title)}</h3><div class="queue-transfer">${transferDetails(job, batch, queue)}</div></div><div class="queue-controls"><span class="status-pill status-${job.status}">${job.status === 'queued' ? batchStatus({ ...batch, running: 0, queued: 1 }, queue) : statuses[job.status]}</span>${jobControls(job, batch)}</div></div>`, reviewing ? 'failed' : queueFilter);
+  const rows = queuePage(jobs, `batch:${batch.id}`, (job, index) => `<div class="batch-book-row" data-queue-job="${escapeHtml(job.id)}"><span class="row-number">${index + 1}</span><span class="format-tag" data-format="${escapeHtml(job.book.format)}">${escapeHtml(job.book.format || 'FILE')}</span><div class="row-body"><h3>${escapeHtml(job.book.title)}</h3><div class="queue-transfer">${transferDetails(job, batch, queue)}</div></div><div class="queue-controls"><span class="status-pill status-${job.paused ? 'paused' : job.status}">${jobStatus(job, batch, queue)}</span>${jobControls(job, batch)}</div></div>`, reviewing ? 'failed' : queueFilter);
   return (reviewing ? tr('<div class="completion-review"><strong>仅显示失败项</strong><button type="button" class="button small" data-completion-review-clear>查看全部任务</button></div>') : '') + rows;
 }
 
@@ -1846,8 +1896,9 @@ async function removeBatches(ids) {
   toast(tr('已移除 ') + ids.length + tr(' 条书单记录，已下载文件仍保留'));
 }
 
-function renderBatch(batch, queue, jobs) {
+function renderBatch(batch, queue, jobs, individuallyPaused = 0) {
   const pending = batch.queued + batch.running;
+  const allHeld = pending > 0 && pending === individuallyPaused && batch.state === 'active';
   const actions = [
     batch.state === 'active' && pending ? tr`<button class="text-button" data-batch-action="batch-pause" data-batch-id="${batch.id}">暂停本书单</button>` : '',
     batch.state === 'paused' ? `<button class="text-button" data-batch-action="batch-resume" data-batch-id="${batch.id}">${batchResumeLabel(queue)}</button>` : '',
@@ -1855,7 +1906,7 @@ function renderBatch(batch, queue, jobs) {
     `<button class="text-button danger-text" data-batch-action="batch-delete" data-batch-id="${batch.id}">${pending ? tr('取消并移除') : tr('删除记录')}</button>`,
   ].join('');
   const expanded = state.batchExpanded.has(batch.id);
-  return tr`<details class="batch-record" data-batch-details="${escapeHtml(batch.id)}" ${expanded ? 'open' : ''}><summary><input type="checkbox" data-batch-select="${escapeHtml(batch.id)}" aria-label="选择书单 ${escapeHtml(batch.title)}" ${state.batchSelected.has(batch.id) ? 'checked' : ''}><div class="batch-summary-main"><strong>${escapeHtml(batch.title)}</strong><span>已处理 ${batch.finished} / ${batch.total} · 成功 ${batch.completed}${batch.cancelled ? tr` · 已取消 ${batch.cancelled}` : ''}${batch.failed ? tr` · <button type="button" class="inline-failure" data-review-failures="${escapeHtml(batch.id)}" aria-label="查看 ${batch.failed} 个失败项">失败 ${batch.failed}</button>` : ''}</span>${pending && queue.paused && batch.state === 'active' ? tr('<span class="batch-scope-hint">本书单已就绪，请在顶部开启总队列。</span>') : ''}</div><span class="status-pill batch-state-${batch.state}">${batchStatus(batch, queue)}</span><div class="batch-actions">${actions}</div></summary><div class="batch-progress"><progress max="${batch.total}" value="${batch.finished}" aria-label="${escapeHtml(batch.title)}处理进度"></progress></div><div class="batch-books">${expanded ? renderBatchBooks(batch, queue, jobs) : ''}</div></details>`;
+  return tr`<details class="batch-record" data-batch-details="${escapeHtml(batch.id)}" ${expanded ? 'open' : ''}><summary><input type="checkbox" data-batch-select="${escapeHtml(batch.id)}" aria-label="选择书单 ${escapeHtml(batch.title)}" ${state.batchSelected.has(batch.id) ? 'checked' : ''}><div class="batch-summary-main"><strong>${escapeHtml(batch.title)}</strong><span>已处理 ${batch.finished} / ${batch.total} · 成功 ${batch.completed}${batch.cancelled ? tr` · 已取消 ${batch.cancelled}` : ''}${batch.failed ? tr` · <button type="button" class="inline-failure" data-review-failures="${escapeHtml(batch.id)}" aria-label="查看 ${batch.failed} 个失败项">失败 ${batch.failed}</button>` : ''}</span>${!allHeld && pending && queue.paused && batch.state === 'active' ? tr('<span class="batch-scope-hint">本书单已就绪，请在顶部开启总队列。</span>') : ''}</div><span class="status-pill batch-state-${allHeld ? 'paused' : batch.state}">${allHeld ? tr('书籍已单独暂停') : batchStatus(batch, queue)}</span><div class="batch-actions">${actions}</div></summary><div class="batch-progress"><progress max="${batch.total}" value="${batch.finished}" aria-label="${escapeHtml(batch.title)}处理进度"></progress></div><div class="batch-books">${expanded ? renderBatchBooks(batch, queue, jobs) : ''}</div></details>`;
 }
 function renderQueue(queue) {
   queueJobsById = new Map(queue.jobs.map(job => [job.id, job]));
@@ -1892,15 +1943,16 @@ function renderQueue(queue) {
   $('#batch-toolbar').hidden = $('#booklist-queue-list').hidden = !batches.length;
   $('#single-toolbar').hidden = $('#queue-list').hidden = !standalone.length;
   // Snapshots also carry current progress. Update those rows without recreating the history.
-  const running = [];
+  runningJobs = [];
   const signature = JSON.stringify([queueListState, jobs.map(job => {
     if (job.status !== 'running') return job;
-    running.push(job);
+    runningJobs.push(job);
     const { message, progress, ...entry } = job;
     return entry;
   })]);
   if (signature === queueSignature) {
-    for (const job of running) updateTransferRows(job, queue, null, true, false);
+    renderQueueMetrics();
+    for (const job of runningJobs) updateTransferRows(job, queue, null, true, false);
     return;
   }
   queueSignature = signature;
@@ -1928,12 +1980,18 @@ function renderQueue(queue) {
   renderDownloadOverview(queue, batchesById, {
     total: queue.jobs.length, running: count('running'), queued: count('queued'), failed: count('failed'), completed: count('completed'), cancelled: count('cancelled'),
   });
+  renderQueueMetrics();
   const jobsByBatch = new Map([...state.batchExpanded].map(id => [id, []]));
-  if (jobsByBatch.size) {
-    for (const job of queue.jobs) for (const source of job.sources || []) jobsByBatch.get(source.id)?.push(job);
+  const heldByBatch = new Map();
+  for (const job of queue.jobs) {
+    if (!jobsByBatch.size && !job.paused) continue;
+    for (const { id } of job.sources || []) {
+      jobsByBatch.get(id)?.push(job);
+      if (job.paused && job.status === 'queued') heldByBatch.set(id, (heldByBatch.get(id) || 0) + 1);
+    }
   }
-  $('#booklist-queue-list').innerHTML = batches.length ? [...batches].reverse().map(batch => renderBatch(batch, queue, jobsByBatch.get(batch.id))).join('') : '';
-  $('#queue-list').innerHTML = standalone.length ? queuePage(standalone.reverse(), 'standalone', job => `<div class="queue-row" data-queue-job="${escapeHtml(job.id)}">${clearable.has(job.id) ? tr`<input class="queue-history-check" type="checkbox" data-queue-select="${escapeHtml(job.id)}" aria-label="选择 ${escapeHtml(job.book.title)}" ${state.queueSelected.has(job.id) ? 'checked' : ''}>` : '<span class="queue-history-check-spacer"></span>'}<span class="format-tag" data-format="${escapeHtml(job.book.format)}">${escapeHtml(job.book.format || 'FILE')}</span><div class="row-body"><h3>${escapeHtml(job.book.title)}</h3><div class="queue-transfer">${transferDetails(job, null, queue)}</div></div><div class="queue-controls"><span class="status-pill status-${job.status}">${statuses[job.status]}</span>${jobControls(job, { state: 'active' })}</div></div>`) : '';
+  $('#booklist-queue-list').innerHTML = batches.length ? [...batches].reverse().map(batch => renderBatch(batch, queue, jobsByBatch.get(batch.id), heldByBatch.get(batch.id))).join('') : '';
+  $('#queue-list').innerHTML = standalone.length ? queuePage(standalone.reverse(), 'standalone', job => `<div class="queue-row" data-queue-job="${escapeHtml(job.id)}">${clearable.has(job.id) ? tr`<input class="queue-history-check" type="checkbox" data-queue-select="${escapeHtml(job.id)}" aria-label="选择 ${escapeHtml(job.book.title)}" ${state.queueSelected.has(job.id) ? 'checked' : ''}>` : '<span class="queue-history-check-spacer"></span>'}<span class="format-tag" data-format="${escapeHtml(job.book.format)}">${escapeHtml(job.book.format || 'FILE')}</span><div class="row-body"><h3>${escapeHtml(job.book.title)}</h3><div class="queue-transfer">${transferDetails(job, null, queue)}</div></div><div class="queue-controls"><span class="status-pill status-${job.paused ? 'paused' : job.status}">${jobStatus(job, null, queue)}</span>${jobControls(job, { state: 'active' })}</div></div>`) : '';
   updateQueueClearButtons(clearable.size);
 }
 
@@ -1950,7 +2008,7 @@ function updateQueueClearButtons(total) {
   const label = { failed: tr('清除本页失败记录'), completed: tr('清除本页已完成记录'),
     cancelled: tr('清除本页已取消记录') }[queueFilter] || tr('清除本页已结束记录');
   $('#clear-queue').textContent = label + ' · ' + count;
-  $('#clear-queue').hidden = ['running', 'queued'].includes(queueFilter);
+  $('#clear-queue').hidden = ['running', 'queued', 'paused'].includes(queueFilter);
   $('#queue-clear-more').hidden = (total ?? finishedSingleIds().length) <= count;
   setDisabled('#clear-queue', !count);
 }
@@ -2030,16 +2088,31 @@ async function queueAction(action, id) {
 }
 async function runQueueJobAction(button) {
   const { action, id } = button.dataset;
-  const key = queueActionKey(action, id);
-  if (pendingQueueActions.has(key)) return;
-  const selector = `button[data-action="${CSS.escape(action)}"][data-id="${CSS.escape(id)}"]`;
-  pendingQueueActions.add(key);
+  if (pendingQueueActions.has(id)) return;
+  const selector = `#view-queue button[data-action][data-id="${CSS.escape(id)}"]`;
+  const keyboardToggle = button.matches(':focus-visible') && ['job-pause', 'job-resume'].includes(action);
+  const scope = button.closest('[data-batch-details], #queue-attention, #queue-list');
+  pendingQueueActions.add(id);
   for (const control of $$(selector)) control.disabled = true;
   try {
-    await task(button, () => queueAction(action, id));
+    await task(button, async () => {
+      await queueAction(action, id);
+      if (action === 'job-resume') {
+        const job = queueJobsById.get(id);
+        if (job?.status === 'queued' && !job.paused) {
+          if (state.app.queue.paused) toast(tr('本书已解除暂停，总队列仍暂停。'));
+          else if (job.sources?.length && !job.sources.some(source => source.state === 'active')) toast(tr('本书已解除暂停，所属书单仍暂停。'));
+        }
+      }
+    });
   } finally {
-    pendingQueueActions.delete(key);
+    pendingQueueActions.delete(id);
     for (const control of $$(selector)) control.disabled = false;
+    if (keyboardToggle && scope && document.activeElement === document.body) {
+      const section = scope.id ? scope : $('[data-batch-details="' + CSS.escape(scope.dataset.batchDetails) + '"]');
+      const next = section?.querySelector(selector + ':is([data-action="job-pause"],[data-action="job-resume"])');
+      (next || $('#queue-work-title')).focus({ preventScroll: true });
+    }
   }
 }
 $('#queue-attention').onclick = event => {
@@ -2110,7 +2183,7 @@ $('#queue-control-more').onclick = event => {
 };
 $('#resume-queue').onclick = () => {
   if (state.app.queue.autoPause && !confirm(tr('队列因下载额度或网站请求限制自动暂停。请先确认网站额度已恢复或限制已解除。\n\n现在继续下载吗？若仍受限制，会再次自动暂停。'))) return;
-  task($('#resume-queue'), async () => { await queueAction('resume'); toast(tr('总队列已开启；单独暂停的书单仍保持暂停。')); });
+  task($('#resume-queue'), async () => { await queueAction('resume'); toast(tr('总队列已开启。单独暂停的书籍和书单仍保持暂停。')); });
 };
 function clearSingleRecords(button, ids) {
   if (!ids.length) return;
