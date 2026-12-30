@@ -62,27 +62,13 @@ export const mcpTools = [
   localRead('get_library_book', '按书库 ID 查看书籍详情、文件可用状态、原件和转换版本。可通过 page 查询更多关联版本。', {
     libraryId: uuid, page: { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
   }, ['libraryId']),
-  tool('preview_conversion', '用离线规则试转书库内 PDF 的指定页，返回任务 ID。', {
-    libraryId: uuid, requestId: uuid, pages: { type: 'string', minLength: 1, maxLength: 200 }, ...originalPdfOptions,
-  }, ['libraryId', 'pages']),
-  tool('submit_conversion', '提交本地离线转换。使用书库 ID 和输出格式，或使用已完成的 PDF 试转 ID 转换全书。', {
-    libraryId: uuid, previewJobId: uuid, requestId: uuid,
-    format: { type: 'string', enum: ['EPUB', 'TXT', 'PDF', 'AZW3'] },
+  tool('submit_conversion', '按书库 ID 和目标格式提交本地离线转换。', {
+    libraryId: uuid, requestId: uuid,
+    format: { type: 'string', enum: ['EPUB', 'TXT', 'PDF', 'AZW3', 'MOBI', 'FB2'] },
     outputLayout: layout, ...originalPdfOptions,
-  }, [], {
-    oneOf: [
-      { required: ['libraryId', 'format'], not: { required: ['previewJobId'] } },
-      {
-        required: ['previewJobId'],
-        properties: { format: { const: 'EPUB' } },
-        not: { anyOf: ['libraryId', 'layout', 'language', 'ocr', 'outputLayout'].map(key => ({ required: [key] })) },
-      },
-    ],
-  }),
-  tool('get_conversion_job', '查询指定转换任务的状态和进度。只有请求 previewText 时才返回有限的试转文字。', {
-    id: uuid, previewText: { type: 'boolean' },
-  }, ['id']),
-  tool('list_conversion_jobs', '按书名、书籍 ID 或状态查找书库转换任务、试转和已生成版本。可用于换会话后继续跟进。', {
+  }, ['libraryId', 'format']),
+  tool('get_conversion_job', '查询指定转换任务的状态、进度及已生成版本。', { id: uuid }, ['id']),
+  tool('list_conversion_jobs', '按书名、书籍 ID 或状态查找书库转换任务和已生成版本。可用于换会话后继续跟进。', {
     query: { type: 'string', maxLength: 300 }, libraryId: uuid,
     status: { type: 'string', enum: ['queued', 'running', 'completed', 'failed', 'cancelled', 'interrupted'] },
     page: { type: 'integer', minimum: 1, maximum: 10_000 },
@@ -144,10 +130,7 @@ export const mcpTools = [
 ];
 
 export function mcpToolsForPermissions(permissions) {
-  return mcpTools.filter(({ name }) => mcpCanUseTool(name, {}, permissions)).map(entry => {
-    if (entry.name !== 'get_conversion_job' || permissions.previewText) return entry;
-    return tool(entry.name, '查询指定转换任务的状态、进度及已生成版本。', { id: uuid }, ['id']);
-  });
+  return mcpTools.filter(({ name }) => mcpCanUseTool(name, {}, permissions));
 }
 
 const catalogGroups = [
@@ -157,8 +140,7 @@ const catalogGroups = [
     get_library_book: '查看书籍详情、原件和转换版本。',
   } },
   { id: 'conversion', label: '格式转换', descriptions: {
-    preview_conversion: '用本地规则试转 PDF 的指定页。',
-    submit_conversion: '提交离线转换或按试转设置转换全书。',
+    submit_conversion: '提交整本书的离线转换。',
     get_conversion_job: '查询转换状态、进度和生成结果。',
     list_conversion_jobs: '按书名、书籍 ID 或状态查找转换任务。',
     cancel_conversion: '取消排队或运行中的转换任务。',
@@ -192,11 +174,6 @@ export function mcpToolCatalog(permissions, ready) {
   for (const { name, description } of mcpTools) {
     const presentation = catalogPresentation.get(name) ?? { id: 'library', description };
     const tool = { name, description: presentation.description, status: exposed.has(name) ? 'available' : unavailable };
-    if (name === 'get_conversion_job') {
-      const properties = exposed.get(name)?.inputSchema.properties;
-      const previewText = properties && Object.hasOwn(properties, 'previewText');
-      tool.options = [{ name: 'previewText', label: '读取试转文字', status: previewText ? 'available' : unavailable }];
-    }
     groups.get(presentation.id).tools.push(tool);
   }
   return { availableCount: exposed.size, totalCount: mcpTools.length, groups: [...groups.values()] };
@@ -226,10 +203,7 @@ export function validMcpArguments(name, args) {
   if (name === 'send_to_calibreno') return Boolean(args.libraryId) !== Boolean(args.jobId);
   if (name === 'get_calibreno_handoff') return Boolean(args.handoffId) !== Boolean(args.attemptId);
   if (name === 'list_calibreno_handoffs') return !args.libraryId || !args.jobId;
-  if (name !== 'submit_conversion') return true;
-  if (!args.previewJobId) return Boolean(args.libraryId && args.format);
-  return !args.libraryId && (!args.format || args.format === 'EPUB')
-    && ['layout', 'language', 'ocr', 'outputLayout'].every(key => !Object.hasOwn(args, key));
+  return true;
 }
 
 async function loadRegistration(registrationPath) {

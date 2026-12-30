@@ -43,7 +43,7 @@ class ShelfIndexTest {
         val index = ShelfIndex(listOf(local, job(1, Status.RUNNING), job(3, Status.WAITING),
             job(4, Status.NETWORK_PAUSED)), cloud, ShelfOrder())
         val result = index.prepare("", ShelfFilter())
-        assertEquals(listOf("已下载", "下载中", "下载中", "排队中", "已暂停", null, null),
+        assertEquals(listOf("本机记录", "下载中", "下载中", "排队中", "已暂停", null, null),
             result.entries.reversed().map(index::badge))
         assertEquals(setOf("dav-4", "dav-6"), result.available)
         assertEquals(setOf("dav-5"), index.prepare("书目 5", ShelfFilter()).available)

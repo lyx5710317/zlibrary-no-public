@@ -23,9 +23,52 @@ export async function sendBook(book, folder, signal = new AbortController().sign
   }
 }
 
-export function registerKOReader({ ipcMain, dialog, window, valid, current, data }) {
+async function programIdentity(command) {
+  if (!path.isAbsolute(command) || !/^koreader(?:\.exe|\.AppImage)?$/i.test(path.basename(command))) throw new Error(tr('请选择 KOReader 程序。'));
+  const file = await realpath(command);
+  const info = await lstat(file);
+  if (!info.isFile() || file !== command) throw new Error(tr('请选择 KOReader 程序。'));
+  return { file, digest: await hashFile(file, info.size, new AbortController().signal) };
+}
+
+export function registerKOReader({ ipcMain, dialog, credentials, window, valid, current, data }) {
   let pending, lastBook;
   const config = () => path.join(data(), 'koreader.json');
+  const launcherConfig = () => path.join(data(), 'koreader-program.json');
+
+  async function launcher() {
+    try {
+      const entry = JSON.parse(await readFile(launcherConfig(), 'utf8'));
+      const saved = JSON.parse(await credentials.open(entry.sealed));
+      const actual = await programIdentity(saved.file);
+      return actual.digest === saved.digest ? actual.file : '';
+    } catch { return ''; }
+  }
+
+  async function chooseProgram(active, fromSettings) {
+    const selection = await dialog.showOpenDialog(window(), {
+      title: tr('选择已安装的 KOReader 启动程序'), properties: ['openFile'],
+      filters: process.platform === 'win32' ? [{ name: 'KOReader', extensions: ['exe'] }] : [],
+    });
+    if (selection.canceled || !active()) return null;
+    const identity = await programIdentity(selection.filePaths[0]);
+    if (!active()) return null;
+    const answer = await dialog.showMessageBox(window(), {
+      type: 'question', message: tr('记住此 KOReader 程序？'), detail: identity.file,
+      buttons: fromSettings ? [tr('取消'), tr('记住此程序')] : [tr('取消'), tr('仅本次'), tr('记住并打开')],
+      defaultId: 1, cancelId: 0,
+    });
+    if (!answer.response || !active()) return null;
+    const confirmed = await programIdentity(identity.file);
+    if (!active()) return null;
+    if (confirmed.digest !== identity.digest) throw new Error(tr('KOReader 程序已更改，请重新选择。'));
+    if (fromSettings || answer.response === 2) {
+      const sealed = await credentials.seal(JSON.stringify(identity));
+      if (!active()) return null;
+      await atomicJson(launcherConfig(), { sealed });
+    }
+    return identity.file;
+  }
   async function folder() {
     try { return JSON.parse(await readFile(config(), 'utf8')).folder || ''; }
     catch (error) { if (error.code !== 'ENOENT') throw error; return ''; }
@@ -35,10 +78,16 @@ export function registerKOReader({ ipcMain, dialog, window, valid, current, data
     const service = current();
     const active = () => current() === service && valid(event);
     if (action === 'folder') return folder();
+    if (action === 'program') return process.platform === 'darwin' ? null : launcher();
     if (pending) throw new Error(tr('KOReader 正在处理书籍，请稍后再试。'));
     const { promise, resolve } = Promise.withResolvers();
     pending = promise;
     try {
+      if (action === 'choose-program' && process.platform !== 'darwin') return await chooseProgram(active, true);
+      if (action === 'forget-program' && process.platform !== 'darwin') {
+        await rm(launcherConfig(), { force: true });
+        return true;
+      }
       if (action === 'choose' || action === 'send') {
         if (action === 'send' && (!Array.isArray(ids) || !ids.length || ids.length > 50)) {
           throw new Error(tr('每批请选择 1 至 50 本书。'));
@@ -122,13 +171,10 @@ export function registerKOReader({ ipcMain, dialog, window, valid, current, data
       if (action === 'open') {
         let command = '/usr/bin/open', args = ['-a', 'KOReader', book.file];
         if (process.platform !== 'darwin') {
-          const selection = await dialog.showOpenDialog(window(), {
-            title: tr('选择已安装的 KOReader 启动程序'), properties: ['openFile'],
-            filters: process.platform === 'win32' ? [{ name: 'KOReader', extensions: ['exe'] }] : [],
-          });
-          if (selection.canceled || !active()) return null;
-          command = selection.filePaths[0];
-          if (!/^koreader(?:\.exe|\.AppImage)?$/i.test(path.basename(command))) throw new Error(tr('请选择 KOReader 程序。'));
+          command = await launcher();
+          if (!active()) return null;
+          if (!command) command = await chooseProgram(active, false);
+          if (!command || !active()) return null;
           args = [book.file];
         }
         const child = spawn(command, args, { detached: true, stdio: 'ignore', shell: false });

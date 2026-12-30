@@ -1,4 +1,4 @@
-"""Build the self-contained Windows PDF and OCR runtime for Electron Forge."""
+"""Build the self-contained desktop PDF and OCR runtime for Electron Forge."""
 
 import hashlib
 from importlib import metadata
@@ -15,7 +15,7 @@ ROOT = SCRIPTS.parent / ".local" / "pdf-runtime"
 REQUIREMENTS = SCRIPTS / "pdf-runtime-requirements.txt"
 WORKER = SCRIPTS / "pdf-ocr-worker.py"
 DIST = ROOT / "dist"
-EXE = DIST / "pdf-ocr" / "pdf-ocr.exe"
+EXE = DIST / "pdf-ocr" / ("pdf-ocr" if sys.platform == "darwin" else "pdf-ocr.exe")
 PYTHON_KEY = hashlib.sha256(f"{sys.base_prefix}\n{sys.version}".encode()).hexdigest()[:16]
 
 
@@ -40,6 +40,8 @@ def copy_licenses():
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(source, target)
     base = Path(sys.base_prefix)
+    if sys.platform == "darwin" and not (base / "LICENSE.txt").is_file():
+        base = base / "lib" / "python3.11"
     license_file = next((file for file in (base / "LICENSE.txt", base / "LICENSE_PYTHON.txt") if file.is_file()), None)
     if license_file is None:
         raise RuntimeError("Could not locate the build interpreter's Python license.")
@@ -62,8 +64,8 @@ def freeze():
 
 
 def main():
-    if sys.platform != "win32" or struct.calcsize("P") != 8 or sys.version_info[:2] != (3, 11):
-        raise SystemExit("The Windows PDF runtime requires 64-bit Python 3.11 on the build host.")
+    if sys.platform not in ("win32", "darwin") or struct.calcsize("P") != 8 or sys.version_info[:2] != (3, 11):
+        raise SystemExit("The desktop PDF runtime requires 64-bit Python 3.11 on the build host.")
     if sys.argv[1:] == ["--freeze"]:
         freeze()
         return
@@ -78,7 +80,7 @@ def main():
         return
     stamp.unlink(missing_ok=True)
     venv = ROOT / "venvs" / PYTHON_KEY
-    python = venv / "Scripts" / "python.exe"
+    python = venv / "bin" / "python" if sys.platform == "darwin" else venv / "Scripts" / "python.exe"
     if not python.is_file():
         run(sys.executable, "-m", "venv", venv)
     run(python, "-m", "pip", "install", "--disable-pip-version-check", "-r", REQUIREMENTS)

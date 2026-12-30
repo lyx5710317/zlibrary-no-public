@@ -120,6 +120,7 @@ try {
   await page.locator('#toast').getByText(/上传完成/).waitFor();
   assert.deepEqual(files.get(name), files.get('子目录/' + name));
   await page.locator('.library-cover-open').first().click();
+  await page.locator('#library-book-dialog .library-more > summary').click();
   await page.locator('#library-book-dialog [data-library-action="webdav"]').click();
   await page.locator('#library-book-notice').getByText(/已有相同文件/).waitFor();
   await page.locator('#library-book-dialog').getByRole('button', { name: '关闭' }).click();

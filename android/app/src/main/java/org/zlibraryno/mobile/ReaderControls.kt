@@ -8,7 +8,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -19,6 +18,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogWindowProvider
@@ -72,16 +72,38 @@ internal fun ReaderSheet(panel: ReaderPanel, dismiss: () -> Unit, content: @Comp
     }
 }
 
+internal fun readerOptionColumns(width: Float, textSize: Float, labels: List<String>): Int {
+    val minimum = maxOf(48f, textSize * labels.maxOf { it.length } + 12f)
+    val fit = ((width + 6) / (minimum + 6)).toInt().coerceIn(1, labels.size)
+    // Split five themes 3 + 2, instead of leaving one on its own.
+    val rows = (labels.size + fit - 1) / fit
+    return (labels.size + rows - 1) / rows
+}
+
+internal fun compactReaderTools(width: Float, paged: Boolean, textSize: Float): Boolean {
+    val arrows = if (paged) 96f else 0f
+    return width - arrows < 4 * maxOf(60f, textSize * 2 + 20)
+}
+
 @Composable
 private fun Options(labels: List<String>, selected: Int, change: (Int) -> Unit) {
-    Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-        labels.forEachIndexed { i, label ->
-            val isSelected = i == selected
-            Box(Modifier.weight(1f).heightIn(min = 48.dp)
-                .background(if (isSelected) palette.primary else palette.surfaceContainer, RoundedCornerShape(10.dp))
-                .selectable(isSelected, role = Role.RadioButton, onClick = { change(i) }),
-                contentAlignment = Alignment.Center) {
-                Text(label, color = if (isSelected) palette.onPrimary else palette.onSurface, fontSize = 13.sp)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val textSize = with(LocalDensity.current) { 13.sp.toDp().value }
+        val columns = readerOptionColumns(maxWidth.value, textSize, labels)
+        Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            labels.chunked(columns).forEachIndexed { row, items ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items.forEachIndexed { col, label ->
+                        val i = row * columns + col
+                        val active = i == selected
+                        Box(Modifier.weight(1f).heightIn(min = 48.dp)
+                            .background(if (active) palette.primary else palette.surfaceContainer, RoundedCornerShape(10.dp))
+                            .selectable(active, role = Role.RadioButton, onClick = { change(i) }),
+                            contentAlignment = Alignment.Center) {
+                            Text(label, color = if (active) palette.onPrimary else palette.onSurface, fontSize = 13.sp)
+                        }
+                    }
+                }
             }
         }
     }
@@ -102,8 +124,7 @@ private fun Stepper(label: String, value: Int, limits: IntRange, step: Int, chan
 }
 
 @Composable
-internal fun TypographyControls(style: ReaderStyle, model: LibraryModel, change: (ReaderStyle) -> Unit) {
-    val appPaper = model.paper
+internal fun TypographyControls(style: ReaderStyle, appPaper: Boolean, change: (ReaderStyle) -> Unit) {
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 14.dp)) {
         Options(ReaderTheme.entries.map { it.label }, style.theme.ordinal) {
             change(style.copy(theme = ReaderTheme.entries[it]))
@@ -119,21 +140,14 @@ internal fun TypographyControls(style: ReaderStyle, model: LibraryModel, change:
         Stepper("段距", style.gap, 0..24, 2) { change(style.copy(gap = it)) }
         Stepper("页边距", style.margin, 8..40, 2) { change(style.copy(margin = it)) }
         if (style.paged(appPaper)) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                .toggleable(style.widePages, role = Role.Switch, onValueChange = { change(style.copy(widePages = it)) }),
-                verticalAlignment = Alignment.CenterVertically) {
-                Text("宽屏时自动双页", Modifier.weight(1f))
-                Switch(style.widePages, null)
-            }
-        }
-        if (style.paper(appPaper)) {
-            HorizontalDivider()
-            InkSettings(model)
+            SettingSwitch("宽屏时自动双页", style.widePages, { change(style.copy(widePages = it)) })
         }
         HorizontalDivider()
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("阅读设置自动保存", Modifier.weight(1f), fontSize = 12.sp, color = palette.onSurfaceVariant)
-            TextButton({ change(ReaderStyle()) }) { Text("恢复默认") }
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
+                Text("排版自动保存", fontSize = 13.sp, color = palette.onSurfaceVariant)
+            }
+            TextButton({ change(ReaderStyle()) }) { Text("恢复默认排版") }
         }
     }
 }

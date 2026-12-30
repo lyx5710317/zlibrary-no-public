@@ -9,7 +9,7 @@ const macIcons = [
   ['ic11', 32], ['ic12', 64], ['ic13', 256], ['ic14', 512],
 ];
 
-function shrink(source, size) {
+export function shrink(source, size) {
   if (source.width === size) return source;
 
   const result = new PNG({ width: size, height: size });

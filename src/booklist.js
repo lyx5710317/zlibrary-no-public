@@ -1,3 +1,24 @@
+import { parseBooklist } from './utils.js';
+
+// Keep plain drafts intact. Mixed CSV column orders require one shared header.
+export function appendBooklist(draft, incoming) {
+  const rows = new Map();
+  for (const entry of [...parseBooklist(draft), ...parseBooklist(incoming)]) {
+    const key = entry.query.toLowerCase();
+    if (!rows.has(key)) rows.set(key, [entry.title, entry.author, entry.isbn]);
+  }
+  const joined = draft.trimEnd() + '\n' + incoming.trim();
+  const values = [...rows.values()];
+  try {
+    const actual = parseBooklist(joined).map(entry => [entry.title, entry.author, entry.isbn]);
+    if (JSON.stringify(actual) === JSON.stringify(values)) return joined;
+  } catch { /* A second header may count as an extra entry in a full list. */ }
+  const csv = values.map(row => row.map(value => '"' + value.replaceAll('"', '""') + '"').join(','));
+  const text = ['title,author,isbn', ...csv].join('\n');
+  parseBooklist(text);
+  return text;
+}
+
 export function validateBooklistUrl(value, base) {
   const url = new URL(value);
   if (url.origin !== new URL(base).origin || url.username || url.password || !/^\/booklist\/\d+\/[\w-]+(?:\/|$)/.test(url.pathname)) throw new Error('请粘贴当前站点的完整书单链接，例如 /booklist/3803973/ddd1f7/ai8.html');

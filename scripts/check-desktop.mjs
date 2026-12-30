@@ -114,8 +114,13 @@ try {
   const toolCatalog = page.locator('#mcp-tool-catalog');
   const toolCount = page.locator('#mcp-tool-count');
   const toolRow = name => toolCatalog.locator(`[data-mcp-tool="${name}"]`);
-  await toolCount.filter({ hasText: /10\s*\/\s*22/ }).waitFor();
-  assert.equal(await toolCatalog.locator('[data-mcp-tool]').count(), 22);
+  await toolCount.filter({ hasText: /10\s*\/\s*21/ }).waitFor();
+  assert.equal(await clients.isVisible(), false);
+  assert.equal(await page.locator('#mcp-client-choice').isVisible(), true);
+  await page.locator('#mcp-permission-details > summary').click();
+  await page.locator('#mcp-all-clients > summary').click();
+  await toolCatalog.locator('summary').click();
+  assert.equal(await toolCatalog.locator('[data-mcp-tool]').count(), 21);
   for (const name of ['查询与读取', '转换与整理', '联网与交接']) {
     assert.equal(await page.getByRole('group', { name, exact: true }).count(), 1);
   }
@@ -213,24 +218,24 @@ try {
   const agentRow = page.locator(`[data-conversion-job="${agentTask}"]`);
   await agentRow.waitFor();
   await page.waitForFunction(id => document.activeElement.dataset.conversionJob === id, agentTask);
-  await page.locator('#conversion-dialog').getByRole('button', { name: '返回', exact: true }).click();
+  await page.locator('.nav[data-view="ai"]').click();
   await page.unroute('**/api/conversions?job=*');
   await page.locator('#mcp-permissions input[name="conversionWrite"]').check();
-  assert.match(await toolCount.textContent(), /10\s*\/\s*22/);
+  assert.match(await toolCount.textContent(), /10\s*\/\s*21/);
   await page.locator('#mcp-save-permissions').click();
   await page.locator('#mcp-status').filter({ hasText: '已保存 Agent 权限' }).waitFor();
   assert.equal(mcpSnapshot.permissions.conversionWrite, true);
-  assert.equal(mcpSnapshot.permissions.previewText, false);
-  await toolCount.filter({ hasText: /15\s*\/\s*22/ }).waitFor();
+  assert.equal(mcpSnapshot.permissions.previewText, undefined);
+  await toolCount.filter({ hasText: /14\s*\/\s*21/ }).waitFor();
   await toolRow('submit_conversion').getByText('已授权', { exact: true }).waitFor();
   await sampleType.selectOption('workflow');
-  assert.match(await sample.inputValue(), /等我确认后再转全书/);
+  assert.match(await sample.inputValue(), /确认版本后转为 EPUB/);
   for (const permission of ['sourceSearch', 'downloadWrite', 'handoffWrite']) {
     await page.locator(`#mcp-permissions input[name="${permission}"]`).check();
   }
   await page.locator('#mcp-save-permissions').click();
   await page.waitForFunction(() => !document.querySelector('#mcp-sample-type [value="delivery-workflow"]').disabled);
-  await toolCount.filter({ hasText: /19\s*\/\s*22/ }).waitFor();
+  await toolCount.filter({ hasText: /18\s*\/\s*21/ }).waitFor();
   await sampleType.selectOption('delivery-workflow');
   assert.match(await sample.inputValue(), /等我选定后再下载并发送到 CalibreNo/);
 
@@ -339,7 +344,7 @@ try {
     assert.equal(chrome.headingRegion, 'drag');
     assert.equal(chrome.buttonRegion, 'no-drag');
     await page.locator('#open-conversions').click();
-    await page.locator('#conversion-dialog').getByRole('button', { name: '返回', exact: true }).click();
+    await page.locator('.nav[data-view="library"]').click();
     await application.evaluate(({ BrowserWindow }, bounds) => {
       BrowserWindow.getAllWindows()[0].setBounds(bounds);
     }, windowBounds);

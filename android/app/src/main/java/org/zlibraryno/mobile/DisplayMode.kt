@@ -13,6 +13,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -52,14 +56,27 @@ internal data class InkControls(val volume: Boolean = false, val arrows: Boolean
 }
 
 @Composable
-internal fun InkSettings(model: LibraryModel) {
+internal fun SettingSwitch(label: String, checked: Boolean, change: (Boolean) -> Unit,
+                           enabled: Boolean = true, summary: String? = null) {
+    val container = if (summary == null) Modifier else Modifier.clip(panelShape).background(palette.surface)
+    val padding = if (summary == null) 0.dp else 16.dp
+    Row(container.fillMaxWidth().heightIn(min = 48.dp)
+        .toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = change).padding(padding),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.weight(1f)) {
+            Text(label, color = if (enabled) palette.onSurface else palette.onSurface.copy(alpha = .5f),
+                fontWeight = if (summary == null) FontWeight.Normal else FontWeight.SemiBold)
+            if (summary != null) Muted(summary)
+        }
+        Switch(checked, onCheckedChange = null, enabled = enabled)
+    }
+}
+
+@Composable
+private fun InkSettings(model: LibraryModel) {
     val controls = model.inkControls
     @Composable fun option(label: String, checked: Boolean, change: (Boolean) -> InkControls) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, role = Role.Switch,
-            onValueChange = { model.changeInkControls(change(it)) }), verticalAlignment = Alignment.CenterVertically) {
-            Text(label, Modifier.weight(1f))
-            Switch(checked, null)
-        }
+        SettingSwitch(label, checked, { model.changeInkControls(change(it)) })
     }
     option("音量键翻页", controls.volume) { controls.copy(volume = it) }
     option("方向键翻页", controls.arrows) { controls.copy(arrows = it) }
@@ -128,5 +145,5 @@ internal fun DisplaySettings(model: LibraryModel) {
 @Composable
 internal fun LoadingLine(label: String? = null) {
     if (!LocalPaper.current) LinearProgressIndicator(Modifier.fillMaxWidth())
-    else if (label != null) Muted(label)
+    else if (label != null) Muted(label, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 }

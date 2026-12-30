@@ -21,6 +21,7 @@ export function installSyncPlan({ el, api, perform, render, notice, text, size, 
       if (input.type === 'checkbox') input.checked = value[input.name];
       else input.value = value[input.name];
     }
+    form.dispatchEvent(new CustomEvent('draft:saved', { bubbles: true }));
   }
 
   function hidePlan() {

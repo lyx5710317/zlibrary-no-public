@@ -7,8 +7,8 @@ import { pipeline } from 'node:stream/promises';
 import { writeKindleEpub } from './kindle-epub.js';
 import { validateEpubForAzw3 } from './epub-layout.js';
 
-export const kindleUnavailable = '缺少内置 MOBI／AZW3 转换组件，请检查 Windows 安装。';
-export const kindleWriterUnavailable = '缺少内置 EPUB 转 AZW3 组件，请检查 Windows 安装。';
+export const kindleUnavailable = '缺少内置 MOBI／AZW3 转换组件，请在设置的诊断页检查转换组件。';
+export const kindleWriterUnavailable = '缺少内置 MOBI／AZW3 生成组件，请在设置的诊断页检查转换组件。';
 const inputTooLarge = 'MOBI／AZW3 原件超过 256 MB，无法转换。';
 const epubTooLarge = 'EPUB 原件超过 256 MB，无法转换为 AZW3。';
 const unsupported = '无法读取 MOBI／AZW3 原件，请确认文件完整且格式受支持。';
@@ -20,7 +20,7 @@ const maxInput = 256 * 1024 * 1024;
 export async function kindleWorkerAvailable(workerPath) {
   if (!workerPath || !path.isAbsolute(workerPath)) return false;
   const file = await stat(workerPath).catch(() => null);
-  return Boolean(file?.isFile() && file.size);
+  return Boolean(file?.isFile() && file.size && (process.platform === 'win32' || (file.mode & 0o111)));
 }
 
 async function kindleHeader(input, azw3Output = false) {
@@ -59,7 +59,7 @@ function runWorker(executable, cwd, signal, writer = false) {
   signal?.throwIfAborted();
   return new Promise((resolve, reject) => {
     // Relative names keep both workers inside the isolated job directory and support narrow-path libmobi builds.
-    const args = writer ? ['book.epub', '-o', 'book.azw3'] : ['-e', 'book.mobi'];
+    const args = writer ? ['book.epub', '-o', writer] : ['-e', 'book.mobi'];
     const child = spawn(executable, args, { cwd, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     let log = '';
     let processError, timedOut = false;
@@ -93,7 +93,7 @@ function runWorker(executable, cwd, signal, writer = false) {
   });
 }
 
-export async function convertEpubToAzw3({ input, output, workerPath, signal }) {
+export async function convertEpubToAzw3({ input, output, workerPath, signal, format = 'AZW3' }) {
   signal?.throwIfAborted();
   if (!await kindleWorkerAvailable(workerPath)) throw new Error(kindleWriterUnavailable);
   let work;
@@ -104,14 +104,15 @@ export async function convertEpubToAzw3({ input, output, workerPath, signal }) {
     if (!source.isFile() || !source.size) throw new Error(noAzw3);
     work = await mkdtemp(path.join(tmpdir(), 'zlib-azw3-'));
     const staged = path.join(work, 'book.epub');
-    const result = path.join(work, 'book.azw3');
+    const filename = format === 'MOBI' ? 'book.mobi' : 'book.azw3';
+    const result = path.join(work, filename);
     await pipeline(createReadStream(input, { start: 0, end: maxInput }), createWriteStream(staged, { flags: 'wx' }), { signal });
     if ((await stat(staged)).size > maxInput) throw new Error(epubTooLarge);
     await validateEpubForAzw3(staged, signal);
-    const outcome = await runWorker(workerPath, work, signal, true);
+    const outcome = await runWorker(workerPath, work, signal, filename);
     const file = await lstat(result);
     if (!file.isFile()) throw new Error(noAzw3);
-    await kindleHeader(result, true);
+    await kindleHeader(result, format !== 'MOBI');
     signal?.throwIfAborted();
     const destination = await open(output, 'wx');
     created = true;
@@ -121,11 +122,12 @@ export async function convertEpubToAzw3({ input, output, workerPath, signal }) {
     signal?.throwIfAborted();
     return outcome;
   } catch (error) {
+    if (format === 'MOBI' && error.message !== kindleWriterUnavailable) error.message = error.message.replaceAll('AZW3', 'MOBI');
     if (created) await unlink(output).catch(() => {});
     signal?.throwIfAborted();
     if (error.code === 'EEXIST') throw new Error('输出文件已存在，请选择新的位置。', { cause: error });
     if (/^(?:EPUB\s+)?[\p{Script=Han}]/u.test(error.message)) throw error;
-    throw new Error(noAzw3, { cause: error });
+    throw new Error(noAzw3.replace('AZW3', format), { cause: error });
   } finally {
     if (work) await rm(work, { force: true, recursive: true, maxRetries: 4, retryDelay: 100 }).catch(() => {});
   }

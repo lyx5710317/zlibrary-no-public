@@ -8,9 +8,10 @@ import { promisify } from 'node:util';
 import yauzl from 'yauzl';
 
 const version = '0.5.2';
-const name = `epub3-kindle-v${version}-windows-x64.zip`;
-const digest = 'dcd1dfbe8cec93932ec982b8266c54b9da61f586bd15fd6b1c7c8ccf32b31d86';
-const bytes = 1_020_301;
+const mac = process.platform === 'darwin';
+const name = mac ? 'epub3-kindle-v0.5.2-macos-arm64.tar.gz' : `epub3-kindle-v${version}-windows-x64.zip`;
+const digest = mac ? '34c2460cf59569ecfd1a2f9816d8d7b7af907246ee8397ab1d535214dc93be60' : 'dcd1dfbe8cec93932ec982b8266c54b9da61f586bd15fd6b1c7c8ccf32b31d86';
+const bytes = mac ? 1_093_528 : 1_020_301;
 const root = fileURLToPath(new URL('../.local/epub3-kindle-runtime/', import.meta.url));
 const output = path.join(root, 'dist', 'epub3-kindle');
 const archiveFile = path.join(root, name);
@@ -40,7 +41,7 @@ async function downloadArchive() {
 }
 
 async function build() {
-  if (process.platform !== 'win32' || process.arch !== 'x64') throw new Error('The Epub3-Kindle runtime requires Windows x64.');
+  if (mac ? process.arch !== 'arm64' : process.platform !== 'win32' || process.arch !== 'x64') throw new Error('The Epub3-Kindle runtime requires Windows x64.');
   const cached = await readFile(archiveFile).catch(error => {
     if (error.code !== 'ENOENT') throw error;
   });
@@ -48,6 +49,14 @@ async function build() {
   if (!verified(archive)) throw new Error('Epub3-Kindle archive failed SHA-256 verification.');
   await mkdir(output, { recursive: true });
   if (archive !== cached) await writeFile(archiveFile, archive);
+  if (mac) {
+    await promisify(execFile)('tar', ['-xf', archiveFile, '-C', output, 'epub3-kindle', 'LICENSE', 'THIRDPARTY_LICENSES.md']);
+    await copyFile(path.join(output, 'LICENSE'), path.join(output, 'LICENSE-epub3-kindle.txt'));
+  } else await extractWindows(archive);
+  await check();
+}
+
+async function extractWindows(archive) {
   const zip = await yauzl.fromBufferPromise(archive, { autoClose: false, strictFileNames: true });
   const written = new Set();
   try {
@@ -64,8 +73,11 @@ async function build() {
     zip.close();
   }
   if (written.size !== runtimeFiles.size) throw new Error('Epub3-Kindle executable or bundled license is missing.');
+}
+
+async function check() {
   await copyFile(new URL('./epub3-kindle-dependency-licenses.txt', import.meta.url), path.join(output, 'RUST-DEPENDENCY-LICENSES.txt'));
-  const { stdout } = await promisify(execFile)(path.join(output, 'epub3-kindle.exe'), ['--version'], {
+  const { stdout } = await promisify(execFile)(path.join(output, mac ? 'epub3-kindle' : 'epub3-kindle.exe'), ['--version'], {
     windowsHide: true, timeout: 10_000,
   });
   if (!stdout.includes(version)) throw new Error('Unexpected Epub3-Kindle executable version.');

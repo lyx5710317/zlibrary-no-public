@@ -14,7 +14,7 @@ import { runMcpStdio, validMcpArguments } from '../src/mcp-stdio.js';
 
 const entry = fileURLToPath(new URL('../src/mcp-stdio.js', import.meta.url));
 const deliveryReaders = ['list_download_jobs', 'get_download_job', 'list_calibreno_handoffs', 'get_calibreno_handoff'];
-const tools = ['get_app_capabilities', 'search_library', 'get_library_book', 'preview_conversion', 'submit_conversion', 'get_conversion_job', 'list_conversion_jobs', 'cancel_conversion',
+const tools = ['get_app_capabilities', 'search_library', 'get_library_book', 'submit_conversion', 'get_conversion_job', 'list_conversion_jobs', 'cancel_conversion',
   'get_pdf_workspace', 'rerun_pdf_pages', 'rebuild_pdf_epub', ...deliveryReaders];
 const readTools = ['get_app_capabilities', 'search_library', 'get_library_book', 'get_conversion_job', 'list_conversion_jobs', 'get_pdf_workspace', ...deliveryReaders];
 
@@ -111,9 +111,8 @@ test('MCP CLI discovers and forwards tools through the current desktop registrat
   const cases = [
     ['search_library', { query: '繁體と日本語', format: 'PDF', page: 1 }],
     ['get_library_book', { libraryId, page: 1 }],
-    ['preview_conversion', { libraryId, pages: '20-24', language: 'ja', layout: 'vertical-rtl' }],
-    ['submit_conversion', { previewJobId: jobId }],
-    ['get_conversion_job', { id: jobId, previewText: true }],
+    ['submit_conversion', { libraryId, format: 'EPUB', language: 'ja', layout: 'vertical-rtl' }],
+    ['get_conversion_job', { id: jobId }],
     ['cancel_conversion', { id: jobId }],
   ];
   for (const [index, [name, args]] of cases.entries()) {
@@ -279,4 +278,6 @@ test('MCP rejects a foreign or redirected endpoint and limits desktop results wi
   mode = 'error';
   assert.ok(!JSON.stringify(await query()).includes(token));
   assert.equal(validMcpArguments('submit_conversion', { previewJobId: randomUUID(), ocr: true }), false);
+  assert.equal(validMcpArguments('submit_conversion', { previewJobId: randomUUID(), format: 'MOBI' }), false);
+  assert.equal(validMcpArguments('submit_conversion', { previewJobId: randomUUID(), format: 'PDF' }), false);
 });

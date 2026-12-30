@@ -2,6 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { browserMode, downloadConcurrency, downloadDirectoryPath, parseBooklist, filtersFrom, buildSearchUrl, safeFilename, siteUrl, validateBook } from '../src/utils.js';
+import { appendBooklist } from '../src/booklist.js';
+
+test('append plain lists and mixed CSV headers without introducing header rows or losing metadata', () => {
+  assert.equal(appendBooklist('Book 1', 'Book 2'), 'Book 1\nBook 2');
+  const text = appendBooklist('Book 1', '作者,书名,ISBN\nA,"Bill, ""B""",978-123');
+  assert.deepEqual(parseBooklist(text).map(({ title, author, isbn }) => [title, author, isbn]),
+    [['Book 1', '', ''], ['Bill, "B"', 'A', '978123']]);
+  const full = Array.from({ length: 200 }, (_, i) => 'Book ' + i).join('\n');
+  assert.equal(parseBooklist(appendBooklist(full, 'title\nBook 1')).length, 200);
+  assert.throws(() => appendBooklist(full, 'Book 201'), /200/);
+});
 
 test('TXT handles BOM, CRLF, empty lines, and duplicate titles', () => {
   const books = parseBooklist('\uFEFF红楼梦\r\n\r\n西游记\r\n红楼梦');

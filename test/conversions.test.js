@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { setTimeout } from 'node:timers/promises';
+import { bookFormats, bookRoute, conversionTargets } from '../src/conversion-routes.js';
 import { createConversions } from '../src/conversions.js';
 import { writeEpub } from '../src/convert-ebook.js';
 import { createLocalLibrary } from '../src/local-library.js';
@@ -58,13 +59,47 @@ async function waitFor(service, id, status) {
   assert.fail(`Expected ${status}, got ${job?.status}: ${job?.error || ''}`);
 }
 
+test('six formats have ten direct and twenty bridged routes, with independent read and write gates', () => {
+  const routes = bookFormats.flatMap(from => bookFormats.map(to => bookRoute(from, to))).filter(Boolean);
+  assert.equal(routes.filter(route => route.length === 2).length, 10);
+  assert.equal(routes.filter(route => route.length === 3 && route[1] === 'EPUB').length, 20);
+  assert.equal(bookRoute('DOCX', 'EPUB'), null);
+  assert.deepEqual(conversionTargets({ available: false }), {});
+  const targets = conversionTargets({ pdfAvailable: true, epubAzw3Available: true });
+  assert.equal(targets.MOBI, undefined);
+  assert.ok(targets.PDF.includes('MOBI'));
+  assert.equal(targets.TXT.includes('PDF'), false);
+  assert.ok(targets.EPUB.includes('EPUB'));
+});
+
+test('a failed second step leaves no bridge, original edits or library version', async t => {
+  const { open, dataDir, libraryId, published, source, original } = await fixture(t);
+  source.format = 'TXT';
+  const file = path.join(dataDir, '原件.txt');
+  await rename(source.file, file);
+  source.file = file;
+  let reached = false;
+  const service = open({ epubPdfRenderer: async ({ input }) => {
+    assert.equal(path.basename(input), 'bridge.epub');
+    assert.equal((await readFile(input)).subarray(0, 2).toString(), 'PK');
+    reached = true;
+    throw new Error('排版失败');
+  } });
+  const { job } = await service.start({ libraryId, requestId: randomUUID(), format: 'PDF' });
+  await waitFor(service, job.id, 'failed');
+  assert.equal(reached, true);
+  assert.equal(published.size, 0);
+  assert.deepEqual(await readFile(source.file), original);
+  assert.deepEqual(await readdir(path.join(dataDir, 'converted-books')), []);
+});
+
 test('format capability discovery is independent of the conversion journal', async t => {
   const { open, dataDir } = await fixture(t);
   await writeFile(path.join(dataDir, 'conversions.json'), 'incomplete');
   const service = open();
 
   const { conversion } = await callMcpTool({ name: 'get_app_capabilities' }, { conversions: service });
-  assert.deepEqual(conversion.formats.TXT, ['EPUB']);
+  assert.deepEqual(conversion.formats.TXT, ['EPUB', 'FB2']);
   await assert.rejects(service.snapshot(), /转换任务记录无法读取/u);
 });
 
@@ -241,7 +276,7 @@ test('AZW3 output is independent from the Kindle reader and preserves job histor
   const { open, dataDir } = await fixture(t);
   const file = path.join(dataDir, '書店.epub');
   const kindleWriterPath = path.join(dataDir, 'writer.exe');
-  await writeFile(kindleWriterPath, 'test worker');
+  await writeFile(kindleWriterPath, 'test worker', { mode: 0o755 });
   await writeEpub(file, [{ text: '繁體中文與日本語。' }]);
   const canonicalFile = await realpath(file);
   const original = await readFile(file);
@@ -268,7 +303,7 @@ test('AZW3 output is independent from the Kindle reader and preserves job histor
   assert.equal(snapshot.kindleAvailable, false);
   const mcp = { conversions: service };
   const { conversion } = await callMcpTool({ name: 'get_app_capabilities' }, mcp);
-  assert.deepEqual(conversion.formats.EPUB, ['TXT', 'EPUB', 'AZW3']);
+  assert.deepEqual(conversion.formats.EPUB, ['TXT', 'EPUB', 'AZW3', 'MOBI', 'FB2']);
   assert.equal(conversion.formats.AZW3, undefined);
   const request = { libraryId, format: 'AZW3', requestId: randomUUID() };
   await assert.rejects(service.start({ ...request, outputLayout: 'horizontal' }), /不支持/);
@@ -471,7 +506,7 @@ test('only a native selection can queue an unindexed file and its path stays out
   const request = { format: 'EPUB', requestId: randomUUID() };
   await assert.rejects(service.start({ ...request, selectionId: randomUUID(), file }), /请重新选择本地文件/);
   const picked = await service.selectLocalFile(file);
-  assert.deepEqual(Object.keys(picked).sort(), ['format', 'selectionId', 'title']);
+  assert.deepEqual(Object.keys(picked).sort(), ['bytes', 'format', 'selectionId', 'title']);
   assert.equal(picked.format, 'TXT');
   request.selectionId = picked.selectionId;
   await assert.rejects(service.start({ ...request, format: 'TXT' }), /不支持所选的转换方式/);
@@ -486,17 +521,17 @@ test('only a native selection can queue an unindexed file and its path stays out
   assert.ok(!(await readFile(path.join(dataDir, 'conversions.json'), 'utf8')).includes(dataDir));
 });
 
-test('PDF preview accepts physical pages and mixed ranges in ascending order without duplicates', () => {
+test('PDF rerun accepts physical pages and mixed ranges in ascending order without duplicates', () => {
   assert.deepEqual(parsePdfPages('５、12–15, 14, ２'), [2, 5, 12, 13, 14, 15]);
   for (const pages of ['', '0', '2,', '4-2', '3001', '3-6-9']) assert.throws(() => parsePdfPages(pages), /页码/);
-  assert.throws(() => parsePdfPages('1-21'), /最多试转 20 页/);
+  assert.throws(() => parsePdfPages('1-21'), /最多重跑 20 页/);
 });
 
 test('restart recovers a published PDF preview and discards incomplete preview images without changing the library', async t => {
   const { open, dataDir, published } = await fixture(t);
   const jobs = Array.from({ length: 2 }, () => ({
     id: randomUUID(), requestId: randomUUID(), sourceLibraryId: randomUUID(), sourceTitle: '本地扫描',
-    local: true, sourceFormat: 'PDF', format: 'EPUB', status: 'running', pages: [5],
+    local: true, sourceFormat: 'PDF', format: 'EPUB', previewTarget: 'AZW3', status: 'running', pages: [5],
     fingerprint: '0'.repeat(64), createdAt: '2026-11-25', updatedAt: '2026-11-25',
   }));
   const [finished, unfinished] = jobs;
@@ -514,17 +549,84 @@ test('restart recovers a published PDF preview and discards incomplete preview i
 
   const service = open();
   const snapshot = await service.snapshot();
-  const preview = snapshot.jobs.find(job => job.id === finished.id);
-  assert.equal(preview.preview, true);
-  assert.equal(preview.status, 'completed');
-  assert.equal(preview.canConvertAll, false);
-  assert.equal(preview.resultLibraryId, undefined);
-  assert.equal(snapshot.jobs.find(job => job.id === unfinished.id).status, 'interrupted');
+  assert.equal(snapshot.jobs.length, 0);
+  assert.equal((await service.job(finished.id)).status, 'completed');
+  assert.equal((await service.job(unfinished.id)).status, 'interrupted');
   assert.deepEqual(await readdir(path.join(dataDir, 'converted-books')), [finished.id]);
   assert.equal(published.size, 0);
-  const image = `/api/conversions/previews/${finished.id}/5.jpg`;
-  assert.deepEqual(await service.previewResult(finished.id), { pages: [{ ...page, image }], canConvertAll: false });
-  assert.equal((await service.previewImage(finished.id, 5)).bytes, 4);
-  assert.equal(await service.previewImage(finished.id, 6), null);
-  await assert.rejects(service.start({ previewJobId: finished.id, format: 'EPUB', requestId: randomUUID() }), /重新选择本地文件/);
+  assert.equal(service.previewResult, undefined);
+  await assert.rejects(service.start({ previewJobId: finished.id, format: 'EPUB', requestId: randomUUID() }), /转换参数无效/);
+  await assert.rejects(service.start({ libraryId: randomUUID(), pages: '1', format: 'EPUB', requestId: randomUUID() }), /转换参数无效/);
 });
+
+test('saving to a selected folder is exclusive, verified, independent of the library and survives restart', async t => {
+  const { open, libraryId, source, dataDir, published, original } = await fixture(t, ({ output }) => writeFile(output, '转换结果'));
+  const service = open({ allowExports: true });
+  const folder = path.join(dataDir, '输出 位置');
+  await mkdir(folder);
+  const input = { requestId: randomUUID(), libraryId, format: 'TXT', addToLibrary: false };
+  await assert.rejects(service.start(input), /参数无效/);
+  await assert.rejects(service.start({ ...input, destinationId: randomUUID() }), /选择导出目录/);
+  const { selectionId: destinationId } = await service.selectExportDirectory(folder);
+  const name = source.title + ' - 转换.txt';
+  await writeFile(path.join(folder, name), '既有文件');
+  const { job } = await service.start({ ...input, destinationId });
+  const done = await waitFor(service, job.id, 'completed');
+  assert.equal(done.fileOnly, true);
+  assert.equal(done.resultLibraryId, undefined);
+  assert.equal(done.outputName, source.title + ' - 转换 (2).txt');
+  assert.equal(published.size, 0);
+  assert.equal(await readFile(path.join(folder, name), 'utf8'), '既有文件');
+  assert.deepEqual(await readFile(source.file), original);
+  assert.equal((await service.start({ ...input, destinationId })).job.id, job.id);
+  await assert.rejects(service.start({ ...input, destinationId, requestId: randomUUID() }), /选择导出目录/);
+  await service.close();
+  const again = open({ allowExports: true });
+  const saved = await again.resolveSavedBook(job.id);
+  assert.equal(await readFile(saved, 'utf8'), '转换结果');
+  await writeFile(saved, '已被替换');
+  assert.equal(await again.resolveSavedBook(job.id), null);
+});
+
+test('a plain conversion request cannot authorize recycling', async t => {
+  const { open, libraryId, source, published, original } = await fixture(t, ({ output }) => writeFile(output, '转换结果'));
+  const service = open();
+  const input = { requestId: randomUUID(), libraryId, format: 'TXT', recycle: true };
+  const { job } = await service.start(input);
+  await waitFor(service, job.id, 'completed');
+  assert.deepEqual(await readFile(source.file), original);
+  assert.equal(published.size, 1);
+  assert.equal((await service.job(job.id)).originalStatus, undefined);
+});
+
+for (const scenario of ['confirm', 'decline', 'failed', 'changed', 'invalid', 'unavailable']) {
+  test('original file guard for local files · ' + scenario, async t => {
+    const { open, dataDir } = await fixture(t);
+    const file = path.join(dataDir, '原书.txt');
+    await writeFile(file, '开篇正文');
+    let moved = 0;
+    const service = open({
+      library: { indexedFiles: () => [], derivedIdForJob: async () => null, addDerived: async () => randomUUID() },
+      convert: async ({ output }) => {
+        if (scenario === 'failed') throw new Error('写入失败');
+        if (scenario === 'changed') await writeFile(file, '替换内容，不能删除');
+        if (scenario === 'invalid') return writeFile(output, '无效的 EPUB');
+        await writeEpub(output, [{ text: '开篇正文' }]);
+      },
+    });
+    const { selectionId } = await service.selectLocalFile(file);
+    const input = { requestId: randomUUID(), selectionId, format: 'EPUB' };
+    const result = await service.startWithRecycle(input, () => scenario !== 'decline', async target => {
+      assert.equal(target, await realpath(file));
+      moved++;
+      return scenario !== 'unavailable';
+    });
+    if (scenario === 'decline') { assert.equal(result, null); return; }
+    for (let i = 0; service.isWorking() && i < 250; i++) await setTimeout(10);
+    const completed = await service.job(result.job.id);
+    assert.equal(moved, ['confirm', 'unavailable'].includes(scenario) ? 1 : 0, completed.error);
+    if (scenario === 'confirm') assert.equal(completed.originalStatus, 'recycled');
+    if (scenario === 'unavailable') assert.equal(completed.originalStatus, 'retained');
+    if (scenario === 'changed' || scenario === 'failed') assert.equal(completed.status, 'failed');
+  });
+}

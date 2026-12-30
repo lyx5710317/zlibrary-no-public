@@ -11,6 +11,8 @@ export const rendererAssets = {
   ].map(file => ['/' + file, [file, 'text/javascript; charset=utf-8']])),
   ...Object.fromEntries(rendererFontFiles.map(file => ['/' + file, [file, 'font/ttf']])),
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
+  '/preferences.css': ['preferences.css', 'text/css; charset=utf-8'],
+  '/workflows.css': ['workflows.css', 'text/css; charset=utf-8'],
   '/icons.svg': ['icons.svg', 'image/svg+xml'],
   '/icons-LICENSE.txt': ['icons-LICENSE.txt', 'text/plain; charset=utf-8'],
   '/favicon.svg': ['favicon.svg', 'image/svg+xml'],

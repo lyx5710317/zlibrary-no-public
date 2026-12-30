@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('desktopLibrary', {
   ...(process.platform === 'win32' ? {
@@ -32,6 +32,11 @@ contextBridge.exposeInMainWorld('desktopLibrary', {
     if (typeof callback === 'function') ipcRenderer.on('desktop-library:import-progress', (_event, update) => callback(update));
   },
   trashLibraryBooks: ids => ipcRenderer.invoke('desktop-library:trash-books', ids),
+  dropConversionFile: file => ipcRenderer.invoke('desktop-library:drop-conversion-file', webUtils.getPathForFile(file)),
+  convertAndRecycle: input => ipcRenderer.invoke('desktop-library:convert-recycle', input),
+  retryConversionSource: id => ipcRenderer.invoke('desktop-library:retry-conversion', id),
+  openConvertedFile: (id, reveal = false) => ipcRenderer.invoke('desktop-library:open-conversion', id, reveal),
+  saveConversionCopy: id => ipcRenderer.invoke('desktop-library:save-conversion-copy', id),
   chooseConversionFile: () => ipcRenderer.invoke('desktop-library:choose-conversion-file'),
   chooseExportDirectory: () => ipcRenderer.invoke('desktop-library:choose-export-directory'),
   exportMcpLog: filter => ipcRenderer.invoke('desktop-library:export-mcp-log', filter),

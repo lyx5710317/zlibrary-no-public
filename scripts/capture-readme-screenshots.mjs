@@ -30,7 +30,7 @@ const featureShots = [
   webdavShot,
   transferShot,
   { view: 'ai', filename: 'readme-local-model.png', category: '[data-ai-settings="model"]', ready: '#jupiter-model-download:enabled' },
-  { view: 'ai', filename: 'readme-mcp.png', category: '[data-ai-settings="mcp"]', ready: '#mcp-tool-groups table' },
+  { view: 'ai', filename: 'readme-mcp.png', category: '[data-ai-settings="mcp"]', ready: '#mcp-client-choice' },
 ];
 let shots = [loginShot, ...featureShots];
 if (process.argv.includes('--session-only')) shots = [loginShot];

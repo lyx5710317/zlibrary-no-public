@@ -102,6 +102,13 @@ try {
   assert.ok(await page.isHidden('#panel'));
   await wait('#launch');
   await tap('launch');
+  assert.ok(await page.locator('.mark').evaluate(img => img.src.startsWith('data:image/png;base64,') && img.naturalWidth > 0));
+  for (const [width, colorScheme, primary] of [[320, 'dark', 'rgb(146, 198, 225)'], [390, 'light', 'rgb(112, 169, 201)']]) {
+    await page.setViewportSize({ width, height: 760 });
+    await page.emulateMedia({ colorScheme });
+    assert.equal(await page.locator('#submit').evaluate(button => getComputedStyle(button).backgroundColor), primary);
+    assert.ok(await page.locator('#panel').evaluate(el => el.scrollWidth <= el.clientWidth));
+  }
   await tap('files');
   await tap('sample');
   await wait('#save[href]');
@@ -188,7 +195,10 @@ try {
     assert.deepEqual(await readFile(await download.path()), file);
   }
   await page.tap('.send-now');
-  await page.tap('.send-other');
+  await page.waitForFunction(() => window.sent.length === 1);
+  assert.match(await page.innerText('.send-state'), /接收应用确认/);
+  assert.equal(await page.innerText('.send-now'), '再分享一次');
+  await page.tap('.send-now');
   await page.waitForFunction(() => window.sent.length === 2);
   const sent = await page.evaluate(() => window.sent);
   assert.equal(sent.length, 2);

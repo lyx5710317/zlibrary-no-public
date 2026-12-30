@@ -1,0 +1,27 @@
+/* The model switch sits on the same title rule as the other AI sections. */
+#ai-model-pane .jupiter-model-heading {
+  display: block;
+  position: relative;
+  padding: 0;
+  border: 0;
+}
+#ai-local-model-title { padding-inline-end: 56px; }
+#jupiter-model-enabled { position: absolute; inset: 0 0 auto auto; }
+#mcp-popover-scope {
+  margin: 0 14px 10px;
+  color: var(--muted);
+  font-size: var(--ui-caption-size);
+  white-space: pre-line;
+}
+#mcp-permission-details > summary { align-items: baseline; flex-wrap: wrap; }
+#mcp-permission-summary, #mcp-tool-count { font-weight: 400; overflow-wrap: anywhere; }
+#mcp-permissions .setting-form-actions { margin: 0 0 8px; }
+#mcp-client-choice { flex: 1 1 150px; max-inline-size: 310px; }
+#mcp-setup:not([hidden]) { display: block; margin-block-start: 8px; }
+#mcp-setup > :not(summary) { margin-block-start: 8px; }
+#transfer-resume { flex-wrap: wrap; }
+#transfer-return-book { flex: 1 1 160px; overflow-wrap: anywhere; }
+.transfer-more[open] { flex-basis: 100%; }
+#transfer-settings input { min-inline-size: 0; inline-size: 100%; }
+#transfer-settings .transfer-fields label { min-inline-size: 0; }
+#kindle-advanced .setting-description { margin-block-start: 8px; }

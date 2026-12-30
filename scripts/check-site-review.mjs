@@ -22,7 +22,7 @@ try {
   const fixture=siteTrustFixture(trusted);
   const requests=[];
   let redirecting=false;
-  const entries=[[trusted,'verified'],[other,'verified'],['https://paused.example','paused'],['https://gone.example','revoked']];
+  const entries=[[trusted,'verified',{kind:'mirror',priority:'preferred'}],[other,'verified',{kind:'redirect'}],['https://paused.example','paused'],['https://gone.example','revoked']];
   service=await startLibrary({dataDir:root,defaultDirectory:path.join(root,'books'),
     siteTrustOptions:{...fixture,bootstrap:fixture.registry({entries}),
       fetchRegistry:async()=>new Response(fixture.registry({version:2,entries:[[trusted,'verified'],['https://added.example','verified']]})),
@@ -51,7 +51,8 @@ try {
   assert.ok(Math.abs(field.x - menu.x) < 1 && Math.abs(field.width - menu.width) < 1);
   assert.ok(Math.abs(menu.y - field.y - field.height - 5) < 1 || Math.abs(field.y - menu.y - menu.height - 5) < 1);
   assert.equal(await choices.count(),2);
-  assert.match(await choices.first().innerText(),/当前.*推荐/);
+  assert.match(await choices.first().innerText(),/镜像站.*当前.*推荐/);
+  assert.match(await choices.last().innerText(),/跳转入口/);
   await page.keyboard.press('Escape');
   assert.equal(await toggle.evaluate(e=>e===document.activeElement),true);
   assert.deepEqual(await positions(), initial);
@@ -138,8 +139,19 @@ try {
   });
   await Promise.all([dismiss,switchSite.click()]);
   assert.equal(await input.inputValue(),'https://added.example');
-  await Promise.all([page.waitForEvent('dialog').then(dialog=>dialog.accept()),switchSite.click()]);
+  // A local address check may return while the active site in /state is still stale.
+  let releaseState;
+  const stateGate=new Promise(resolve=>{releaseState=resolve;});
+  await page.route('**/api/state', async route=>{await Promise.race([stateGate,new Promise(resolve=>setTimeout(resolve,1500))]); await route.continue();});
+  try {
+    const checked=page.waitForResponse(res=>res.url().endsWith('/api/site/check') && res.request().postDataJSON()?.site===trusted);
+    await Promise.all([page.waitForEvent('dialog').then(dialog=>dialog.accept()),switchSite.click(),checked]);
+    await page.locator('#site-choice button:first-child[aria-pressed="true"]').waitFor({state:'attached'});
+  } finally {
+    releaseState();
+  }
   await page.waitForFunction(()=>document.querySelector('#site-choice button:first-child').innerText.includes('当前'));
+  await page.unroute('**/api/state');
   assert.equal(await input.inputValue(),trusted);
   assert.equal(await switchSite.isVisible(),false);
   redirecting=false;
@@ -210,18 +222,36 @@ try {
     await page.route('**/publish',route=>route.abort());
     await page.route('**/requests',route=>route.fulfill({json:{data:[{number:1,origin:'https://review.example'}]}}));
     await page.goto(link);
+    await page.route('**/detect',route=>route.fulfill({json:{data:{kind:'redirect',network:'HTTP 302 · 跳转至 https://other.example'}}}));
+    await page.locator('#add').click();
+    const manual=page.locator('article').last();
+    await manual.locator('input').first().fill('https://manual.example');
+    await manual.getByText('检测首页').click();
+    await manual.getByText(/建议类型为跳转入口/).waitFor();
+    assert.equal(await manual.locator('[aria-label="站点类型"]').inputValue(),'redirect');
+    await manual.locator('[aria-label="站点类型"]').selectOption('mirror');
+    await manual.locator('input[type=checkbox]').check();
+    await manual.locator('[aria-label="推荐顺序"]').selectOption('preferred');
+    assert.equal(await manual.locator('input[type=checkbox]').isChecked(),false);
+    assert.match(await manual.locator('.sample').textContent(),/镜像站.*推荐/);
+    await manual.getByText('检测首页').click();
+    await manual.locator('.drift').waitFor();
+    assert.equal(await manual.locator('[aria-label="站点类型"]').inputValue(),'mirror');
+    await manual.getByText('移除草稿').click();
     await page.getByText('加入待审草稿').click();
     const last=page.locator('article').last();
+    assert.equal(await last.getByText('检测首页').count(),0);
     assert.equal(await last.locator('input').first().inputValue(),'https://review.example');
     assert.match(await last.locator('input').nth(1).getAttribute('placeholder'),/选填/);
     await page.locator('#review').click();
-    await page.locator('#notice.error').waitFor();
-    assert.match(await page.locator('#notice').innerText(),/逐条人工复核/);
+    await page.locator('#review-status.error').waitFor();
+    assert.match(await page.locator('#review-status').innerText(),/逐条人工复核/);
     await last.locator('input[type=checkbox]').check();
     await last.locator('input').last().fill('private fixture');
     await page.locator('#review').click();
     await page.locator('dialog[open]').waitFor();
-    assert.match(await page.locator('#payload').textContent(),/维护者人工核验/);
+    assert.match(await page.locator('#changes').textContent(),/维护者人工核验/);
+    assert.equal(JSON.parse(await page.locator('#payload').textContent()).sites.at(-1).reviewMethod,'manual');
     assert.doesNotMatch(await page.locator('#payload').textContent(),/private fixture/);
     await page.locator('#cancel').click();
     await page.locator('#history').click();

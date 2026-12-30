@@ -1,5 +1,5 @@
 // Only the UI and public site address/expiry. Never cache book files, pairings or desktop state.
-const cacheName = 'zlibraryno-login-' + self.registration.scope + '-v10';
+const cacheName = 'zlibraryno-login-' + self.registration.scope + '-v11';
 const files = ['./index.html', './style.css', './app.js', './pickup.js', './manifest.json',
   './send.html', './send.css', './send.js', './delivery.js', './catalog.json',
   './icon-180.png', './icon-192.png', './icon-512.png'];

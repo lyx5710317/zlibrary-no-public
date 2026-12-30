@@ -1,4 +1,5 @@
 import { serviceText, tr, locale } from './i18n.js';
+import { hasConversionDraft, openConversion } from './conversion.js';
 import { installTextBooklist } from './text-booklist.js';
 import { queueStatusCount, queueControlState, batchStatus, queueResumeState, batchResumeLabel, queuedJobMessage } from './queue-view.js';
 
@@ -30,7 +31,7 @@ const state = {
   queueSelected: new Set(), batchSelected: new Set(), batchExpanded: new Set(),
   app: null,
 };
-Object.assign(state, { websiteId: null, websiteSelected: new Set(), websiteKnown: new Set(), websitePage: 1 });
+Object.assign(state, { websiteId: null, websiteSelected: new Set(), websiteSelectNew: true, websitePage: 1 });
 let websiteSignature = '', eventsConnected = false;
 let linkRevision = 0, linkStale = false;
 let queueRevision = 0, websiteRevision = 0, matchingRevision = 0;
@@ -82,6 +83,7 @@ function syncControls() {
   if (state.app) { setDisabled('#pause-queue', state.app.queue.paused && !queueStatusCount(state.app.queue, 'running') && !(state.app.queue.autoPause?.kind === 'quota' && !state.app.queue.autoPause.manual && state.app.queue.quotaRecovery?.enabled)); setDisabled('#resume-queue', queueResumeState(state.app.queue).disabled); }
   selection();
   websiteControls();
+  updateQueueClearButtons();
 }
 const aiSettingsView = $('#view-ai');
 const aiSettingsButtons = $$('#view-ai [data-ai-settings]');
@@ -92,15 +94,28 @@ function notifyAiSettings() {
   document.dispatchEvent(new CustomEvent('zlib:ai-settings-change', { detail: { section: active?.dataset.aiSettings ?? null } }));
 }
 
-let conversionOrigin = 'library';
 document.addEventListener('zlib:show-conversion', () => view('conversion'));
-document.addEventListener('zlib:exit-conversion', () => view(conversionOrigin));
+$('#conversion-reselect').addEventListener('click', () => view('library'));
 
 const viewScroll = new Map();
+const workspacePath = $('#workspace-path');
+function syncWorkspacePath() {
+  const active = $('.nav.active');
+  const name = active.dataset.view;
+  const group = ['settings', 'ai', 'conversion'].includes(name) ? $('#view-' + name) : null;
+  workspacePath.hidden = !group;
+  if (!group) return;
+  const section = group.querySelector('.settings-navigation button[aria-pressed="true"]');
+  workspacePath.querySelector('strong').textContent = active.textContent.trim();
+  workspacePath.querySelector('span').textContent = section?.textContent.trim() || '';
+}
+const pathChanges = new MutationObserver(syncWorkspacePath);
+for (const group of $$('.settings-navigation')) {
+  pathChanges.observe(group, { attributes: true, subtree: true, attributeFilter: ['aria-pressed'] });
+}
 
 function view(name) {
   const previous = $('.nav.active')?.dataset.view;
-  if (name === 'conversion' && previous !== name) conversionOrigin = previous || 'library';
   const aiWasVisible = !aiSettingsView.hidden;
   const searchWasVisible = !$('#view-search').hidden;
   if (searchWasVisible && name !== 'search') saveSearchTabView();
@@ -120,6 +135,7 @@ function view(name) {
   if (previous !== name && (name === 'conversion' || previous === 'conversion')) {
     document.dispatchEvent(new Event(name === 'conversion' ? 'zlib:conversion-enter' : 'zlib:conversion-leave'));
   }
+  syncWorkspacePath();
   if (name === 'queue' && state.app) renderQueue(state.app.queue);
   if (name === 'booklist' && state.app) {
     textBooklist.renderMatching(state.app.matching);
@@ -192,17 +208,13 @@ desktop?.onMenuCommand?.(async command => {
     $('[data-source="text"]').click();
     const text = $('#booklist-text');
     text.focus();
-    try {
-      const contents = await desktop.chooseBooklistText();
-      if (typeof contents === 'string') textBooklist.replaceBooklistText(contents);
-    } catch (error) { toast(serviceText(error.message), true); }
+    await textBooklist.importText(() => desktop.chooseBooklistText());
   }
   if (command === 'convert') {
     try {
       const file = await desktop.chooseConversionFile();
       if (!file) return;
       view('library');
-      const { openConversion } = await import('./conversion.js');
       openConversion(file);
     } catch (error) { toast(serviceText(error.message), true); }
   }
@@ -251,22 +263,30 @@ restoreLanguage();
 // Compare saved settings at reload time. Site and folder pickers change
 // values programmatically, so relying on input events alone loses drafts.
 const savedForms = new Map();
-function settingsSnapshot(form) {
+function settingsSnapshot(form, overrides) {
   return JSON.stringify(Array.from(form.querySelectorAll('input, select, textarea'),
-    field => field.type === 'checkbox' || field.type === 'radio' ? field.checked : field.value));
+    field => overrides?.get(field) ?? (field.type === 'checkbox' || field.type === 'radio' ? field.checked : field.value)));
 }
 function rememberSettings(form) {
   savedForms.set(form, settingsSnapshot(form));
 }
-let otherDraft = false;
-document.addEventListener('input', ({ target }) => {
-  if (!target.matches('textarea, input, select') || savedForms.has(target.form) ||
-      target.closest('#appearance-options, #language-options, #local-library-search')) return;
-  if (target.matches('[type=radio], [type=checkbox]') && !target.form) return;
-  otherDraft = true;
+// Each editor publishes its baseline after loading or successfully saving.
+// A temporary edit restored to that value must not block a language change.
+document.addEventListener('draft:saved', event => {
+  if (event.target instanceof HTMLFormElement) rememberSettings(event.target);
 });
 function hasDraft() {
-  return otherDraft || [...savedForms].some(([form, saved]) => settingsSnapshot(form) !== saved);
+  if (hasConversionDraft()) return true;
+  if ([...savedForms].some(([form, saved]) => settingsSnapshot(form) !== saved)) return true;
+  const website = state.app?.websiteBooklist;
+  if (textBooklist.hasDraft() || $('#website-booklist-url').value.trim() !== (website?.url || '')) return true;
+  if (website && state.websiteId === website.id && !state.websiteSelectNew &&
+      (website.running || state.websiteSelected.size !== website.books.length)) return true;
+  return searchTabs.some(tab => {
+    const request = tab.lastAttempt?.request;
+    return tab.selected.size || tab.draft.query.trim() !== (request?.query || '') ||
+      Object.entries(tab.draft.filters).some(([name, value]) => value !== (request?.filters[name] || ''));
+  });
 }
 languageOptions.addEventListener('change', async event => {
   const language = event.target.value;
@@ -294,6 +314,17 @@ filterToggle.onclick = () => {
   searchFilters.hidden = !searchFilters.hidden;
   filterToggle.setAttribute('aria-expanded', String(!searchFilters.hidden));
 };
+function updateSearchDraft() {
+  const tab = activeSearchTab();
+  const applied = tab.search || tab.lastAttempt?.request;
+  const changed = applied && [...searchFilters.querySelectorAll('[name]')]
+    .some(field => field.value !== (applied.filters[field.name] || ''));
+  const note = $('#search-draft-note');
+  const message = changed ? tr('筛选已更改，搜索后生效。')
+    : applied && searchQuery.value.trim() !== applied.query ? tr('关键词已更改，搜索后生效。') : '';
+  if (note.textContent !== message) note.textContent = message;
+  note.hidden = !message;
+}
 function summarizeFilters() {
   const summary = $('#filter-summary');
   const buttons = [...searchFilters.querySelectorAll('[name]')].filter(el => el.value).map(el => {
@@ -308,6 +339,7 @@ function summarizeFilters() {
   });
   summary.replaceChildren(...buttons);
   summary.hidden = !buttons.length;
+  updateSearchDraft();
 }
 searchFilters.addEventListener('input', event => {
   const applied = activeSearchTab().appliedFilters;
@@ -374,12 +406,14 @@ async function checkKnownEditions(books) {
   }
 }
 
-function workflowResultText(target, { added, reused = 0, skipped = 0 }) {
-  const duplicates = Math.max(0, skipped - reused);
+function workflowResultText(target, { added, reused = 0, skipped = 0, failedUrls = [] }) {
+  const duplicates = Math.max(0, skipped - reused - failedUrls.length);
   const addedMessage = target === 'search-ready'
     ? added && tr`已加入下载队列 · ${added} 本`
     : tr`已加入 ${added} 本`;
-  const message = [addedMessage, reused && tr`本地已有 ${reused} 本，已复用`, duplicates && tr`${duplicates} 本已有任务或记录`].filter(Boolean).join(' · ');
+  const message = [addedMessage, reused && tr`本地已有 ${reused} 本，已复用`, duplicates && tr`${duplicates} 本已有任务或记录`,
+    failedUrls.length && (target === 'text-ready' ? tr('未加入，保留勾选') : tr('未加入，请稍后重试')) +
+      ' ' + tr`${failedUrls.length} 本`].filter(Boolean).join(' · ');
   return added && state.app?.queue?.paused ? message + tr(' · 总队列已暂停') : message;
 }
 
@@ -515,7 +549,7 @@ function renderBooks() {
       <div class="cover">
         ${moreButton('《' + title + tr('》的更多操作'))}
         <input type="checkbox" class="cover-check" data-book-index="${index}" aria-label="选择 ${title}" ${selected ? 'checked' : ''}>
-        <div class="cover-book" aria-hidden="true"><strong>${title}</strong><small>暂无封面</small></div>
+        <div class="cover-book" aria-hidden="true"><strong>${title}</strong></div>
         <button class="book-cover-link" type="button" data-search-book-index="${index}" aria-label="查看《${title}》详情" title="${title}"></button>
       </div>
       <div class="book-content">
@@ -524,7 +558,7 @@ function renderBooks() {
         <div class="book-meta" title="${metadata}">${metadata}</div>
         <div class="book-bottom">
           <div class="book-badges"><span class="format-tag" data-format="${escapeHtml(format)}">${escapeHtml(format || tr('未知格式'))}</span>${localEditionBadge(book)}
-            <button class="text-button save-later" type="button" data-later-index="${index}">♡</button>
+            <button class="text-button save-later" type="button" data-later-index="${index}">${icon('heart')}</button>
           </div>
           ${compare}
           <button class="text-button" type="button" data-download-index="${index}">${icon('download')}下载</button>
@@ -552,10 +586,15 @@ function renderComparison(moveFocus = false) {
   }).join('');
   if (moveFocus) $('#edition-comparison-rows input')?.focus();
 }
+function setEditionSelected(book, checked) {
+  // A check made after submission is a new selection, even for the same book.
+  if (!checked) state.selected.delete(book.id);
+  else if (!state.selected.has(book.id)) state.selected.set(book.id, { ...book });
+}
 function selectEdition(index, checked) {
   const book = state.books[index];
   if (!book) return;
-  if (checked) state.selected.set(book.id, book); else state.selected.delete(book.id);
+  setEditionSelected(book, checked);
   const cardCheckbox = $(`#book-grid [data-book-index="${index}"]`);
   cardCheckbox.checked = checked;
   cardCheckbox.closest('.book-card').classList.toggle('selected', checked);
@@ -727,9 +766,7 @@ $('#view-search').addEventListener('click', event => {
 
 $('#select-all').onchange = event => {
   const checked = event.target.checked;
-  state.books.forEach(book => {
-    if (checked) state.selected.set(book.id, book); else state.selected.delete(book.id);
-  });
+  state.books.forEach(book => setEditionSelected(book, checked));
   $$('#book-grid [data-book-index]').forEach(input => {
     input.checked = checked;
     input.closest('.book-card').classList.toggle('selected', checked);
@@ -743,7 +780,7 @@ const searchQuery = $('#query');
 // The submitted request remains unchanged for pagination and retries.
 searchQuery.addEventListener('input', () => {
   const tab = activeSearchTab();
-  if (!tab.appliedFilters || searchQuery.value.trim() === tab.lastAttempt?.request.query) return;
+  if (!tab.appliedFilters || searchQuery.value.trim() === tab.lastAttempt?.request.query) return updateSearchDraft();
   for (const field of searchFilters.querySelectorAll('[name]')) {
     if (Object.hasOwn(tab.appliedFilters, field.name)) field.value = '';
   }
@@ -761,7 +798,6 @@ function refreshSavedBooks() {
     const book = state.books[Number(button.dataset.laterIndex)];
     if (!book) continue;
     const saved = isSavedForLater(book);
-    button.textContent = saved ? '♥' : '♡';
     button.title = saved ? tr('取消收藏') : tr('稍后下载');
     button.setAttribute('aria-label', button.title + ' · ' + book.title);
     button.setAttribute('aria-pressed', String(saved));
@@ -871,7 +907,11 @@ function renderSearchStatus(tab) {
   $('#results-toolbar').hidden = !request;
   $('#results-toolbar .result-actions').hidden = !books.length && !selected.size;
   $('#results-title').textContent = request ? tr`“${request.query}” 的搜索结果` : tr('搜索结果');
-  $('#results-meta').textContent = request ? tr`本页 ${books.length} 个版本` : '';
+  const applied = request?.filters;
+  $('#results-meta').textContent = request ? [tr`本页 ${books.length} 个版本`, applied.format || tr('全部格式'),
+    languages[applied.language], applied.yearFrom && tr('从 ') + applied.yearFrom,
+    applied.yearTo && tr('至 ') + applied.yearTo].filter(Boolean).join(' · ') : '';
+  updateSearchDraft();
   $('#recent-searches').hidden = !!request || !savedSearch.history.length;
   $('#search-empty').hidden = !request || searching || !!error || !!books.length;
   $('#pagination').hidden = !request || (!books.length && page === 1 && !hasNext);
@@ -1084,7 +1124,7 @@ async function addBooks(books, onResult) {
   if (tab.revision !== revision) return false;
   tab.ready = result;
   if (tab === activeSearchTab()) showWorkflowResult('search-ready', result);
-  return true;
+  return result;
 }
 
 $('#download-selected').onclick = async () => {
@@ -1095,8 +1135,12 @@ $('#download-selected').onclick = async () => {
   tab.addingSelection = true;
   selection();
   try {
-    if (await addBooks(submitted)) {
-      for (const book of submitted) if (tab.selected.get(book.id) === book) tab.selected.delete(book.id);
+    const result = await addBooks(submitted);
+    if (result) {
+      const failed = new Set(result.failedUrls);
+      for (const book of submitted) {
+        if (tab.selected.get(book.id) === book && !failed.has(book.url)) tab.selected.delete(book.id);
+      }
       if (tab === activeSearchTab()) {
         renderBooks();
         renderSearchStatus(tab);
@@ -1162,7 +1206,7 @@ function renderSidebarStatus() {
   settingsAccountStatus.dataset.tone = tone;
   const browser = state.app?.browserSession;
   const browserState = browser && ['saved', 'not-open', 'unconfirmed'].includes(key)
-    ? `${browser.browser || tr('浏览器')} · ${browser.open ? tr('已打开') : tr('未打开')}。` : '';
+    ? `${browser.browser || tr('浏览器')} · ${browser.open ? tr('已打开') : tr('未打开')}${locale === 'en' ? '. ' : '。'}` : '';
   $('#browser-session').textContent = browserState + detail;
   $('#account-diagnostics').hidden = !reconnect;
   setDisabled('#settings-login', key === 'site-unverified' || pendingButtons.has(loginButton));
@@ -1274,7 +1318,7 @@ const textBooklist = installTextBooklist({
     matchingRevision++;
     state.app.matching = result;
   },
-  showQueue: () => view('queue'), refresh, api, task, setDisabled, notice, toast, filters, escapeHtml,
+  showWorkflowResult, refresh, api, task, setDisabled, notice, toast, filters, escapeHtml,
   editionKey, isKnownEdition, checkKnownEditions, editionMetadata, localEditionBadge, statuses,
 });
 
@@ -1304,10 +1348,10 @@ function websiteControls() {
   $('#resume-website-downloads').hidden = batch?.state !== 'paused';
   $('#resume-website-downloads').textContent = queue ? batchResumeLabel(queue) : tr('继续本书单');
   $('#website-download-gate').hidden = !queue?.paused || !pending;
-  $('#website-download-gate span').textContent = serviceText(queue?.autoPause?.message) || tr('总队列已暂停：登录验证不会自动开始下载。请到下载管理顶部开启总队列。');
+  $('#website-download-gate span').textContent = queue?.autoPause
+    ? queueControlState(queue).title : tr('总队列已暂停，请在下载管理中继续。');
   $('#cancel-website-downloads').hidden = !pending || batch?.state === 'cancelled';
-  setDisabled('#download-website-all', linkStale || !job?.books.length || job.running || pendingButtons.has($('#download-website-selected')));
-  setDisabled('#download-website-selected', linkStale || !state.websiteSelected.size || !!job?.running || pendingButtons.has($('#download-website-all')));
+  setDisabled('#download-website-selected', linkStale || !state.websiteSelected.size || !!job?.running);
   $('#download-website-selected').textContent = tr`下载所选（${state.websiteSelected.size}）`;
   $('#website-booklist-select-all').disabled = !job?.books.length;
   $('#website-booklist-select-all').checked = !!job?.books.length && state.websiteSelected.size === job.books.length;
@@ -1323,11 +1367,11 @@ function renderWebsiteBooklist(job) {
   if ($('#view-booklist').hidden) return;
   if (linkStale || !job) { websiteControls(); return; }
   if (job.id !== state.websiteId) {
-    state.websiteId = job.id; state.websiteSelected.clear(); state.websiteKnown.clear(); state.websitePage = 1;
+    state.websiteId = job.id; state.websiteSelected.clear(); state.websiteSelectNew = true; state.websitePage = 1;
     $('#website-ready').hidden = true;
   }
-  if (job.books.length > state.websiteKnown.size) {
-    for (const book of job.books) if (!state.websiteKnown.has(book.id)) { state.websiteKnown.add(book.id); state.websiteSelected.add(book.id); }
+  if (state.websiteSelectNew && job.books.length !== state.websiteSelected.size) {
+    state.websiteSelected = new Set(job.books.map(book => book.id));
   }
   $('#website-booklist-title').textContent = job.title;
   const recovery = !job.running && !job.complete && job.books.length ? tr('可以确认已读取的书籍。') : '';
@@ -1347,10 +1391,12 @@ function renderWebsiteBooklist(job) {
   })]);
   if (signature !== websiteSignature) {
     websiteSignature = signature;
+    const focusedBook = document.activeElement?.dataset.websiteBook;
     $('#website-booklist-books').innerHTML = current.length ? current.map((book, i) => {
       const task = relevant.get(book.url);
       return tr`<article class="website-book-row"${task ? ` data-queue-job="${escapeHtml(task.id)}"` : ''}><input type="checkbox" data-website-book="${escapeHtml(book.id)}" aria-label="选择 ${escapeHtml(book.title)}" ${state.websiteSelected.has(book.id) ? 'checked' : ''}><span class="row-number">${(state.websitePage - 1) * 50 + i + 1}</span><div class="row-body"><h3><a href="${escapeHtml(book.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(book.title)}</a></h3><p>${escapeHtml([book.author, editionMetadata(book)].filter(Boolean).join(' · '))}</p>${localEditionBadge(book)}${task ? `<div class="queue-transfer">${websiteTaskDetails(task, batch, queue)}</div>` : ''}</div><span class="status-pill status-${task?.status || 'pending'}">${task ? task.status === 'queued' ? batchStatus({ ...batch, queued: 1, running: 0 }, queue) : statuses[task.status] : tr('未加入队列')}</span></article>`;
     }).join('') : tr('<div class="empty-inline">尚未读取到书籍</div>');
+    if (focusedBook) $('#website-booklist-books [data-website-book="' + CSS.escape(focusedBook) + '"]')?.focus({ preventScroll: true });
   }
   $('#website-booklist-progress').innerHTML = overallProgress(batch, tr('本书单下载进度'));
   $('#website-booklist-pagination').hidden = pages <= 1;
@@ -1360,12 +1406,14 @@ function renderWebsiteBooklist(job) {
   void checkKnownEditions(current);
 }
 let requestedLink;
+function acceptWebsiteLink(job) {
+  $('#website-booklist-url').value = job.url;
+  linkStale = false;
+  $('#website-changed').hidden = true;
+}
 function acceptWebsiteBooklist(job) {
   // An updated list may arrive over the event stream before the POST returns.
-  if (requestedLink && job.url === requestedLink) {
-    linkStale = false;
-    $('#website-changed').hidden = true;
-  }
+  if (requestedLink && job.url === requestedLink) acceptWebsiteLink(job);
   websiteRevision++;
   state.app.websiteBooklist = job;
   renderWebsiteBooklist(job);
@@ -1375,7 +1423,7 @@ $('#website-booklist-url').addEventListener('input', () => {
   requestedLink = undefined;
   linkStale = true;
   state.websiteSelected.clear();
-  state.websiteKnown.clear();
+  state.websiteSelectNew = true;
   $('#website-changed').hidden = !state.app?.websiteBooklist;
   websiteControls();
 });
@@ -1389,8 +1437,7 @@ $('#website-booklist-form').onsubmit = event => { event.preventDefault(); task($
   try {
     const job = await api('booklist/import', { url: requestedLink });
     if (draft !== linkRevision) return;
-    linkStale = false;
-    $('#website-changed').hidden = true;
+    acceptWebsiteLink(job);
     if (revision === websiteRevision || state.app.websiteBooklist?.id !== job.id) acceptWebsiteBooklist(job);
     else renderWebsiteBooklist(state.app.websiteBooklist);
   } finally {
@@ -1400,25 +1447,27 @@ $('#website-booklist-form').onsubmit = event => { event.preventDefault(); task($
 $('#stop-website-booklist').onclick = () => task($('#stop-website-booklist'), async () => { const result = await api('booklist/import-stop', {}); toast(serviceText(result.message)); });
 $('#website-booklist-books').onchange = event => {
   const id = event.target.dataset.websiteBook; if (!id) return;
+  websiteSignature = '';
+  state.websiteSelectNew = false;
   if (event.target.checked) state.websiteSelected.add(id); else state.websiteSelected.delete(id);
   websiteControls();
 };
 $('#website-booklist-select-all').onchange = event => {
+  state.websiteSelectNew = event.target.checked;
   state.websiteSelected = new Set(event.target.checked ? state.app.websiteBooklist.books.map(book => book.id) : []);
   renderWebsiteBooklist(state.app.websiteBooklist);
 };
 for (const [id, delta] of [['#website-booklist-prev', -1], ['#website-booklist-next', 1]]) $(id).onclick = () => { state.websitePage += delta; renderWebsiteBooklist(state.app.websiteBooklist); $('#website-booklist-title').scrollIntoView({ block: 'start' }); };
-async function downloadWebsiteBooks(all) {
+async function downloadWebsiteBooks() {
   if (linkStale) return;
   websiteControls();
   const job = state.app.websiteBooklist;
-  const ids = all ? job.books.map(book => book.id) : [...state.websiteSelected];
+  const ids = [...state.websiteSelected];
   const result = await api('booklist/download', { booklistId: job.id, ids });
   if (state.app.websiteBooklist?.id === job.id) showWorkflowResult('website-ready', result);
   await refresh();
 }
-$('#download-website-all').onclick = () => task($('#download-website-all'), () => downloadWebsiteBooks(true));
-$('#download-website-selected').onclick = () => task($('#download-website-selected'), () => downloadWebsiteBooks(false));
+$('#download-website-selected').onclick = () => task($('#download-website-selected'), downloadWebsiteBooks);
 $('#pause-website-downloads').onclick = () => task($('#pause-website-downloads'), async () => { await queueAction('batch-pause', state.app.websiteBooklist.id); toast(batchActionMessage('batch-pause')); });
 $('#resume-website-downloads').onclick = () => task($('#resume-website-downloads'), async () => { await queueAction('batch-resume', state.app.websiteBooklist.id); toast(batchActionMessage('batch-resume')); });
 $('#cancel-website-downloads').onclick = () => task($('#cancel-website-downloads'), async () => { await queueAction('batch-cancel', state.app.websiteBooklist.id); toast(tr('已取消当前书单，下载记录仍保留')); });
@@ -1559,8 +1608,9 @@ function renderDownloadOverview(queue, batchesById, summary) {
   }
   const rows = [...attention.running, ...attention.failed.slice(0, 2), ...attention.queued].slice(0, 5);
   const remaining = summary.queued - rows.filter(({ job }) => job.status === 'queued').length;
+  const processed = summary.completed + summary.failed + summary.cancelled;
   $('#queue-progress').innerHTML = summary.total
-    ? tr`<div class="download-overall"><span>已完成 <strong>${summary.completed}</strong> / ${tr`${summary.total} 本`}</span><span>成功 ${summary.completed} · 失败 ${summary.failed}</span></div><progress class="download-overall-meter" max="${summary.total}" value="${summary.completed}" aria-label="已完成的下载任务"></progress>`
+    ? tr`<div class="download-overall"><span>已处理 <strong>${processed}</strong> / ${tr`${summary.total} 本`}</span><span>成功 ${summary.completed} · 失败 ${summary.failed} · 已取消 ${summary.cancelled}</span></div><progress class="download-overall-meter" max="${summary.total}" value="${processed}" aria-label="已处理的下载任务"></progress>`
     : '';
   $('#queue-stats').innerHTML = [['running', tr('下载中')], ['queued', tr('排队或暂停')], ['failed', tr('失败')]].map(([status, label]) =>
     `<span class="download-stat" data-job-status="${status}"><strong>${summary[status]}</strong> ${label}</span>`).join('');
@@ -1591,12 +1641,13 @@ function renderCompletionNotices(queue) {
   $('#completion-system-enabled').checked = completions?.systemEnabled === true;
   const batchById = new Map(batches.map(batch => [batch.id, batch]));
   const card = (record, compact = false) => {
-    const counts = [['completed', tr('完成')], ['failed', tr('失败')], ['existing', tr('已存在')], ['cancelled', tr('已取消')]];
+    const counts = [['completed', tr('成功')], ['failed', tr('失败')], ['cancelled', tr('已取消')], ['existing', tr('其中复用')]];
+    const totals = { ...record, completed: record.completed + record.existing };
     const time = new Date(record.finishedAt);
     const formattedTime = Number.isFinite(time.getTime()) ? time.toLocaleString(locale, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
     const batch = batchById.get(record.batchId);
     const action = batch?.failed > 0 ? tr`查看 ${batch.failed} 个失败项` : tr('查看处理详情');
-    return tr`<article class="completion-card${compact ? ' completion-card-compact' : ''}"><div class="completion-card-meta"><span>${record.unread ? tr('<span class="completion-dot" aria-label="未读"></span>') : ''}${icon('checkcircle')} 书单已结束</span>${formattedTime ? `<time datetime="${escapeHtml(record.finishedAt)}">${escapeHtml(formattedTime)}</time>` : ''}</div><h3>${escapeHtml(record.title)}</h3><dl class="completion-counts">${counts.map(([key, label]) => `<div data-summary-count="${key}"><dt>${label}</dt><dd>${escapeHtml(record[key] ?? 0)}</dd></div>`).join('')}</dl>${batch ? `<button type="button" class="button small" data-completion-id="${escapeHtml(record.id)}">${action}</button>` : record.unread ? tr`<button type="button" class="button small" data-completion-id="${escapeHtml(record.id)}">标为已读</button>` : ''}</article>`;
+    return tr`<article class="completion-card${compact ? ' completion-card-compact' : ''}"><div class="completion-card-meta"><span>${record.unread ? tr('<span class="completion-dot" aria-label="未读"></span>') : ''}${icon('checkcircle')} 书单已结束 · 已处理 ${record.total} / ${record.total}</span>${formattedTime ? `<time datetime="${escapeHtml(record.finishedAt)}">${escapeHtml(formattedTime)}</time>` : ''}</div><h3>${escapeHtml(record.title)}</h3><dl class="completion-counts">${counts.map(([key, label]) => `<div data-summary-count="${key}"><dt>${label}</dt><dd>${escapeHtml(totals[key] ?? 0)}</dd></div>`).join('')}</dl>${batch ? `<button type="button" class="button small" data-completion-id="${escapeHtml(record.id)}">${action}</button>` : record.unread ? tr`<button type="button" class="button small" data-completion-id="${escapeHtml(record.id)}">标为已读</button>` : ''}</article>`;
   };
   $('#queue-recent').innerHTML = records.length ? card(records[0]) : '';
   $('#completion-notice-list').innerHTML = records.length ? records.map(record => card(record, true)).join('') : tr('<p>暂无书单提醒</p>');
@@ -1725,7 +1776,9 @@ let pendingQueueWrites = 0;
 function syncSettingsButtons() {
   syncMirrorButtons();
   for (const selector of ['#settings-form', '#download-settings-form']) {
-    const invalid = selector === '#settings-form' && !['verified', 'demo'].includes(lastSiteCheck?.status);
+    const form = $(selector);
+    const invalid = selector === '#settings-form' && (!['verified', 'demo'].includes(lastSiteCheck?.status)
+      || !savedForms.has(form) || savedForms.get(form) === settingsSnapshot(form));
     setDisabled(selector + ' button[type="submit"]', pendingQueueWrites > 0 || invalid);
   }
 }
@@ -1757,7 +1810,7 @@ function renderBatch(batch, queue, jobs) {
     `<button class="text-button danger-text" data-batch-action="batch-delete" data-batch-id="${batch.id}">${pending ? tr('取消并移除') : tr('删除记录')}</button>`,
   ].join('');
   const expanded = state.batchExpanded.has(batch.id);
-  return tr`<details class="batch-record" data-batch-details="${escapeHtml(batch.id)}" ${expanded ? 'open' : ''}><summary><input type="checkbox" data-batch-select="${escapeHtml(batch.id)}" aria-label="选择书单 ${escapeHtml(batch.title)}" ${state.batchSelected.has(batch.id) ? 'checked' : ''}><div class="batch-summary-main"><strong>${escapeHtml(batch.title)}</strong><span>${batch.completed} / ${batch.total} 本成功 · ${batch.failed ? tr`<button type="button" class="inline-failure" data-review-failures="${escapeHtml(batch.id)}" aria-label="查看 ${batch.failed} 个失败项">失败 ${batch.failed}</button> · ` : ''}已处理 ${batch.percent}%</span>${pending && queue.paused && batch.state === 'active' ? tr('<span class="batch-scope-hint">本书单已就绪，请在顶部开启总队列。</span>') : ''}</div><span class="status-pill batch-state-${batch.state}">${batchStatus(batch, queue)}</span><div class="batch-actions">${actions}</div></summary><div class="batch-progress"><progress max="${batch.total}" value="${batch.finished}" aria-label="${escapeHtml(batch.title)}处理进度"></progress></div><div class="batch-books">${expanded ? renderBatchBooks(batch, queue, jobs) : ''}</div></details>`;
+  return tr`<details class="batch-record" data-batch-details="${escapeHtml(batch.id)}" ${expanded ? 'open' : ''}><summary><input type="checkbox" data-batch-select="${escapeHtml(batch.id)}" aria-label="选择书单 ${escapeHtml(batch.title)}" ${state.batchSelected.has(batch.id) ? 'checked' : ''}><div class="batch-summary-main"><strong>${escapeHtml(batch.title)}</strong><span>已处理 ${batch.finished} / ${batch.total} · 成功 ${batch.completed}${batch.cancelled ? tr` · 已取消 ${batch.cancelled}` : ''}${batch.failed ? tr` · <button type="button" class="inline-failure" data-review-failures="${escapeHtml(batch.id)}" aria-label="查看 ${batch.failed} 个失败项">失败 ${batch.failed}</button>` : ''}</span>${pending && queue.paused && batch.state === 'active' ? tr('<span class="batch-scope-hint">本书单已就绪，请在顶部开启总队列。</span>') : ''}</div><span class="status-pill batch-state-${batch.state}">${batchStatus(batch, queue)}</span><div class="batch-actions">${actions}</div></summary><div class="batch-progress"><progress max="${batch.total}" value="${batch.finished}" aria-label="${escapeHtml(batch.title)}处理进度"></progress></div><div class="batch-books">${expanded ? renderBatchBooks(batch, queue, jobs) : ''}</div></details>`;
 }
 function renderQueue(queue) {
   queueJobsById = new Map(queue.jobs.map(job => [job.id, job]));
@@ -1818,16 +1871,17 @@ function renderQueue(queue) {
   $('#resume-queue').classList.toggle('primary', !checkQuota);
   if (!checkQuota) notice('#queue-quota-result', '');
   const resume = queueResumeState(queue);
-  $('#resume-queue').hidden = !queue.paused;
+  $('#resume-queue').hidden = !queue.paused || checkQuota;
   $('#resume-queue span').textContent = resume.label;
-  $('#pause-queue').hidden = queue.paused && !count('running') && !canHold;
-  $('#pause-queue span').textContent = canHold ? tr('保持暂停（不自动恢复）') : queue.paused && count('running') ? tr('暂停剩余传输') : tr('暂停全部下载');
+  $('#pause-queue').hidden = checkQuota || queue.paused && !count('running');
+  $('#pause-queue span').textContent = queue.paused && count('running') ? tr('暂停剩余传输') : tr('暂停全部下载');
+  $('#queue-control-more').hidden = !checkQuota || (resume.disabled && !canHold && !count('running'));
   $('#queue-meta').textContent = tr`${standalone.length} 个单本任务`;
   setDisabled('#pause-queue', queue.paused && !count('running') && !canHold);
   setDisabled('#resume-queue', resume.disabled);
   notice('#queue-error', queue.error && !queue.autoPause && queue.error !== queue.recovery?.message ? serviceText(queue.error) : '', true);
   renderDownloadOverview(queue, batchesById, {
-    total: queue.jobs.length, running: count('running'), queued: count('queued'), failed: count('failed'), completed: count('completed'),
+    total: queue.jobs.length, running: count('running'), queued: count('queued'), failed: count('failed'), completed: count('completed'), cancelled: count('cancelled'),
   });
   const jobsByBatch = new Map([...state.batchExpanded].map(id => [id, []]));
   if (jobsByBatch.size) {
@@ -1835,9 +1889,29 @@ function renderQueue(queue) {
   }
   $('#booklist-queue-list').innerHTML = batches.length ? [...batches].reverse().map(batch => renderBatch(batch, queue, jobsByBatch.get(batch.id))).join('') : '';
   $('#queue-list').innerHTML = standalone.length ? queuePage(standalone.reverse(), 'standalone', job => `<div class="queue-row" data-queue-job="${escapeHtml(job.id)}">${clearable.has(job.id) ? tr`<input class="queue-history-check" type="checkbox" data-queue-select="${escapeHtml(job.id)}" aria-label="选择 ${escapeHtml(job.book.title)}" ${state.queueSelected.has(job.id) ? 'checked' : ''}>` : '<span class="queue-history-check-spacer"></span>'}<span class="format-tag" data-format="${escapeHtml(job.book.format)}">${escapeHtml(job.book.format || 'FILE')}</span><div class="row-body"><h3>${escapeHtml(job.book.title)}</h3><div class="queue-transfer">${transferDetails(job, null, queue)}</div></div><div class="queue-controls"><span class="status-pill status-${job.status}">${statuses[job.status]}</span>${jobControls(job, { state: 'active' })}</div></div>`) : '';
+  updateQueueClearButtons(clearable.size);
+}
+
+function visibleFinishedIds() {
+  return $$('#queue-list [data-queue-select]').map(input => input.dataset.queueSelect);
+}
+function finishedSingleIds() {
+  return (state.app?.queue.jobs || []).filter(job => !job.sources?.length &&
+    ['completed', 'failed', 'cancelled'].includes(job.status)).map(job => job.id);
+}
+function updateQueueClearButtons(total) {
+  if ($('#view-queue').hidden) return;
+  const count = visibleFinishedIds().length;
+  const label = { failed: tr('清除本页失败记录'), completed: tr('清除本页已完成记录'),
+    cancelled: tr('清除本页已取消记录') }[queueFilter] || tr('清除本页已结束记录');
+  $('#clear-queue').textContent = label + ' · ' + count;
+  $('#clear-queue').hidden = ['running', 'queued'].includes(queueFilter);
+  $('#queue-clear-more').hidden = (total ?? finishedSingleIds().length) <= count;
+  setDisabled('#clear-queue', !count);
 }
 $('#queue-status-filter').onchange = event => {
   queueFilter = event.target.value;
+  state.queueSelected.clear();
   completionReviewBatch = null;
   queuePages.clear();
   if (!state.app) return;
@@ -1975,39 +2049,95 @@ $('#select-all-batches').onchange = event => {
 };
 $('#delete-selected-batches').onclick = () => task($('#delete-selected-batches'), () => removeBatches([...state.batchSelected]));
 $('#pause-queue').onclick = () => task($('#pause-queue'), async () => { await queueAction('pause'); toast(tr('总队列已暂停；可在下载管理中继续全部下载。')); });
+$('#queue-control-more').onclick = event => {
+  const queue = state.app.queue;
+  const running = queueStatusCount(queue, 'running');
+  const auto = queue.quotaRecovery?.enabled && !queue.autoPause?.manual;
+  const pauseLabel = auto ? running ? tr('暂停剩余传输，本次不自动恢复') : tr('本次不自动恢复') : tr('暂停剩余传输');
+  const actions = [[$('#resume-queue'), $('#resume-queue span').textContent, 'play']];
+  if (auto || running) actions.push([$('#pause-queue'), pauseLabel, 'pause']);
+  openMenu(event.currentTarget, actions.map(([button, label, icon]) => ({
+    label, icon, disabled: button.disabled,
+    run() {
+      if (state.app.queue.autoPause?.kind === 'quota' && state.app.queue.paused) button.click();
+    },
+  })));
+};
 $('#resume-queue').onclick = () => {
   if (state.app.queue.autoPause && !confirm(tr('队列因下载额度或网站请求限制自动暂停。请先确认网站额度已恢复或限制已解除。\n\n现在继续下载吗？若仍受限制，会再次自动暂停。'))) return;
   task($('#resume-queue'), async () => { await queueAction('resume'); toast(tr('总队列已开启；单独暂停的书单仍保持暂停。')); });
 };
-$('#clear-selected-queue').onclick = () => task($('#clear-selected-queue'), async () => {
-  const ids = [...state.queueSelected];
-  await saveQueueAction({ action: 'clear-selected', ids });
-  for (const id of ids) state.queueSelected.delete(id);
-  await refresh();
-  toast(tr`已清理 ${ids.length} 条所选单本记录，本地文件仍保留`);
-});
-$('#clear-queue').onclick = () => task($('#clear-queue'), async () => { await queueAction('clear'); toast(tr('已清理全部结束的单本记录，书单记录和本地文件仍保留')); });
+function clearSingleRecords(button, ids) {
+  if (!ids.length) return;
+  void task(button, async () => {
+    // Clear exactly the snapshot named by the action, even if other jobs finish meanwhile.
+    for (let start = 0; start < ids.length; start += 5000) {
+      await saveQueueAction({ action: 'clear-selected', ids: ids.slice(start, start + 5000) });
+    }
+    for (const id of ids) state.queueSelected.delete(id);
+    await refresh();
+    toast(tr`已清理 ${ids.length} 条所选单本记录，本地文件仍保留`);
+  });
+}
+$('#clear-selected-queue').onclick = event => clearSingleRecords(event.currentTarget, [...state.queueSelected]);
+$('#clear-queue').onclick = event => clearSingleRecords(event.currentTarget, visibleFinishedIds());
+$('#queue-clear-more').onclick = event => {
+  const trigger = event.currentTarget;
+  const ids = finishedSingleIds();
+  const label = tr('清除全部已结束的单本记录') + ' · ' + ids.length;
+  openMenu(trigger, [{ label, icon: 'trash', run() {
+    if (confirm(label + '\n' + tr('包括其他页面和筛选外的记录。书单记录和本地文件会保留。确认清除？'))) clearSingleRecords(trigger, ids);
+  } }]);
+};
+function searchResetWarning() {
+  return searchTabs.some(tab => tab.lastAttempt)
+    ? tr('切换后将清除各页签的搜索结果和勾选。') : '';
+}
+
 function bindSettingsForm(selector, readValues, applySaved, message) {
   const form = $(selector);
   const button = form.querySelector('button[type="submit"]');
+  const account = selector === '#settings-form';
+  if (account) {
+    button.disabled = true;
+    form.addEventListener('input', syncSettingsButtons);
+    form.addEventListener('change', syncSettingsButtons);
+  }
   form.onsubmit = event => {
     event.preventDefault();
+    if (button.disabled) return;
     void task(button, async () => {
       if (pendingQueueWrites) throw new Error(tr('正在保存下载记录，请稍后重试。'));
       const values = readValues();
-      if (selector === '#settings-form') {
+      const snapshot = settingsSnapshot(form);
+      const prior = state.app.settings;
+      if (account) {
         const current = await api('site/check', { site: values.site });
-        if (siteInput.value !== values.site) return;
+        if (settingsSnapshot(form) !== snapshot) return;
         showSiteCheck(current);
         if (!['verified', 'demo'].includes(current.status)) return;
-        if (current.origin !== state.app.settings.site && previouslyLoggedIn(sessionStatus) &&
-            !confirm(tr('切换到 ') + current.origin + tr(' 后可能需要重新登录。确认切换？'))) return;
         values.site = current.origin || values.site;
+        const siteChange = values.site !== prior.site;
+        const browserChange = values.browser !== prior.browser;
+        const warning = searchResetWarning();
+        if ((siteChange || browserChange) && (warning || previouslyLoggedIn(sessionStatus))) {
+          const change = siteChange ? tr('切换到 ') + values.site : tr('切换登录浏览器');
+          if (!confirm([change, warning, tr('可能需要重新登录。确认切换？')].filter(Boolean).join('\n'))) return;
+        }
       }
       const { settings } = await api('settings', values);
-      invalidateSessionStatus();
+      if (settings.site !== prior.site || settings.browser !== prior.browser) {
+        resetAllSearchResults();
+        invalidateSessionStatus();
+      } else if (settings.browserMode !== prior.browserMode) invalidateSessionStatus();
+      // Keep edits made while either the account or download save was in flight.
+      const draft = settingsSnapshot(form) !== snapshot ? readValues() : null;
       applySaved(settings);
       rememberSettings(form);
+      if (draft) {
+        applySaved(draft);
+        if (account) checkDraft();
+      }
       clearDiagnostics();
       toast(message);
       await refresh();
@@ -2050,7 +2180,7 @@ function switchMirror(button, offer) {
   const { from, target, version } = offer;
   const active = state.app.settings.site;
   const current = active === from ? '' : tr('当前站点 ') + active + '\n';
-  if (!confirm(current + from + ' → ' + target + '\n\n' + tr('确认切换到目标首页？各站点使用独立的登录会话，可能需要重新登录。不会重发原请求。'))) return;
+  if (!confirm(current + from + ' → ' + target + '\n\n' + [searchResetWarning(), tr('确认切换到目标首页？各站点使用独立的登录会话，可能需要重新登录。不会重发原请求。')].filter(Boolean).join('\n'))) return;
   void task(button, async () => {
     syncMirrorButtons();
     if (pendingQueueWrites) throw new Error(tr('正在保存下载记录，请稍后重试。'));
@@ -2081,10 +2211,15 @@ const siteToggle = $('#site-toggle');
 const siteMenu = $('#site-menu');
 const siteBatch = $('#site-batch');
 let directoryKey, batchRunning = false;
+function directoryKind(kind) {
+  return ({mirror:tr('镜像站'),redirect:tr('跳转入口'),primary:tr('主站')})[kind] || tr('待分类');
+}
 function renderDirectory(result) {
-  const choices = result.alternatives || [];
+  const entries = result.directory || {};
+  const rank = url => ({mirror:0,redirect:1,primary:2})[entries[url]?.kind] ?? 3;
+  const choices = [...(result.alternatives || [])].sort((a,b)=>rank(a)-rank(b));
   const active = state.app?.settings.site;
-  const key = JSON.stringify([active, result.version, choices]);
+  const key = JSON.stringify([active, result.version, choices, entries, locale]);
   if (directoryKey !== key) {
     directoryKey = key;
     siteChoice.replaceChildren();
@@ -2095,7 +2230,9 @@ function renderDirectory(result) {
       const label = document.createElement('span');
       label.textContent = url;
       const tags = document.createElement('small');
-      tags.textContent = [url === active && tr('✓ 当前'), !i && tr('推荐')].filter(Boolean).join(' · ');
+      const entry = entries[url] || {};
+      tags.textContent = [directoryKind(entry.kind), url === active && tr('✓ 当前'),
+        entry.priority === 'preferred' && tr('推荐'), entry.priority === 'backup' && tr('备用')].filter(Boolean).join(' · ');
       const note = document.createElement('small');
       note.className = 'site-result';
       note.hidden = true;
@@ -2232,6 +2369,9 @@ function showSiteCheck(result) {
   siteProbe.hidden = result?.status !== 'verified';
   siteSwitch.hidden = !result?.mirror || result.mirror.target === state.app?.settings.site;
   $('#site-network').textContent = probeLabel(result) || (result?.status === 'verified' ? tr('网络连接未检测') : '');
+  if (result?.directory?.[result.origin]) {
+    $('#site-network').prepend(directoryKind(result.directory[result.origin].kind) + ' · ');
+  }
   if (result) {
     const nearExpiry = Date.parse(result.expiresAt) - Date.now() <= 14 * 86400000;
     $('#site-version').textContent = result.version && result.status !== 'demo'
@@ -2318,7 +2458,6 @@ bindSettingsForm('#settings-form', () => ({
   $('#browser-choice').value = settings.browser;
   $('#browser-mode').value = settings.browserMode;
   $('#restore-session-on-start').value = settings.restoreSessionOnStart ? 'on' : 'off';
-  resetAllSearchResults();
 }, tr('账号设置已保存'));
 
 bindSettingsForm('#download-settings-form', () => ({
@@ -2400,7 +2539,24 @@ $('#copy-diagnostics').onclick = async () => {
   }
 };
 
-$('#quota-recovery-form').onsubmit = event => { event.preventDefault(); task($('#quota-recovery-form button'), async () => { await api('quota-recovery', { quotaAutoResume: $('#quota-auto-resume').value === 'on', quotaCheckMinutes: Number($('#quota-check-minutes').value) }); await refresh(); toast(tr('额度自动恢复设置已保存；手动暂停不会被自动解除')); }); };
+async function saveQuotaSettings(wait) {
+  const form = $('#quota-recovery-form');
+  const enabled = $('#quota-auto-resume'), minutes = $('#quota-check-minutes');
+  const submitted = new Map([[enabled, enabled.value], [minutes, minutes.value]]);
+  const input = { quotaCheckMinutes: Number(minutes.value) };
+  if (!wait) input.quotaAutoResume = enabled.value === 'on';
+  const { settings } = await api(wait ? 'quota-recovery/wait' : 'quota-recovery', input);
+  const saved = new Map([[enabled, settings.quotaAutoResume ? 'on' : 'off'], [minutes, String(settings.quotaCheckMinutes)]]);
+  // The quota check can take a while. Retain edits made during the request.
+  for (const [field, value] of saved) if (field.value === submitted.get(field)) field.value = value;
+  savedForms.set(form, settingsSnapshot(form, saved));
+  await refresh();
+  toast(wait ? tr('当前队列已等待额度恢复，定时检查已开启') : tr('额度自动恢复设置已保存；手动暂停不会被自动解除'));
+}
+$('#quota-recovery-form').onsubmit = event => {
+  event.preventDefault();
+  task($('#quota-recovery-form button'), () => saveQuotaSettings(false));
+};
 async function checkQueueQuota(resultSelector) {
   const result = await api('quota/check', {});
   const count = result.quota ? tr`已用 ${result.quota.used} / 每日限额 ${result.quota.limit}。` : '';
@@ -2408,7 +2564,10 @@ async function checkQueueQuota(resultSelector) {
 }
 $('#quota-check-now').onclick = () => task($('#quota-check-now'), () => checkQueueQuota('#quota-check-result'));
 $('#check-queue-quota').onclick = () => task($('#check-queue-quota'), () => checkQueueQuota('#queue-quota-result'));
-$('#quota-wait-current').onclick = () => { if (!confirm(tr('确认将当前队列设为等待额度恢复，并开启定时检查？\n\n读取到每日额度恢复后会自动继续；单独暂停的书单不变。'))) return; task($('#quota-wait-current'), async () => { const result = await api('quota-recovery/wait', { quotaCheckMinutes: Number($('#quota-check-minutes').value) }); $('#quota-auto-resume').value = result.settings.quotaAutoResume ? 'on' : 'off'; await refresh(); toast(tr('当前队列已等待额度恢复，定时检查已开启')); }); };
+$('#quota-wait-current').onclick = () => {
+  if (!confirm(tr('确认将当前队列设为等待额度恢复，并开启定时检查？\n\n读取到每日额度恢复后会自动继续；单独暂停的书单不变。'))) return;
+  task($('#quota-wait-current'), () => saveQuotaSettings(true));
+};
 
 async function readState() {
   const queueAtStart = queueRevision, websiteAtStart = websiteRevision, matchingAtStart = matchingRevision;
@@ -2450,7 +2609,9 @@ async function readState() {
       rememberSettings($('#settings-form'));
       rememberSettings($('#download-settings-form'));
     }
-    const directoryChanged = data.siteTrust && (previous?.siteTrust?.version !== data.siteTrust.version ||
+    // The draft check can finish before the state refresh, while the old site is still marked current.
+    const directoryChanged = data.siteTrust && (previous?.settings.site !== data.settings.site ||
+      previous?.siteTrust?.version !== data.siteTrust.version ||
       previous?.siteTrust?.alternatives?.length !== data.siteTrust.alternatives?.length);
     if (directoryChanged) renderDirectory(data.siteTrust);
     if (siteInput.value === data.settings.site && (!lastSiteCheck || lastSiteCheck.origin !== data.siteTrust?.origin ||
@@ -2459,7 +2620,7 @@ async function readState() {
         lastSiteCheck.alternatives?.length !== data.siteTrust.alternatives?.length)) {
       checkDraft();
     }
-    if (first) { $('#quota-auto-resume').value = data.settings.quotaAutoResume ? 'on' : 'off'; $('#quota-check-minutes').value = data.settings.quotaCheckMinutes || 30; }
+    if (first) { $('#quota-auto-resume').value = data.settings.quotaAutoResume ? 'on' : 'off'; $('#quota-check-minutes').value = data.settings.quotaCheckMinutes || 30; rememberSettings($('#quota-recovery-form')); }
     $('#download-directory').textContent = data.directory;
     if (first && !linkStale && data.websiteBooklist) $('#website-booklist-url').value = data.websiteBooklist.url;
     renderSidebarStatus();

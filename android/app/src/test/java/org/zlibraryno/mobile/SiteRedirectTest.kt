@@ -12,6 +12,38 @@ class SiteRedirectTest {
         "https://paused.example" to "paused", "https://gone.example" to "revoked"
     ), "fixture")
 
+    @Test fun classificationDoesNotGrantTrustOrChangeSavedAddresses() {
+        val grouped = list.copy(kinds = mapOf(source to "redirect", target to "mirror", "https://gone.example" to "mirror"))
+        assertEquals(listOf(target, source), grouped.choices())
+        assertEquals("待分类", list.typeLabel(source))
+        assertEquals("镜像站", grouped.typeLabel(target))
+        assertEquals("跳转入口", grouped.typeLabel(source))
+        assertNull(grouped.mirror(source, "https://gone.example"))
+        assertTrue(grouped.copy(expires = LocalDate.MIN).choices().isEmpty())
+    }
+
+    @Test fun manualSelectionCanLeaveARevokedAddressButNeverSelectOne() {
+        val old = "https://gone.example"
+        val offer = MirrorSwitch(old, target, list.version)
+        assertTrue(offer.validSelection(list))
+        assertFalse(offer.valid(list))
+        assertFalse(offer.validSelection(list.copy(version = list.version + 1)))
+        assertFalse(offer.validSelection(list.copy(expires = LocalDate.MIN)))
+        for (bad in listOf(old, "https://paused.example", "https://unknown.example", "$target/path", "$target/")) {
+            assertFalse(offer.copy(from = source, target = bad).validSelection(list))
+        }
+    }
+
+    @Test fun retryChecksOriginalSiteAndBookBeforeChangingTheTask() {
+        fun book(origin: String) = Book("$origin/book/33", "fixture", "", "EPUB", "$origin/book/33/example")
+        val expired = list.copy(expires = LocalDate.MIN)
+        assertNull(book(source).siteDownloadProblem(source, list))
+        assertNotNull(book(source).siteDownloadProblem(target, list))
+        assertNotNull(book(source).siteDownloadProblem(source, expired))
+        assertNotNull(book(source).copy(id = "wrong").siteDownloadProblem(source, list))
+        assertNull(book(SAMPLE_SITE).siteDownloadProblem(target, expired))
+    }
+
     @Test fun keepsOnlyCanonicalVerifiedOrigins() {
         val offer = MirrorSwitch(source, target, 5)
         assertEquals(offer, list.mirror(source, "//B.example.org:443/private?token=secret#data"))
@@ -40,6 +72,43 @@ class SiteRedirectTest {
             assertFalse(result.label.contains("secret"))
         }
         assertNull(probeRoots("https://unknown.example", { list }) { error("unexpected request") }.mirror)
+    }
+
+    @Test fun webNavigationKeepsAChoiceAfterCancelButNeverOffersUnknownTargets() {
+        val path = "/login?session=private#hidden"
+        val known = (list.navigationProblem(source, target + path, "GET") as MirrorProblem).redirect
+        assertEquals(MirrorSwitch(source, target, 5), known.mirror)
+        assertEquals(target, known.target)
+        assertFalse(known.label.contains("private"))
+        assertEquals(known.label, known.labelFor(list))
+        assertFalse(known.labelFor(list.copy(version = 6)).contains("已核验"))
+        assertFalse(known.labelFor(list.copy(expires = LocalDate.MIN)).contains("已核验"))
+        val unknown = "https://other.example"
+        val failure = list.navigationProblem(source, unknown + path, "GET") as MirrorProblem
+        assertNull(failure.redirect.mirror)
+        assertEquals(unknown, failure.redirect.target)
+        assertTrue(failure.redirect.label.contains("未收录"))
+        assertFalse(failure.redirect.labelFor(list.copy(version = 6)).contains("未收录"))
+        assertFalse(failure.redirect.label.contains("private"))
+        assertFalse(failure.hint.contains(unknown))
+        assertEquals(listOf(known.mirror), list.alternatives(source, unknown))
+        assertTrue(list.alternatives(source, target).isEmpty())
+        assertTrue(list.alternatives(unknown, null).isEmpty())
+        assertTrue(list.copy(expires = LocalDate.MIN).alternatives(source, null).isEmpty())
+        val probe = probeRoots(source, { list }) { SiteHead(301, unknown + path) }
+        assertEquals(failure.redirect, probe)
+    }
+
+    @Test fun noWebSwitchForFormSubmissionsMalformedOrDisabledSites() {
+        assertTrue(list.navigationProblem(source, target, "POST") is BlockedNavigation)
+        assertFalse(list.navigationProblem(source, "http://b.example.org", "GET") is MirrorProblem)
+        assertFalse(list.navigationProblem(source, "https://%62.example.org", "GET") is MirrorProblem)
+        assertFalse(list.navigationProblem("https://other.example", target, "GET") is MirrorProblem)
+        for (host in listOf("https://paused.example", "https://gone.example")) {
+            val redirect = (list.navigationProblem(source, host, "GET") as MirrorProblem).redirect
+            assertNull(redirect.mirror)
+            assertFalse(list.alternatives(source, host).any { it.target == host })
+        }
     }
 
     @Test fun probesOnlyTheTargetRootAndReportsItsOwnStatus() {

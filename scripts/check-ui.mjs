@@ -97,11 +97,22 @@ try {
   await page.route(libraryRoute, route => route.fulfill({ json: { items: libraryItems, page: 1, pages: 1, total: libraryItems.length } }));
   await page.locator('#local-library-refresh').click();
   await page.waitForFunction(() => document.querySelectorAll('#local-library-results .library-row').length === 12);
+  for (const width of [700, 1024, 1280]) {
+    await page.setViewportSize({ width, height: 760 });
+    const fits = await page.locator('#local-library-results').evaluate(list => {
+      const { left, right } = list.getBoundingClientRect();
+      return list.scrollWidth <= list.clientWidth + 1 && [...list.querySelectorAll('.library-row button, .library-row a')].every(item => {
+        const box = item.getBoundingClientRect();
+        return !box.width || (box.left >= left && box.right <= right + 1);
+      });
+    });
+    assert.ok(fits, 'Long titles must keep library actions within ' + width);
+  }
   await page.setViewportSize({ width: 390, height: 844 });
   const savedDates = page.locator('.library-row .library-book-dates').nth(1);
   assert.equal(await savedDates.locator('time').getAttribute('datetime'), libraryItems[1].addedAt);
   assert.match(await savedDates.locator('dd').first().innerText(), /（约）$/);
-  assert.equal(await savedDates.locator('dd').nth(1).innerText(), '未记录');
+  assert.equal(await savedDates.locator('dd').count(), 1, 'Omit a missing download timestamp');
   assert.ok(await savedDates.evaluate(dates => dates.scrollWidth <= dates.clientWidth));
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.setViewportSize({ width: 1440, height: 1080 });
@@ -130,7 +141,7 @@ try {
   await page.setViewportSize({ width: 1440, height: 1080 });
   const listTitle = page.locator('.library-row h3').first();
   assert.equal(await listTitle.getAttribute('title'), longTitle);
-  assert.ok(await listTitle.evaluate(node => getComputedStyle(node).textOverflow === 'ellipsis' && node.scrollWidth > node.clientWidth));
+  assert.ok(await listTitle.evaluate(node => getComputedStyle(node).textOverflow === 'ellipsis' && (node.scrollWidth > node.clientWidth || node.scrollHeight > node.clientHeight)));
   assert.equal(await page.locator('.library-row .format-tag').nth(1).textContent(), 'TXT · 转换版');
 
   const conversionRoute = /\/api\/conversions(?:\/(?:start|cancel))?$/;
@@ -157,18 +168,32 @@ try {
       conversionJobs[0].status = 'cancelled';
       return route.fulfill({ json: { job: conversionJobs[0] } });
     }
-    return route.fulfill({ json: { available: true, jobs: conversionJobs } });
+    return route.fulfill({ json: { available: true, jobs: conversionJobs, targets: { EPUB: ['TXT'], TXT: ['EPUB'] } } });
   });
   const conversion = page.locator('#conversion-dialog');
-  const conversionClose = conversion.getByRole('button', { name: '返回' });
+  const tabs = conversion.locator(':scope > .settings-navigation button');
+  const libraryNav = page.locator('.nav[data-view="library"]');
   await page.locator('.library-row').first().locator('[data-library-action="details"]').click();
+  await page.locator('#library-book-dialog .library-more > summary').click();
   await page.locator('#library-book-dialog [data-library-action="convert"]').click();
+  assert.deepEqual(await tabs.evaluateAll(buttons => buttons.map(button => button.dataset.conversionTab)), ['convert', 'export', 'jobs']);
+  for (const width of [320, 700, 1440]) {
+    await page.setViewportSize({ width, height: 820 });
+    const [start, controls, options] = await Promise.all(
+      ['#conversion-start', '.conversion-submit-actions', '.convert-checks'].map(selector =>
+        conversion.locator('#conversion-form ' + selector).boundingBox()));
+    assert.ok(start.width >= 125 && start.width <= 150 && Math.abs(start.height - 32) <= 1);
+    assert.ok(Math.abs(controls.x + controls.width - start.x - start.width) < 1);
+    if (width === 320) assert.ok(start.y >= options.y + options.height);
+    else assert.ok(Math.abs(start.y - options.y) < 1);
+  }
   assert.equal(await conversion.locator('#conversion-format').textContent(), 'EPUB → TXT');
   await conversion.getByRole('button', { name: '开始转换' }).click();
   await conversion.getByRole('button', { name: '取消转换' }).click();
   await conversion.getByText('已取消', { exact: true }).waitFor();
-  await conversionClose.click();
+  await libraryNav.click();
   await page.locator('.library-row').nth(1).locator('[data-library-action="details"]').click();
+  await page.locator('#library-book-dialog .library-more > summary').click();
   await page.locator('#library-book-dialog [data-library-action="convert"]').click();
   assert.equal(await conversion.locator('#conversion-format').textContent(), 'TXT → EPUB');
   await conversion.getByRole('button', { name: '开始转换' }).click();
@@ -178,12 +203,12 @@ try {
   const convertedCopy = conversion.getByRole('link', { name: '保存副本' });
   await convertedCopy.waitFor();
   assert.equal(await convertedCopy.getAttribute('href'), `/api/library/files/${libraryItems[2].id}`);
-  await conversionClose.click();
+  await libraryNav.click();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.locator('#open-conversions').click();
   await conversion.getByText('已加入书库', { exact: true }).waitFor();
   assert.ok(await conversion.evaluate(node => node.scrollWidth <= node.clientWidth));
-  await conversionClose.click();
+  await libraryNav.click();
   await page.setViewportSize({ width: 1440, height: 1080 });
 
   await page.locator('[data-library-layout="grid"]').click();
@@ -206,9 +231,10 @@ try {
   }
   await cards.first().locator('.library-cover-open').click();
   assert.equal(await page.locator('#library-book-title').textContent(), longTitle);
+  await page.locator('#library-book-dialog .library-more > summary').click();
   await page.locator('#library-book-dialog').getByRole('button', { name: '转换…' }).click();
   assert.equal(await conversion.locator('#conversion-format').textContent(), 'EPUB → TXT');
-  await conversionClose.click();
+  await libraryNav.click();
   assert.equal(await page.locator('#library-book-dialog').isVisible(), false);
   await page.locator('[data-library-layout="cover"]').click();
   assert.equal(await page.locator('.library-cover-tile .library-cover-open').first().getAttribute('title'), longTitle);
@@ -216,7 +242,44 @@ try {
   await page.locator('.nav[data-view="library"]').click();
   await page.locator('#open-conversions').click();
   await conversion.getByText('已加入书库', { exact: true }).waitFor();
-  await conversionClose.click();
+  await libraryNav.click();
+  // A mixed batch must keep both skipped and rejected books selected when returning.
+  await page.setViewportSize({ width: 700, height: 800 });
+  await page.locator('#local-library-refresh').click();
+  await page.locator('[data-library-layout="cover"]').click();
+  await page.locator('[data-library-id="layout-0"] .library-cover-open').waitFor({ timeout: 5000 });
+  await page.locator('#library-select').click();
+  const choices = page.locator('.library-choice input');
+  await page.locator('label.library-cover-open').first().click({ timeout: 5000 });
+  assert.ok(await choices.first().isChecked());
+  await choices.nth(1).check();
+  await choices.nth(2).check();
+  await page.locator('[data-batch-book="convert"]').click();
+  await page.locator('#library-target').selectOption('EPUB');
+  assert.equal(await page.locator('#library-target-count').textContent(), '可转换 1 本 · 跳过 2 本');
+  await page.locator('#library-target').selectOption('TXT');
+  assert.equal(await page.locator('#library-target-count').textContent(), '可转换 2 本 · 跳过 1 本');
+  let submitted;
+  const batchRoute = '**/api/conversions/batch';
+  await page.route(batchRoute, route => {
+    submitted = route.request().postDataJSON();
+    return route.fulfill({ json: { results: [
+      { id: libraryItems[0].id, jobId: 'test-conversion' },
+      { id: libraryItems[2].id, error: '模拟提交失败' },
+    ] } });
+  });
+  await page.locator('#library-action-go').click();
+  await page.locator('#conversion-batch-report').waitFor();
+  assert.deepEqual(submitted, { format: 'TXT', ids: [libraryItems[0].id, libraryItems[2].id] });
+  assert.deepEqual(await page.locator('#conversion-batch-report li').allTextContents(), [
+    libraryItems[2].title + ' · 模拟提交失败', libraryItems[1].title + ' · 已是目标格式',
+  ]);
+  await page.locator('#conversion-reselect').click();
+  await page.locator('#library-selected-count').waitFor();
+  assert.equal(await page.locator('#library-selected-count').textContent(), '已选 2 本');
+  assert.deepEqual(await choices.evaluateAll(nodes => nodes.slice(0, 3).map(node => node.checked)), [false, true, true]);
+  await page.locator('#library-select').click();
+  await page.unroute(batchRoute);
   await page.unroute(conversionRoute);
   await page.unroute(libraryRoute);
   await page.setViewportSize({ width: 1440, height: 1080 });
@@ -250,7 +313,7 @@ try {
   await page.locator('#website-booklist-url').fill('https://zh.z-library.sk/booklist/123/abc/test.html');
   await page.locator('#import-website-booklist').click();
   await page.waitForFunction(() => document.querySelector('#website-booklist-meta').textContent.includes('读取完成'));
-  await page.locator('#download-website-all').click();
+  await page.locator('#download-website-selected').click();
   await page.waitForSelector('#pause-website-downloads:not([hidden])');
   await page.locator('#pause-website-downloads').click();
   await page.waitForSelector('#resume-website-downloads:not([hidden])');
@@ -263,7 +326,7 @@ try {
   await page.locator('#website-booklist-url').fill('https://zh.z-library.sk/booklist/124/def/second.html');
   await page.locator('#import-website-booklist').click();
   await page.waitForFunction(() => document.querySelector('#website-booklist-title').textContent === 'second' && document.querySelector('#website-booklist-meta').textContent.includes('读取完成'));
-  await page.locator('#download-website-all').click();
+  await page.locator('#download-website-selected').click();
   await page.waitForSelector('#website-ready:not([hidden])');
   const secondInProgress = await page.locator('#cancel-website-downloads').isVisible();
   if (secondInProgress) await page.locator('#cancel-website-downloads').click();
@@ -298,13 +361,13 @@ try {
     assert.equal(await page.locator('#settings-form button[type="submit"]').isDisabled(), true);
     assert.equal(await page.locator('#download-settings-form button[type="submit"]').isDisabled(), true);
   } finally { releaseResponse.resolve(); }
-  await page.locator('#settings-form button[type="submit"]:enabled').waitFor({ state: 'attached' });
+  await page.locator('#download-settings-form button[type="submit"]:enabled').waitFor({ state: 'attached' });
   await page.waitForFunction(() => document.querySelectorAll('.batch-record').length === 2);
   await page.screenshot({ path: 'test-results/queue-desktop.png', fullPage: true });
   await page.locator('.nav[data-view="settings"]').click();
   await page.waitForSelector('#view-settings:not([hidden])');
   assert.deepEqual(await page.locator('#view-settings .settings-section-title').allTextContents(), ['账号', '下载', '传书', '通用', '同步', '诊断']);
-  assert.deepEqual(await page.locator('[data-ai-settings="preference"], #ai-preference-title').allTextContents(), ['PDF处理方式', 'PDF处理方式']);
+  assert.deepEqual(await page.locator('[data-ai-settings="preference"], #ai-preference-title').allTextContents(), ['PDF 处理方式', 'PDF 处理方式']);
   assert.equal(await page.locator('#quota-recovery-options').evaluate(element => element.open), false);
   const priorSettings = await (await context.request.get(`${origin}/api/state`)).json();
   await page.locator('[data-settings="download-settings-title"]').click();

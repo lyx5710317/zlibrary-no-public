@@ -7,6 +7,7 @@ import { buffer } from 'node:stream/consumers';
 import { DOMParser } from '@xmldom/xmldom';
 import { parse as parseHtml } from 'parse5';
 import { _electron as electron } from 'playwright-core';
+import { closeTestApp } from './close-test-app.mjs';
 import yauzl from 'yauzl';
 
 const [exe, samples] = process.argv.slice(2);
@@ -165,7 +166,7 @@ try {
     !/^(?:path|python.*|conda.*|calibre.*|.*_proxy|zlib_.*)$/i.test(key)));
   const proxy = 'http://127.0.0.1:1';
   Object.assign(env, {
-    PATH: [path.join(process.env.SystemRoot, 'System32'), process.env.SystemRoot].join(path.delimiter),
+    PATH: process.platform === 'darwin' ? '/usr/bin:/bin' : [path.join(process.env.SystemRoot, 'System32'), process.env.SystemRoot].join(path.delimiter),
     HTTP_PROXY: proxy, HTTPS_PROXY: proxy, ALL_PROXY: proxy, NO_PROXY: '127.0.0.1,localhost',
   });
 
@@ -205,7 +206,7 @@ try {
     const result = (await snapshot()).jobs.find(item => item.id === job.id);
     assert.equal(result?.status, ok ? 'completed' : 'failed', result?.error);
     if (!ok) assert.equal(result?.resultLibraryId, undefined);
-    await form.getByRole('button', { name: '返回', exact: true }).click();
+    await page.locator('.nav[data-view="library"]').click();
     return result;
   }
 
@@ -232,6 +233,7 @@ try {
   for (const spec of [classic, modern]) {
     const { source } = spec;
     await page.locator(`[data-library-id="${source.id}"] [data-library-action="details"]`).click();
+    await page.locator('#library-book-dialog .library-more > summary').click();
     await page.locator('#library-book-dialog [data-library-action="convert"]').click();
     const result = await submit(spec.format);
     const derived = (await libraryEntries()).find(item => item.id === result.resultLibraryId);
@@ -257,12 +259,12 @@ try {
   await pick(brokenFile);
   const dialog = page.locator('#conversion-dialog');
   await dialog.locator('#conversion-notice').filter({ hasText: '无法读取所选文件' }).waitFor();
-  await dialog.getByRole('button', { name: '返回', exact: true }).click();
+  await page.locator('.nav[data-view="library"]').click();
   assert.deepEqual((await snapshot()).jobs, jobsBeforeInvalidSelection);
   assert.deepEqual(await libraryEntries(), beforeFailure);
   for (const [file, bytes] of originals) assert.deepEqual(await readFile(file), bytes);
 
-  await app.close();
+  await closeTestApp(app, profile);
   app = undefined;
   page = await start();
   const { jobs } = await snapshot();
@@ -272,7 +274,7 @@ try {
   }
   console.log('PASS: protected and corrupt inputs rejected, sources preserved, outputs available after restart');
 } finally {
-  await app?.close();
+  await closeTestApp(app, profile);
   const resolved = await realpath(profile);
   assert.equal(path.dirname(resolved).toLowerCase(), temp.toLowerCase());
   await rm(resolved, { recursive: true, force: true, maxRetries: 6, retryDelay: 150 });

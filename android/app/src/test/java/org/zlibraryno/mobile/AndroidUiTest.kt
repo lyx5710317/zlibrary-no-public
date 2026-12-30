@@ -10,6 +10,62 @@ import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.runBlocking
 
 class AndroidUiTest {
+    @Test fun searchFilterCountAndRetryMatchTheSubmittedQuery() {
+        val filters = SearchFilters("EPUB")
+        val request = filters.request("人间词话")
+        assertEquals("筛选", SearchFilters().label)
+        assertEquals("筛选 · 1", filters.label)
+        assertEquals("筛选 · 3", filters.copy(language = "chinese", year = "2023").label)
+        assertTrue(filters.canClearAndRetry(request, " 人间词话 ", false))
+        assertFalse(filters.canClearAndRetry(request, "新关键词", false))
+        assertFalse(filters.copy(year = "1999").canClearAndRetry(request, "人间词话", false))
+        assertFalse(SearchFilters().canClearAndRetry(SearchFilters().request("新关键词"), "新关键词", false))
+        assertTrue(filters.canClearAndRetry(filters.request("离线样书"), "", true))
+    }
+
+    @Test fun clearingCloudFiltersKeepsLocalOnlySelections() {
+        val active = ShelfFilter("PDF", ShelfSource.IMPORTED, recent = true, reading = ReadingState.STARTED)
+        val reset = ShelfFilter()
+        assertEquals(ShelfFilter(), reset.forShelf(false, active))
+        assertEquals(ShelfFilter(source = ShelfSource.IMPORTED, reading = ReadingState.STARTED), reset.forShelf(true, active))
+        assertEquals(active, active.forShelf(false, reset))
+    }
+
+    @Test fun catalogFeedbackDistinguishesSlowCancelledAndFailedRequests() {
+        assertEquals("正在加载书目…", catalogNotice(true, false, ""))
+        assertEquals("已停止加载", catalogNotice(false, true, ""))
+        assertEquals("连接超时", catalogNotice(false, true, "连接超时"))
+        assertEquals("正在加载书目…", catalogNotice(true, false, "连接超时"))
+        assertNull(catalogNotice(false, false, ""))
+    }
+
+    @Test fun localCopyRequiresCurrentEvidenceOfAvailability() {
+        assertEquals("本机记录", localCopyLabel(null))
+        assertEquals("待关联", localCopyLabel(false))
+        assertEquals("已在本机", localCopyLabel(true))
+    }
+
+    @Test fun readerControlsAdaptToTheRemainingWidthAndSystemTextSize() {
+        val themes = ReaderTheme.entries.map { it.label }
+        assertEquals(5, readerOptionColumns(360f, 13f, themes))
+        assertEquals(3, readerOptionColumns(260f, 13f, themes))
+        assertEquals(2, readerOptionColumns(260f, 26f, themes))
+        assertEquals(1, readerOptionColumns(180f, 26f, listOf("上下滚动", "左右翻页")))
+        assertTrue(compactReaderTools(320f, paged = true, textSize = 14f))
+        assertFalse(compactReaderTools(320f, paged = false, textSize = 14f))
+        assertTrue(compactReaderTools(360f, paged = true, textSize = 28f))
+        assertFalse(compactReaderTools(640f, paged = true, textSize = 28f))
+    }
+
+    @Test fun readerThemeOverridesDisplayOnlyInsideTheReader() {
+        for (paper in listOf(false, true)) {
+            assertEquals(paper, ReaderStyle().paper(paper))
+            assertTrue(ReaderStyle(theme = ReaderTheme.PAPER).paper(paper))
+            assertFalse(ReaderStyle(theme = ReaderTheme.NIGHT).paper(paper))
+            assertFalse(ReaderStyle(theme = ReaderTheme.PAPER, pages = false).paged(paper))
+        }
+    }
+
     @Test fun restoredSettingsDoesNotLoopOrLosePreviousTab() {
         assertEquals(Page.TRANSFERS, previousTab("TRANSFERS", Page.SEARCH))
         assertEquals(Page.SHELF, previousTab("SETTINGS", Page.SHELF))

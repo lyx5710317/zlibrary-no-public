@@ -17,7 +17,6 @@ open class Problem(val hint: String, val hold: Boolean = false, val account: Str
 internal const val WEB_UNAVAILABLE = "系统网页组件不可用，请启用或更新 Android System WebView 后重试。本地书库仍可使用。"
 internal const val WEB_INTERRUPTED = "网页进程已退出，请重新打开页面或手动重试。"
 internal class WebProblem(hint: String) : Problem(hint, hold = true)
-internal class MirrorProblem(val offer: MirrorSwitch) : Problem("已拦截跳转，可确认切换到已核验站点", hold = true)
 
 // Both WebView construction and CookieManager can initialize a missing or updating provider.
 internal inline fun <T> webComponent(block: () -> T): T = try {
@@ -72,16 +71,29 @@ open class SiteClient(private val app: LibraryApp, val site: String, private val
 
     private fun allowed(address: String) = originOf(address) == site && app.permitted(site)
 
+    private fun blockedNavigation(address: String, method: String) {
+        if (released) return
+        if (site == SAMPLE_SITE || !app.permitted(site)) {
+            error(Problem("站点已变更，请返回核验地址", true))
+            return
+        }
+        error(app.registry.current.navigationProblem(site, address, method))
+    }
+
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
         if (!request.isForMainFrame || allowed(request.url.toString())) return false
-        val offer = if (request.method == "GET" && app.permitted(site) && site != SAMPLE_SITE)
-            app.registry.current.mirror(site, request.url.toString()) else null
-        error(offer?.let(::MirrorProblem) ?: Problem("已阻止跳转到其他站点，请检查站点地址", true))
+        blockedNavigation(request.url.toString(), request.method)
         return true
     }
 
     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-        if (request.isForMainFrame && !allowed(request.url.toString())) return denied()
+        if (request.isForMainFrame && !allowed(request.url.toString())) {
+            // Some WebViews skip shouldOverrideUrlLoading. This callback is off the UI thread.
+            val address = request.url.toString()
+            val method = request.method
+            android.os.Handler(android.os.Looper.getMainLooper()).post { blockedNavigation(address, method) }
+            return denied()
+        }
         if (site == SAMPLE_SITE) {
             if (!request.isForMainFrame) return denied()
             val data = sampleHtml(request.url).byteInputStream()
@@ -94,7 +106,8 @@ open class SiteClient(private val app: LibraryApp, val site: String, private val
         mainStatus = 0
         if (!allowed(url)) {
             view.stopLoading()
-            error(Problem("站点已变更，请返回核验地址", true))
+            // No request method here. Do not treat a possible form submission as a GET.
+            error(BlockedNavigation())
         }
     }
 

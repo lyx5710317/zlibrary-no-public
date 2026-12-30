@@ -66,6 +66,10 @@ enum class ShelfSource(val label: String) { ALL("全部来源"), DOWNLOADED("下
 
 data class ShelfFilter(val format: String = "", val source: ShelfSource = ShelfSource.ALL,
                        val recent: Boolean = false, val reading: ReadingState = ReadingState.ALL) {
+    // WebDAV does not expose local-only filters. Keep them when applying its draft.
+    fun forShelf(remote: Boolean, previous: ShelfFilter) =
+        if (remote) copy(source = previous.source, reading = previous.reading) else this
+
     fun applyTo(rows: List<Entry>, status: (Entry) -> ReadingState = { readingState(it.opened, null) }): List<Entry> {
         val matches = rows.filter { row ->
             (format.isEmpty() || format == row.book.format) &&
@@ -128,7 +132,7 @@ internal class ShelfIndex(private val records: List<Entry>, private val cloud: L
                 val copy = job?.takeIf { it.status == Status.SAVED } ?: savedByHash[item.localHash]
                 val status = copy?.status ?: activeByHash[item.localHash]?.status ?: job?.status
                 val badge = when (status) {
-                    Status.SAVED -> "已下载"
+                    Status.SAVED -> localCopyLabel(null)
                     Status.WAITING -> "排队中"
                     Status.RUNNING -> "下载中"
                     Status.PAUSED, Status.NETWORK_PAUSED -> "已暂停"
@@ -378,8 +382,7 @@ private fun ShelfContent(model: LibraryModel, records: List<Entry>, importFile: 
     }
     if (filtersOpen) {
         ShelfOptions(filter, order, remote, dismiss = { filtersOpen = false }) { newFilter, newOrder ->
-            model.filterShelf(if (remote) newFilter.copy(source = model.shelfFilter.source, reading = model.shelfFilter.reading)
-                else newFilter, newOrder)
+            model.filterShelf(newFilter.forShelf(remote, model.shelfFilter), newOrder)
             filtersOpen = false
         }
     }
@@ -410,10 +413,9 @@ private fun ShelfContent(model: LibraryModel, records: List<Entry>, importFile: 
                     Notice("没有找到匹配的书籍", "可以试试书名、作者或文件格式。") {
                         TextButton(onClick = {
                             model.searchShelf("")
-                            model.filterShelf(if (remote) ShelfFilter(source = model.shelfFilter.source, reading = model.shelfFilter.reading)
-                                else ShelfFilter())
+                            model.filterShelf(ShelfFilter().forShelf(remote, model.shelfFilter))
                             focus.clearFocus()
-                        }) { Text("清空筛选") }
+                        }) { Text("清除搜索和筛选") }
                     }
                 }
             }
@@ -439,7 +441,9 @@ private fun ShelfContent(model: LibraryModel, records: List<Entry>, importFile: 
                     val start = row * columns
                     if (view == ShelfView.LIST) {
                         val entry = entries[start]
-                        ListBook(entry, remote, result?.index?.badge(entry), longPress(entry), choosing, entry.book.id in available,
+                        val badge = if (remote && entry.status == Status.SAVED) localCopyLabel(localCopyReadable(entry))
+                            else result?.index?.badge(entry)
+                        ListBook(entry, remote, badge, longPress(entry), choosing, entry.book.id in available,
                             entry.book.id in chosen, { details(entry) }) {
                             focus.clearFocus()
                             if (!ready) return@ListBook
@@ -462,7 +466,8 @@ private fun ShelfContent(model: LibraryModel, records: List<Entry>, importFile: 
                                             val corner = if (view == ShelfView.COVERS) Alignment.BottomStart else Alignment.TopStart
                                             if (choosing && entry.book.id in available) Checkbox(entry.book.id in chosen, null,
                                                 Modifier.align(corner).background(palette.surface, RoundedCornerShape(5.dp)))
-                                            val badge = result?.index?.badge(entry)
+                                            val badge = if (remote && entry.status == Status.SAVED) localCopyLabel(localCopyReadable(entry))
+                                                else result?.index?.badge(entry)
                                             if (badge != null && (!choosing || entry.book.id !in available)) Text(badge, Modifier.align(
                                                 if (view == ShelfView.COVERS) Alignment.BottomEnd else Alignment.TopEnd)
                                                 .background(palette.primary, RoundedCornerShape(5.dp)).padding(3.dp, 1.dp),
@@ -537,16 +542,13 @@ private fun ListBook(entry: Entry, remote: Boolean, badge: String?, hold: (() ->
     val book = entry.book
     Row(Modifier.fillMaxWidth().combinedClickable(onLongClick = hold, onClick = detail)
         .padding(vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
-        Cover(book, Modifier.width(46.dp).aspectRatio(BookRatio))
-        Column(Modifier.weight(1f).padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(book.title, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold,
-                maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(listOf(book.author, book.format).filter(String::isNotBlank).joinToString(" · "),
-                color = palette.onSurfaceVariant, fontSize = 12.sp, lineHeight = 17.sp,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Cover(book, listCover)
+        Column(Modifier.weight(1f).padding(start = bookTextGap), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            BookListTitle(book.title)
+            BookListMeta(listOf(book.author, book.format).filter(String::isNotBlank).joinToString(" · "))
             val date = (entry.downloaded ?: entry.added).takeIf { it > 0 }?.let { timeText(it).take(10) }
             val source = if (remote) badge ?: "仅云端" else book.sourceLabel()
-            Text(listOfNotNull(source, date).joinToString(" · "), fontSize = 12.sp, lineHeight = 17.sp, color = palette.onSurfaceVariant)
+            BookListMeta(listOfNotNull(source, date).joinToString(" · "), lines = 2)
         }
         if (choosing) Checkbox(checked && available, null, enabled = available)
         else TextButton(onClick = open, contentPadding = PaddingValues(horizontal = 5.dp)) { Text(if (remote) "详情" else "打开") }
@@ -613,9 +615,11 @@ private fun ShelfOptions(filter: ShelfFilter, order: ShelfOrder, remote: Boolean
     ModalBottomSheet(onDismissRequest = dismiss, containerColor = palette.surface,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 18.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("筛选与排序", Modifier.weight(1f), fontWeight = FontWeight.Bold, fontSize = 19.sp)
-                TextButton(onClick = { apply(ShelfFilter(), ShelfOrder()) }) { Text("清空筛选") }
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
+                    Text("筛选与排序", fontWeight = FontWeight.Bold, fontSize = 19.sp)
+                }
+                TextButton(onClick = { draft = ShelfFilter(); sort = ShelfOrder() }) { Text("重置筛选与排序") }
             }
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(bottom = 10.dp)) {
                 Muted("格式")

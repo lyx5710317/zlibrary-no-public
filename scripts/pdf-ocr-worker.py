@@ -404,6 +404,12 @@ def main(filename, mode, pages=None, preview_dir=None, layout="horizontal", lang
                         text = "" if mode == "ocr" else native_text(page, layout, bands)
                         native = text
                         frame["ocr"] = mode == "ocr" or needs_ocr(page, native, pdfium.raw.FPDF_PAGEOBJ_IMAGE)
+                        if mode == "text" and frame["ocr"]:
+                            # Truly blank separators do not require an OCR pass.
+                            if any(page.get_objects(filter=[pdfium.raw.FPDF_PAGEOBJ_IMAGE], max_depth=3)):
+                                emit(error="OCR_REQUIRED")
+                                return 1
+                            frame["ocr"] = False
                         if frame["ocr"]:
                             if engine is None:
                                 try:
@@ -450,7 +456,7 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser()
     parser.add_argument("filename")
-    parser.add_argument("mode", choices=("auto", "ocr"))
+    parser.add_argument("mode", choices=("auto", "ocr", "text"))
     parser.add_argument("--pages")
     parser.add_argument("--preview-dir", type=Path)
     parser.add_argument("--continue-on-page-error", action="store_true")

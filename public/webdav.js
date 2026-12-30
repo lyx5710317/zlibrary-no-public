@@ -220,7 +220,10 @@ function renderJobs() {
 function render(next, reset = false) {
   const first = !state;
   state = next;
-  if (first || reset) fill();
+  if (first || reset) {
+    fill();
+    form.dispatchEvent(new CustomEvent('draft:saved', { bubbles: true }));
+  }
   if (state.warning) notice('status', serviceText(state.warning), 'danger');
   renderJobs();
   controls();

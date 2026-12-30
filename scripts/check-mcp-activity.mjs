@@ -7,6 +7,7 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { _electron as electron } from 'playwright-core';
+import { closeTestApp } from './close-test-app.mjs';
 
 const root = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
 const parent = await realpath(tmpdir());
@@ -30,6 +31,11 @@ async function launch() {
     BrowserWindow.getAllWindows()[0].setSize(1120, 740);
   }, output);
   await page.locator('#mcp-activity-button').waitFor();
+}
+
+async function closeFixture() {
+  await closeTestApp(app, profile);
+  app = undefined;
 }
 
 async function screenshot(name) {
@@ -113,7 +119,23 @@ try {
   await status('MCP 已关闭');
   await checkToolbar('wide');
   await page.locator('#mcp-activity-button').click();
-  await page.locator('#mcp-popover-toggle').check();
+  const toggle = page.locator('#mcp-popover-toggle');
+  const pending = Promise.withResolvers();
+  await page.route('**/api/mcp/settings', async route => {
+    await pending.promise;
+    await route.fulfill({ status: 503, json: { error: '模拟保存失败' } });
+  }, { times: 1 });
+  try {
+    await toggle.check();
+    assert.ok(await toggle.isChecked());
+    assert.ok(await toggle.isDisabled());
+  } finally {
+    pending.resolve();
+  }
+  await page.locator('#mcp-popover-feedback').filter({ hasText: '模拟保存失败' }).waitFor();
+  assert.equal(await toggle.isChecked(), false);
+  await status('MCP 已关闭');
+  await toggle.check();
   await status('MCP 等待连接');
   const codex = await client('codex-mcp-client');
   await status('Codex 已连接');
@@ -169,8 +191,7 @@ try {
   await checkToolbar('compact');
   codex.close();
   await status('MCP 等待连接');
-  await app.close();
-  app = undefined;
+  await closeFixture();
   await launch();
   await status('MCP 等待连接');
   await page.locator('#mcp-activity-button').click();
@@ -185,6 +206,6 @@ try {
   console.log('PASS: shared toolbar, page alignment, MCP presence, permissions, log filters, export, pause, restart, clear.');
 } finally {
   for (const agent of agents) if (agent.exitCode === null) agent.kill();
-  await app?.close();
+  await closeFixture();
   if (path.dirname(await realpath(profile)) === parent) await rm(profile, { recursive: true, force: true, maxRetries: 5 });
 }

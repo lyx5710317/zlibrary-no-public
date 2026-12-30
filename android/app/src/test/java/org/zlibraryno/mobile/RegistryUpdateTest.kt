@@ -27,8 +27,18 @@ class RegistryUpdateTest {
 
     @Test fun successDoesNotCallBackup() {
         val result = fetchRegistry {
+            assertNull(it.url.query)
             assertEquals("raw.githubusercontent.com", it.url.host)
             assertEquals("/lyx5710317/zlibraryno-sites/main/sites.json", it.url.encodedPath)
+            response(it, 200)
+        }
+        assertArrayEquals(signed, result)
+    }
+
+    @Test fun manualRefreshUsesMinuteOnRawOnly() {
+        val result = fetchRegistry(manualMinute = 123L) {
+            assertEquals("https://raw.githubusercontent.com/lyx5710317/zlibraryno-sites/main/sites.json?check=123",
+                it.url.toString())
             response(it, 200)
         }
         assertArrayEquals(signed, result)

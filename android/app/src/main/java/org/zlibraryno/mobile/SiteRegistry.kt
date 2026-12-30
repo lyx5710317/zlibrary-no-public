@@ -56,7 +56,19 @@ internal fun registryVersion(value: Any): Long {
     return (value as Number).toLong().also { require(it in 1L..9_007_199_254_740_991L) }
 }
 
-data class SiteList(val version: Long, val expires: LocalDate, val sites: Map<String, String>, val signature: String, val updatedAt: String = "日期未知") {
+data class SiteList(val version: Long, val expires: LocalDate, val sites: Map<String, String>, val signature: String, val updatedAt: String = "日期未知",
+    val kinds: Map<String, String> = emptyMap(), val priorities: Map<String, String> = emptyMap()) {
+    fun typeLabel(origin: String) = when (kinds[origin]) {
+        "mirror" -> "镜像站"
+        "redirect" -> "跳转入口"
+        "primary" -> "主站"
+        else -> "待分类"
+    }
+
+    fun choices() = sites.keys.filter { check(it) == SiteState.VERIFIED }
+        .sortedWith(compareBy({ when (kinds[it]) { "mirror" -> 0; "redirect" -> 1; else -> 2 } },
+            { when (priorities[it]) { "preferred" -> 0; "backup" -> 2; else -> 1 } }))
+
     fun check(input: String, today: LocalDate = LocalDate.now(ZoneOffset.UTC)): SiteState {
         val site = siteAddress(input) ?: return SiteState.INVALID
         if (sites[site] == "revoked") return SiteState.REVOKED
@@ -90,6 +102,8 @@ fun parseRegistry(bytes: ByteArray): SiteList {
     val entries = manifest.getJSONArray("sites")
     require(entries.length() in 1..256)
     val sites = linkedMapOf<String, String>()
+    val kinds = mutableMapOf<String, String>()
+    val priorities = mutableMapOf<String, String>()
     for (i in 0 until entries.length()) {
         val entry = entries.getJSONObject(i)
         val origin = entry.getString("origin")
@@ -99,13 +113,19 @@ fun parseRegistry(bytes: ByteArray): SiteList {
         require(LocalDate.parse(entry.getString("reviewedAt")) < expires)
         require(originOf(entry.getString("source")) != null)
         sites[origin] = status
+        if (entry.has("kind")) kinds[origin] = entry.getString("kind").also {
+            require(it in setOf("unknown", "mirror", "redirect", "primary"))
+        }
+        if (entry.has("priority")) priorities[origin] = entry.getString("priority").also {
+            require(it in setOf("preferred", "normal", "backup"))
+        }
     }
     val updatedAt = when {
         manifest.has("updatedAt") -> LocalDate.parse(manifest.getString("updatedAt")).toString()
         version == 2L || version == 3L -> "2026-12-27"
         else -> "日期未知"
     }
-    return SiteList(version, expires, sites, signature, updatedAt)
+    return SiteList(version, expires, sites, signature, updatedAt, kinds, priorities)
 }
 
 internal fun registryBytes(input: InputStream): ByteArray = input.source().buffer().use { source ->
@@ -115,8 +135,10 @@ internal fun registryBytes(input: InputStream): ByteArray = input.source().buffe
 
 // Use two transports for the same file on main. A stale CDN 404 or outage may
 // fall back once. Never follow a redirect or retry rejected/invalid content.
-internal fun fetchRegistry(execute: (Request) -> Response): ByteArray {
-    val raw = Request.Builder().url(REGISTRY_URL).header("Cache-Control", "no-cache").build()
+internal fun fetchRegistry(manualMinute: Long? = null, execute: (Request) -> Response): ByteArray {
+    // A manual check can otherwise keep hitting an older signed CDN response after publication.
+    val url = if (manualMinute == null) REGISTRY_URL else "$REGISTRY_URL?check=$manualMinute"
+    val raw = Request.Builder().url(url).header("Cache-Control", "no-cache").build()
     val api = Request.Builder().url(REGISTRY_API).header("Accept", "application/vnd.github.raw+json")
         .header("Cache-Control", "no-cache").build()
     for (request in listOf(raw, api)) {
@@ -143,8 +165,9 @@ class SiteRegistry(context: Context) {
         .getOrNull()?.takeIf { it.version > bundled.version } ?: bundled
         private set
 
-    fun refresh(client: OkHttpClient) {
-        val bytes = fetchRegistry { request ->
+    fun refresh(client: OkHttpClient, automatic: Boolean = false) {
+        val minute = if (automatic) null else System.currentTimeMillis() / 60_000L
+        val bytes = fetchRegistry(minute) { request ->
             val call = client.newCall(request)
             call.timeout().timeout(10, TimeUnit.SECONDS)
             call.execute()

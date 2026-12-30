@@ -14,7 +14,23 @@ async function koFolder(action) {
   } catch (error) { notice(settingsStatus, serviceText(error.message), true); }
   finally { koChoose.disabled = false; }
 }
-koPanel.ontoggle = () => { if (koPanel.open) void koFolder('folder'); };
+async function updateProgram(action = 'program') {
+  const choose = $('#ko-program-choose'), forget = $('#ko-program-forget');
+  choose.disabled = forget.disabled = true;
+  try {
+    if (action !== 'program' && !await window.desktopLibrary.koreader(action)) return;
+    const file = await window.desktopLibrary.koreader('program');
+    $('#ko-program-row').hidden = typeof file !== 'string';
+    $('#ko-program').textContent = file || tr('打开书籍时选择程序');
+    forget.hidden = !file;
+  } catch (error) { notice(settingsStatus, serviceText(error.message), true); }
+  finally { choose.disabled = forget.disabled = false; }
+}
+$('#ko-program-choose').onclick = () => updateProgram('choose-program');
+$('#ko-program-forget').onclick = () => updateProgram('forget-program');
+koPanel.ontoggle = () => {
+  if (koPanel.open) { void koFolder('folder'); void updateProgram(); }
+};
 koChoose.onclick = () => koFolder('choose');
 const dialog = $('#transfer-dialog');
 const targetField = $('#transfer-target');
@@ -44,6 +60,7 @@ const statuses = { sending: tr('正在传书'), sent: tr('已发送'), imported:
   unconfirmed: tr('待确认'), failed: tr('失败'), login_required: tr('等待登录'), manual: tr('需要手动完成') };
 let state;
 let selected;
+let pendingTransfer;
 let settingsBusy = false;
 let settingsRevision = 0, settingsRead;
 const editedFields = new WeakSet();
@@ -114,6 +131,36 @@ function renderHistory(history) {
   }));
 }
 
+function transferForm(id) {
+  return $(`#${id}-transfer-settings`);
+}
+
+function fieldValue(target, input) {
+  if (input.name === 'secret') return '';
+  return String(target.settings?.[input.name] ?? (input.name === 'port' ? '465' : ''));
+}
+
+function settingsChanged(target, form) {
+  return [...form.querySelectorAll('input')].some(input => input.value !== fieldValue(target, input));
+}
+
+function syncTransferActions() {
+  $('#transfer-return').disabled = settingsBusy;
+  for (const target of state?.targets ?? []) {
+    const form = transferForm(target.id);
+    if (!form) continue;
+    const changed = settingsChanged(target, form);
+    const test = form.querySelector('[data-transfer-test]');
+    test.textContent = changed ? tr('保存并测试') : tr('测试已保存配置');
+    test.disabled = settingsBusy || (changed ? state.demo : !target.ready);
+    form.querySelector('[type="submit"]').disabled = settingsBusy || state.demo || !changed;
+    form.querySelector('[data-transfer-reset]').hidden = !changed;
+    form.querySelector('.transfer-more').hidden = !target.settings || changed || state.demo;
+    for (const input of form.querySelectorAll('input')) input.readOnly = settingsBusy;
+    for (const button of form.querySelectorAll('[data-transfer-reset], [data-transfer-remove]')) button.disabled = settingsBusy;
+  }
+}
+
 function renderSettings(next, saved) {
   state = next;
   const desktopCredentials = state.credentials === 'system';
@@ -122,21 +169,20 @@ function renderSettings(next, saved) {
     ? tr('授权码保存在本机。编辑收件地址时，留空可保留已有授权码。')
     : tr('启动网页版前请设置环境变量 KINDLE_SMTP_SECRET，再保存收发件信息。');
   for (const target of state.targets) {
-    const form = $(`#${target.id}-transfer-settings`);
+    const form = transferForm(target.id);
     if (!form) continue;
     for (const input of form.querySelectorAll('input, select')) {
       const submitted = saved?.target === target.id && (saved.remove || input.value === saved[input.name]);
       if (submitted || !editedFields.has(input)) {
-        input.value = target.settings?.[input.name] ?? (input.name === 'port' ? '465' : '');
+        input.value = fieldValue(target, input);
         editedFields.delete(input);
       }
       input.disabled = state.demo || (input.name === 'secret' && !desktopCredentials);
     }
     if (target.id === 'kindle' && saved?.target === 'kindle') delete form.elements.host.dataset.suggested;
-    form.querySelector('[type="submit"]').disabled = state.demo;
-    form.querySelector('[data-transfer-test]').disabled = !target.ready;
-    form.querySelector('[data-transfer-remove]').hidden = !target.settings || state.demo;
+    if (!settingsChanged(target, form)) form.dispatchEvent(new CustomEvent('draft:saved', { bubbles: true }));
   }
+  syncTransferActions();
   renderHistory(state.history);
 }
 
@@ -159,26 +205,58 @@ async function refreshSettings() {
 
 async function settingsAction(button, action, input) {
   if (settingsBusy) return;
+  const form = transferForm(input.target);
+  if (form && !state) return;
+  const restoreFocus = document.activeElement === button;
+  const feedback = form?.querySelector('[data-transfer-feedback]') ?? settingsStatus;
+  const test = action === 'test';
+  const save = !test || (form && settingsChanged(state.targets.find(item => item.id === input.target), form));
+  if (test && save) {
+    if (!form.reportValidity()) return;
+    Object.assign(input, Object.fromEntries(new FormData(form)));
+  }
   settingsBusy = true;
   button.disabled = true;
-  notice(settingsStatus, action === 'test' ? tr('正在检查连接…') : tr('正在保存…'));
+  syncTransferActions();
+  notice(feedback, save ? tr('正在保存…') : tr('正在检查连接…'));
+  let prefix = '';
   try {
-    const response = await api(action, input);
-    if (action === 'settings') {
+    if (save) {
+      const response = await api('settings', input);
       settingsRevision++;
       renderSettings(response, input);
+      if (!test) {
+        if (input.remove) form.querySelector('.transfer-more').open = false;
+        notice(feedback, input.remove ? tr('已清除传书设置') : tr('已保存传书设置'));
+        return;
+      }
+      prefix = tr('已保存传书设置') + ' · ';
     }
-    notice(settingsStatus, serviceText(response.message) || (input.remove ? tr('已清除传书设置') : tr('已保存传书设置')));
+    const saved = state?.targets.find(item => item.id === input.target)?.settings;
+    if (saved?.host) prefix += `${saved.host}:${saved.port} · `;
+    else if (saved?.url) prefix += saved.url + ' · ';
+    notice(feedback, prefix + tr('正在检查连接…'));
+    const response = await api('test', { target: input.target });
+    notice(feedback, prefix + serviceText(response.message), response.status === 'failed');
   } catch (error) {
-    notice(settingsStatus, serviceText(error.message), true);
+    notice(feedback, prefix + serviceText(error.message), true);
   } finally {
     settingsBusy = false;
     button.disabled = false;
+    syncTransferActions();
+    if (restoreFocus && document.activeElement === document.body && !settingsView.hidden && !settingsSection.hidden) {
+      const next = !button.disabled && button.checkVisibility() ? button
+        : form?.querySelector('[data-transfer-test]:enabled, input:enabled');
+      next?.focus({ preventScroll: true });
+    }
   }
 }
 
 settingsSection.addEventListener('input', event => {
-  if (event.target.matches('[data-transfer-target] :is(input, select)')) editedFields.add(event.target);
+  if (!event.target.matches('[data-transfer-target] :is(input, select)')) return;
+  editedFields.add(event.target);
+  notice(event.target.form.querySelector('[data-transfer-feedback]'), '');
+  syncTransferActions();
 });
 
 const kindleFields = $('#kindle-transfer-settings').elements;
@@ -206,10 +284,25 @@ settingsSection.addEventListener('submit', event => {
 });
 
 settingsSection.addEventListener('click', event => {
-  const button = event.target.closest('[data-transfer-test], [data-transfer-remove]');
+  const button = event.target.closest('[data-transfer-test], [data-transfer-remove], [data-transfer-reset]');
   if (!button) return;
-  if (button.dataset.transferTest) void settingsAction(button, 'test', { target: button.dataset.transferTest });
-  else void settingsAction(button, 'settings', { target: button.dataset.transferRemove, remove: true });
+  if (button.dataset.transferTest) return void settingsAction(button, 'test', { target: button.dataset.transferTest });
+  const form = button.form;
+  const id = form.dataset.transferTarget;
+  const target = state.targets.find(item => item.id === id);
+  if (button.hasAttribute('data-transfer-reset')) {
+    for (const input of form.querySelectorAll('input')) editedFields.delete(input);
+    if (id === 'kindle') delete form.elements.host.dataset.suggested;
+    renderSettings(state);
+    notice(form.querySelector('[data-transfer-feedback]'), '');
+    form.querySelector('input').focus();
+    return;
+  }
+  if (!target.settings || settingsChanged(target, form)) return;
+  const detail = id === 'kindle'
+    ? [tr('清除 Kindle 收发地址、SMTP 设置和本机保存的授权码？'), target.settings.sender + ' → ' + target.settings.recipient]
+    : [tr('清除已保存的 BOOXDrop 设备地址？'), target.settings.url];
+  if (confirm(detail.join('\n'))) void settingsAction(button, 'settings', { target: id, remove: true });
 });
 
 const settingsObserver = new MutationObserver(() => {
@@ -282,9 +375,12 @@ export function openBatchTransfer(ids) {
   return completed;
 }
 
-export async function openTransfer(input, batch) {
+export async function openTransfer(input, batch, resume) {
   if (dialog.open) return;
-  const current = selected = { busy: false, resend: false, batch };
+  const current = selected = { busy: false, resend: false, batch, input, trigger: document.activeElement };
+  pendingTransfer = undefined;
+  $('#transfer-resume').hidden = true;
+  $('#transfer-return-book').textContent = '';
   alternatives.open = false;
   bookName.textContent = '';
   $('#transfer-book-info').textContent = '';
@@ -295,6 +391,7 @@ export async function openTransfer(input, batch) {
   try {
     const [book, snapshot] = await Promise.all([batch ? null : api('book', input), api()]);
     if (selected !== current) return;
+    if (resume && book.libraryId !== resume.libraryId) throw new Error(tr('原书已变更，请重新选择。'));
     const targets = batch ? [] : snapshot.targets;
     if (!snapshot.demo && window.desktopLibrary?.koreader) {
       current.folder = await window.desktopLibrary.koreader('folder').catch(() => '');
@@ -302,11 +399,13 @@ export async function openTransfer(input, batch) {
       targets.push({ id: 'koreader', label: labels.koreader, ready: true });
     }
     if (!targets.length) throw new Error(tr('当前环境不支持批量传书。'));
+    if (resume && !targets.some(target => target.id === resume.target)) throw new Error(tr('请先在传书设置中配置此目标。'));
     Object.assign(current, { book, targets, demo: snapshot.demo });
     bookName.textContent = batch ? tr('已选 ') + batch.ids.length + tr(' 本') : book.title || book.filename;
     $('#transfer-book-info').textContent = batch ? tr('批量传书') : book.format + ' · ' +
       (book.bytes < 1048576 ? Math.ceil(book.bytes / 1024) + ' KB' : (book.bytes / 1048576).toFixed(1) + ' MB');
-    const first = targets.find(target => target.ready && compatible(target)) || targets.find(compatible) || targets[0];
+    const first = targets.find(target => target.id === resume?.target) ||
+      targets.find(target => target.ready && compatible(target)) || targets.find(compatible) || targets[0];
     for (const target of targets) showTarget(target, target === first);
     notice(result, '');
     updateDialog();
@@ -404,15 +503,35 @@ booxPage.addEventListener('click', async () => {
 
 setup.addEventListener('click', () => {
   const target = activeTarget()?.id;
+  if (!target || !selected?.book) return;
+  pendingTransfer = {
+    input: selected.input, libraryId: selected.book.libraryId, target, trigger: selected.trigger,
+    source: $('.nav.active')?.dataset.view || (selected.input.jobId ? 'queue' : 'library'),
+  };
+  $('#transfer-return-book').textContent = labels[target] + ' · ' + bookName.textContent;
+  $('#transfer-resume').hidden = false;
   dialog.close();
   $('#library-book-dialog')?.close();
   $('.nav[data-view="settings"]').click();
   $('[data-settings="transfer-settings-title"]').click();
-  const form = $(`#${target}-transfer-settings`);
+  const form = transferForm(target);
   const panel = form?.closest('details') || settingsSection.querySelector('[data-transfer-test="weread"]').closest('details');
   panel.open = true;
   settingsSection.scrollIntoView({ block: 'start' });
   form?.querySelector('input:not([disabled])')?.focus();
+});
+
+$('#transfer-return').addEventListener('click', () => {
+  if (!pendingTransfer || settingsBusy || dialog.open) return;
+  const resume = pendingTransfer;
+  const nav = $(`.nav[data-view="${resume.source}"]`);
+  nav.click();
+  const original = resume.trigger;
+  const bookButton = resume.input.jobId ? $(`[data-transfer-job="${CSS.escape(resume.input.jobId)}"]`)
+    : $(`[data-library-id="${CSS.escape(resume.libraryId)}"] button`);
+  const focus = [original, bookButton, nav].find(node => node && node !== document.body && node.checkVisibility() && !node.disabled);
+  focus?.focus({ preventScroll: true });
+  void openTransfer(resume.input, null, resume);
 });
 
 dialog.addEventListener('cancel', event => { if (closeButton.disabled) event.preventDefault(); });

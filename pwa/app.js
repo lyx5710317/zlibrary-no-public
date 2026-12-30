@@ -46,6 +46,7 @@ const states = {
 
 function result(id, title, detail, tone = '') {
   const box = el(id + '-state');
+  box.hidden = false;
   box.dataset.tone = tone;
   box.querySelector('strong').textContent = title;
   box.querySelector('p').textContent = detail;
@@ -86,7 +87,7 @@ function resetPhone(message) {
   clearTimeout(sessionTimer);
   pairing = undefined;
   document.body.classList.remove('paired');
-  el('permission').textContent = '授权最多 15 分钟，刷新本页后需重新配对。账号和 Cookie 留在电脑上。';
+  el('permission').textContent = '配对码 2 分钟内有效。授权最多 15 分钟，刷新后需重新配对。账号和 Cookie 留在电脑上。';
   show('search', false);
   el('query').value = '';
   el('books').replaceChildren();
@@ -95,7 +96,8 @@ function resetPhone(message) {
   show('checks', false);
   show('pair-form', true);
   el('code').value = '';
-  result('desktop', '等待配对', message || '在电脑验证页生成一次性配对码。', message ? 'warn' : '');
+  if (message) result('desktop', '请重新配对', message, 'warn');
+  else show('desktop-state', false);
 }
 
 async function inspect(action) {
@@ -206,7 +208,8 @@ el('pair-form').onsubmit = async event => {
     const scope = pairing.allowBook ? '本次含一次搜索、详情及一本书下载' : pairing.canSearch ? '本次含一次搜索' : '仅可检查登录';
     const until = clock(Date.now() + 15 * 60000);
     el('permission').textContent = scope + '，授权至 ' + until + '。' +
-      (pairing.allowBook ? '请在到期、断开或刷新前保存文件。' : '刷新后需重新配对。');
+      (pairing.allowBook ? '请在到期、断开或刷新前保存文件。' : '刷新后需重新配对。') +
+      '账号和 Cookie 留在电脑上。';
     el('query').disabled = false;
     sessionTimer = setTimeout(() => resetPhone(errors.disconnected), 15 * 60000);
     show('checks', true);
@@ -315,12 +318,12 @@ el('direct').onclick = async () => {
       await response.body?.cancel();
       result('direct', '站点返回 HTTP ' + response.status, '无法据此判断账号登录状态。', 'warn');
     } else if (await hasLogout(response)) {
-      result('direct', '网页中检测到登录标记', '当前浏览器可读取带退出入口的页面。尚未验证其他操作权限。', 'yes');
+      result('direct', '站点首页可读', '当前浏览器检测到退出入口。电脑登录状态和下载权限仍需单独检查。', 'yes');
     } else {
       result('direct', '网页响应可读', '未检测到明确的登录标记，无法确认当前账号。');
     }
   } catch (error) {
-    result('direct', error.name === 'TimeoutError' ? '连接超时' : '无法读取登录状态',
+    result('direct', error.name === 'TimeoutError' ? '连接超时' : '无法读取站点首页',
       '可能受到跨域、跳转或网络限制。即使网站已登录，本页也无法确认。', 'warn');
   } finally { el('direct').disabled = false; }
 };
@@ -397,15 +400,15 @@ async function init() {
         document.addEventListener('visibilitychange', () => { if (!document.hidden) verified(); });
       }
       show('direct-actions', true);
-      result('direct', new URL(site).hostname, '站点地址已核验。请测试当前浏览器能否读取登录状态。');
+      result('direct', new URL(site).hostname, '站点地址已核验，尚未测试网页访问。');
     }
     if (info.role === 'static') return;
     show('bridge', true);
     if (phone) {
       lanPhone = info.role === 'phone';
-      el('page-title').textContent = installed ? '已从主屏幕启动' : '连接电脑书库';
-      el('intro').textContent = installed ? '可以先试收样书，再输入电脑上的配对码。' :
-        '在 Safari 轻点「共享 → 添加到主屏幕」，从主屏幕打开后再配对。';
+      document.body.classList.add('phone-pairing');
+      el('page-title').textContent = '连接电脑书库';
+      el('intro').textContent = '请在可信网络中连接自己的电脑，勿将配对码发给他人。';
       show('try', true);
       notify(installed ? 'standalone' : 'browser');
       return resetPhone();

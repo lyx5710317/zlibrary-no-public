@@ -4,7 +4,7 @@ import { registerKOReader } from './koreader.js';
 import squirrelStartup from 'electron-squirrel-startup';
 import { randomUUID } from 'node:crypto';
 import { constants, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { open, stat, writeFile } from 'node:fs/promises';
+import { copyFile, open, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startLibrary } from '../src/server.js';
@@ -113,22 +113,26 @@ function prepareProfile() {
   }
 }
 
+function supportsBundledConversion() {
+  return (process.platform === 'win32' && process.arch === 'x64') || (process.platform === 'darwin' && process.arch === 'arm64');
+}
+
 function bundledPdfWorker() {
-  if (process.platform !== 'win32') return undefined;
+  if (!supportsBundledConversion()) return undefined;
   const resources = app.isPackaged ? process.resourcesPath : path.join(app.getAppPath(), '.local', 'pdf-runtime', 'dist');
-  return path.join(resources, 'pdf-ocr', 'pdf-ocr.exe');
+  return path.join(resources, 'pdf-ocr', process.platform === 'darwin' ? 'pdf-ocr' : 'pdf-ocr.exe');
 }
 
 function bundledKindleWorker() {
-  if (process.platform !== 'win32' || process.arch !== 'x64') return undefined;
+  if (!supportsBundledConversion()) return undefined;
   const resources = app.isPackaged ? process.resourcesPath : path.join(app.getAppPath(), '.local', 'kindle-runtime', 'dist');
-  return path.join(resources, 'kindle-runtime', 'mobitool.exe');
+  return path.join(resources, 'kindle-runtime', process.platform === 'darwin' ? 'mobitool' : 'mobitool.exe');
 }
 
 function bundledKindleWriter() {
-  if (process.platform !== 'win32' || process.arch !== 'x64') return undefined;
+  if (!supportsBundledConversion()) return undefined;
   const resources = app.isPackaged ? process.resourcesPath : path.join(app.getAppPath(), '.local', 'epub3-kindle-runtime', 'dist');
-  return path.join(resources, 'epub3-kindle', 'epub3-kindle.exe');
+  return path.join(resources, 'epub3-kindle', process.platform === 'darwin' ? 'epub3-kindle' : 'epub3-kindle.exe');
 }
 
 function bundledLocalModelRuntime() {
@@ -264,22 +268,23 @@ function hideForBackground() {
     tray.setToolTip(displayName);
     tray.setContextMenu(Menu.buildFromTemplate([
       { label: tr('显示主窗口'), click: restoreWindow },
-      { label: tr('暂停并退出'), click: () => void quit('desktop-tray-quit') },
+      { label: tr('暂停并退出'), click: () => void requestWindowClose('desktop-tray-quit') },
     ]));
     tray.on('double-click', restoreWindow);
   }
   mainWindow.hide();
 }
 
-async function requestWindowClose() {
+async function requestWindowClose(reason = 'desktop-window-close') {
   if (importing || quitting || confirmingClose) return;
-  if (!pendingReader?.() && !service?.isWorking() && updater?.state().task !== 'download') {
-    await quit('desktop-window-close');
+  if (!mainWindow || mainWindow.isDestroyed() ||
+      (!pendingReader?.() && !service?.isWorking() && updater?.state().task !== 'download')) {
+    await quit(reason);
     return;
   }
   confirmingClose = true;
   try {
-    const { response } = await dialog.showMessageBox(mainWindow, {
+    const { response } = await dialog.showMessageBox(...(mainWindow.isVisible() ? [mainWindow] : []), {
       type: 'question',
       message: service?.opds?.isRunning() ? tr('OPDS 书库仍在共享') : tr('任务仍在运行'),
       detail: service?.opds?.isRunning() ? tr('后台运行将继续共享书库。暂停并退出会停止共享并中断取书。')
@@ -289,7 +294,7 @@ async function requestWindowClose() {
       cancelId: 2,
     });
     if (response === 0) hideForBackground();
-    if (response === 1) await quit('desktop-window-close');
+    if (response === 1) await quit(reason);
   } catch (error) {
     dialog.showErrorBox(tr('关闭窗口时遇到问题'), serviceText(error.message));
   } finally {
@@ -560,7 +565,7 @@ function installDirectoryActions() {
     return service.relinkLibraryFile(id, result.filePaths[0]);
   });
   const canSelectConversionFile = event => !demo && service && trustedRenderer(event) && !importing && !quitting;
-  pendingReader = registerKOReader({ ipcMain, dialog, window: () => mainWindow, valid: canSelectConversionFile,
+  pendingReader = registerKOReader({ ipcMain, dialog, credentials: desktopCredentials, window: () => mainWindow, valid: canSelectConversionFile,
     current: () => service, data: desktopDataDirectory });
   ipcMain.handle('desktop-library:import-books', async (event, kind, mode) => {
     if (!canSelectConversionFile(event) || !['files', 'folder', 'koreader'].includes(kind) || !['copy', 'link'].includes(mode)) return null;
@@ -606,6 +611,56 @@ function installDirectoryActions() {
       if (moved) removed.push(id);
     }
     return { removed };
+  });
+  ipcMain.handle('desktop-library:drop-conversion-file', async (event, file) => {
+    if (!canSelectConversionFile(event) || typeof file !== 'string' || !path.isAbsolute(file)) return null;
+    return service.selectLocalConversionFile(file);
+  });
+  ipcMain.handle('desktop-library:retry-conversion', (event, id) =>
+    canSelectConversionFile(event) && libraryRequest(event, id) ? service.retryConversionSource(id) : null);
+  ipcMain.handle('desktop-library:open-conversion', async (event, id, reveal) => {
+    if (!canSelectConversionFile(event) || !libraryRequest(event, id)) return false;
+    const current = service;
+    const file = await current.resolveSavedBook(id);
+    if (!file || !canSelectConversionFile(event) || current !== service) return false;
+    if (reveal) { shell.showItemInFolder(file); return true; }
+    return !(await shell.openPath(file));
+  });
+  ipcMain.handle('desktop-library:convert-recycle', async (event, input) => {
+    const current = service;
+    const valid = () => current === service && canSelectConversionFile(event);
+    if (!valid()) return null;
+    return current.startWithRecycle(input, async file => {
+      if (!valid()) return false;
+      const answer = await dialog.showMessageBox(mainWindow, {
+        type: 'warning', message: tr('转换成功后将原件移入回收站？'),
+        detail: file, buttons: [tr('取消'), tr('转换并移入回收站')], defaultId: 0, cancelId: 0,
+      });
+      return valid() && answer.response === 1;
+    }, async (file, id, expected) => {
+      const move = async target => {
+        if (!valid() || target !== file) return false;
+        await shell.trashItem(file);
+        return true;
+      };
+      return id ? current.trashLibraryBook(id, expected, move) : move(file);
+    });
+  });
+  ipcMain.handle('desktop-library:save-conversion-copy', async (event, id) => {
+    if (!libraryRequest(event, id)) return false;
+    const current = service;
+    const entry = await current.resolveLibraryFile(id);
+    if (!entry || !libraryRequest(event, id) || service !== current) return false;
+    const suffix = path.extname(entry.file).toLowerCase();
+    if (!['.epub', '.pdf', '.mobi', '.azw3', '.txt', '.fb2'].includes(suffix)) return false;
+    const output = await dialog.showSaveDialog(mainWindow, {
+      title: tr('保存副本'), defaultPath: path.basename(entry.file),
+      filters: [{ name: suffix.slice(1).toUpperCase(), extensions: [suffix.slice(1)] }],
+    });
+    if (output.canceled || !output.filePath || service !== current || !libraryRequest(event, id)) return false;
+    if (path.extname(output.filePath).toLowerCase() !== suffix) throw new Error('Invalid file extension');
+    await copyFile(entry.file, output.filePath, constants.COPYFILE_EXCL);
+    return true;
   });
   ipcMain.handle('desktop-library:choose-conversion-file', async event => {
     if (!canSelectConversionFile(event)) return null;
@@ -744,7 +799,7 @@ function fileCommands() {
     { type: 'separator' },
     ...(process.platform === 'darwin' ? [{ label: tr('关闭窗口'), role: 'close' }] : [
       { id: 'settings', label: tr('设置…'), click: () => menuCommand('settings') },
-      { id: 'quit', label: tr('退出 ') + displayName, click: () => void quit('desktop-menu-quit') },
+      { id: 'quit', label: tr('退出 ') + displayName, click: () => void requestWindowClose('desktop-menu-quit') },
     ]),
   ];
 }
@@ -880,7 +935,7 @@ else if (!squirrelStartup) {
   app.on('before-quit', event => {
     if (allowQuit) return;
     event.preventDefault();
-    void quit('desktop-quit');
+    void requestWindowClose('desktop-quit');
   });
   app.whenReady().then(async () => {
     if (windows) nativeTheme.on('updated', () => {

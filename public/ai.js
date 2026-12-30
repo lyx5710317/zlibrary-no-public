@@ -14,6 +14,14 @@ const preferenceSource = preferenceForm.querySelector('#ai-preference-source');
 const preferenceStatus = preferenceForm.querySelector('#ai-preference-status');
 const preferenceSave = preferenceForm.querySelector('#ai-preference-save');
 const preferenceNotice = preferenceForm.querySelector('#ai-preference-notice');
+const preferenceLinks = preferenceForm.querySelector('#ai-preference-links');
+const setupModel = preferenceForm.querySelector('#ai-preference-model');
+const setupApi = preferenceForm.querySelector('#ai-preference-api');
+for (const [button, section] of [[setupModel, 'model'], [setupApi, 'api']]) {
+  button.addEventListener('click', () => {
+    document.dispatchEvent(new CustomEvent('zlib:open-ai-settings', { detail: { section } }));
+  });
+}
 const preferenceLabels = new Map(Array.from(preferenceSource.options, option => [option.value, option.textContent]));
 
 let saved;
@@ -61,6 +69,12 @@ function syncPreference() {
   preferenceSource.disabled = preferenceBusy || preference?.available !== true;
   preferenceSave.disabled = preferenceSource.disabled || !selected?.available || source === preference.source;
   if (!preference) return;
+  if (source === preference.source) preferenceForm.dispatchEvent(new CustomEvent('draft:saved', { bubbles: true }));
+  const local = preference.sources.model;
+  setupModel.hidden = !preference.available || !!local?.available || !local?.state || local.state === 'unavailable';
+  setupModel.textContent = local?.state === 'available' ? tr('安装模型') : tr('查看模型设置');
+  setupApi.hidden = !preference.available || !!preference.sources.api?.available;
+  preferenceLinks.hidden = setupModel.hidden && setupApi.hidden;
   if (!preference.available) {
     preferenceStatus.textContent = tr('当前运行环境暂无法处理 PDF。');
     return;
@@ -71,7 +85,7 @@ function syncPreference() {
   let detail;
   if (source === 'model') {
     detail = selected?.available ? tr('在本机识别横排扫描 PDF 的脚注、尾注及引用。')
-      : tr`本地小模型${unavailablePdfModelReason(selected)}。`;
+      : tr`本地模型${unavailablePdfModelReason(selected)}。`;
   } else {
     detail = selected?.available ? (selected.location === 'remote'
       ? tr('分段所需的书页文字会发送给已配置的服务。') : tr('在本机处理。'))
@@ -144,6 +158,7 @@ function renderSettings(settings) {
   clearApiKey.checked = false;
   clearOption.hidden = !saved.hasApiKey;
   syncControls();
+  form.dispatchEvent(new CustomEvent('draft:saved', { bubbles: true }));
 }
 
 async function run(pendingMessage, action) {

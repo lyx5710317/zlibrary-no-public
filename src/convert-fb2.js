@@ -4,6 +4,7 @@ import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { DOMParser } from '@xmldom/xmldom';
 import yazl from 'yazl';
+import { readEpubForExport } from './read-epub-export.js';
 
 const maxSourceBytes = 64 * 1024 * 1024;
 const maxImageBytes = 16 * 1024 * 1024;
@@ -342,5 +343,56 @@ export async function convertFb2(options) {
     if (error.code === 'EEXIST') throw new Error('转换目标文件已存在。', { cause: error });
     const detail = /^(?:FB2\s+)?[\u3400-\u9fff]/u.test(error.message) ? error.message : '请检查文件内容或目标目录权限。';
     throw new Error(`无法转换 FB2。${detail}`, { cause: error });
+  }
+}
+
+// Reuse the bounded EPUB reader. Only validated local images can be embedded.
+export async function convertEpubToFb2({ input, output, title, author, language, signal }) {
+  const book = await readEpubForExport(input, { title, author, language, signal });
+  const clean = text => escape(String(text ?? '').replace(/[^\u0009\u000a\u000d\u0020-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]/gu, ''));
+  const assets = new Map(book.assets.map(asset => [asset.name, asset]));
+  const used = new Map();
+  const stamp = new Date().toISOString().slice(0, 10);
+  const name = clean(book.author || 'Unknown');
+  const lang = clean(languageTag(book.language) || 'und');
+  const parts = ['<?xml version="1.0" encoding="UTF-8"?>',
+    '<FictionBook xmlns="' + fbNamespace + '" xmlns:l="' + xlink + '">',
+    '<description><title-info><genre>other</genre><author><nickname>' + name + '</nickname></author>',
+    '<book-title>' + clean(book.title) + '</book-title><lang>' + lang + '</lang></title-info>',
+    '<document-info><author><nickname>ZlibraryNo</nickname></author><date value="' + stamp + '">' + stamp +
+    '</date><id>' + randomUUID() + '</id><version>1.0</version></document-info></description><body>'];
+  for (const section of book.sections) {
+    signal?.throwIfAborted();
+    parts.push('<section><title><p>' + clean(section.title) + '</p></title>');
+    const start = parts.length;
+    for (const [index, block] of section.blocks.entries()) {
+      if (!(index === 0 && section.blocks.length > 1 && block.type === 'heading' && block.text === section.title)) {
+        for (const line of block.text.split(/\r?\n/)) if (line.trim()) parts.push('<p>' + clean(line) + '</p>');
+      }
+      for (const [, file] of block.markdown.matchAll(/\]\(assets\/([\w.-]+)\)/g)) {
+        const asset = assets.get(file);
+        const mime = ({ jpg: 'image/jpeg', png: 'image/png', gif: 'image/gif' })[file.split('.').pop()];
+        if (!asset || !mime || asset.data.length > maxImageBytes) continue;
+        if (!used.has(file)) used.set(file, { id: 'img' + used.size, asset, mime });
+        parts.push('<image l:href="#' + used.get(file).id + '"/>');
+      }
+    }
+    if (parts.length === start) parts.push('<empty-line/>');
+    parts.push('</section>');
+  }
+  parts.push('</body>');
+  for (const { id, asset, mime } of used.values()) {
+    parts.push('<binary id="' + id + '" content-type="' + mime + '">' + asset.data.toString('base64') + '</binary>');
+  }
+  parts.push('</FictionBook>');
+  if (parts.reduce((bytes, part) => bytes + Buffer.byteLength(part), 0) > maxSourceBytes) throw new Error('FB2 文件超过 64 MB，无法转换。');
+  const file = await open(output, 'wx');
+  try {
+    try { await file.writeFile(parts.join(''), { signal }); }
+    finally { await file.close(); }
+    await readFb2Publication(output, { signal });
+  } catch (error) {
+    await unlink(output).catch(() => {});
+    throw error;
   }
 }

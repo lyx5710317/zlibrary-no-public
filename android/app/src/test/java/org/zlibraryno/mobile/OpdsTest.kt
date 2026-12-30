@@ -20,6 +20,8 @@ class OpdsTest {
     @Test fun siteFailuresLeaveIndependentQueuesAlone() {
         assertFalse("opds-123".usesSiteAccount())
         assertFalse("dav-456".usesSiteAccount())
+        assertFalse("$SAMPLE_SITE/book/42".usesSiteAccount())
+        assertTrue("$SAMPLE_SITE.example.org/book/42".usesSiteAccount())
         assertTrue("https://example.org/book/42".usesSiteAccount())
         val opds = Entry(Book("opds-789", "Test", "", "TXT", "https://example.org/book"),
             status = Status.FAILED, httpStatus = 513)

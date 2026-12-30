@@ -20,8 +20,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.google.zxing.*
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
@@ -127,6 +125,13 @@ internal fun OpdsSettings(model: LibraryModel, session: SettingsSession) {
 
 private val coverSlots = Semaphore(3)
 
+internal fun catalogNotice(busy: Boolean, canRetry: Boolean, error: String): String? = when {
+    busy -> "正在加载书目…"
+    error.isNotBlank() -> error
+    canRetry -> "已停止加载"
+    else -> null
+}
+
 @Composable
 private fun OpdsCover(item: OpdsItem, client: OpdsClient?) {
     val image = item.image
@@ -137,9 +142,7 @@ private fun OpdsCover(item: OpdsItem, client: OpdsClient?) {
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { /* The catalog remains usable without artwork. */ }
     }
-    val modifier = Modifier.width(49.dp).aspectRatio(.71f)
-    if (data != null) AsyncImage(data, null, modifier)
-    else item.book?.let { Cover(it, modifier) }
+    item.book?.let { Cover(it, listCover, image = data) }
 }
 
 @Composable
@@ -159,11 +162,11 @@ internal fun OpdsShelf(model: LibraryModel, records: List<Entry>, notify: () -> 
         }
         return
     }
-    LaunchedEffect(current) { if (library.page == null && !library.busy) library.open() }
-    val states = remember(records) { records.associate { it.book.id to it.status } }
+    LaunchedEffect(current) { if (library.page == null && !library.busy && !library.canRetry) library.open() }
+    val states = remember(records) { records.associateBy { it.book.id } }
     val books = remember(page, states) {
         page?.items.orEmpty().mapNotNull { it.book }.filter {
-            states[it.id] !in setOf(Status.SAVED, Status.WAITING, Status.RUNNING)
+            states[it.id]?.status !in setOf(Status.SAVED, Status.WAITING, Status.RUNNING)
         }
     }
     val eligibleIds = remember(books) { books.mapTo(hashSetOf()) { it.id } }
@@ -183,7 +186,7 @@ internal fun OpdsShelf(model: LibraryModel, records: List<Entry>, notify: () -> 
     }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            if (library.hasParent && !selecting) TextButton({ library.open(back = true) }) { Text("上级") }
+            if (library.hasParent && !selecting) TextButton({ library.open(back = true) }, enabled = !library.busy) { Text("上级") }
             TextButton(::settings, Modifier.weight(1f), enabled = !library.busy) {
                 Text(current.name + " ▾", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -191,7 +194,8 @@ internal fun OpdsShelf(model: LibraryModel, records: List<Entry>, notify: () -> 
                 Text(if (selecting) "取消" else "多选")
             }
             IconButton({ if (library.busy) library.stop() else library.open() }) {
-                Icon(if (library.busy) Icons.Default.Close else Icons.Default.Refresh, "刷新书目")
+                if (library.busy) Icon(Icons.Default.Close, "停止加载")
+                else Icon(Icons.Default.Refresh, "刷新书目")
             }
         }
         if (selecting) {
@@ -215,8 +219,13 @@ internal fun OpdsShelf(model: LibraryModel, records: List<Entry>, notify: () -> 
                 keyboardActions = KeyboardActions(onSearch = { submit() }),
                 trailingIcon = { IconButton(submit) { Icon(Icons.Default.Search, "搜索书库") } })
         }
-        if (library.busy) LoadingLine()
-        if (library.error.isNotBlank()) Text(library.error, color = palette.error)
+        catalogNotice(library.busy, library.canRetry, library.error)?.let { label ->
+            if (library.busy) LoadingLine(label)
+            else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(label, Modifier.weight(1f), color = if (library.error.isBlank()) palette.onSurfaceVariant else palette.error)
+                if (library.canRetry) TextButton(library::retry) { Text("重试") }
+            }
+        }
         if (page == null) return@Column
         if (page.items.isEmpty()) Muted("暂无可用书目")
         else if (library.hasParent) Muted(page.title.take(60))
@@ -224,7 +233,7 @@ internal fun OpdsShelf(model: LibraryModel, records: List<Entry>, notify: () -> 
             LazyColumn {
                 items(page.items, key = { it.href.toString() }) { item ->
                     val book = item.book
-                    val saved = states[book?.id] == Status.SAVED
+                    val saved = states[book?.id]?.takeIf { it.status == Status.SAVED }
                     val eligible = book != null && book.id in eligibleIds
                     Row(Modifier.fillMaxWidth().clickable(enabled = !library.busy && (!selecting || eligible)) {
                         when {
@@ -232,16 +241,16 @@ internal fun OpdsShelf(model: LibraryModel, records: List<Entry>, notify: () -> 
                             selecting -> selected = if (book.id in selected) selected - book.id else selected + book.id
                             else -> model.selected = book
                         }
-                    }.padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    }.padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(bookTextGap),
                         verticalAlignment = Alignment.CenterVertically) {
                         if (book == null) Icon(Icons.AutoMirrored.Filled.List, null) else OpdsCover(item, library.client)
                         Column(Modifier.weight(1f)) {
-                            Text(item.title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            if (book != null) Muted(listOf(book.author, book.format).filter { it.isNotBlank() }.joinToString(" · "))
+                            BookListTitle(item.title)
+                            if (book != null) BookListMeta(listOf(book.author, book.format).filter { it.isNotBlank() }.joinToString(" · "))
                         }
                         when {
                             book == null -> Text("›")
-                            saved -> Muted("在本机")
+                            saved != null -> BookListMeta(localCopyLabel(localCopyReadable(saved)))
                             !eligible -> Muted("下载中")
                             selecting -> Checkbox(book.id in selected, null)
                             else -> IconButton({ notify(); model.download(book) }) {

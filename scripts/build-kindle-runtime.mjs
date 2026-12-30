@@ -11,7 +11,9 @@ import { promisify } from 'node:util';
 const run = promisify(execFile);
 const root = fileURLToPath(new URL('../.local/kindle-runtime/', import.meta.url));
 const output = path.join(root, 'dist', 'kindle-runtime');
-const executable = path.join(output, 'mobitool.exe');
+const mac = process.platform === 'darwin';
+const tool = mac ? 'mobitool' : 'mobitool.exe';
+const executable = path.join(output, tool);
 const source = {
   filename: 'libmobi-0.12.tar.gz', folder: 'libmobi-0.12', bytes: 2_653_654,
   sha256: '9a6fb2c56b916f8fa8b15e0c71008d908109508c944ea1d297881d4e277bf7e7',
@@ -56,7 +58,7 @@ async function fetchArchive(asset) {
 }
 
 async function build() {
-  if (process.platform !== 'win32' || process.arch !== 'x64') throw new Error('The Kindle runtime build requires Windows x64.');
+  if (mac ? process.arch !== 'arm64' : process.platform !== 'win32' || process.arch !== 'x64') throw new Error('The Kindle runtime build requires Windows x64.');
   const sourceCopy = path.join(output, source.filename);
   const buildHash = await digest(fileURLToPath(import.meta.url));
   const stamp = path.join(root, 'build.json');
@@ -67,18 +69,18 @@ async function build() {
       && await digest(executable).catch(() => null) === previous.executable) return;
 
   await mkdir(output, { recursive: true });
-  const archives = await Promise.all([fetchArchive(source), fetchArchive(toolchain)]);
-  for (const archive of archives) await run('tar.exe', ['-xf', archive, '-C', root], { windowsHide: true, timeout: 120_000 });
+  const archives = await Promise.all([fetchArchive(source), ...(mac ? [] : [fetchArchive(toolchain)])]);
+  for (const archive of archives) await run(mac ? 'tar' : 'tar.exe', ['-xf', archive, '-C', root], { windowsHide: true, timeout: 120_000 });
   const sourceDir = path.join(root, source.folder);
-  const compiled = path.join(root, 'mobitool.exe');
+  const compiled = path.join(root, tool);
   const units = [
     ...['buffer', 'compression', 'debug', 'index', 'memory', 'meta', 'miniz', 'opf', 'parse_rawml', 'read', 'structure', 'util', 'write', 'xmlwriter']
       .map(name => `src/${name}.c`),
-    'tools/common.c', 'tools/mobitool.c', 'tools/win32/getopt.c',
+    'tools/common.c', 'tools/mobitool.c', ...(mac ? [] : ['tools/win32/getopt.c']),
   ];
   // Build a separate executable from unmodified libmobi. The encryption module is omitted.
-  await run(path.join(root, toolchain.folder, 'zig.exe'), [
-    'cc', '-target', 'x86_64-windows-gnu', '-static', '-O2', '-s', '-std=gnu99', '-Isrc', '-Wno-date-time', '-Wno-macro-redefined',
+  await run(mac ? 'clang' : path.join(root, toolchain.folder, 'zig.exe'), [
+    ...(mac ? ['-include', 'unistd.h'] : ['cc', '-target', 'x86_64-windows-gnu', '-static', '-s']), '-O2', '-std=gnu99', '-Isrc', '-Wno-date-time', '-Wno-macro-redefined',
     '-DUSE_MINIZ', '-DUSE_XMLWRITER', '-DMINIZ_NO_ZLIB_COMPATIBLE_NAMES', '-DPACKAGE_VERSION="0.12"',
     ...units, '-o', compiled,
   ], { cwd: sourceDir, windowsHide: true, timeout: 240_000 });

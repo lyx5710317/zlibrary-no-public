@@ -67,8 +67,20 @@ try {
   assert.equal(await page.getAttribute('#site-login', 'href'), defaultSite + '/');
   await page.tap('#use-sample');
   await page.waitForSelector('.send-now');
-  assert.ok(await page.isHidden('.send-other'));
-  assert.equal(await page.getAttribute('.web-target', 'href'), 'https://weread.qq.com/web/upload');
+  assert.equal(await page.locator('[data-to],.send-other').count(), 0);
+  assert.equal(await page.innerText('.send-now'), '分享这本书');
+  assert.ok(await page.isHidden('.share-help a'));
+  assert.equal(await page.evaluate(() => window.transfers.length), 0);
+  for (const [width, colorScheme, primary] of [[320, 'dark', 'rgb(146, 198, 225)'], [390, 'light', 'rgb(112, 169, 201)']]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.emulateMedia({ colorScheme });
+    for (const selector of ['#search-site', '.send-now']) {
+      await page.waitForFunction(([selector, primary]) =>
+        getComputedStyle(document.querySelector(selector)).backgroundColor === primary, [selector, primary]);
+      assert.ok((await page.locator(selector).boundingBox()).height >= 44);
+    }
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
   const expected = Buffer.from(await (await fetch(origin + '/sample.epub')).arrayBuffer());
   if (engine === chromium) {
     const [saved] = await Promise.all([page.waitForEvent('download'), page.tap('.save-copy')]);
@@ -79,27 +91,26 @@ try {
   assert.deepEqual(await page.evaluate(() => window.transfers[0]), {
     fields: ['files'], name: '岛上的两盏灯.epub', type: 'application/epub+zip', bytes: Array.from(expected),
   });
-  await page.waitForSelector('.send-other');
-  assert.match(await page.textContent('.send-state'), /微信读书书架.*确认/);
-  assert.match(await page.textContent('.send-other'), /Kindle/);
+  assert.match(await page.textContent('.send-state'), /菜单已关闭.*接收应用确认/);
+  assert.doesNotMatch(await page.textContent('.send-state'), /导入成功|微信读书|Kindle/);
+  assert.equal(await page.innerText('.send-now'), '再分享一次');
   assert.equal(await page.evaluate(() => window.transfers.length), 1);
   await page.evaluate(() => { window.cancel = true; });
-  await page.tap('.send-other');
-  assert.equal(await page.getAttribute('[data-to="kindle"]', 'aria-pressed'), 'true');
-  assert.equal(await page.getAttribute('.web-target', 'href'), 'https://www.amazon.com/sendtokindle');
+  await page.tap('.send-now');
   assert.match(await page.textContent('.send-state'), /已取消/);
-  assert.ok(await page.isHidden('.send-other'));
+  assert.equal(await page.innerText('.send-now'), '分享这本书');
+  assert.ok(await page.isEnabled('.send-now'));
   await page.evaluate(() => { window.cancel = false; window.reject = true; });
   await page.tap('.send-now');
   assert.match(await page.textContent('.send-state'), /无法通过/);
-  assert.ok(await page.isHidden('.send-other'));
+  assert.ok(await page.isVisible('.share-help[open]'));
+  assert.deepEqual(await page.locator('.share-help a').evaluateAll(links => links.map(a => a.href)),
+    ['https://weread.qq.com/web/upload', 'https://www.amazon.com/sendtokindle']);
   await page.evaluate(() => { window.reject = false; });
-  await page.tap('[data-to="weread"]');
-  await page.tap('.send-other');
+  await page.tap('.send-now');
   await page.waitForFunction(() => window.transfers.length === 2);
   assert.deepEqual(await page.evaluate(() => window.transfers[1]), await page.evaluate(() => window.transfers[0]));
-  assert.match(await page.textContent('.send-state'), /Kindle 资料库.*确认/);
-  assert.ok(await page.isHidden('.send-other'));
+  assert.match(await page.textContent('.send-state'), /接收应用确认/);
   await page.tap('.remove-file');
   assert.equal(await page.getAttribute('.save-copy', 'href'), null);
   const pick = async (name, buffer) => {
@@ -114,17 +125,16 @@ try {
   const pdf = Buffer.from('%PDF-1.4\nexample');
   await pick('读物.pdf', pdf);
   await page.waitForSelector('.send-now');
-  assert.ok(await page.isHidden('.send-other'));
+  assert.ok(await page.isHidden('.share-help a'));
   await page.tap('.send-now');
   await page.waitForFunction(() => window.transfers.length === 3);
-  await page.waitForSelector('.send-other');
-  assert.match(await page.textContent('.send-other'), /微信读书/);
+  assert.equal(await page.innerText('.send-now'), '再分享一次');
   assert.deepEqual(await page.evaluate(() => window.transfers[2].bytes), Array.from(pdf));
   await page.evaluate(() => { window.noShare = true; });
   await pick('很长的中文书名'.repeat(10) + '.txt', Buffer.from('你好，世界'));
   await page.waitForFunction(() => document.querySelector('.send-state').textContent.includes('浏览器无法分享'));
   assert.ok(await page.isHidden('.send-now'));
-  assert.ok(await page.isHidden('.send-other'));
+  assert.ok(await page.isVisible('.share-help[open]'));
   for (const width of [320, 390, 768]) {
     await page.setViewportSize({ width, height: 844 });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));

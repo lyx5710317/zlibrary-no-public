@@ -10,6 +10,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -18,7 +19,10 @@ import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -59,7 +63,7 @@ fun SearchPage(model: LibraryModel, rows: List<Entry>, download: (Book) -> Unit)
     val request = model.query
     val result = model.result
     val lookup = remember(rows) { rows.associateBy { it.book.id } }
-    var filtersVisible by remember { mutableStateOf(false) }
+    var filtersVisible by rememberSaveable { mutableStateOf(false) }
     var chooseYear by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
     BrowseKeys(model, list, !editing && !chooseYear && result != null)
@@ -83,27 +87,38 @@ fun SearchPage(model: LibraryModel, rows: List<Entry>, download: (Book) -> Unit)
     LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(16.dp, 2.dp, 16.dp, 20.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp)) {
         item {
-            OutlinedTextField(model.input, model::editSearch,
-                modifier = Modifier.fillMaxWidth().onFocusChanged { editing = it.isFocused }, singleLine = true, shape = RoundedCornerShape(14.dp),
-                colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = palette.surfaceContainer,
-                    focusedContainerColor = palette.surfaceContainer, unfocusedBorderColor = Color.Transparent),
-                placeholder = { Text("书名、作者或 ISBN", fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { submit() }),
-                trailingIcon = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (model.input.isNotBlank()) IconButton(onClick = { model.editSearch(""); model.resetSearch() }) {
-                            Icon(Icons.Default.Clear, "清空")
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val compact = maxWidth < 320.dp || LocalDensity.current.fontScale > 1.15f
+                OutlinedTextField(model.input, model::editSearch,
+                    modifier = Modifier.fillMaxWidth().onFocusChanged { editing = it.isFocused }, singleLine = true, shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = palette.surfaceContainer,
+                        focusedContainerColor = palette.surfaceContainer, unfocusedBorderColor = Color.Transparent),
+                    placeholder = { Text("书名、作者或 ISBN", fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { submit() }),
+                    trailingIcon = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (model.input.isNotBlank()) IconButton(onClick = { model.editSearch(""); model.resetSearch() }) {
+                                Icon(Icons.Default.Clear, "清空")
+                            }
+                            val arrow = if (filtersVisible) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown
+                            val toggle = { filtersVisible = !filtersVisible }
+                            val state = Modifier.semantics { stateDescription = if (filtersVisible) "已展开" else "已收起" }
+                            if (compact) IconButton(toggle, state) {
+                                BadgedBox(badge = {
+                                    if (filters.active) Badge(Modifier.clearAndSetSemantics {}) { Text(filters.count.toString()) }
+                                }) { Icon(arrow, filters.label) }
+                            } else TextButton(toggle, state, contentPadding = PaddingValues(horizontal = 4.dp)) {
+                                Text(filters.label, fontSize = 13.sp)
+                                Icon(arrow, null, Modifier.size(20.dp))
+                            }
+                            IconButton(onClick = submit, modifier = Modifier.padding(end = 3.dp)) {
+                                Icon(Icons.Default.Search, "开始搜索")
+                            }
                         }
-                        IconButton(onClick = { filtersVisible = !filtersVisible }) {
-                            Icon(Icons.Default.ArrowDropDown, "筛选")
-                        }
-                        IconButton(onClick = submit, modifier = Modifier.padding(end = 3.dp)) {
-                            Icon(Icons.Default.Search, "开始搜索")
-                        }
-                    }
-                })
-            if (filtersVisible || filters.active) Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    })
+            }
+            if (filtersVisible) Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.horizontalScroll(rememberScrollState()).padding(top = 6.dp)) {
                 if (filters.active) TextButton({ model.filterSearch(SearchFilters()) }) { Text("清除筛选") }
                 FilterMenu(filters.format, mapOf("" to "全部格式") + formats.associateWith { it }) {
@@ -155,8 +170,11 @@ fun SearchPage(model: LibraryModel, rows: List<Entry>, download: (Book) -> Unit)
             val problem = model.problem
             val status = searchNotice(model.searching, problem, result)
             if (status == SearchNotice.ERROR && problem != null) item {
-                val hint = if (result?.books?.isNotEmpty() == true) problem.hint + "。下方为上次搜索结果。" else problem.hint
+                val redirect = (problem as? MirrorProblem)?.redirect
+                val detail = redirect?.labelFor(model.registry) ?: problem.hint
+                val hint = if (result?.books?.isNotEmpty() == true) detail + "\n下方为上次搜索结果。" else detail
                 Notice("搜索遇到问题", hint) {
+                    if (redirect != null) MirrorActions(model, redirect)
                     TextButton(onClick = model::retrySearch) { Text("重试") }
                     if (problem.account != null) TextButton(onClick = { model.openLogin() }) {
                         Text(when (problem.account) {
@@ -177,11 +195,11 @@ fun SearchPage(model: LibraryModel, rows: List<Entry>, download: (Book) -> Unit)
                     Notice("第 ${request.page} 页没有更多结果", "已保留原搜索条件，可返回上一页继续浏览。") {
                         TextButton(onClick = model::retrySearch) { Text("重新加载本页") }
                     }
-                } else Notice("没有匹配的书籍", "试试缩短关键词，或清除格式、语言和年份筛选。") {
-                    if (filters.active) {
+                } else if (filters.canClearAndRetry(request, model.input, model.samples)) {
+                    Notice("没有匹配的书籍") {
                         TextButton({ model.filterSearch(SearchFilters()) }) { Text("清除筛选并重试") }
                     }
-                }
+                } else Notice("没有匹配的书籍", "试试更短的关键词。")
             }
             if (result == null && request.page > 1) item {
                 TextButton(model::previousPage) { Text("返回上一页") }
@@ -189,7 +207,7 @@ fun SearchPage(model: LibraryModel, rows: List<Entry>, download: (Book) -> Unit)
             if (result != null) {
                 items(result.books, key = { it.id }) { book ->
                     val entry = lookup[book.id]
-                    BookRow(book, entry?.status, model.preparing?.id == book.id,
+                    BookRow(book, entry, model.preparing?.id == book.id,
                         onDetail = { model.selected = book }, onAction = {
                             when (entry?.status) {
                                 Status.SAVED -> model.selected = book
@@ -222,10 +240,10 @@ private fun SamplePanel(model: LibraryModel, books: List<Book>, rows: List<Entry
     books.forEach { book ->
         Row(Modifier.fillMaxWidth().clickable { preview(book) }.padding(vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            Cover(book, Modifier.width(46.dp).aspectRatio(5f / 7f))
-            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                Text(book.title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                Text("${book.author} · ${book.format}", fontSize = 13.sp, color = palette.onSurfaceVariant)
+            Cover(book, listCover)
+            Column(Modifier.weight(1f).padding(horizontal = bookTextGap)) {
+                BookListTitle(book.title)
+                BookListMeta("${book.author} · ${book.format}")
             }
             Text("预览", color = palette.primary, fontSize = 13.sp, modifier = Modifier.padding(end = 8.dp))
         }
@@ -266,7 +284,7 @@ private fun PaintedCover(title: String, index: Int) {
 }
 
 @Composable
-fun Cover(book: Book, modifier: Modifier) {
+fun Cover(book: Book, modifier: Modifier, image: Any? = book.cover.takeIf { it.isNotBlank() }) {
     val ink = LocalPaper.current
     val strong = LocalStrongCovers.current
     val filter = remember(ink, strong) {
@@ -282,7 +300,7 @@ fun Cover(book: Book, modifier: Modifier) {
         .then(if (ink) Modifier.border(1.dp, Color.Black, RoundedCornerShape(3.dp)) else Modifier)) {
         val index = if (book.sample) ((book.id.substringAfterLast('/').toIntOrNull() ?: 1) - 1).mod(6)
             else book.title.hashCode().mod(6)
-        var loaded by remember(book.cover) { mutableStateOf(false) }
+        var loaded by remember(image) { mutableStateOf(false) }
         if (!loaded && ink) {
             BoxWithConstraints(Modifier.fillMaxSize().background(Color.White)) {
                 val size = with(androidx.compose.ui.platform.LocalDensity.current) {
@@ -293,8 +311,8 @@ fun Cover(book: Book, modifier: Modifier) {
                 Spacer(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(maxHeight * .09f).background(Color.Black))
             }
         } else if (!loaded) PaintedCover(book.title, index)
-        if (book.cover.isNotBlank()) {
-            AsyncImage(book.cover, null, Modifier.fillMaxSize()
+        if (image != null) {
+            AsyncImage(image, null, Modifier.fillMaxSize()
                 .then(if (loaded) Modifier.background(palette.surfaceContainer) else Modifier),
                 onSuccess = { loaded = true }, onError = { loaded = false },
                 colorFilter = filter, contentScale = ContentScale.Fit)
@@ -303,24 +321,23 @@ fun Cover(book: Book, modifier: Modifier) {
 }
 
 @Composable
-fun BookRow(book: Book, status: Status?, busy: Boolean, onDetail: () -> Unit, onAction: () -> Unit,
+fun BookRow(book: Book, entry: Entry?, busy: Boolean, onDetail: () -> Unit, onAction: () -> Unit,
             bookmark: (@Composable () -> Unit)? = null) {
+    val status = entry?.status
     Row(Modifier.fillMaxWidth().clip(panelShape).background(palette.surface).clickable(onClick = onDetail)
         .padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Cover(book, Modifier.width(59.dp).aspectRatio(5f / 7f))
-        Column(Modifier.padding(start = 14.dp).weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(book.title, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(listOf(book.author, book.year).filter(String::isNotBlank).joinToString(" · ").ifBlank { "作者未知" },
-                fontSize = 13.sp, color = palette.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Cover(book, listCover)
+        Column(Modifier.padding(start = bookTextGap).weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            BookListTitle(book.title)
+            BookListMeta(listOf(book.author, book.year).filter(String::isNotBlank).joinToString(" · ").ifBlank { "作者未知" })
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(listOf(book.format, book.language, book.size).filter(String::isNotBlank).joinToString(" · "),
-                    modifier = Modifier.weight(1f), fontSize = 12.sp, color = palette.onSurfaceVariant,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                BookListMeta(listOf(book.format, book.language, book.size).filter(String::isNotBlank).joinToString(" · "),
+                    Modifier.weight(1f), lines = 2)
                 bookmark?.invoke()
                 if (book.format in formats) {
                     val label = when {
                         busy -> "准备中"
-                        status == Status.SAVED -> "本地已有"
+                        entry?.status == Status.SAVED -> localCopyLabel(localCopyReadable(entry))
                         status == Status.RUNNING || status == Status.WAITING -> "已入队"
                         else -> "下载"
                     }
@@ -358,8 +375,8 @@ internal fun LaterDialog(model: LibraryModel, rows: List<Entry>, close: () -> Un
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(books, key = { it.id }) { book ->
                         val entry = saved[book.id]
-                        val local = entry?.status == Status.SAVED
-                        val stale = !local && originOf(book.url) != model.site
+                        val local = entry?.takeIf { it.status == Status.SAVED }
+                        val stale = local == null && originOf(book.url) != model.site
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f).clickable {
                                 close()
@@ -367,7 +384,7 @@ internal fun LaterDialog(model: LibraryModel, rows: List<Entry>, close: () -> Un
                             }.padding(vertical = 10.dp)) {
                                 Text(book.title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 Muted(listOf(book.author, book.format, book.year).filter { it.isNotBlank() }.joinToString(" · "))
-                                Text(when { local -> "本地已有"; stale -> "来自其他站点 · 按书名重新搜索"
+                                Text(when { local != null -> localCopyLabel(localCopyReadable(local)); stale -> "来自其他站点 · 按书名重新搜索"
                                     else -> "查看详情" }, color = palette.primary, fontSize = 13.sp)
                             }
                             LaterButton(model, book)

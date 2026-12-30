@@ -4,6 +4,12 @@ import path from 'node:path';
 import { atomicJson, siteUrl } from './utils.js';
 
 export const defaultSite = 'https://zh.z-library.sk';
+export const siteKinds = {primary:'主站',mirror:'镜像站',redirect:'跳转入口',unknown:'待分类'};
+export const sitePriorities = {preferred:'推荐',normal:'普通',backup:'备用'};
+export function validSiteMetadata(row) {
+  return (row.kind === undefined || typeof row.kind === 'string' && Object.hasOwn(siteKinds,row.kind)) &&
+    (row.priority === undefined || typeof row.priority === 'string' && Object.hasOwn(sitePriorities,row.priority));
+}
 const bundled = new URL('./sites.json', import.meta.url);
 export const registryVerificationKey = `-----BEGIN PUBLIC KEY-----
 MCowBQYDK2VwAyEAKOr9cIQoTlUtndthcHrRGRckcIUHWh5SYqGdnyl4ecI=
@@ -55,7 +61,7 @@ export function signedRegistry(text, publicKey) {
   if (!Number.isSafeInteger(version) || version < 1 || !validRegistryDate(expiresAt) || !Array.isArray(sites) || !sites.length || sites.length > 256) throw new Error('站点名单格式无效');
   const entries = new Map();
   for (const site of sites) {
-    if (!site || normalizeOrigin(site.origin) !== site.origin || entries.has(site.origin)
+    if (!site || !validSiteMetadata(site) || normalizeOrigin(site.origin) !== site.origin || entries.has(site.origin)
         || !['verified', 'revoked', 'paused'].includes(site.status) || !validRegistryDate(site.reviewedAt) || site.reviewedAt >= expiresAt) throw new Error('站点名单包含无效记录');
     const source = new URL(site.source);
     if (source.protocol !== 'https:' || source.username || source.password) throw new Error('无效的站点核验来源');
@@ -111,8 +117,12 @@ export async function createSiteTrust({ dataDir, demo = false, fetchRegistry = f
 
   function inspect(value) {
     const valid = !demo && now() < Date.parse(registry.expiresAt);
+    const enabled = valid ? [...registry.entries.values()].filter(s => s.status === 'verified') : [];
+    const rank = s => ({preferred:0,normal:1,backup:2})[s.priority ?? 'normal'];
+    enabled.sort((a,b)=>rank(a)-rank(b));
     return { ...classify(value), version: registry.version, updatedAt: registryDate(registry.envelope.manifest), expiresAt: registry.expiresAt, checkedAt,
-      alternatives: valid ? [...registry.entries.values()].filter(s => s.status === 'verified').map(s => s.origin) : [] };
+      alternatives: enabled.map(s => s.origin),
+      directory: Object.fromEntries(enabled.map(s=>[s.origin,{kind:s.kind ?? 'unknown',priority:s.priority ?? 'normal'}])) };
   }
 
   function mirror(from, target, version = registry.version) {

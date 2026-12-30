@@ -2,7 +2,7 @@ import { serviceText, tr } from './i18n.js';
 import { openWebdavImport, uploadToWebdav } from './webdav.js';
 import { openBatchTransfer } from './transfer.js';
 import { sendCalibreBatch, supportsCalibreNoHandoff } from './calibreno-handoff.js';
-import { openConversion, invalidateExportDirectory, forgetRemovedBooks } from './conversion.js';
+import { batchConversionTargets, openConversion, invalidateExportDirectory, forgetRemovedBooks } from './conversion.js';
 
 const bridge = window.desktopLibrary;
 const el = id => document.getElementById('library-' + id);
@@ -46,7 +46,7 @@ export function updateLanguages(languages = []) {
   const field = filters.find(input => input.dataset.libraryFilter === 'language');
   const current = field.value;
   if (current && !languages.includes(current)) languages.push(current);
-  field.replaceChildren(new Option(tr('全部语言'), ''), ...languages.map(value => new Option(value, value)));
+  field.replaceChildren(new Option(tr('全部语言'), ''), ...languages.map(value => new Option(value === '未标注' ? tr('未标注') : value, value)));
   field.value = current;
 }
 
@@ -94,17 +94,35 @@ export function renderChoices(books) {
     };
     label.append(check);
     card.prepend(label);
-    card.querySelector('.library-cover-open').onclick = event => { event.stopPropagation(); check.click(); };
+    const cover = card.querySelector('.library-cover-open');
+    // A single native checkbox owns both the cover and its check mark.
+    check.id = 'library-select-' + book.id;
+    const hit = document.createElement('label');
+    hit.className = cover.className;
+    hit.htmlFor = check.id;
+    hit.title = book.title;
+    hit.append(...cover.childNodes);
+    cover.replaceWith(hit);
   }
   controls();
 }
 
 let pendingBooks = [];
+let conversionChoices;
+function updateTargetCount() {
+  const eligible = conversionChoices?.get(el('target').value)?.size || 0;
+  el('target-count').textContent = tr('可转换') + ' ' + eligible + tr(' 本') + ' · ' +
+    tr('跳过') + ' ' + (pendingBooks.length - eligible) + tr(' 本');
+}
+el('target').onchange = updateTargetCount;
+el('trash').onchange = () => {
+  el('action-go').textContent = el('trash').checked ? tr('移出并移至回收站…') : tr('仅移出书库');
+};
 export function removeBook(book) {
   if (!working) configureAction('remove', [book]);
 }
 
-function configureAction(kind, items) {
+function configureAction(kind, items, targets) {
   pendingBooks = items;
   action = kind;
   const converting = kind === 'convert', exporting = kind === 'export';
@@ -114,17 +132,17 @@ function configureAction(kind, items) {
     : exporting ? tr('支持 EPUB、TXT、FB2 和已有完整逐页结果的 PDF。每本书单独导出。')
       : (items.length === 1 ? '《' + items[0].title + '》\n' : '') + tr('默认只移出书库，保留磁盘文件、云端副本和下载记录。');
   el('target-wrap').hidden = !converting;
+  el('target-count').hidden = !converting;
   el('export-formats').hidden = !exporting;
   el('trash-wrap').hidden = kind !== 'remove' || !bridge?.trashLibraryBooks || items.length > 50 || !items.every(book => book.canTrash);
   el('trash').checked = false;
   if (converting) {
-    const epub = [...selected.values()].some(book => book.format === 'EPUB');
-    const targets = [...selected.values()].some(book => !['EPUB', 'DJVU'].includes(book.format)) ? ['EPUB'] : [];
-    if (epub) targets.push('TXT', 'PDF', 'AZW3');
-    if (!targets.length) throw new Error(tr('所选文件暂不支持转换。'));
-    el('target').replaceChildren(...targets.map(name => new Option(name, name)));
+    if (!targets.size) throw new Error(tr('所选文件暂不支持转换。'));
+    conversionChoices = targets;
+    el('target').replaceChildren(...[...targets.keys()].map(name => new Option(name, name)));
+    updateTargetCount();
   }
-  el('action-go').textContent = converting ? tr('开始转换') : exporting ? tr('选择导出目录…') : tr('确认移出');
+  el('action-go').textContent = converting ? tr('开始转换') : exporting ? tr('选择导出目录…') : tr('仅移出书库');
   actionDialog.dataset.action = kind;
   actionDialog.showModal();
 }
@@ -134,10 +152,20 @@ function setupImport(reload) {
   el('import').onclick = () => importDialog.showModal();
   el('import-close').onclick = () => {
     if (!importing) return importDialog.close();
+    if (el('import-close').disabled) return;
     el('import-close').disabled = true;
-    void bridge.cancelLibraryImport();
+    el('import-close').textContent = tr('正在停止…');
+    void bridge.cancelLibraryImport().catch(() => {
+      if (!importing) return;
+      el('import-close').disabled = false;
+      el('import-close').textContent = tr('停止导入');
+    });
   };
-  importDialog.oncancel = event => { if (importing) event.preventDefault(); };
+  importDialog.oncancel = event => {
+    if (!importing) return;
+    event.preventDefault();
+    el('import-close').click();
+  };
   bridge?.onLibraryImportProgress?.(update => {
     el('import-progress').textContent = update.phase === 'scan' ? tr('正在扫描 · 找到 ') + update.total + tr(' 本')
       : update.phase === 'check' ? tr('正在检查书库中已有文件…')
@@ -148,6 +176,7 @@ function setupImport(reload) {
     if (kind === 'webdav') { importDialog.close(); await openWebdavImport(); return; }
     if (importing) return;
     importing = true;
+    let cancelledPicker = false;
     el('import-options').hidden = true;
     el('import-progress').hidden = false;
     el('import-progress').textContent = tr('等待选择…');
@@ -155,7 +184,7 @@ function setupImport(reload) {
     try {
       const mode = importDialog.querySelector('input:checked').value;
       const result = await bridge.importLibraryBooks(kind, mode);
-      if (!result) return;
+      if (!result) { cancelledPicker = true; return; }
       const counts = [tr('新增 ') + result.added + tr(' 本'), tr('跳过重复 ') + result.duplicate + tr(' 本'), tr('失败 ') + result.failed + tr(' 项')];
       if (kind === 'koreader') counts.push(tr('读取 ') + (result.reading || 0) + tr(' 本的阅读记录'));
       if (result.related) counts.push(result.related + tr(' 本有相近版本，请在详情中核对'));
@@ -169,7 +198,8 @@ function setupImport(reload) {
       el('import-close').textContent = tr('关闭');
       el('import-options').hidden = false;
       el('import-progress').hidden = true;
-      importDialog.close();
+      if (cancelledPicker) button.focus();
+      else importDialog.close();
     }
   };
 }
@@ -227,7 +257,11 @@ export function installLibraryTools({ books, criteria, search, reload, render, c
       if (!items.length) return;
       if (['convert', 'export'].includes(kind) && items.length > 20) throw new Error(tr('转换或导出每批最多选择 20 本。'));
       if (kind === 'webdav' && items.length > 50) throw new Error(tr('WebDAV 每批最多选择 50 本。'));
-      if (['convert', 'export', 'remove'].includes(kind) && !confirmed) return configureAction(kind, items);
+      if (['convert', 'export', 'remove'].includes(kind) && !confirmed) {
+        const targets = kind === 'convert' ? await batchConversionTargets(items) : undefined;
+        if (revision === selectionRevision) configureAction(kind, items, targets);
+        return;
+      }
       let results, description;
       if (kind === 'remove') {
         if (!el('trash-wrap').hidden && el('trash').checked) {
@@ -267,7 +301,17 @@ export function installLibraryTools({ books, criteria, search, reload, render, c
           invalidateExportDirectory();
           Object.assign(options, { format: 'EXPORT', destinationId: destination.selectionId, exportFormats });
         }
+        const skipped = [];
+        if (kind === 'convert') {
+          const eligible = conversionChoices.get(options.format);
+          options.ids = ids.filter(id => eligible.has(id));
+          for (const item of items) if (!eligible.has(item.id)) {
+            skipped.push({ id: item.id, error: item.format === options.format
+              ? tr('已是目标格式') : tr('文件不可用或格式不支持') });
+          }
+        }
         ({ results } = await post('conversions/batch', options));
+        results.push(...skipped);
         description = kind === 'export' ? tr('已提交导出') : tr('已提交转换');
       }
       const errors = [];
@@ -280,7 +324,9 @@ export function installLibraryTools({ books, criteria, search, reload, render, c
         report(tr('KOReader · 已发送 ') + (results.length - errors.length - skipped) + tr(' 本 · 跳过重复 ') + skipped +
           tr(' 本 · 失败 ') + errors.length + tr(' 本'), errors);
       } else report(description + ' ' + (results.length - errors.length) + tr(' 本 · 未提交 ') + errors.length + tr(' 本'), errors);
-      if (results.some(row => row.jobId)) openConversion();
+      if (results.some(row => row.jobId) && !document.getElementById('view-library').hidden) {
+        openConversion(null, 'jobs', undefined, errors);
+      }
     } catch (error) {
       if (!selectionRequest?.signal.aborted) report(error.name === 'TimeoutError' ? tr('读取书库超时，请缩小筛选范围后重试。') : serviceText(error.message));
     } finally { selectionRequest = undefined; working = false; controls(); }

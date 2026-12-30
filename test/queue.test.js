@@ -223,6 +223,27 @@ test('a pause made during an add remains in effect after its save finishes', asy
   assert.equal(queue.jobs[0].status, 'queued');
 });
 
+test('a partial match submission names only the books still being cancelled', async t => {
+  const started = Promise.withResolvers(), cleanup = Promise.withResolvers();
+  const queue = await setup(t, async () => {
+    started.resolve();
+    await cleanup.promise;
+    throw new Error('cancelled transfer');
+  });
+  try {
+    await queue.add([book()]);
+    await started.promise;
+    await queue.action('cancel', queue.jobs[0].id);
+    await queue.action('pause');
+    const result = await queue.add([book(), book(2)], { includeFailures: true });
+    assert.deepEqual(result, { added: 1, skipped: 1, failedUrls: [book().url] });
+    assert.deepEqual(queue.jobs.map(job => job.status), ['cancelled', 'queued']);
+  } finally {
+    cleanup.resolve();
+    await waitForIdle(queue);
+  }
+});
+
 test('resuming does not start the same job while its cancelled transfer is cleaning up', async t => {
   const cleanup = [Promise.withResolvers(), Promise.withResolvers()];
   const attempts = new Map();

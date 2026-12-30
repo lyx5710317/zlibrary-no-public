@@ -28,16 +28,20 @@ const mcpPopoverCopy = document.querySelector('#mcp-popover-copy');
 const mcpPopoverClear = document.querySelector('#mcp-popover-clear');
 const mcpPopoverFeedback = document.querySelector('#mcp-popover-feedback');
 const mcpPopoverToggle = document.querySelector('#mcp-popover-toggle');
+const mcpPopoverScope = document.querySelector('#mcp-popover-scope');
 const mcpRunning = document.querySelector('#mcp-running');
 const mcpAvatars = document.querySelector('#mcp-avatars');
 const mcpPermissions = document.querySelector('#mcp-permissions');
+const mcpPermissionDetails = document.querySelector('#mcp-permission-details');
+const mcpPermissionSummary = document.querySelector('#mcp-permission-summary');
+const mcpPermissionHelp = document.querySelector('#mcp-permissions-help');
 const permissionInputs = [...mcpPermissions.querySelectorAll('input[type="checkbox"]')];
 const mcpSavePermissions = document.querySelector('#mcp-save-permissions');
 const mcpSetup = document.querySelector('#mcp-setup');
 const mcpToolCount = document.querySelector('#mcp-tool-count');
 const mcpToolGroups = document.querySelector('#mcp-tool-groups');
 const mcpClientTable = document.querySelector('#mcp-client-table');
-const mcpClientConfigTitle = document.querySelector('#mcp-client-config-title');
+const mcpClientChoice = document.querySelector('#mcp-client-choice');
 const mcpConfig = document.querySelector('#mcp-config');
 const mcpClientHint = document.querySelector('#mcp-client-hint');
 const mcpClientDocs = document.querySelector('#mcp-client-docs');
@@ -61,7 +65,7 @@ const megabytes = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
 const mcpTime = new Intl.DateTimeFormat(locale, { dateStyle: 'short', timeStyle: 'medium' });
 const mcpToolLabels = new Map([
   ['get_app_capabilities', tr('查看可用功能')], ['search_library', tr('查询书库')], ['get_library_book', tr('查看书籍详情')],
-  ['preview_conversion', tr('提交试转')], ['submit_conversion', tr('提交转换')], ['cancel_conversion', tr('请求取消转换')],
+  ['submit_conversion', tr('提交转换')], ['cancel_conversion', tr('请求取消转换')],
   ['get_conversion_job', tr('查询转换任务')], ['list_conversion_jobs', tr('查找转换任务')],
   ['get_pdf_workspace', tr('查看 PDF 工作区')], ['get_pdf_page_text', tr('读取 PDF 页文字')],
   ['rerun_pdf_pages', tr('重新识别 PDF 页')], ['apply_pdf_page_joins', tr('应用 PDF 合段')],
@@ -86,6 +90,7 @@ let mcp;
 let mcpClientType = 'mcpServers';
 let jupiterModel, jupiterModelRead, jupiterModelTimer, jupiterModelAction;
 let testingMcp = false;
+let pendingMcpEnabled;
 let permissionsEdited = false;
 let mcpReadRequest;
 let mcpReadPending = false;
@@ -166,6 +171,7 @@ function renderToolCatalog() {
 }
 
 const mcpClientRows = Object.entries(mcpClients).map(([type, client]) => {
+  mcpClientChoice.add(new Option(client.name, type));
   const row = mcpClientTable.tBodies[0].insertRow();
   row.dataset.mcpClient = type;
   tableCell(row, 'th', client.name).scope = 'row';
@@ -179,7 +185,9 @@ const mcpClientRows = Object.entries(mcpClients).map(([type, client]) => {
   configure.setAttribute('aria-controls', 'mcp-setup');
   configure.addEventListener('click', () => {
     mcpClientType = type;
+    mcpSetup.open = true;
     renderConfiguration();
+    mcpSetup.querySelector('summary').focus({ preventScroll: true });
     mcpSetup.scrollIntoView({ block: 'nearest' });
   });
   const copy = tableCell(buttons, 'button', tr('复制配置'));
@@ -194,12 +202,18 @@ const mcpClientRows = Object.entries(mcpClients).map(([type, client]) => {
   return { type, configure, copy };
 });
 
+mcpClientChoice.addEventListener('change', () => {
+  mcpClientType = mcpClientChoice.value;
+  renderConfiguration();
+});
+mcpSetup.addEventListener('toggle', renderConfiguration);
+
 function renderConfiguration() {
   const server = mcp?.ready && mcp.configuration?.mcpServers?.zlibrary;
   const client = mcpClients[mcpClientType];
   const hint = client.hint + (server && mcpClientType === 'trae-cn' && /\s/u.test(server.command)
     ? tr(' TRAE 的本地命令路径要求无空格，请使用安装路径无空格的桌面版配置。') : '');
-  mcpClientConfigTitle.textContent = client.name;
+  mcpClientChoice.value = mcpClientType;
   mcpClientHint.textContent = hint;
   mcpClientHint.hidden = !hint;
   mcpClientDocs.hidden = !client.docs;
@@ -207,20 +221,19 @@ function renderConfiguration() {
   else mcpClientDocs.removeAttribute('href');
   const config = server ? configurationText(server, client) : '';
   if (mcpConfig.value !== config) mcpConfig.value = config;
-  mcpCopy.disabled = !server;
+  mcpCopy.disabled = testingMcp || !server;
   for (const { type, configure, copy } of mcpClientRows) {
     configure.disabled = copy.disabled = testingMcp || !server;
-    configure.setAttribute('aria-expanded', String(Boolean(server && type === mcpClientType)));
+    configure.setAttribute('aria-expanded', String(Boolean(server && mcpSetup.open && type === mcpClientType)));
   }
 }
 
 function renderSamples() {
-  const { libraryRead, taskRead, previewText, conversionWrite, downloadRead, handoffRead, sourceSearch, downloadWrite, handoffWrite } = mcp?.permissions || {};
+  const { libraryRead, taskRead, conversionWrite, downloadRead, handoffRead, sourceSearch, downloadWrite, handoffWrite } = mcp?.permissions || {};
   const prompts = {
     capabilities: tr('请调用 ZlibraryNo 的 get_app_capabilities 工具，告诉我当前可以使用哪些书库和转换操作。'),
     search: libraryRead && tr('请在我的 ZlibraryNo 书库查找《论语》，列出匹配的书名、作者和格式。'),
-    workflow: libraryRead && taskRead && conversionWrite && (tr('请在我的 ZlibraryNo 书库查找《论语》的 PDF。找到后按本地规则试转第 2 到 4 页，')
-      + (previewText ? tr('读出试转摘要，') : tr('告诉我任务状态和桌面上的查看位置，')) + tr('等我确认后再转全书。')),
+    workflow: libraryRead && taskRead && conversionWrite && tr('请在书库查找《论语》的 PDF，确认版本后转为 EPUB，告诉我任务状态和文件位置。'),
     history: taskRead && tr('请找出 ZlibraryNo 最近的转换任务，告诉我书名、当前进度和桌面队列中的任务编号。任务完成后告诉我输出结果在哪里。'),
     'delivery-status': (downloadRead || handoffRead) && [tr('请在 ZlibraryNo 查询'), downloadRead ? tr('最近的下载任务') : '',
       downloadRead && handoffRead ? tr('和') : '', handoffRead ? tr('CalibreNo 发送及入库回执') : '', tr('，告诉我当前状态。')].join(''),
@@ -234,9 +247,13 @@ function renderSamples() {
 
 function permissionsValue() {
   const values = Object.fromEntries(permissionInputs.map(input => [input.name, input.checked]));
-  if (!values.taskRead) values.previewText = false;
   if (!values.taskRead) values.pdfText = false;
   return values;
+}
+
+function scopeLabel() {
+  const granted = permissionInputs.filter(input => input.checked).map(input => input.labels[0].textContent.trim());
+  return granted.join(' · ') || tr('未选择操作权限');
 }
 
 function renderPermissions() {
@@ -245,11 +262,15 @@ function renderPermissions() {
   if (!permissionsEdited) for (const input of permissionInputs) input.checked = mcp.permissions[input.name] === true;
   const taskRead = permissionsValue().taskRead;
   for (const input of permissionInputs) {
-    const needsTaskRead = ['previewText', 'pdfText'].includes(input.name) && !taskRead;
+    const needsTaskRead = input.name === 'pdfText' && !taskRead;
     if (needsTaskRead) input.checked = false;
     input.disabled = testingMcp || needsTaskRead;
   }
+  permissionsEdited = permissionInputs.some(input => input.checked !== Boolean(mcp.permissions[input.name]));
+  if (!permissionsEdited) mcpPermissions.dispatchEvent(new CustomEvent('draft:saved', { bubbles: true }));
+  mcpPermissionSummary.textContent = (permissionsEdited ? tr('未保存') + ' · ' : '') + scopeLabel();
   mcpSavePermissions.disabled = testingMcp || !permissionsEdited;
+  mcpToggle.textContent = mcp.enabled ? tr('关闭本地 MCP') : permissionsEdited ? tr('保存权限并启用') : tr('启用本地 MCP');
 }
 
 function checkedTime(value) {
@@ -369,10 +390,17 @@ function renderMcpActivity() {
   const summary = !error && activity?.ready && catalog
     ? tr('运行中 · 已授权 ') + catalog.availableCount + '/' + catalog.totalCount + tr(' 个工具') : status;
   if (mcpPopoverStatus.textContent !== summary) mcpPopoverStatus.textContent = summary;
-  mcpPopoverToggle.checked = Boolean(activity?.enabled);
-  mcpPopoverToggle.disabled = !activity?.available || testingMcp || Boolean(activityAction) || activityUnavailable;
-  mcpPopoverCopy.disabled = !activity?.ready || Boolean(activityAction) || activityUnavailable;
-  mcpPopoverClear.disabled = !entries.length || Boolean(activityAction);
+  // Keep the requested position while saving, then reconcile with the server on success or failure.
+  mcpPopoverToggle.checked = pendingMcpEnabled ?? Boolean(activity?.enabled);
+  mcpPopoverToggle.disabled = !activity?.available || testingMcp || Boolean(activityAction) || activityUnavailable ||
+    (!activity?.enabled && !mcp?.permissions);
+  mcpPopoverScope.hidden = !!activity?.enabled || !mcp?.permissions;
+  if (!mcpPopoverScope.hidden) {
+    mcpPopoverScope.textContent = (permissionsEdited ? tr('保存权限并启用') : tr('Agent 操作权限')) +
+      ' · ' + scopeLabel() + '\n' + mcpPermissionHelp.textContent;
+  }
+  mcpPopoverCopy.disabled = !activity?.ready || testingMcp || Boolean(activityAction) || activityUnavailable;
+  mcpPopoverClear.disabled = !entries.length || testingMcp || Boolean(activityAction);
   mcpPopoverEmpty.hidden = Boolean(entries.length);
   const live = agents.filter(agent => agent.connected || agent.active);
   mcpPopoverAgentSection.hidden = !live.length;
@@ -408,7 +436,7 @@ function renderMcp(message) {
   mcpStatus.textContent = message || serviceText(mcp?.error) || (mcp?.ready
     ? tr('本地 MCP 已启用。使用 Agent 时请保持本应用运行。')
     : mcp?.available ? tr('启用后可让本机 Agent 使用已授权的书库和转换工具。') : tr('本地 MCP 由桌面版提供。'));
-  mcpToggle.textContent = mcp?.enabled ? tr('关闭本地 MCP') : tr('启用本地 MCP');
+  mcpToggle.classList.toggle('primary', !mcp?.enabled);
   mcpToggle.disabled = testingMcp || !mcp?.available;
   mcpTest.disabled = testingMcp || !mcp?.ready;
   mcpRefresh.disabled = testingMcp;
@@ -422,8 +450,8 @@ function renderMcp(message) {
   mcpAgentCheck.textContent = agent
     ? tr`最近 Agent 调用成功 · ${agent.clientName || tr('未报告客户端名称')} · ${agent.tool}${checkedTime(agent.at)}`
     : tr('本次启动尚未收到 Agent 调用。');
-  renderMcpActivity();
   renderPermissions();
+  renderMcpActivity();
   renderToolCatalog();
   renderConfiguration();
   renderSamples();
@@ -483,24 +511,35 @@ function openMcpPane(log) {
 }
 document.querySelector('#mcp-popover-settings').addEventListener('click', () => openMcpPane(false));
 document.querySelector('#mcp-open-log').addEventListener('click', () => openMcpPane(true));
-mcpPopoverToggle.addEventListener('change', async () => {
-  if (activityAction || testingMcp) return;
-  const enabled = mcpPopoverToggle.checked;
-  activityAction = 'toggle';
-  activityRequest?.abort();
-  popoverFeedback('');
-  mcpPopoverToggle.disabled = true;
-  try {
-    mcp = await request('/api/mcp/settings', { enabled });
-    activitySnapshot = mcp;
-    renderMcp();
-  } catch (error) { popoverFeedback(serviceText(error.message), true); }
-  finally {
-    activityAction = undefined;
-    renderMcpActivity();
-    scheduleMcpActivity();
+function toggleMcp(enabled) {
+  if (testingMcp) return;
+  // Both surfaces submit the same reviewed draft. Cancel keeps the draft and the saved state.
+  const permissions = enabled && permissionsEdited ? permissionsValue() : undefined;
+  if (permissions) {
+    mcpPermissionDetails.open = true;
+    if (!confirm([tr('保存以下权限并启用本地 MCP？'), scopeLabel(), mcpPermissionHelp.textContent].join('\n\n'))) {
+      renderMcpActivity();
+      return;
+    }
   }
-});
+  popoverFeedback('');
+  activityRequest?.abort();
+  pendingMcpEnabled = enabled;
+  void actMcp(tr('正在保存 MCP 设置…'), async () => {
+    try {
+      mcp = await request('/api/mcp/settings', { enabled, permissions });
+      activitySnapshot = mcp;
+      if (permissions) permissionsEdited = false;
+    } catch (error) {
+      popoverFeedback(serviceText(error.message), true);
+      throw error;
+    } finally {
+      pendingMcpEnabled = undefined;
+      scheduleMcpActivity();
+    }
+  });
+}
+mcpPopoverToggle.addEventListener('change', () => toggleMcp(mcpPopoverToggle.checked));
 
 function scheduleMcpActivity() {
   if (document.hidden || activityRefresh) return;
@@ -511,7 +550,7 @@ function scheduleMcpActivity() {
 }
 
 async function refreshMcpActivity() {
-  if (document.hidden) return;
+  if (document.hidden || pendingMcpEnabled !== undefined) return;
   if (activityRequest || activityAction === 'clear') {
     activityPending = true;
     return;
@@ -759,14 +798,10 @@ mcpActivityButton.addEventListener('focus', scheduleMcpActivity);
 scheduleMcpActivity();
 mcpSampleType.addEventListener('change', renderSamples);
 mcpRefresh.addEventListener('click', () => void refreshMcp());
-mcpToggle.addEventListener('click', () => void actMcp(tr('正在保存 MCP 设置…'), async () => {
-  const enabled = !mcp.enabled;
-  const withPermissions = enabled && permissionsEdited;
-  mcp = await request('/api/mcp/settings', { enabled, ...(withPermissions && { permissions: permissionsValue() }) });
-  if (withPermissions) permissionsEdited = false;
-}));
+mcpToggle.addEventListener('click', () => toggleMcp(!mcp.enabled));
 mcpPermissions.addEventListener('change', () => {
   permissionsEdited = true;
+  mcpPermissionDetails.open = true;
   renderPermissions();
 });
 mcpPermissions.addEventListener('submit', event => {
@@ -789,6 +824,7 @@ async function copyMcpText(field, label) {
     await navigator.clipboard.writeText(field.value);
     mcpStatus.textContent = tr`已复制${label}。`;
   } catch {
+    mcpSetup.open = true;
     field.focus();
     field.select();
     mcpStatus.textContent = tr`已选中${label}，可以直接复制。`;

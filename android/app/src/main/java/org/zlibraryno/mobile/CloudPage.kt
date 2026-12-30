@@ -95,11 +95,7 @@ internal fun CloudSettings(model: LibraryModel, session: SettingsSession) {
             visualTransformation = if (type == KeyboardType.Password) PasswordVisualTransformation() else VisualTransformation.None)
     }
     @Composable fun toggle(label: String, value: Boolean, change: (Boolean) -> Unit) {
-        Row(Modifier.fillMaxWidth().clickable(enabled = !cloud.busy) { edited = true; change(!value) },
-            verticalAlignment = Alignment.CenterVertically) {
-            Text(label, Modifier.weight(1f))
-            Switch(value, { edited = true; change(it) }, enabled = !cloud.busy)
-        }
+        SettingSwitch(label, value, { edited = true; change(it) }, enabled = !cloud.busy)
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -148,10 +144,7 @@ internal fun CloudSettings(model: LibraryModel, session: SettingsSession) {
             }
         }
         if (saved != null && !edited && previous && candidate == saved && password.isEmpty()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("退出内置阅读器时上传新进度", Modifier.weight(1f))
-                Switch(cloud.pushProgress, cloud::enableProgress, enabled = !cloud.busy)
-            }
+            SettingSwitch("退出内置阅读器时上传新进度", cloud.pushProgress, cloud::enableProgress, enabled = !cloud.busy)
             Muted("仅向此网盘上传进度。出现冲突时保留两端原值，需手动比较。")
             var collection by remember { mutableStateOf("") }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -192,23 +185,14 @@ internal fun CloudDetail(model: LibraryModel, item: CloudItem, rows: List<Entry>
     val dismiss = { model.cloud.selection = null }
     ModalBottomSheet(onDismissRequest = dismiss, containerColor = palette.surface,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp, 4.dp, 20.dp, 28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Cover(book, Modifier.size(76.dp, 106.dp))
-                Column(Modifier.weight(1f).padding(start = 14.dp)) {
-                    Text(book.title, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 4, overflow = TextOverflow.Ellipsis)
-                    if (book.author.isNotBlank()) Muted(book.author)
-                    Muted(listOf(book.format, book.language, book.year,
-                        if (item.bytes > 0) Formatter.formatFileSize(context, item.bytes) else "").filter { it.isNotEmpty() }.joinToString(" · "))
-                }
-            }
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(22.dp, 4.dp, 22.dp, 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            BookHeading(book, if (item.bytes > 0) Formatter.formatFileSize(context, item.bytes) else book.size)
             if (item.publisher.isNotEmpty()) Muted(item.publisher)
             if (item.isbn.isNotEmpty()) Muted("ISBN " + item.isbn)
             Muted("WebDAV · " + item.name)
             when {
                 local != null -> {
-                    Text("已下载到本机", color = palette.primary)
                     SavedBookActions(model, local, dismiss)
                 }
                 job?.status == Status.RUNNING || job?.status == Status.WAITING -> {

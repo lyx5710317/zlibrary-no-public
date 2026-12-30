@@ -9,6 +9,8 @@ import org.json.JSONObject
 
 private val LibraryApp.catalogPrefs get() = getSharedPreferences("opds", 0)
 
+private data class CatalogRequest(val url: HttpUrl?, val back: Boolean, val query: String)
+
 private fun LibraryApp.catalogs() = catalogPrefs.all.mapNotNull { (key, raw) ->
     if (!key.startsWith("catalog:")) return@mapNotNull null
     runCatching {
@@ -44,6 +46,8 @@ internal class OpdsLibrary(private val app: LibraryApp, private val scope: Corou
         private set
     var error by mutableStateOf("")
         private set
+    private var unfinished by mutableStateOf<CatalogRequest?>(null)
+    val canRetry get() = !busy && unfinished != null
     private var job: Job? = null
     private var history = listOf<HttpUrl>()
     val hasParent get() = page?.url != null && page?.url != current?.url
@@ -78,6 +82,7 @@ internal class OpdsLibrary(private val app: LibraryApp, private val scope: Corou
 
     fun select(catalog: Catalog?) {
         if (busy) return
+        unfinished = null
         current = catalog
         page = null
         client = null
@@ -88,6 +93,7 @@ internal class OpdsLibrary(private val app: LibraryApp, private val scope: Corou
     }
 
     fun connect(name: String, address: String, user: String, password: String, done: () -> Unit) = work {
+        unfinished = null
         val catalog = Catalog.from(name, address, user)
         val connection = OpdsClient(app, catalog, password)
         val result = connection.feed(catalog.url)
@@ -107,8 +113,13 @@ internal class OpdsLibrary(private val app: LibraryApp, private val scope: Corou
         done()
     }
 
+    fun retry() {
+        unfinished?.let { open(it.url, it.back, it.query) }
+    }
+
     fun open(url: HttpUrl? = null, back: Boolean = false, query: String = "") = work {
         val catalog = current ?: return@work
+        unfinished = CatalogRequest(url, back, query)
         val connection = client ?: withContext(Dispatchers.IO) { app.clientFor(catalog) }
         val target = when {
             query.isNotBlank() -> withContext(Dispatchers.IO) {
@@ -138,6 +149,7 @@ internal class OpdsLibrary(private val app: LibraryApp, private val scope: Corou
         if (target == catalog.url) searchTemplate = result.search
         client = connection
         page = result
+        unfinished = null
     }
 
     fun enqueue(books: List<Book>, message: (String) -> Unit) {

@@ -184,12 +184,13 @@ export class DownloadQueue {
     }
     return matches;
   }
-  async add(books, { source, existingFiles, includeJobs = false, preservePause = false } = {}) {
+  async add(books, { source, existingFiles, includeJobs = false, includeFailures = false, preservePause = false } = {}) {
     if (this.closing) throw new Error('下载队列正在退出');
     const controlVersion = this.controlVersion;
     const preserveExistingPause = this.paused && (this.manualPause || this.lastError ||
       (preservePause && this.jobs.some(job => job.status === 'queued')));
     const jobIds = includeJobs ? [] : null;
+    const failedUrls = [];
     const folder = folderForSource(source);
     const batchSource = source ? normalizedSource({ ...source, createdAt: source.createdAt || new Date().toISOString(), state: 'active' }) : null;
     const jobsByUrl = new Map(books.map(book => [book.url, []]));
@@ -235,7 +236,11 @@ export class DownloadQueue {
         continue;
       }
       const previous = candidates.find(job => sameDestination(job) && ['failed', 'cancelled'].includes(job.status));
-      if (previous && this.controllers.has(previous.id)) { jobIds?.push(previous.id); continue; }
+      if (previous && this.controllers.has(previous.id)) {
+        jobIds?.push(previous.id);
+        if (includeFailures) failedUrls.push(book.url);
+        continue;
+      }
       if (local) {
         const target = previous || {
           id: randomUUID(), book, attempts: 0, sources: [], createdAt: new Date().toISOString(),
@@ -277,7 +282,8 @@ export class DownloadQueue {
       this.manualPause = false;
     }
     this.onChange(); this.kick();
-    return { added, skipped: books.length - added, ...(reused ? { reused } : {}), ...(jobIds && { jobIds }) };
+    return { added, skipped: books.length - added, ...(reused ? { reused } : {}), ...(jobIds && { jobIds }),
+      ...(failedUrls.length && { failedUrls }) };
   }
   kick() {
     if (this.closing || this.pumpTask || this.paused) return;

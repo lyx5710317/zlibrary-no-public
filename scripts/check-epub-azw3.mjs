@@ -10,6 +10,7 @@ import { DOMParser } from '@xmldom/xmldom';
 import jpeg from 'jpeg-js';
 import { parse as parseHtml } from 'parse5';
 import { _electron as electron } from 'playwright-core';
+import { closeTestApp } from './close-test-app.mjs';
 import yauzl from 'yauzl';
 import yazl from 'yazl';
 import { convertKindleToEpub } from '../src/convert-kindle.js';
@@ -34,7 +35,7 @@ const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
   !/^(?:path|python.*|calibre.*|conda.*|.*_proxy|zlib_.*)$/i.test(key)));
 const proxy = 'http://127.0.0.1:1';
 Object.assign(env, {
-  PATH: [process.env.SystemRoot, path.join(process.env.SystemRoot, 'System32')].join(path.delimiter),
+  PATH: process.platform === 'darwin' ? '/usr/bin:/bin' : [process.env.SystemRoot, path.join(process.env.SystemRoot, 'System32')].join(path.delimiter),
   HTTP_PROXY: proxy, HTTPS_PROXY: proxy, ALL_PROXY: proxy, NO_PROXY: '127.0.0.1,localhost',
 });
 let app;
@@ -247,7 +248,7 @@ try {
     const library = path.join(live, 'local-library.json');
     await writeFile(library, JSON.stringify({ version: 1, entries: [libraryBook] }));
     const executablePath = path.resolve(executable);
-    const worker = path.join(path.dirname(executablePath), 'resources', 'kindle-runtime', 'mobitool.exe');
+    const worker = process.platform === 'darwin' ? path.resolve(executablePath, '../../Resources/kindle-runtime/mobitool') : path.join(path.dirname(executablePath), 'resources', 'kindle-runtime', 'mobitool.exe');
     async function launch() {
       app = await electron.launch({ executablePath, env, args: [
         '--user-data-dir=' + profile, '--disable-background-networking', '--proxy-server=' + proxy,
@@ -282,6 +283,7 @@ try {
     for (const spec of cases) {
       if (spec.library) {
         await page.locator(`[data-library-id="${libraryBook.id}"] [data-library-action="details"]`).click();
+        await page.locator('#library-book-dialog .library-more > summary').click();
         await page.locator('#library-book-dialog [data-library-action="convert"]').click();
       } else {
         await app.evaluate(({ dialog }, filename) => {
@@ -291,7 +293,7 @@ try {
         await page.locator('#conversion-choose-local').click();
       }
       const form = page.locator('#conversion-dialog');
-      await form.locator('#conversion-epub-output').selectOption('azw3');
+      await form.locator('[data-convert-to="AZW3"]').click();
       const [response] = await Promise.all([
         page.waitForResponse(r => r.request().method() === 'POST' && r.url() === api('conversions/start')),
         form.getByRole('button', { name: '开始转换' }).click(),
@@ -322,9 +324,9 @@ try {
         await verify(derived.file, worker, spec.label);
         completed.push(result);
       }
-      await form.getByRole('button', { name: '返回', exact: true }).click();
+      await page.locator('.nav[data-view="library"]').click();
     }
-    await app.close();
+    await closeTestApp(app, profile);
     app = undefined;
     page = await launch();
     const { jobs } = await snapshot();
@@ -340,7 +342,7 @@ try {
   }
   for (const [file, bytes] of sourceFiles) assert.deepEqual(await readFile(file), bytes);
 } finally {
-  await app?.close();
+  await closeTestApp(app, profile);
   const resolved = await realpath(profile);
   assert.equal(path.dirname(resolved).toLowerCase(), temp.toLowerCase());
   await rm(resolved, { recursive: true, force: true, maxRetries: 6, retryDelay: 200 });

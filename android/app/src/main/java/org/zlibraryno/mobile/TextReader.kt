@@ -10,10 +10,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -171,6 +174,7 @@ internal fun TextReader(model: LibraryModel, session: ReadingSession) {
     var document by remember(row) { mutableStateOf<ReaderDocument?>(null) }
     var error by remember(row) { mutableStateOf("") }
     var panel by remember(row) { mutableStateOf<ReaderPanel?>(null) }
+    var more by remember(row) { mutableStateOf(false) }
     val initialPoint = rememberSaveable(digest) { model.reading.load(digest)?.json()?.toString().orEmpty() }
     var current by remember(row) { mutableStateOf(model.reading.load(digest)) }
     var style by remember { mutableStateOf(prefs.style()) }
@@ -229,7 +233,7 @@ internal fun TextReader(model: LibraryModel, session: ReadingSession) {
                                         color = palette.onSurfaceVariant, overflow = TextOverflow.Ellipsis)
                                 }
                             }
-                            if (refresh != null) TextButton({ refresh.clear() }) { Text("清屏") }
+                            if (refresh != null) IconButton({ refresh.clear() }) { Icon(Icons.Default.Refresh, "清屏") }
                             if (doc != null) TextButton({ panel = ReaderPanel.PROGRESS }) {
                                 Text("进度 " + (current?.percent ?: 0) + "%", maxLines = 1)
                             }
@@ -241,30 +245,15 @@ internal fun TextReader(model: LibraryModel, session: ReadingSession) {
                     } else {
                         val toggle = { full = !full }
                         Box(Modifier.weight(1f).fillMaxWidth()) {
-                            if (paged) PaperReader(doc, current, panel != null, style, hit, toggle) { target ->
+                            if (paged) PaperReader(doc, current, panel != null || more, style, hit, toggle) { target ->
                                 save(target)
                                 refresh?.turned(model.inkControls.interval)
                             }
-                            else ScrollingReader(doc, current, jump, panel != null, style, hit, toggle, ::save)
+                            else ScrollingReader(doc, current, jump, panel != null || more, style, hit, toggle, ::save)
                         }
                         if (!full) {
                             HorizontalDivider()
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceEvenly) {
-                                if (paged) IconButton({ activity?.turnPage?.invoke(false) }) {
-                                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "上一屏")
-                                }
-                                for (option in ReaderPanel.entries) {
-                                    if (option == ReaderPanel.PROGRESS) continue
-                                    TextButton({ panel = option }, modifier = Modifier.weight(1f),
-                                        contentPadding = PaddingValues(0.dp)) {
-                                        Text(option.label, maxLines = 1, fontSize = 14.sp)
-                                    }
-                                }
-                                if (paged) IconButton({ activity?.turnPage?.invoke(true) }) {
-                                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "下一屏")
-                                }
-                            }
+                            ReaderTools(paged, more, { more = it }, { panel = it }) { activity?.turnPage?.invoke(it) }
                         }
                         when (val open = panel) {
                             null -> Unit
@@ -274,7 +263,7 @@ internal fun TextReader(model: LibraryModel, session: ReadingSession) {
                                     ReaderPanel.CHAPTERS -> Chapters(doc, current) { seek(it) }
                                     ReaderPanel.BOOKMARKS -> Bookmarks(doc, current, digest, prefs) { seek(it) }
                                     ReaderPanel.SEARCH -> FindText(doc, query, { query = it }) { seek(it.point, it) }
-                                    ReaderPanel.TYPE -> TypographyControls(style, model) {
+                                    ReaderPanel.TYPE -> TypographyControls(style, model.paper) {
                                         style = it
                                         prefs.save(it)
                                     }
@@ -285,6 +274,35 @@ internal fun TextReader(model: LibraryModel, session: ReadingSession) {
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ReaderTools(paged: Boolean, more: Boolean, showMore: (Boolean) -> Unit,
+                        open: (ReaderPanel) -> Unit, turn: (Boolean) -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val compact = compactReaderTools(maxWidth.value, paged, with(LocalDensity.current) { 14.sp.toDp().value })
+        LaunchedEffect(compact) { if (!compact) showMore(false) }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            if (paged) IconButton({ turn(false) }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "上一屏") }
+            val secondary = listOf(ReaderPanel.CHAPTERS, ReaderPanel.BOOKMARKS, ReaderPanel.SEARCH)
+            val visible = if (compact) listOf(ReaderPanel.TYPE) else secondary + ReaderPanel.TYPE
+            for (option in visible) {
+                TextButton({ open(option) }, Modifier.weight(1f), contentPadding = PaddingValues(0.dp)) {
+                    Text(option.label, fontSize = 14.sp)
+                }
+            }
+            if (compact) Box {
+                IconButton({ showMore(true) }) { Icon(Icons.Default.MoreVert, "更多阅读工具") }
+                DropdownMenu(more, onDismissRequest = { showMore(false) }) {
+                    secondary.forEach { option ->
+                        DropdownMenuItem(text = { Text(if (option == ReaderPanel.SEARCH) "书内搜索" else option.label) },
+                            onClick = { showMore(false); open(option) })
+                    }
+                }
+            }
+            if (paged) IconButton({ turn(true) }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "下一屏") }
         }
     }
 }

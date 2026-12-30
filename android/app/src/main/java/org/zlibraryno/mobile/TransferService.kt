@@ -59,7 +59,8 @@ fun LibraryApp.cancel(id: String) {
     scope.launch { dao.cancelWaiting(id) }
 }
 
-internal fun String.usesSiteAccount() = !startsWith("dav-") && !startsWith("opds-")
+internal fun String.usesSiteAccount() =
+    !startsWith("dav-") && !startsWith("opds-") && !startsWith("$SAMPLE_SITE/")
 
 // The transaction that registered the rows has already checked for duplicates.
 // Start the foreground service once, even when hundreds of books were selected.
@@ -79,7 +80,7 @@ internal suspend fun LibraryApp.enqueueBatch(tickets: List<Ticket>, rows: List<E
 }
 
 suspend fun LibraryApp.hold(reason: String, includeCloud: Boolean = false) {
-    // Keep both independent library sources running on site authentication errors.
+    // Independent library sources and offline samples do not use the site's login.
     pending.entries.removeAll { includeCloud || it.key.usesSiteAccount() }
     dao.pause(reason, includeCloud)
 }

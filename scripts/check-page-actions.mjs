@@ -22,7 +22,12 @@ try {
       onMenuCommand(handler) { window.menuCommand = handler; },
       menuItems: async () => ['booklist', 'convert', 'settings'].map(id => ({ id, label: id })),
       runMenuItem: id => window.menuCommand(id),
-      chooseBooklistText: async () => { window.pickers.push('booklist'); return 'New draft'; },
+      chooseBooklistText: async () => {
+        window.pickers.push('booklist');
+        if (window.menuFails) throw new Error('File unavailable');
+        return window.menuText === undefined ? 'New draft' : window.menuText;
+      },
+      chooseExportDirectory: async () => null,
       chooseConversionFile: async () => { window.pickers.push('convert'); return null; },
     };
   });
@@ -56,9 +61,60 @@ try {
   await text.fill('Walden');
   await checkStale();
   await chooseMatch();
+  const importChoice = value => click('#booklist-import-dialog [value="' + value + '"]');
+  const selectBooklist = contents => page.locator('#booklist-file').setInputFiles({
+    name: 'other.txt', mimeType: 'text/plain', buffer: Buffer.from(contents),
+  });
+  const assertDraft = async expected => {
+    assert.equal(await text.inputValue(), expected);
+    assert.equal(await page.locator('[data-match-id]:checked').count(), 1);
+  };
+  await selectBooklist('');
+  await page.getByText('书单内容为空', { exact: true }).waitFor();
+  await assertDraft('Walden');
+  await selectBooklist('"unclosed');
+  await page.getByText('CSV 引号未闭合', { exact: true }).waitFor();
+  await assertDraft('Walden');
+  await selectBooklist('The Time Machine');
+  await importChoice('cancel');
+  await assertDraft('Walden');
+  await selectBooklist('Pride and Prejudice');
+  await importChoice('append');
+  await page.waitForFunction(() => document.querySelector('#booklist-text').value.includes('Pride and Prejudice'));
+  await assertDraft('Walden\nPride and Prejudice');
+  await click('#match-list');
+  await page.locator('#download-matches:enabled').waitFor();
+  await assertDraft('Walden\nPride and Prejudice');
+  const started = Promise.withResolvers(), release = Promise.withResolvers();
+  await page.route('**/api/booklist/match-download', async route => {
+    started.resolve(route.request().postDataJSON());
+    await release.promise;
+    await route.fulfill({ json: { added: 1, skipped: 0 } });
+  }, { times: 1 });
+  await click('#download-matches');
+  assert.equal((await started.promise).books.length, 1);
+  const next = page.locator('[data-match-id]:not(:checked)').first();
+  const newChoice = await next.getAttribute('data-match-id');
+  await next.check();
+  await nav('library');
+  release.resolve();
+  await page.locator('#text-ready:not([hidden])').waitFor({ state: 'attached' });
+  assert.equal(await page.locator('#view-library').isVisible(), true);
+  await nav('booklist');
+  assert.equal(await page.locator('[data-match-id]:checked').getAttribute('data-match-id'), newChoice);
+  await next.check();
+  await page.route('**/api/booklist/match-download', async route => {
+    const { books } = route.request().postDataJSON();
+    assert.equal(books.length, 2);
+    await route.fulfill({ json: { added: 1, skipped: 1, failedUrls: [books[0].url] } });
+  }, { times: 1 });
+  await click('#download-matches');
+  await page.locator('#text-ready-text').filter({ hasText: '未加入，保留勾选 1 本' }).waitFor();
+  assert.equal(await page.locator('[data-match-id]:checked').getAttribute('data-match-id'), newChoice);
   await page.locator('#booklist-file').setInputFiles({
     name: 'other.txt', mimeType: 'text/plain', buffer: Buffer.from('The Time Machine'),
   });
+  await importChoice('replace');
   await page.waitForFunction(() => document.querySelector('#booklist-text').value === 'The Time Machine');
   await checkStale();
   await click('.brand');
@@ -75,9 +131,31 @@ try {
     await click('#app-menu');
     await page.getByRole('menuitem', { name, exact: true }).click();
     if (name !== 'convert') await page.locator('#view-' + name + ':visible').waitFor();
+    if (name === 'booklist') await importChoice('replace');
   }
   assert.deepEqual(await page.evaluate(() => window.pickers), ['convert', 'booklist']);
   assert.equal(await text.inputValue(), 'New draft');
+  await nav('booklist');
+  await text.fill('Walden');
+  await chooseMatch();
+  await page.evaluate(async () => {
+    window.menuText = null;
+    await window.menuCommand('booklist');
+    window.menuText = ' ';
+    await window.menuCommand('booklist');
+    window.menuFails = true;
+    await window.menuCommand('booklist');
+    window.menuFails = false;
+  });
+  await assertDraft('Walden');
+  await page.evaluate(() => { window.menuText = 'The Time Machine'; void window.menuCommand('booklist'); });
+  await page.locator('#booklist-import-dialog').waitFor();
+  await page.keyboard.press('Escape');
+  await assertDraft('Walden');
+  await page.evaluate(() => { void window.menuCommand('booklist'); });
+  await importChoice('append');
+  await page.waitForFunction(() => document.querySelector('#booklist-text').value.includes('The Time Machine'));
+  await assertDraft('Walden\nThe Time Machine');
 
   const requests = [];
   await page.route('**/api/ai', route => route.fulfill({ json: { available: true, configured: false } }));
@@ -110,9 +188,111 @@ try {
   await page.reload();
   await page.locator('#demo-banner:not([hidden])').waitFor();
   await nav('booklist');
-  await page.locator('#download-website-all:enabled').waitFor();
+  await page.locator('#download-website-selected:enabled').waitFor();
+  // A rejected language write keeps this isolated page open when there is no draft.
+  await page.route('**/api/language', route => route.fulfill({ status: 409, json: { error: 'fixture' } }));
+  const checkLanguage = async expected => {
+    await nav('settings');
+    await click('[data-settings="appearance-title"]');
+    const prompts = [];
+    const cancel = async dialog => { prompts.push(dialog.message()); await dialog.dismiss(); };
+    page.on('dialog', cancel);
+    await click('#language-options [lang="en"]');
+    await page.locator('#language-options [value="zh-CN"]:checked:enabled').waitFor({ state: 'attached' });
+    page.off('dialog', cancel);
+    assert.equal(prompts.length, expected ? 1 : 0);
+    if (expected) assert.match(prompts[0], /切换语言/);
+  };
+  await checkLanguage(false);
+  await page.route('**/api/conversions*', route => route.fulfill({ json: {
+    jobs: [], available: true, exportAvailable: true, targets: { EPUB: ['TXT'] },
+  } }));
+  await nav('conversion');
+  await click('#conversion-choose-library');
+  await click('#conversion-books .conversion-choice');
+  await checkLanguage(true);
+  await nav('conversion');
+  assert.equal(await page.locator('#conversion-book').textContent(), 'Demo');
+  await click('#convert-change');
+  await checkLanguage(false);
+  await nav('conversion');
+  await click('.settings-navigation [data-conversion-tab="export"]');
+  await click('#conversion-open-corpus');
+  const corpusBook = page.locator('#conversion-corpus-sources input').first();
+  await corpusBook.check();
+  await checkLanguage(true);
+  await nav('conversion');
+  await corpusBook.waitFor();
+  assert.ok(await corpusBook.isChecked());
+  await corpusBook.uncheck();
+  await checkLanguage(false);
+  await nav('booklist');
+  await page.locator('#website-booklist-select-all').uncheck();
+  await checkLanguage(true);
+  await nav('booklist');
+  await page.locator('#website-booklist-select-all').check();
+  await click('[data-source="text"]');
+  assert.equal(await text.inputValue(), '');
+  const restored = page.locator('#match-results [data-match-id]').first();
+  await restored.check();
+  await checkLanguage(true);
+  await nav('booklist');
+  await restored.uncheck();
+  await checkLanguage(false);
+  await click('[data-settings="download-settings-title"]');
+  const directory = page.locator('#download-directory-input');
+  const savedDirectory = await directory.inputValue();
+  const concurrency = page.locator('#download-concurrency');
+  const delayedSave = Promise.withResolvers(), finishSave = Promise.withResolvers();
+  await page.route('**/api/settings', async route => {
+    const sent = route.request().postDataJSON();
+    delayedSave.resolve(sent);
+    await finishSave.promise;
+    await route.fulfill({ json: { settings: { ...base.settings, ...sent } } });
+  }, { times: 1 });
+  await concurrency.selectOption('1');
+  const saveDownload = '#download-settings-form button[type="submit"]';
+  await click(saveDownload);
+  assert.equal((await delayedSave.promise).downloadConcurrency, 1);
+  await concurrency.selectOption('3');
+  await directory.fill(savedDirectory + '-newer');
+  finishSave.resolve();
+  await page.locator(saveDownload + ':enabled').waitFor();
+  assert.equal(await directory.inputValue(), savedDirectory + '-newer');
+  assert.equal(await concurrency.inputValue(), '3');
+  await checkLanguage(true);
+  await click('[data-settings="download-settings-title"]');
+  await concurrency.selectOption('1');
+  await directory.fill(savedDirectory);
+  await checkLanguage(false);
+  for (const wait of [false, true]) {
+    await click('[data-settings="download-settings-title"]');
+    if (!wait) await click('#quota-recovery-options summary');
+    const minutes = page.locator('#quota-check-minutes');
+    const started = Promise.withResolvers(), release = Promise.withResolvers();
+    await page.route('**/api/quota-recovery' + (wait ? '/wait' : ''), async route => {
+      started.resolve(route.request().postDataJSON());
+      await release.promise;
+      await route.fulfill({ json: { settings: { quotaAutoResume: wait, quotaCheckMinutes: 15 } } });
+    }, { times: 1 });
+    await minutes.fill('15');
+    if (wait) page.once('dialog', dialog => dialog.accept());
+    const button = wait ? '#quota-wait-current' : '#quota-recovery-form button[type="submit"]';
+    await click(button);
+    assert.equal((await started.promise).quotaCheckMinutes, 15);
+    await minutes.fill('30');
+    release.resolve();
+    await page.locator(button + ':enabled').waitFor();
+    assert.equal(await minutes.inputValue(), '30');
+    await checkLanguage(true);
+    await click('[data-settings="download-settings-title"]');
+    await minutes.fill('15');
+    await checkLanguage(false);
+  }
+  await nav('booklist');
+  await click('[data-source="website"]');
   await page.locator('#website-booklist-url').fill('https://demo.example/booklist/2/new');
-  assert.ok(await page.locator('#download-website-all').isDisabled());
+  assert.equal(await page.locator('#download-website-all').count(), 0);
   assert.ok(await page.locator('#download-website-selected').isDisabled());
   await nav('queue');
   await page.locator('#select-all-batches').check();

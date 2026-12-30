@@ -9,6 +9,7 @@ import { promisify } from 'node:util';
 import jpeg from 'jpeg-js';
 import { PNG } from 'pngjs';
 import { _electron as electron } from 'playwright-core';
+import { closeTestApp } from './close-test-app.mjs';
 import yazl from 'yazl';
 
 const [exe, evidenceDir] = process.argv.slice(2);
@@ -16,8 +17,8 @@ assert.ok(exe, 'Supply --source or the packaged Windows executable and optionall
 const fromSource = exe === '--source';
 const executablePath = fromSource ? undefined : path.resolve(exe);
 const project = path.resolve(import.meta.dirname, '..');
-const resources = fromSource ? path.join(project, '.local', 'pdf-runtime', 'dist') : path.join(path.dirname(executablePath), 'resources');
-const worker = path.join(resources, 'pdf-ocr', 'pdf-ocr.exe');
+const resources = fromSource ? path.join(project, '.local', 'pdf-runtime', 'dist') : process.platform === 'darwin' ? path.resolve(executablePath, '../../Resources') : path.join(path.dirname(executablePath), 'resources');
+const worker = path.join(resources, 'pdf-ocr', process.platform === 'darwin' ? 'pdf-ocr' : 'pdf-ocr.exe');
 const temp = await realpath(tmpdir());
 const profile = await mkdtemp(path.join(temp, 'EPUB 到 PDF '));
 const live = path.join(profile, 'live');
@@ -91,7 +92,7 @@ try {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
     !/^(?:path|python.*|calibre.*|conda.*|.*_proxy|zlib_.*)$/i.test(key)));
   const proxy = 'http://127.0.0.1:1';
-  Object.assign(env, { PATH: [process.env.SystemRoot, path.join(process.env.SystemRoot, 'System32')].join(path.delimiter),
+  Object.assign(env, { PATH: process.platform === 'darwin' ? '/usr/bin:/bin' : [process.env.SystemRoot, path.join(process.env.SystemRoot, 'System32')].join(path.delimiter),
     HTTP_PROXY: proxy, HTTPS_PROXY: proxy, ALL_PROXY: proxy, NO_PROXY: '127.0.0.1,localhost' });
   async function launch() {
     app = await electron.launch({ executablePath, env, args: [
@@ -116,10 +117,11 @@ try {
       await page.locator('#conversion-choose-local').click();
     } else {
       await page.locator(`[data-library-id="${book.id}"] [data-library-action="details"]`).click();
+      await page.locator('#library-book-dialog .library-more > summary').click();
       await page.locator('#library-book-dialog [data-library-action="convert"]').click();
     }
     const form = page.locator('#conversion-dialog');
-    await form.locator('#conversion-epub-output').selectOption('pdf');
+    await form.locator('[data-convert-to="PDF"]').click();
     const [response] = await Promise.all([
       page.waitForResponse(r => r.request().method() === 'POST' && r.url() === api('conversions/start')),
       form.getByRole('button', { name: '开始转换' }).click(),
@@ -134,7 +136,7 @@ try {
       assert.match(result.error, /固定版式|固定排版/);
       assert.equal(result.resultLibraryId, undefined);
       assert.equal(JSON.parse(await readFile(library, 'utf8')).entries.length, 3);
-      await form.getByRole('button', { name: '返回', exact: true }).click();
+      await page.locator('.nav[data-view="library"]').click();
       continue;
     }
     assert.equal(result?.status, 'completed', result?.error);
@@ -147,13 +149,13 @@ try {
       await copyFile(derived.file, path.join(evidenceDir, 'epub-print-sample.pdf'));
     }
     completed.push(result);
-    await form.getByRole('button', { name: '返回', exact: true }).click();
+    await page.locator('.nav[data-view="library"]').click();
     console.log(`PASS: ${local ? 'native picker' : 'library'} EPUB printed offline, ${pageCount} A4 pages with selectable CJK text and embedded illustration`);
   }
   assert.deepEqual(await readFile(file), bytes);
   assert.deepEqual(await readFile(libraryFile), bytes);
   assert.deepEqual(await readFile(fixed), fixedBytes);
-  await app.close();
+  await closeTestApp(app, profile);
   app = undefined;
   page = await launch();
   const { jobs } = await snapshot();
@@ -165,7 +167,7 @@ try {
   }
   console.log('PASS: both originals preserved, both PDFs retrievable after restart');
 } finally {
-  await app?.close();
+  await closeTestApp(app, profile);
   const resolved = await realpath(profile);
   assert.equal(path.dirname(resolved).toLowerCase(), temp.toLowerCase());
   await rm(resolved, { recursive: true, force: true, maxRetries: 6, retryDelay: 200 });

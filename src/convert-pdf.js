@@ -2,9 +2,8 @@ import { spawn } from 'node:child_process';
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { maxJupiterLines } from './jupiter-notes.js';
-import { reflowPdfPages } from './pdf-ai.js';
 
-export const pdfUnavailable = '缺少内置 PDF 识别组件，请检查 Windows 安装。';
+export const pdfUnavailable = '缺少内置 PDF 识别组件，请在设置的诊断页检查转换组件。';
 export const maxPdfTextBytes = 64 * 1024 * 1024;
 const maxFrame = 4 * 1024 * 1024;
 export const maxPdfPages = 3000;
@@ -15,6 +14,7 @@ const pageWarnings = new Set(['EMPTY', 'PAGE_READ']);
 const messages = {
   PDF_OPEN: '无法读取 PDF，文件可能已损坏或受密码保护。',
   PAGE_READ: 'PDF 有页面无法读取或识别，转换未完成。',
+  OCR_REQUIRED: '检测到扫描页面，请开启 OCR 后重新转换。',
   OCR_RUNTIME: '内置 OCR 组件或模型无法加载，请检查应用安装。',
   PAGE_LIMIT: 'PDF 超过 3000 页，请拆分后转换。',
   PAGE_RANGE: '指定页码超出 PDF 的实际页数，请重新填写。',
@@ -22,9 +22,8 @@ const messages = {
 
 export class PdfWorkerError extends Error {}
 
-export function parsePdfPages(input, { rerun = false } = {}) {
-  const action = rerun ? '重跑' : '试转';
-  if (typeof input !== 'string' || !input.trim() || input.length > 200) throw new Error(`请输入要${action}的页码，例如 5, 12-15。`);
+export function parsePdfPages(input) {
+  if (typeof input !== 'string' || !input.trim() || input.length > 200) throw new Error(`请输入要重跑的页码，例如 5, 12-15。`);
   const pages = new Set();
   for (const part of input.normalize('NFKC').trim().split(/[,、]/u)) {
     const range = /^(\d{1,4})(?:\s*[-–—−]\s*(\d{1,4}))?$/u.exec(part.trim());
@@ -33,7 +32,7 @@ export function parsePdfPages(input, { rerun = false } = {}) {
     if (first < 1 || last < first || last > maxPdfPages) throw new Error('请输入有效的 PDF 页码，范围起始页应小于或等于结束页。');
     for (let page = first; page <= last; page++) {
       pages.add(page);
-      if (pages.size > maxPreviewPages) throw new Error(`每次最多${action} ${maxPreviewPages} 页，请缩小页码范围。`);
+      if (pages.size > maxPreviewPages) throw new Error(`每次最多重跑 ${maxPreviewPages} 页，请缩小页码范围。`);
     }
   }
   return [...pages].sort((a, b) => a - b);
@@ -69,7 +68,8 @@ export async function pdfWorkerAvailable(executable) {
   const [worker, ...models] = await Promise.all([executable, ...[
     'PP-OCRv6_det_small.onnx', 'PP-OCRv6_rec_small.onnx', 'ch_ppocr_mobile_v2.0_cls_mobile.onnx',
   ].map(model => path.join(path.dirname(executable), '_internal', 'rapidocr', 'models', model))].map(file => stat(file).catch(() => null)));
-  return Boolean(worker?.isFile() && worker.size && models.every(model => model?.isFile() && model.size));
+  return Boolean(worker?.isFile() && worker.size && (process.platform === 'win32' || (worker.mode & 0o111))
+    && models.every(model => model?.isFile() && model.size));
 }
 
 function validNoteGeometry({ lines, boxes }) {
@@ -83,13 +83,13 @@ function cleanPdfText(text) {
   return text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/gu, '').trim();
 }
 
-async function readPdf({ executable, input, signal = new AbortController().signal, ocr, onProgress, layout, language,
+async function readPdf({ executable, input, signal = new AbortController().signal, ocr, textOnly, onProgress, layout, language,
   pages, previewDirectory, continueOnPageError, onPage, imageOnly = false, noteLines = false, includeNoteGeometry = false }) {
   signal.throwIfAborted();
   if (pages !== undefined && !validPdfPages(pages)) throw new Error(messages.PAGE_RANGE);
   if (previewDirectory !== undefined && (typeof previewDirectory !== 'string' || !path.isAbsolute(previewDirectory)
       || !validPreviewPages(pages))) throw new Error('无效的 PDF 原页预览目录或页码。');
-  const args = [input, ocr ? 'ocr' : 'auto'];
+  const args = [input, textOnly ? 'text' : ocr ? 'ocr' : 'auto'];
   if (layout) args.push('--layout', layout);
   if (language) args.push('--language', language);
   if (pages) args.push('--pages', pages.join(','));
@@ -113,7 +113,7 @@ async function readPdf({ executable, input, signal = new AbortController().signa
   async function accept(line) {
     let frame;
     try { frame = JSON.parse(line); } catch { throw invalidFrame(); }
-    if (Object.hasOwn(messages, frame?.error)) throw new PdfWorkerError(messages[frame.error]);
+    if (Object.hasOwn(messages, frame?.error)) throw Object.assign(new PdfWorkerError(messages[frame.error]), { reason: frame.error });
     const processed = allPages.length;
     if (!validPageDetails(frame) || (total && total !== frame.total)
         || frame.page !== (pages ? pages[processed] : processed + 1)
@@ -121,7 +121,7 @@ async function readPdf({ executable, input, signal = new AbortController().signa
     total = frame.total;
     textSize += Buffer.byteLength(frame.text);
     if (textSize > textLimit) {
-      throw new PdfWorkerError(previewDirectory ? '试转文字过多，请缩小页码范围。' : 'PDF 提取的文字超过 64 MB，请拆分后转换。');
+      throw new PdfWorkerError('PDF 提取的文字超过 64 MB，请拆分后转换。');
     }
     const text = cleanPdfText(frame.text);
     const { page, ocr, lowConfidence = [], image, warning, chapter } = frame;
@@ -212,9 +212,4 @@ export async function renderPdfPage({ executable, input, signal, page, previewDi
   if (previewDirectory === undefined) throw new Error('无效的 PDF 原页预览目录。');
   const [result] = await readPdf({ executable, input, signal, pages: [page], previewDirectory, imageOnly: true });
   return result.image === true;
-}
-
-export async function previewPdf({ pdfLanguage, formatter, ...options }) {
-  const pages = await extractPdfPages({ ...options, pdfLanguage });
-  return reflowPdfPages(pages, { ...options, formatter, language: pdfLanguage || options.language });
 }

@@ -18,6 +18,7 @@ export function createCorpusPicker({ dialog, getView, renderView, request, submi
   const sourceList = field('sources');
   const sourceStatus = field('source-status');
   const count = field('count');
+  const submitHelp = field('submit-help');
   const chosenList = field('selected');
   const navigation = field('navigation');
   const previous = field('previous');
@@ -40,6 +41,7 @@ export function createCorpusPicker({ dialog, getView, renderView, request, submi
     const countText = tr`已选 ${state.selected.size} / ${maxSources} 本`;
     if (count.textContent !== countText) count.textContent = countText;
     chosenList.hidden = state.selected.size === 0;
+    submitHelp.hidden = state.selected.size >= minSources;
     const isPdf = kind.value === 'pdf';
     formatLabel.hidden = isPdf;
     const queryTitle = isPdf ? tr('PDF 标题') : tr('书名或作者');
@@ -224,5 +226,13 @@ export function createCorpusPicker({ dialog, getView, renderView, request, submi
       excludeReview: excludeReview.checked, deduplicate: deduplicate.checked, validationPercent: Number(validation.value),
     }, submitButton, '/corpus');
   });
-  return { render, open, close };
+  function forgetBooks(view, ids) {
+    const state = view.corpus;
+    for (const id of ids) state.selected.delete('library:' + id);
+    syncChosen(view, state);
+  }
+  function resume(view) {
+    void readSources(view, view.corpus.page);
+  }
+  return { render, open, close, resume, forgetBooks };
 }

@@ -94,7 +94,8 @@ interface LibraryDao {
     @Query("SELECT * FROM books WHERE status IN ('WAITING','RUNNING')")
     suspend fun unfinished(): List<Entry>
 
-    @Query("UPDATE books SET status='PAUSED', error=:reason WHERE status='WAITING' AND (:includeCloud OR (id NOT LIKE 'dav-%' AND id NOT LIKE 'opds-%'))")
+    @Query("UPDATE books SET status='PAUSED', error=:reason WHERE status='WAITING' AND " +
+        "(:includeCloud OR (id NOT LIKE 'dav-%' AND id NOT LIKE 'opds-%' AND id NOT LIKE '$SAMPLE_SITE/%'))")
     suspend fun pause(reason: String, includeCloud: Boolean)
 
     @Query("UPDATE books SET status='NETWORK_PAUSED', error=:reason WHERE id IN (:ids) " +
@@ -234,6 +235,19 @@ fun validBookId(site: String, link: String): String? {
     return "$site/book/$id"
 }
 
+// Validate before overwriting a failed row. Old-site retries must keep their status
+// and any download-quota confirmation until the correct site is selected again.
+internal fun Book.siteDownloadProblem(active: String, list: SiteList): String? {
+    val origin = originOf(url) ?: return "书籍地址无效"
+    return when {
+        validBookId(origin, url) != id -> "书籍版本无效"
+        sample -> null
+        origin != active -> "此书来自其他站点，请切回原站点或重新搜索"
+        list.check(origin) != SiteState.VERIFIED -> "请先选择已核验的站点"
+        else -> null
+    }
+}
+
 val formats = listOf("EPUB", "PDF", "TXT")
 val languages = linkedMapOf("" to "全部语言", "chinese" to "中文", "english" to "英语", "japanese" to "日语",
     "french" to "法语", "german" to "德语", "spanish" to "西班牙语")
@@ -247,7 +261,11 @@ internal fun searchTerm(raw: String): String {
 
 // Filters belong to the current search, never to the account or the next keyword.
 internal data class SearchFilters(val format: String = "", val language: String = "", val year: String = "") {
-    val active get() = format.isNotEmpty() || language.isNotEmpty() || year.isNotEmpty()
+    val count = listOf(format, language, year).count { it.isNotEmpty() }
+    val active get() = count != 0
+    val label get() = if (active) "筛选 · $count" else "筛选"
+    fun canClearAndRetry(request: Search, input: String, sample: Boolean) =
+        active && this == request.filters && (sample || searchTerm(input) == request.text)
     fun request(input: String) = Search(searchTerm(input), format, language, year = year)
     fun editing(previous: Search?, input: String): SearchFilters =
         if (previous != null && searchTerm(input) != previous.text) SearchFilters() else this

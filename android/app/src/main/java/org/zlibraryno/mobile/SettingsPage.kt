@@ -61,7 +61,7 @@ private fun siteColor(model: LibraryModel, state: SiteState?): Color {
 private fun AddressPicker(value: String, model: LibraryModel, setValue: (String) -> Unit) {
     val registry = model.registry
     var expanded by remember(registry?.signature) { mutableStateOf(false) }
-    val choices = registry?.sites?.keys.orEmpty().filter { registry?.check(it) == SiteState.VERIFIED }
+    val choices = registry?.choices().orEmpty()
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
     val success = siteColor(model, SiteState.VERIFIED)
     Box {
@@ -75,23 +75,33 @@ private fun AddressPicker(value: String, model: LibraryModel, setValue: (String)
                 }
             })
         DropdownMenu(expanded, { expanded = false }, modifier = Modifier.heightIn(max = 400.dp)) {
+            DropdownMenuItem(text = { Text(if (model.testingSites) "检测中…" else "检测全部站点") },
+                enabled = !model.testingSites, onClick = model::testSites)
             choices.forEachIndexed { i, url ->
+                val type = registry?.typeLabel(url)
+                if (i == 0 || type != registry?.typeLabel(choices[i - 1])) {
+                    HorizontalDivider()
+                    Text(type.orEmpty(), Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                        color = palette.primary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
+                }
                 DropdownMenuItem(text = {
                     Column {
                         Text(url, fontWeight = if (url == model.site) FontWeight.Bold else FontWeight.Normal)
                         val info = listOfNotNull(if (url == model.site) "✓ 当前" else null,
-                            if (i == 0) "推荐" else null).joinToString(" · ")
+                            when (registry?.priorities?.get(url)) {
+                                "preferred" -> "推荐"
+                                "backup" -> "备用"
+                                else -> null
+                            }).joinToString(" · ")
                         if (info.isNotEmpty()) Text(info, color = palette.primary, style = MaterialTheme.typography.bodySmall)
                         model.siteResults[url]?.let { result ->
-                            Text(result.label, style = MaterialTheme.typography.bodySmall,
+                            Text(result.labelFor(registry), style = MaterialTheme.typography.bodySmall,
                                 color = if (result.status == "连接正常" && result.target == null) success else palette.onSurface)
                         }
                     }
                 }, onClick = { expanded = false; setValue(url) })
             }
             HorizontalDivider()
-            DropdownMenuItem(text = { Text(if (model.testingSites) "检测中…" else "检测全部站点") },
-                enabled = !model.testingSites, onClick = model::testSites)
             DropdownMenuItem(text = { Text("输入其他站点地址") }, onClick = {
                 expanded = false
                 setValue("")
@@ -171,17 +181,41 @@ private fun BrowserOptions(model: LibraryModel, active: Boolean) {
 }
 
 @Composable
+internal fun MirrorActions(model: LibraryModel, result: SiteProbe) {
+    val list = model.registry ?: return
+    val current = model.site
+    val offer = result.mirror?.takeIf { it.from == current && it.valid(list) }
+    val alternatives = list.alternatives(current, result.target)
+    val enabled = !model.checking && !model.switching
+    if (offer != null) {
+        TextButton({ model.suggestMirror(offer) }, enabled = enabled) { Text("切换站点") }
+    }
+    if (alternatives.isNotEmpty()) {
+        var expanded by remember(current, list.version, result) { mutableStateOf(false) }
+        Box {
+            TextButton({ expanded = true }, enabled = enabled) { Text("改选已核验站点") }
+            DropdownMenu(expanded, { expanded = false }, modifier = Modifier.heightIn(max = 400.dp)) {
+                alternatives.forEach { alternative ->
+                    DropdownMenuItem(text = { Text(alternative.target + " · " + list.typeLabel(alternative.target)) }, enabled = enabled, onClick = {
+                        expanded = false
+                        model.suggestMirror(alternative)
+                    })
+                }
+            }
+        }
+    }
+}
+
+@Composable
 internal fun NetworkSettings(model: LibraryModel) {
     val active = model.registry?.check(model.site) == SiteState.VERIFIED
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Notice("网络连接", if (active) model.networkProbe?.label ?: model.network else "请先保存已核验的站点") {
+        Notice("网络连接", if (active) model.networkProbe?.labelFor(model.registry) ?: model.network else "请先保存已核验的站点") {
             OutlinedButton(onClick = model::testNetwork, enabled = active && model.network != "检测中…") {
                 Text("检查连接")
             }
-            if (active) model.networkProbe?.mirror?.let { offer ->
-                TextButton({ model.suggestMirror(offer) }) { Text("切换站点") }
-            }
+            if (active) model.networkProbe?.takeIf { it.target != null }?.let { MirrorActions(model, it) }
         }
         BrowserOptions(model, active)
     }
@@ -199,7 +233,7 @@ private fun StatusLabel(text: String, color: Color, emphasis: Boolean = false) {
 internal fun AccountSettings(model: LibraryModel, onDraft: (Boolean) -> Unit) {
     LaunchedEffect(Unit) { model.checkSiteUpdates() }
     var draft by rememberSaveable(model.site) { mutableStateOf(model.site) }
-    var switchTo by remember { mutableStateOf<String?>(null) }
+    var switchTo by remember(model.site) { mutableStateOf<MirrorSwitch?>(null) }
     var askLogout by remember { mutableStateOf(false) }
     val registry = model.registry
     val state = registry?.check(draft)
@@ -210,10 +244,11 @@ internal fun AccountSettings(model: LibraryModel, onDraft: (Boolean) -> Unit) {
     val signedIn = model.account == SIGNED_IN
     val canLogout = !busy && model.preparing == null && model.app.activeTransfer == null
     SideEffect { onDraft(changed) }
-    switchTo?.let { target ->
+    switchTo?.let { offer ->
         AlertDialog(onDismissRequest = { switchTo = null }, title = { Text("切换站点？") },
-            text = { Text("切换到 $target 后可能需要重新登录。") },
-            confirmButton = { TextButton({ switchTo = null; model.saveSite(target) }) { Text("切换") } },
+            text = { Text("切换到 ${offer.target} 会清除应用内的网页登录状态，已下载的书籍会保留。") },
+            confirmButton = { TextButton({ switchTo = null; model.confirmSelection(offer) },
+                enabled = !busy && !model.checking && !model.switching) { Text("清除会话并切换") } },
             dismissButton = { TextButton({ switchTo = null }) { Text("取消") } })
     }
     if (askLogout) AlertDialog(onDismissRequest = { askLogout = false }, title = { Text(if (signedIn) "退出登录？" else "清除会话？") },
@@ -252,21 +287,26 @@ internal fun AccountSettings(model: LibraryModel, onDraft: (Boolean) -> Unit) {
                 SiteLink(model, "已核验站点", "$SITE_DIRECTORY#已核验站点")
             }
             AddressPicker(draft, model) { draft = it }
-            StatusLabel(state?.label ?: "正在核验…", siteColor(model, state))
+            val origin = siteAddress(draft)
+            val type = if (origin != null && state == SiteState.VERIFIED) registry?.typeLabel(origin) else null
+            StatusLabel(listOfNotNull(type, state?.label ?: "正在核验…").joinToString(" · "), siteColor(model, state))
             if (state == SiteState.UNKNOWN) siteAddress(draft)?.let { RequestReview(model, it) }
             if (changed) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (state == SiteState.VERIFIED) FilledTonalButton({
-                        if (signedIn) switchTo = siteAddress(draft) else model.saveSite(draft)
-                    }, enabled = !busy) { Text("保存地址") }
+                    if (state == SiteState.VERIFIED && origin != null) FilledTonalButton({
+                        switchTo = MirrorSwitch(model.site, origin, registry.version)
+                    }, enabled = !busy && !model.checking && !model.switching) { Text("保存地址") }
                     TextButton({ draft = model.site }) { Text("取消修改") }
                 }
             } else if (active) {
-                val result = model.siteResults[model.site]
-                if (result?.mirror != null) {
-                    Muted(result.label)
-                    TextButton({ model.suggestMirror(result.mirror) }) { Text("切换站点") }
-                } else Muted("可选择已核验站点，或输入其他地址申请核验。")
+                val result = model.accountRedirect ?: model.networkProbe ?: model.siteResults[model.site]
+                if (result?.target != null) {
+                    Muted(result.labelFor(registry))
+                    FlowRow { MirrorActions(model, result) }
+                } else if (result != null) Muted(result.status)
+                TextButton(model::testNetwork, enabled = model.network != "检测中…") {
+                    Text(if (model.network == "检测中…") model.network else "检测当前网络")
+                }
             }
         }
         SiteManagement(model)
@@ -297,12 +337,9 @@ private fun SiteManagement(model: LibraryModel) {
             if (registry != null) {
                 val last = if (model.sitesChecked > 0) " · 上次核对 " +
                     java.text.DateFormat.getDateTimeInstance(3, 3).format(java.util.Date(model.sitesChecked)) else ""
-                Muted("名单更新于 " + registry.updatedAt + last)
+                Muted("名单 v${registry.version} · ${registry.updatedAt}" + last)
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("自动更新名单", Modifier.weight(1f))
-                Switch(model.autoSites, model::setSiteUpdates)
-            }
+            SettingSwitch("自动更新名单", model.autoSites, model::setSiteUpdates)
             if (model.registryNotice.isNotEmpty()) {
                 Text(model.registryNotice, color = if (model.registryNotice.startsWith("已")) palette.onSurfaceVariant else palette.error)
             }
@@ -323,6 +360,7 @@ fun LoginPage(model: LibraryModel) {
     var web by remember { mutableStateOf<WebView?>(null) }
     var message by remember { mutableStateOf("") }
     var failure by remember { mutableStateOf<String?>(null) }
+    var redirect by remember { mutableStateOf<SiteProbe?>(null) }
     var navigation by remember { mutableIntStateOf(0) }
     val site = model.site
     var loading by remember { mutableStateOf(true) }
@@ -369,6 +407,24 @@ fun LoginPage(model: LibraryModel) {
                 else "页面加载超过 30 秒，请检查网络后重新打开"
         }
     }
+    redirect?.let { result ->
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+            Notice("登录页请求跳转", result.labelFor(model.registry))
+            FlowRow {
+                if (result.target != null) MirrorActions(model, result)
+                TextButton({
+                    message = ""
+                    failure = null
+                    loading = true
+                    redirect = null
+                }) { Text("重试原站") }
+                TextButton({ model.login = false; model.settingsPage = SettingsSection.ACCOUNT }) {
+                    Text("账号与站点")
+                }
+            }
+        }
+        return
+    }
     if (failure != null) {
         Notice("网页暂时不可用", failure.orEmpty()) {
             Button(onClick = { message = ""; loading = true; failure = null }) { Text("重新打开") }
@@ -407,15 +463,21 @@ fun LoginPage(model: LibraryModel) {
                 }
             }) { Text("检查登录") }
         }
-        if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (loading) LoadingLine("正在加载登录页…")
         if (message.isNotBlank()) Muted(message, Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
         AndroidView(factory = { context ->
             // Keep the Compose host intact when Android invalidates just its WebView child.
             val host = FrameLayout(context)
             val client = object : SiteClient(model.app, site, {
                 if (it is MirrorProblem && model.login && model.site == site) {
-                    failure = it.hint
-                    model.suggestMirror(it.offer)
+                    if (redirect == null) {
+                        loading = false
+                        redirect = it.redirect
+                        it.redirect.mirror?.let(model::suggestMirror)
+                    }
+                } else if (it is BlockedNavigation && redirect == null) {
+                    loading = false
+                    redirect = SiteProbe(it.hint)
                 } else if (it is WebProblem) {
                     web = null
                     failure = it.hint

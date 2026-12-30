@@ -1,38 +1,48 @@
 {
   "manifest": {
-    "version": 6,
+    "version": 7,
     "updatedAt": "2026-12-29",
     "expiresAt": "2027-03-12",
     "sites": [
       {
         "origin": "https://zh.z-library.sk",
         "status": "verified",
+        "kind": "mirror",
+        "priority": "preferred",
         "source": "https://meledee.com/2025/04/4631.html",
-        "reviewedAt": "2026-12-12"
+        "reviewedAt": "2026-12-29"
       },
       {
         "origin": "https://z-lib.sk",
         "status": "verified",
+        "kind": "primary",
+        "priority": "backup",
         "source": "https://mastodon.social/@Z_Lib_official/115982676684123606",
-        "reviewedAt": "2026-12-12"
+        "reviewedAt": "2026-12-29"
       },
       {
         "origin": "https://tw.fuckanthropic.ru",
         "status": "verified",
+        "kind": "redirect",
+        "priority": "backup",
         "source": "https://github.com/lyx5710317/zlibraryno-sites/blob/main/README.md#manual-review",
         "reviewMethod": "manual",
-        "reviewedAt": "2026-12-27"
+        "reviewedAt": "2026-12-29"
       },
       {
         "origin": "https://z-library.im",
         "status": "verified",
+        "kind": "unknown",
+        "priority": "backup",
         "source": "https://github.com/lyx5710317/zlibraryno-sites/blob/main/README.md#manual-review",
         "reviewMethod": "manual",
-        "reviewedAt": "2026-12-27"
+        "reviewedAt": "2026-12-29"
       },
       {
         "origin": "https://z-lib.fm",
         "status": "revoked",
+        "kind": "unknown",
+        "priority": "normal",
         "source": "https://github.com/lyx5710317/zlibraryno-sites/blob/main/README.md#manual-review",
         "reviewMethod": "manual",
         "reviewedAt": "2026-12-28"
@@ -40,25 +50,31 @@
       {
         "origin": "https://z-library.sk",
         "status": "verified",
+        "kind": "unknown",
+        "priority": "backup",
         "source": "https://github.com/lyx5710317/zlibraryno-sites/blob/main/README.md#manual-review",
         "reviewMethod": "manual",
-        "reviewedAt": "2026-12-27"
+        "reviewedAt": "2026-12-29"
       },
       {
         "origin": "https://zh.declaude.ru",
         "status": "verified",
+        "kind": "mirror",
+        "priority": "backup",
         "source": "https://github.com/lyx5710317/zlibraryno-sites/blob/main/README.md#manual-review",
         "reviewMethod": "manual",
-        "reviewedAt": "2026-12-28"
+        "reviewedAt": "2026-12-29"
       },
       {
         "origin": "https://zh.merry101.ru",
         "status": "verified",
+        "kind": "redirect",
+        "priority": "backup",
         "source": "https://github.com/lyx5710317/zlibraryno-sites/blob/main/README.md#manual-review",
         "reviewMethod": "manual",
         "reviewedAt": "2026-12-29"
       }
     ]
   },
-  "signature": "+yBvNUvXZwSYwC7wcC15K+z+ZXFZ2GN9PjpuCN8yZR3m6/5jcMuYg1U02z8cQCh6niC71wEOLSwqhuFkNt7WDQ=="
+  "signature": "DJRlkmImVtqPqtAmVh0y5T8zsUW1IuAPPq0x9b70by6Iaior+blue0bh5+tBsFe26cxiTtJhHtwdSSKUe3e4AQ=="
 }

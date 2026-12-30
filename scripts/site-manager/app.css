@@ -1,1 +1,27 @@
+.classification{background:#f4f8fc;border-radius:9px;padding:10px 14px;gap:16px}.classification label{color:#36546e}.classification select{margin-left:5px;color:#164f79}.feedback:not(:empty){margin:10px 2px;color:#1c6395;font-size:14px;overflow-wrap:anywhere}.feedback.drift{color:#934900}
+.sample{margin-top:20px;border:1px solid #dbe4ed;border-radius:10px;padding:14px 16px;overflow-wrap:anywhere}.sample .row{margin-top:9px}.sample strong{min-width:0}.sample .kind{font-size:13px}
+.note-actions{margin-top:16px}
+.note-actions p{margin:0}
+#review-status{text-align:right;overflow-wrap:anywhere}
+#review-status:empty{display:none}
+#review-status.error,#notes-status.error,#sites .feedback.error{color:#962626}
+#preview[open]{display:flex;flex-direction:column;max-height:90vh;max-height:90dvh;overflow:hidden}
+.preview-body{margin-top:14px;overflow:auto;min-height:0;scrollbar-gutter:stable;overflow-wrap:anywhere}
+#change-count{color:#174b77;background:#edf6fe;padding:8px 12px;font-weight:600;border-radius:8px}
+#changes{list-style:none;padding:0;margin:0}
+#changes li{padding:12px 0;border-bottom:1px solid #dbe4ed}
+#changes p{margin:3px 0 0}
+#full-preview summary{cursor:pointer;padding:10px 0;color:#1d628e;font-weight:600}
+#payload{margin:0;max-height:none;overflow:visible;font-size:13px}
+#preview footer{padding-top:12px;border-top:1px solid #dbe4ed;margin-top:8px}
+@media(max-height:480px){#preview[open]{display:block;overflow:auto}#preview footer{position:sticky;bottom:0;background:white}}
+.columns{display:grid;grid-template-columns:42% 1fr;gap:22px}.columns>div{min-width:0}.columns h3{margin:18px 0 10px;font-size:16px}
+#directory{max-height:480px;overflow:auto;border:1px solid #dbe4ed;border-radius:10px}
+#directory button{display:grid;grid-template-columns:1fr auto auto;gap:7px;align-items:center;text-align:left;width:100%;border:0;border-radius:0;border-bottom:1px solid #e3ebf3;padding:13px;color:#17283e}
+#directory button[aria-pressed=true]{background:#edf6fe;box-shadow:inset 3px 0 #176394}
+#directory strong,#directory small{overflow-wrap:anywhere}#directory span{font-weight:500;font-size:12px}
+#directory small{grid-column:1/-1;font-weight:400}
+.kind{padding:1px 5px;border-radius:5px;background:#edf1f4}.kind.mirror{background:#e0effb;color:#145d83}.kind.redirect{background:#eeecfc;color:#635198}.kind.primary{color:#18735a;background:#e4f5ed}
+#sites article{margin-top:0}.classification{gap:9px!important}.classification select{padding:6px}
+@media(max-width:880px){.columns{display:block}#directory{max-height:230px}}
 *{box-sizing:border-box}body{margin:0;background:#f4f7fb;color:#17283e;font:15px/1.6 "Segoe UI","Microsoft YaHei",sans-serif}main{max-width:1040px;margin:36px auto;padding:0 20px 50px}small,span,p{color:#576b82}small{font-weight:600;letter-spacing:.05em;color:#1c6395}h1,h2,p{margin:0}h1{font-size:28px}h2{font-size:18px}section,dialog{margin:18px 0;border-radius:14px;border:1px solid #dbe4ed;background:white;padding:22px}header,.row,footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header{justify-content:space-between}footer{justify-content:flex-end;margin-top:20px}footer label{margin-right:auto}button,input,select{font:inherit;border-radius:8px;background:#fff;color:inherit;border:1px solid #b7c8d9;padding:7px 11px;max-width:100%;min-width:0}button,a{cursor:pointer;color:#1d628e;font-weight:600;font-size:14px}button:hover{background:#ecf5fe}button:disabled{opacity:.55;cursor:wait}a{text-decoration:none;margin-right:10px}.primary,.primary:hover{background:#166194;color:#fff}p{font-size:14px;margin-top:10px}#notice{background:#e3f2fe;color:#174b77;padding:10px 16px;border-radius:9px;position:sticky;top:6px;z-index:2}#notice.error{background:#ffeded;color:#962626}article,.request{border-top:1px solid #e1e8f0;padding:15px 0 0;margin-top:16px}.row+.row{margin-top:10px}.wide{flex:1 1 300px}label{font-size:14px}.request{overflow-wrap:anywhere}dialog{margin:auto;width:min(660px,94vw);color:inherit}dialog::backdrop{background:#12213480}pre{max-height:48vh;white-space:pre-wrap;overflow:auto;overflow-wrap:anywhere;background:#f1f4f9;padding:14px}input[type=checkbox]{accent-color:#196aa1}input:disabled{background:#f4f7fb}input:focus,button:focus-visible{outline:2px solid #508bb4}#sites:empty{min-height:30px}@media(max-width:600px){section{padding:14px}main{padding:0 10px}button{padding:7px}footer label{width:100%}}

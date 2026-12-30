@@ -133,7 +133,7 @@ function diagnosticReport(version, checks, failureStages) {
 }
 
 export async function checkEnvironment({
-  settings, directory, demo, provider, siteVerified = true, busy = () => false, version = appVersion, failureStages = [],
+  settings, directory, demo, provider, siteVerified = true, busy = () => false, version = appVersion, failureStages = [], conversion,
 }, {
   findBrowser = resolveBrowser, checkSite = probeSite, checkWritable = checkDirectoryWritable, filesystemStat = statfs,
 } = {}) {
@@ -150,5 +150,13 @@ export async function checkEnvironment({
     directoryCheck(directory, checkWritable),
     spaceCheck(directory, filesystemStat),
   ]);
+  if (conversion) {
+    for (const [id, label] of Object.entries({ pdfAvailable: 'PDF 识别', epubPdfAvailable: 'PDF 排印',
+      kindleAvailable: 'Kindle 读取', epubAzw3Available: 'Kindle 生成' })) {
+      const ready = conversion[id];
+      const code = id.replace(/[A-Z]/g, c => '_' + c).toUpperCase() + (ready ? '_OK' : '_MISSING');
+      checks.push({ ...result(id, ready ? 'ok' : 'issue', code, ready ? '转换组件可用。' : '无法使用此组件，请检查应用版本或重新安装。'), label });
+    }
+  }
   return { checks, report: diagnosticReport(version, checks, failureStages) };
 }

@@ -1,7 +1,7 @@
 <button id="launch" hidden>打开 ZlibraryNo</button>
 <dialog id="panel" aria-label="ZlibraryNo 搜书与下载">
   <div class="window">
-    <header><span class="mark">Z</span><strong>ZlibraryNo</strong><button id="website" class="quiet">网站</button></header>
+    <header><img class="mark" src="{{appIcon}}" width="34" height="34" alt=""><strong>ZlibraryNo</strong><button id="website" class="quiet">网站</button></header>
     <main>
       <div class="tabs">
         <button id="find" aria-pressed="true">搜书</button>
@@ -34,7 +34,7 @@
           <span class="badge">下载完成</span>
           <h2 id="filename" dir="auto"></h2>
           <p id="size"></p>
-          <div class="row"><a id="save" class="button" download>保存到文件</a><button id="clear" class="quiet">移除</button></div>
+          <div class="row"><a id="save" class="button secondary" download>保存到文件</a><button id="clear" class="quiet">移除</button></div>
           <div id="delivery" class="delivery"></div>
         </div>
         <div id="empty" class="card">

@@ -2,6 +2,8 @@ import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buffer } from 'node:stream/consumers';
 import yazl from 'yazl';
+import { PNG } from 'pngjs';
+import { shrink } from './export-app-icons.mjs';
 import { createSiteTrust, defaultSite } from '../src/site-trust.js';
 import { buildSearchUrl } from '../src/utils.js';
 import { extractBooksDom } from '../src/book-extract.js';
@@ -40,7 +42,9 @@ export async function buildIphone() {
   const { status, expiresAt } = trust.inspect(defaultSite);
   if (status !== 'verified') throw new Error('站点名单已过期或站点已撤销，无法导出。');
   const asset = path => readFile(new URL('../pwa/' + path, import.meta.url), 'utf8');
-  const markup = await asset('iphone/panel.html');
+  const icon = PNG.sync.read(await readFile(new URL('../desktop/app-icon.png', import.meta.url)));
+  const dataUri = 'data:image/png;base64,' + PNG.sync.write(shrink(icon, 102)).toString('base64');
+  const markup = (await asset('iphone/panel.html')).replace('{{appIcon}}', dataUri);
   const css = (await asset('send.css')) + '\n' + (await asset('iphone/panel.css'));
   const delivery = (await asset('delivery.js')).replace(/^export /gm, '');
   const shared = [buildSearchUrl, extractBooksDom, sameSearchPath, downloadCandidates, accessScreen,

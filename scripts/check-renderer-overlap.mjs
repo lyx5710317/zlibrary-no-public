@@ -54,6 +54,29 @@ try {
   assert.equal(await selected.first().isChecked(), false);
   assert.equal(await selected.nth(1).isChecked(), true);
 
+  // A submitted edition can be explicitly re-selected while an old request
+  // finishes. A cancelled download still winding down is not a duplicate.
+  const resubmitStarted = Promise.withResolvers();
+  const resubmitAllowed = Promise.withResolvers();
+  await page.route('**/api/queue/add', async route => {
+    const { books } = route.request().postDataJSON();
+    resubmitStarted.resolve(books);
+    await resubmitAllowed.promise;
+    await route.fulfill({ json: { added: 1, skipped: 1, failedUrls: [books[0].url] } });
+  });
+  await selected.first().check();
+  await page.locator('#download-selected').click();
+  assert.equal((await resubmitStarted.promise).length, 2);
+  await selected.first().uncheck();
+  await selected.first().check();
+  resubmitAllowed.resolve();
+  await page.locator('#search-ready-text').filter({ hasText: /未加入|已有任务/ }).waitFor({ timeout: 5000 });
+  assert.equal(await selected.first().isChecked(), true);
+  assert.equal(await selected.nth(1).isChecked(), true);
+  assert.equal(await page.locator('#selected-count').textContent(), '2');
+  assert.match(await page.locator('#search-ready-text').textContent(), /未加入/);
+  assert.doesNotMatch(await page.locator('#search-ready-text').textContent(), /已有任务/);
+
   const searchStarted = Promise.withResolvers();
   const allowSearch = Promise.withResolvers();
   await page.route('**/api/search', async route => {
@@ -73,10 +96,14 @@ try {
   assert.equal(await nav('search').getAttribute('aria-current'), null);
   await page.locator('#site-url').fill('https://demo.example');
   const saved = page.waitForResponse(response => new URL(response.url()).pathname === '/api/settings');
+  page.once('dialog', async dialog => {
+    assert.match(dialog.message(), /搜索结果和勾选/);
+    await dialog.accept();
+  });
   await page.locator('#settings-form button[type="submit"]').click();
   assert.equal((await saved).status(), 200);
   await page.getByText('账号设置已保存', { exact: true }).waitFor();
-  await page.locator('#settings-form button[type="submit"]:not(:disabled)').waitFor();
+  await page.locator('#settings-form button[type="submit"]:disabled').waitFor();
   allowSearch.resolve();
   await nav('search').click();
   await page.waitForFunction(() => !document.querySelector('#search-submit').disabled);
@@ -133,7 +160,7 @@ try {
     await route.fulfill({ json: { ...booklist, title: '正在读取测试书单', running: true, complete: false, pages: 0, books: [] } });
   });
   await nav('booklist').click();
-  await page.locator('#website-booklist-url').fill(booklist.url);
+  await page.locator('#website-booklist-url').fill(booklist.url + '?ref=fixture#section');
   await page.locator('#import-website-booklist').click();
   await importStarted.promise;
   await page.evaluate(data => {
@@ -143,6 +170,35 @@ try {
   allowImport.resolve();
   await page.locator('#import-website-booklist:not(:disabled)').waitFor();
   assert.equal(await page.locator('#website-booklist-title').textContent(), booklist.title);
+  assert.equal(await page.locator('#website-booklist-url').inputValue(), booklist.url);
+
+  const books = Array.from({ length: 100 }, (_, index) => ({
+    id: 'row' + index, title: '书目 ' + index, url: 'https://demo.example/book/' + index + '/more', format: 'EPUB',
+  }));
+  const emitBooklist = data => page.evaluate(data => {
+    window.fixtureEvents.dispatchEvent(new MessageEvent('booklist', { data: JSON.stringify(data) }));
+  }, data);
+  const partial = { ...booklist, id: 'partial', running: true, complete: false, books: books.slice(0, 50) };
+  await emitBooklist(partial);
+  const all = page.locator('#website-booklist-select-all');
+  await page.locator('[data-website-book="row0"]').uncheck();
+  await all.check();
+  assert.equal(await page.locator('[data-website-book]:checked').count(), 50);
+  await all.uncheck();
+  for (const index of [1, 3, 8]) await page.locator('[data-website-book="row' + index + '"]').check();
+  await page.locator('[data-website-book="row8"]').focus();
+  await emitBooklist({ ...partial, running: false, complete: true, books, pages: 2 });
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.websiteBook), 'row8');
+  assert.equal(await page.locator('#download-website-selected').textContent(), '下载所选（3）');
+  await page.locator('#website-booklist-next').click();
+  assert.equal(await page.locator('[data-website-book]:checked').count(), 0);
+  const submitted = Promise.withResolvers();
+  await page.route('**/api/booklist/download', route => {
+    submitted.resolve(route.request().postDataJSON());
+    return route.fulfill({ json: { added: 3, skipped: 0 } });
+  });
+  await page.locator('#download-website-selected').click();
+  assert.deepEqual(await submitted.promise, { booklistId: 'partial', ids: ['row1', 'row3', 'row8'] });
 
   const pageTwoStarted = Promise.withResolvers();
   const allowOldPage = Promise.withResolvers();

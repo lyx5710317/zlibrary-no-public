@@ -216,11 +216,23 @@ try {
     await click('[data-conversion-tab="export"]');
     assert.equal(await page.textContent('#conversion-export-destination'), '请选择保存目录');
   }
+  await click('.settings-navigation [data-conversion-tab="export"]');
   await click('#conversion-open-corpus');
   await page.waitForSelector('#conversion-corpus-form:visible');
+  const previousSize = page.viewportSize();
+  await page.setViewportSize({ width: 700, height: 720 });
+  const assertCorpusActions = () => page.evaluate(() => {
+    const rect = id => document.getElementById('conversion-corpus-' + id).getBoundingClientRect();
+    return Math.abs(rect('query').top - rect('search').top) < 2 &&
+      ['count', 'submit', 'directory'].every(id => rect(id).height > 0 && rect(id).top >= 0 && rect(id).bottom <= innerHeight);
+  });
+  assert.ok(await assertCorpusActions(), 'narrow corpus search and actions at page start');
+  await page.locator('#conversion-corpus-sources').evaluate(list => { list.scrollTop = list.scrollHeight; });
+  assert.ok(await assertCorpusActions(), 'narrow corpus actions after browsing candidates');
+  if (previousSize) await page.setViewportSize(previousSize);
   await click('[data-conversion-tab="jobs"]');
   await page.waitForSelector('#conversion-jobs:visible');
-  await click('#conversion-close');
+  await click('.nav[data-view="settings"]');
   assert.equal(await page.isVisible('#view-settings'), true);
   await click('.nav[data-view="library"]');
   for (const layout of ['grid', 'list', 'cover']) {
@@ -256,12 +268,17 @@ try {
   await page.waitForSelector('#local-library-results[data-display=list]');
   await selectPair();
   await snapshot('light');
+  await batch('convert');
+  await page.waitForSelector('#library-target:visible');
+  const choices = await page.locator('#library-target option').allTextContents();
+  assert.ok(choices.includes('EPUB') && choices.includes('FB2') && !choices.includes('TXT'));
+  await click('#library-action-back');
   await batch('export');
   await click('#library-action-go');
   await report('已提交导出 2 本');
   await page.waitForSelector('#view-conversion:not([hidden])');
   await waitForJobs('conversions', jobs => jobs.length === 4 && jobs.every(job => job.status === 'completed'));
-  await click('#conversion-close');
+  await click('.nav[data-view="library"]');
   await page.waitForSelector('#conversion-dialog', { state: 'hidden' });
   const exports = await readdir(outputs, { recursive: true });
   for (const ext of ['.md', '.jsonl']) assert.equal(exports.filter(name => name.endsWith(ext)).length, 4, JSON.stringify(exports));
@@ -382,6 +399,7 @@ try {
   await page.locator('#local-library-search input[type="search"]').press('Enter');
   await waitCount(1);
   await page.locator('.library-cover-open').first().click();
+  await page.locator('#library-book-dialog .library-more > summary').click();
   await click('#library-book-dialog [data-library-action="remove"]');
   assert.equal(await page.isVisible('#library-trash-wrap'), false);
   await click('#library-action-go');

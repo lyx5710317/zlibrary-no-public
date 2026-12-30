@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { registryDate, createSiteTrust, signedRegistry, registryVerificationKey } from '../../src/site-trust.js';
 import { atomicJson } from '../../src/utils.js';
+import { detect } from './detect.mjs';
 import { signingKey } from './key.mjs';
 import { prepare, requests, repo, seal, publication } from './review.mjs';
 
@@ -58,12 +59,24 @@ async function handle(action, input) {
     await atomicJson(notes,input,{mode:0o600});
     return true;
   }
+  if (action === 'detect') {
+    if (input.manual !== true) throw Error('仅允许手动填写的首页');
+    const {registry} = await readList();
+    if (registry.entries.has(input.origin)) throw Error('该地址已登记，请使用已发布站点检测');
+    return detect(input.origin);
+  }
   if (action === 'probe') {
     const {text,registry} = await readList();
     const trust = await createSiteTrust({bootstrap:text,dataDir:root});
     const results = [];
     for (const [origin,entry] of registry.entries) {
-      if (entry.status === 'verified') results.push([origin,(await trust.probe(origin)).network]);
+      if (entry.status !== 'verified') continue;
+      const result = await trust.probe(origin);
+      const target = result.redirectOrigin;
+      results.push([origin, {
+        kind:target ? 'redirect' : result.networkOk && result.network === 'HTTPS 连接正常' ? 'mirror' : 'unknown',
+        network:target ? '跳转至 '+target+' · '+result.network : result.network
+      }]);
     }
     return results;
   }

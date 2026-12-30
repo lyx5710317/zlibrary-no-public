@@ -1,6 +1,6 @@
 // Nothing from an Issue is accepted as a trust decision or fetched as a web address.
 import { sign } from 'node:crypto';
-import { validRegistryDate, registryDate, signedRegistry, registryVerificationKey } from '../../src/site-trust.js';
+import { siteKinds, sitePriorities, validSiteMetadata, validRegistryDate, registryDate, signedRegistry, registryVerificationKey } from '../../src/site-trust.js';
 import { siteUrl } from '../../src/utils.js';
 
 export const repo = 'lyx5710317/zlibraryno-sites';
@@ -18,10 +18,10 @@ export function renderList(readme, manifest) {
   const lines = [start, '', '## 已核验站点', '',
     '更新日期 **'+registryDate(manifest)+'** · 已核验 **'+sites.length+'** 个地址 · 有效期至 **'+manifest.expiresAt+' 00:00 UTC**', ''];
   if (sites.length) {
-    lines.push('| 顺序 | 站点首页 | 最近复核日期 |','| --- | --- | --- |');
-    sites.forEach(({origin,reviewedAt}, i)=>{
+    lines.push('| 推荐顺序 | 站点首页 | 类型 | 最近复核日期 |','| --- | --- | --- | --- |');
+    sites.forEach(({origin,reviewedAt,kind,priority})=>{
       if (candidate(origin)!==origin || !validRegistryDate(reviewedAt)) throw Error('地址或复核日期异常');
-      lines.push('| '+(i===0?'推荐':'备用 '+i)+' | ['+origin+']('+origin+') | '+reviewedAt+' |');
+      lines.push('| '+sitePriorities[priority ?? 'normal']+' | ['+origin+']('+origin+') | '+siteKinds[kind ?? 'unknown']+' | '+reviewedAt+' |');
     });
   } else lines.push('暂无已核验且启用的站点。');
   return before+lines.join('\n')+'\n\n'+end+parts[1];
@@ -66,9 +66,12 @@ export function prepare(current, draft, today = day()) {
       if (!candidate(link.origin) || link.username || link.password || source.split('/')[2].includes('@'))
         throw Error('请提供不含账号、参数和片段的公开 HTTPS 来源');
     }
-    const changed = !previous || previous.status !== status || previous.source !== source;
+    if (!validSiteMetadata(row)) throw Error('站点类型或推荐顺序无效');
+    const kind = row.kind ?? 'unknown', priority = row.priority ?? 'normal';
+    const changed = !previous || previous.status !== status || previous.source !== source ||
+      (previous.kind ?? 'unknown') !== kind || (previous.priority ?? 'normal') !== priority;
     if (changed && row.reviewed !== true) throw Error('变更必须逐条人工复核');
-    return {origin, status, source, ...(source === manualSource ? {reviewMethod:'manual'} : {}), reviewedAt: changed || row.reviewed ? today : previous.reviewedAt};
+    return {origin, status, kind, priority, source, ...(source === manualSource ? {reviewMethod:'manual'} : {}), reviewedAt: changed || row.reviewed ? today : previous.reviewedAt};
   });
   if ([...current.entries.keys()].some(k => !seen.has(k))) throw Error('必须保留历史地址，请改为暂停或撤销');
   // Compare against the complete draft, including rows added later and reactivated sites.

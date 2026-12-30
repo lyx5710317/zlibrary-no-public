@@ -49,7 +49,13 @@ function adaptDetails() {
 wideDetails.addEventListener('change', adaptDetails);
 document.addEventListener('close', adaptDetails, true);
 bookDialog.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && !bookDialog.matches(':modal')) bookDialog.close();
+  if (event.key !== 'Escape') return;
+  const expanded = bookDetails.querySelector('.library-more[open]');
+  if (expanded) {
+    event.preventDefault();
+    expanded.open = false;
+    expanded.querySelector('summary').focus();
+  } else if (!bookDialog.matches(':modal')) bookDialog.close();
 });
 
 function notice(message, error = false, target = status) {
@@ -115,14 +121,32 @@ function bookActions(item) {
   return actions;
 }
 
+const actionGroups = [
+  ['details', 'open', 'save', 'ko-open', 'ko-records', 'relink'],
+  ['transfer', 'webdav', 'calibreno'],
+  ['convert', 'export', 'reveal'],
+  ['remove'],
+];
+
+function groupActions(actions) {
+  return actionGroups.map(keys => actions.filter(entry => keys.includes(entry.action)))
+    .filter(group => group.length);
+}
+
 function fileActions(item, compact = false) {
   const actions = bookActions(item).filter(entry => compact ? entry.compact : entry.action !== 'details');
-  const buttons = actions.map(({ action, label, icon: symbol }) => {
+  const renderAction = ({ action, label, icon: symbol }) => {
     if (action === 'save') return `<a class="button small" href="/api/library/files/${encodeURIComponent(item.id)}">${label}</a>`;
     const attribute = action === 'transfer' ? `data-transfer-library="${escapeHtml(item.id)}"` : `data-library-action="${action}"`;
     return `<button type="button" class="button small" ${attribute}>${compact ? '' : icon(symbol)}${label}</button>`;
-  });
-  return buttons.length ? '<div class="library-actions">' + buttons.join('') + '</div>' : '';
+  };
+  const primary = actions.filter(entry => entry.compact);
+  const groups = groupActions(actions.filter(entry => !entry.compact));
+  const more = groups.length ? '<details class="library-more"><summary class="button small">' +
+    icon('more') + tr('更多') + '</summary><div class="library-more-groups">' +
+    groups.map(group => '<div>' + group.map(renderAction).join('') + '</div>').join('') +
+    '</div></details>' : '';
+  return primary.length || more ? '<div class="library-actions">' + primary.map(renderAction).join('') + more + '</div>' : '';
 }
 
 function bookMenu(item) {
@@ -147,15 +171,10 @@ function bookTime(value, estimated = false) {
 
 function row(item) {
   const details = metadata(item);
-  const filename = escapeHtml(item.filename);
   return tr`<article class="library-row" data-library-id="${escapeHtml(item.id)}">
     ${coverButton(item)}<div class="library-book">${bookHeading(item)}
-    ${details ? `<p title="${details}">${details}</p>` : ''}<p title="${filename}">${filename}</p>
-    <p>${escapeHtml(libraryInfo(item))}</p>
-    <dl class="library-book-dates">
-      <div><dt>添加时间</dt><dd>${bookTime(item.addedAt, item.addedAtEstimated)}</dd></div>
-      <div><dt>下载时间</dt><dd>${bookTime(item.downloadedAt)}</dd></div>
-    </dl>${availability(item)}</div>
+    <p>${[details, escapeHtml(libraryInfo(item))].filter(Boolean).join(' · ')}</p>
+    <dl class="library-book-dates">${item.addedAt ? tr`<div><dt>添加时间</dt><dd>${bookTime(item.addedAt, item.addedAtEstimated)}</dd></div>` : ''}${item.downloadedAt ? tr`<div><dt>下载时间</dt><dd>${bookTime(item.downloadedAt)}</dd></div>` : ''}</dl>${availability(item)}</div>
     <span class="format-tag" data-format="${escapeHtml(item.format)}">${escapeHtml(formatLabel(item))}</span>${fileActions(item, true)}${bookMenu(item)}</article>`;
 }
 
@@ -591,7 +610,8 @@ bindBookMenus(results, '[data-library-id]', card => {
   const book = items.find(item => item.id === card.dataset.libraryId);
   if (!book) return [];
   const trigger = card.querySelector('.book-menu-trigger');
-  return bookActions(book).map(entry => ({ ...entry, run: async () => {
+  return groupActions(bookActions(book)).flatMap((group, i) => [
+    ...(i ? [null] : []), ...group.map(entry => ({ ...entry, run: async () => {
     if (entry.action === 'transfer') {
       const { openTransfer } = await import('./transfer.js');
       return openTransfer({ libraryId: book.id });
@@ -603,7 +623,7 @@ bindBookMenus(results, '[data-library-id]', card => {
       return;
     }
     return runBookAction(entry.action, book, trigger);
-  } }));
+  } }))]);
 });
 
 for (const container of [results, bookDetails]) {

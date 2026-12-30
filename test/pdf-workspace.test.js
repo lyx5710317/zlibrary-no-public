@@ -50,7 +50,7 @@ async function fixture(t, extractPdf) {
   await mkdir(exportRoot);
   const originalBytes = '%PDF-1.4\nOriginal PDF mock for exercising the saved source digest.\n';
   await Promise.all([
-    writeFile(source, originalBytes), writeFile(pdfWorkerPath, 'fake'),
+    writeFile(source, originalBytes), writeFile(pdfWorkerPath, 'fake', { mode: 0o755 }),
     ...['PP-OCRv6_det_small.onnx', 'PP-OCRv6_rec_small.onnx', 'ch_ppocr_mobile_v2.0_cls_mobile.onnx']
       .map(name => writeFile(path.join(modelDir, name), 'fake')),
   ]);
@@ -125,6 +125,62 @@ test('desktop API enhances selected saved pages and builds a fresh EPUB without 
   assert.deepEqual(book.sections.map(section => section.title), ['第一章', '第二章']);
   assert.match(book.sections[0].blocks.map(block => block.text).join(' '), /First line continues here\./u);
   assert.equal(extracts, 1);
+});
+
+test('batch PDF export can use an earlier complete workspace after a failed text-only retry', async t => {
+  const { open, source, root, exportRoot, library } = await fixture(t, async ({ onPage, textOnly }) => {
+    if (textOnly) {
+      await onPage(initialPages[0]);
+      throw Object.assign(new Error('请开启 OCR。'), { reason: 'OCR_REQUIRED' });
+    }
+    for (const frame of initialPages) await onPage(frame);
+    return initialPages;
+  });
+  const libraryId = await library.addDerived({ sourceTitle: '扫描样本', jobId: randomUUID(), file: source, format: 'PDF' });
+  const service = open();
+  const { job } = await service.start({ libraryId, requestId: randomUUID(), format: 'EPUB' });
+  await waitFor(service, job.id, 'completed');
+  const { job: retry } = await service.start({ libraryId, requestId: randomUUID(), format: 'TXT', textOnly: true });
+  const failed = await waitFor(service, retry.id, 'failed');
+  assert.equal(failed.needsOcr, true);
+  const exportPdf = async () => {
+    const { selectionId } = await service.selectExportDirectory(exportRoot);
+    const { results } = await service.startBatch({
+      ids: [libraryId], format: 'EXPORT', destinationId: selectionId, exportFormats: ['markdown'],
+    });
+    return results[0];
+  };
+  const result = await exportPdf();
+  assert.ok(result.jobId, result.error);
+  assert.equal((await waitFor(service, result.jobId, 'completed')).pdfJobId, job.id);
+  await assert.rejects(readFile(path.join(root, 'pdf-pages', retry.id, 'page-1.json')), { code: 'ENOENT' });
+  await writeFile(source, '%PDF-1.4\nDifferent document.\n');
+  assert.equal((await exportPdf()).jobId, undefined);
+});
+
+test('a resumed text-only pass keeps saved pages without offering another impossible resume', async t => {
+  const { open, source, library } = await fixture(t, async ({ onPage, pages }) => {
+    if (!pages) {
+      await onPage(initialPages[0]);
+      throw new Error('工作进程中断');
+    }
+    throw Object.assign(new Error('请开启 OCR。'), { reason: 'OCR_REQUIRED' });
+  });
+  const libraryId = await library.addDerived({ sourceTitle: '扫描样本', jobId: randomUUID(), file: source, format: 'PDF' });
+  const service = open();
+  const { job } = await service.start({ libraryId, requestId: randomUUID(), format: 'EPUB', textOnly: true });
+  await waitFor(service, job.id, 'failed', { canResume: true });
+  await service.resumePdf({ id: job.id, requestId: randomUUID() });
+  const failed = await waitFor(service, job.id, 'failed');
+  assert.equal(failed.needsOcr, true);
+  assert.ok(!failed.pdfCanResume);
+  assert.equal((await service.pdfWorkspace(job.id)).savedCount, 1);
+  await service.close();
+  const restored = open();
+  const workspace = await restored.pdfWorkspace(job.id);
+  assert.equal(workspace.savedCount, 1);
+  assert.equal(workspace.canResume, false);
+  await assert.rejects(restored.resumePdf({ id: job.id, requestId: randomUUID() }), /无法继续转换/);
 });
 
 test('Agent can enhance a library PDF through scoped MCP tools without app API settings', async t => {
@@ -226,7 +282,7 @@ test('direct model PDF conversion preserves the original text, records page fall
   assert.deepEqual(preference.sources.model, { available: true, enabled: true, model: noteProfile.model,
     location: 'local', state: 'installed', version: noteProfile.version });
   await assert.rejects(service.start({ ...input, layout: 'vertical-rtl' }), /横排 PDF 的全书转换/);
-  await assert.rejects(service.start({ ...input, pages: '1' }), /横排 PDF 的全书转换/);
+  await assert.rejects(service.start({ ...input, pages: '1' }), /转换参数无效/);
   const { job } = await service.start(input);
   assert.equal(job.aiProvider, 'model');
   assert.equal(job.aiVersion, noteProfile.version);
@@ -328,10 +384,8 @@ test('legacy GGUF previews and checkpoints remain readable without running their
   assert.equal(oldPreview.aiProvider, 'local');
   assert.equal(oldPreview.aiLocation, 'local');
   assert.equal(oldPreview.aiModel, historic.ai.model);
-  assert.equal(oldPreview.canConvertAll, false);
-  assert.deepEqual(await service.previewResult(preview.id), { pages: [saved], canConvertAll: false });
-  assert.equal(await service.sourceForJupiterPreview(preview.id, 1), sourceInfo.file);
-  await assert.rejects(service.start({ previewJobId: preview.id, requestId: randomUUID(), format: 'EPUB' }), /旧版自备 GGUF/u);
+  await assert.rejects(service.sourceForJupiterPreview(preview.id, 1), /横排 PDF/);
+  await assert.rejects(service.start({ previewJobId: preview.id, requestId: randomUUID(), format: 'EPUB' }), /转换参数无效/u);
   await assert.rejects(service.start({ libraryId: sourceLibraryId, requestId: randomUUID(), format: 'EPUB', ai: 'local' }), /旧版自备 GGUF/u);
 
   const recovered = await service.job(running.id);
@@ -712,8 +766,7 @@ test('a PDF batch recognizes a normalized range, preserves failed pages and refr
   assert.deepEqual(await service.pdfPage(full.id, 2), original);
   assert.equal((await service.pdfPage(full.id, 6)).text, 'Recognized page 6');
   assert.deepEqual((await service.pdfWorkspace(full.id)).reviewPages, [4, 5]);
-  assert.ok(!await service.previewResult(batch.id));
-  await assert.rejects(service.start({ previewJobId: batch.id, requestId: randomUUID(), format: 'EPUB' }), /找不到已完成的 PDF 试转/u);
+  await assert.rejects(service.start({ previewJobId: batch.id, requestId: randomUUID(), format: 'EPUB' }), /转换参数无效/u);
 
   const { job: failed } = await service.rerunPdfBatch({ ...request, requestId: randomUUID(), pages: '2,4' });
   const terminal = await waitFor(service, failed.id, 'failed');

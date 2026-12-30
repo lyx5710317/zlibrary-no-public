@@ -245,7 +245,7 @@ fun LibraryScreen(model: LibraryModel) {
             text = { Text(offer.from + "\n→ " + offer.target +
                 "\n\n切换会清除应用内的网页登录状态。请在新站点重新登录。原请求不会重发。") },
             confirmButton = { TextButton({ model.confirmMirror(offer) }, enabled = !model.checking && !model.switching) {
-                Text(if (model.switching) "正在切换…" else "清除会话并切换")
+                Text(if (model.switching) "正在切换…" else if (model.login) "清除会话并打开登录页" else "清除会话并切换")
             } },
             dismissButton = { TextButton(model::dismissMirror, enabled = !model.switching) { Text("取消") } })
     }
@@ -298,11 +298,11 @@ fun LibraryScreen(model: LibraryModel) {
                     Text(if (model.login) model.site.removePrefix("https://") else section?.title.orEmpty(),
                         fontWeight = FontWeight.Bold, fontSize = 19.sp, modifier = Modifier.weight(1f))
                 }
-            } else if (model.page != Page.SHELF) {
+            } else if (model.page != Page.SHELF && (model.page != Page.TRANSFERS || loaded == null)) {
                 MainBar(model)
             }
             when {
-                model.login -> LoginPage(model)
+                model.login -> key(model.site) { LoginPage(model) }
                 session != null -> SettingsPage(model, session)
                 model.page == Page.SETTINGS -> SettingsHome(model, settingsScroll)
                 model.page == Page.SEARCH -> SearchPage(model, rows, download)
@@ -451,11 +451,12 @@ fun Muted(text: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun Notice(title: String, detail: String, actions: @Composable RowScope.() -> Unit = {}) {
+fun Notice(title: String, detail: String? = null, actions: (@Composable RowScope.() -> Unit)? = null) {
     Column(Modifier.fillMaxWidth().background(palette.surface, panelShape).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(title, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-        Muted(detail)
-        Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, content = actions)
+        if (!detail.isNullOrBlank()) Muted(detail)
+        if (actions != null) Row(Modifier.horizontalScroll(rememberScrollState()),
+            verticalAlignment = Alignment.CenterVertically, content = actions)
     }
 }

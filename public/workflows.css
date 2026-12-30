@@ -1,0 +1,22 @@
+#booklist-import-dialog {
+  color: var(--ink);
+  width: min(420px, calc(100% - 32px));
+}
+#booklist-import-dialog .panel-actions { flex-wrap: wrap; }
+#booklist-import-dialog p, #search-draft-note {
+  color: var(--muted);
+  font-size: var(--ui-body-size, 13px);
+  line-height: 1.6;
+}
+#search-draft-note { margin: 8px 0 0; }
+.file-button:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+#queue-clear-more, #queue-control-more { flex-shrink: 0; }
+#queue-control-panel:has(#queue-control-more:not([hidden])) .queue-control-actions {
+  flex-wrap: nowrap;
+  max-width: none;
+}
+#queue-control-panel:has(#queue-control-more:not([hidden])) #check-queue-quota {
+  width: auto;
+}
+#queue-progress .download-overall { flex-wrap: wrap; }
+#queue-progress .download-overall span { white-space: normal; }

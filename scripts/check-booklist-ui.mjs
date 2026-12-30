@@ -27,7 +27,7 @@ try {
   await page.waitForSelector('.website-book-row');
   assert.equal(await page.locator('.website-book-row').count(), 3);
   assert.equal(await page.locator('#website-booklist-select-all').isChecked(), true);
-  await page.locator('#download-website-all').click();
+  await page.locator('#download-website-selected').click();
   await page.waitForFunction(() => document.querySelector('#website-booklist-progress').textContent.includes('失败 1'));
   assert.equal(submitted.ids.length, 3); assert.equal(submitted.booklistId, source.id);
   assert.equal(await page.locator('.website-book-row .status-failed').count(), 1);

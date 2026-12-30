@@ -9,13 +9,14 @@ import androidx.core.net.toUri
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.*
@@ -64,7 +65,7 @@ internal fun cloudBlock(model: LibraryModel): String? {
 }
 
 internal enum class DownloadFilter(val label: String) {
-    ALL("全部"), ACTIVE("进行中"), ATTENTION("待处理"), SAVED("已保存");
+    ALL("全部"), ACTIVE("进行中"), ATTENTION("待处理"), SAVED("已完成");
 
     fun matches(status: Status) = when (this) {
         ALL -> true
@@ -74,16 +75,29 @@ internal enum class DownloadFilter(val label: String) {
     }
 }
 
+private class DownloadAction(val title: String, val run: () -> Unit)
+
+@Composable
+private fun DownloadMenu(label: String, actions: List<DownloadAction>) {
+    if (actions.isEmpty()) return
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        TextButton({ expanded = true }) {
+            Text(label)
+            Icon(Icons.Default.ArrowDropDown, null)
+        }
+        DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+            actions.forEach { action ->
+                DropdownMenuItem(text = { Text(action.title) }, onClick = { expanded = false; action.run() })
+            }
+        }
+    }
+}
+
 @Composable
 fun TransferPage(model: LibraryModel, rows: List<Entry>, progress: Progress?, download: (Book) -> Unit,
                  requestNotifications: () -> Unit) {
     val history = model.sharing.history
-    SectionTabs(listOf("下载任务", "传书记录"), if (history) 1 else 0) { model.sharing.history = it == 1 }
-    if (history) {
-        androidx.activity.compose.BackHandler { model.sharing.history = false }
-        ShareHistory(model.sharing, rows)
-        return
-    }
     val current = model.preparing
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -94,6 +108,21 @@ fun TransferPage(model: LibraryModel, rows: List<Entry>, progress: Progress?, do
     }
     val failed = remember(jobs) { jobs.filter(Entry::canClearFailure) }
     var confirm by remember { mutableStateOf<List<Entry>?>(null) }
+    MainBar(model) {
+        if (!history) DownloadMenu("管理", buildList {
+            if (jobs.any { it.status == Status.SAVED }) add(DownloadAction("隐藏全部已完成记录") {
+                model.archiveFinished(System.currentTimeMillis())
+            })
+            if (model.archiveBefore > 0) add(DownloadAction("恢复已隐藏记录") { model.archiveFinished(0) })
+            if (failed.isNotEmpty()) add(DownloadAction("移除失败记录（" + failed.size + "）") { confirm = failed })
+        })
+    }
+    SectionTabs(listOf("下载任务", "传书记录"), if (history) 1 else 0) { model.sharing.history = it == 1 }
+    if (history) {
+        androidx.activity.compose.BackHandler { model.sharing.history = false }
+        ShareHistory(model.sharing, rows)
+        return
+    }
     confirm?.let { snapshot ->
         AlertDialog({ confirm = null }, title = { Text("移除 " + snapshot.size + " 条失败记录？") },
             text = { Text("已暂停的任务、需确认额度的记录、书库和原文件都会保留。") },
@@ -108,7 +137,7 @@ fun TransferPage(model: LibraryModel, rows: List<Entry>, progress: Progress?, do
     val cloudActive = visible.count { it.book.cloud && DownloadFilter.ACTIVE.matches(it.status) }
     val waiting = remember(visible) { visible.filter { it.book.cloud && it.status == Status.WAITING }.map { it.book.id } }
     if (filter != DownloadFilter.ALL || jobs.isNotEmpty() || current != null || model.archiveBefore > 0) {
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp),
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             DownloadFilter.entries.forEach { choice ->
                 val count = jobs.count { choice.matches(it.status) } +
@@ -117,11 +146,6 @@ fun TransferPage(model: LibraryModel, rows: List<Entry>, progress: Progress?, do
                     FilterChip(selected = choice == filter, onClick = { model.filterDownloads(choice) },
                         label = { Text(choice.label + " " + count, fontSize = 13.sp) })
             }
-            if (jobs.any { it.status == Status.SAVED }) TextButton({ model.archiveFinished(System.currentTimeMillis()) }) {
-                Text("隐藏已完成")
-            }
-            if (model.archiveBefore > 0) TextButton({ model.archiveFinished(0) }) { Text("恢复已隐藏记录") }
-            if (failed.isNotEmpty()) TextButton({ confirm = failed }) { Text("移除失败记录") }
         }
     }
     LazyColumn(Modifier.fillMaxSize(), state = model.downloadsList, contentPadding = PaddingValues(16.dp, 2.dp, 16.dp, 20.dp)) {
@@ -140,7 +164,9 @@ fun TransferPage(model: LibraryModel, rows: List<Entry>, progress: Progress?, do
                 cloudActive.takeIf { it > 0 }?.let { "进行中或等待 $it 本" },
                 cloudRetries.size.takeIf { it > 0 }?.let { "待继续 $it 本" }
             ).joinToString(" · ")
-            Notice(if (networkPaused > 0 && cloudActive == 0) "网盘下载已暂停" else "网盘下载", summary) {
+            val title = if (networkPaused > 0 && cloudActive == 0) "网盘下载已暂停" else "网盘下载"
+            if (cloudRetries.isEmpty() && waiting.isEmpty()) Notice(title, summary)
+            else Notice(title, summary) {
                 if (cloudRetries.isNotEmpty()) FilledTonalButton(
                     onClick = {
                         requestNotifications()
@@ -159,14 +185,14 @@ fun TransferPage(model: LibraryModel, rows: List<Entry>, progress: Progress?, do
                 FilledTonalButton(onClick = { model.page = Page.SEARCH }) { Text("去搜索") }
             }
         } else if (visible.isEmpty() && preparing == null) item {
-            Notice("当前分类没有任务", "切换到全部查看其他下载。") {
+            Notice("该分类暂无任务") {
                 TextButton({ model.filterDownloads(DownloadFilter.ALL) }) { Text("查看全部") }
             }
         }
         items(visible, key = { it.book.id }) { row ->
             val book = row.book
             val status = when (row.status) {
-                Status.SAVED -> "已保存"
+                Status.SAVED -> "下载完成"
                 Status.CANCELLED -> "已取消"
                 Status.WAITING -> "等待下载"
                 Status.FAILED -> "下载失败"
@@ -177,16 +203,15 @@ fun TransferPage(model: LibraryModel, rows: List<Entry>, progress: Progress?, do
             Column(Modifier.fillMaxWidth().padding(vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Cover(book, Modifier.width(46.dp).aspectRatio(5f / 7f))
+                    Cover(book, listCover)
                     val details = if (row.status == Status.SAVED)
                         Modifier.clickable(onClickLabel = "查看详情") { model.selected = book } else Modifier
-                    Column(Modifier.weight(1f).then(details).padding(start = 12.dp, end = 4.dp)) {
-                        Text(book.title, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold,
-                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Column(Modifier.weight(1f).then(details).padding(start = bookTextGap, end = 4.dp)) {
+                        BookListTitle(book.title)
                         val source = if (book.cloud) " · 网盘" else if (book.opds) " · OPDS" else ""
-                        Text("$status · ${book.format}$source", fontSize = 12.sp, lineHeight = 18.sp, color = palette.onSurfaceVariant)
-                        if (row.status != Status.SAVED) Text(timeText(row.added), fontSize = 12.sp,
-                            lineHeight = 17.sp, color = palette.onSurfaceVariant)
+                        BookListMeta(book.author)
+                        BookListMeta("$status · ${book.format}$source", lines = 2)
+                        if (row.status != Status.SAVED) BookListMeta(timeText(row.added))
                     }
                     if (row.status == Status.SAVED) {
                         TextButton(onClick = {
@@ -218,7 +243,7 @@ fun TransferPage(model: LibraryModel, rows: List<Entry>, progress: Progress?, do
                 if (row.status != Status.NETWORK_PAUSED && row.error.isNotBlank())
                     Text(row.error, fontSize = 14.sp,
                         color = if (row.status == Status.PAUSED) palette.onSurfaceVariant else palette.error)
-                if (row.status != Status.SAVED) Row(Modifier.horizontalScroll(rememberScrollState()),
+                if (row.status != Status.SAVED) FlowRow(Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     when (row.status) {
                         Status.RUNNING, Status.WAITING -> TextButton(onClick = { model.app.cancel(book.id) }) { Text("取消") }
@@ -234,15 +259,17 @@ fun TransferPage(model: LibraryModel, rows: List<Entry>, progress: Progress?, do
                                 Text(if (oldSource) "按书名重新查找" else if (viaPage) "网页重试" else if ((book.cloud || book.opds) &&
                                     (row.status == Status.PAUSED || row.status == Status.NETWORK_PAUSED)) "继续" else "重试")
                             }
-                            if (book.opds) TextButton({ model.settingsPage = SettingsSection.OPDS }) { Text("OPDS 设置") }
-                            else if (book.cloud) TextButton(onClick = { model.settingsPage = SettingsSection.WEBDAV }) { Text("同步设置") }
-                            else if (row.httpStatus in listOf(401, 403, 517) && model.registry?.check(model.site) == SiteState.VERIFIED &&
-                                originOf(book.url) == model.site) {
-                                TextButton(onClick = { model.openLogin() }) {
-                                    Text(if (row.httpStatus == 401) "重新登录" else "去验证")
+                            DownloadMenu("更多", buildList {
+                                when {
+                                    book.opds -> add(DownloadAction("OPDS 设置") { model.settingsPage = SettingsSection.OPDS })
+                                    book.cloud -> add(DownloadAction("同步设置") { model.settingsPage = SettingsSection.WEBDAV })
+                                    row.httpStatus in listOf(401, 403, 517) && model.registry?.check(model.site) == SiteState.VERIFIED &&
+                                        originOf(book.url) == model.site -> add(DownloadAction(
+                                            if (row.httpStatus == 401) "重新登录" else "去验证") { model.openLogin() })
+                                    !book.sample -> add(DownloadAction("账号与站点") { model.settingsPage = SettingsSection.ACCOUNT })
                                 }
-                            } else if (!book.sample) TextButton(onClick = { model.settingsPage = SettingsSection.ACCOUNT }) { Text("账号与站点") }
-                            TextButton(onClick = { model.removeTask(row) }) { Text("移除") }
+                                add(DownloadAction("移除任务") { model.removeTask(row) })
+                            })
                         }
                     }
                 }
@@ -259,23 +286,11 @@ fun BookSheet(model: LibraryModel, book: Book, rows: List<Entry>, download: (Boo
     val versions = model.result?.books.orEmpty().filter {
         !book.opds && it.title.equals(book.title, true) && it.author == book.author && it.id != book.id
     }
-    var expandedTitle by remember(book.id) { mutableStateOf(false) }
     ModalBottomSheet(onDismissRequest = { model.selected = null }, containerColor = palette.surface,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(22.dp, 4.dp, 22.dp, 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                Cover(book, Modifier.size(102.dp, 144.dp))
-                Column(Modifier.padding(top = 12.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text(book.title, fontSize = 19.sp, fontWeight = FontWeight.Bold, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                        maxLines = if (expandedTitle) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis)
-                    if (book.title.length > 24) TextButton({ expandedTitle = !expandedTitle }) {
-                        Text(if (expandedTitle) "收起书名" else "完整书名")
-                    }
-                    if (book.author.isNotBlank()) Muted(book.author)
-                    Muted(listOf(book.format, book.language, book.year, book.size).filter(String::isNotBlank).joinToString(" · "))
-                }
-            }
+            BookHeading(book)
             if (book.sample) Muted("离线样书 · 仅含原文节选")
             if (!book.sample && !book.opds && !book.cloud && book.laterCopy() != null) {
                 TextButton({ model.message(model.later.toggle(book)) }) {

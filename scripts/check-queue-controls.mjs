@@ -29,6 +29,7 @@ try {
     { id: 'single', book: book('single'), status: 'queued', message: '等待下载', sources: [] },
   ];
   let cancelCalls = 0;
+  const cleared = [];
   const cancellation = Promise.withResolvers();
   const oldReceipt = { id: 'old-receipt', title: '可定位的送书记录', filename: '定位样书.epub', format: 'EPUB', state: 'added' };
   let published = false;
@@ -79,6 +80,14 @@ try {
         jobs.filter(job => job.status === 'running').forEach(job => job.status = 'queued');
       } else if (action === 'resume') {
         fixture.queue.paused = false; fixture.queue.autoPause = null; fixture.queue.error = null; startEligible();
+      } else if (action === 'clear-selected') {
+        const { ids } = route.request().postDataJSON();
+        cleared.push(ids);
+        for (const id of ids) {
+          const index = jobs.findIndex(job => job.id === id);
+          assert.ok(index >= 0 && !jobs[index].sources?.length);
+          jobs.splice(index, 1);
+        }
       } else if (action === 'cancel') {
         cancelCalls++;
         await cancellation.promise;
@@ -211,9 +220,12 @@ try {
   jobs[1].status = 'running'; jobs[1].progress = { receivedBytes: 5, totalBytes: 42, percent: 12 };
   update(); await page.reload();
   await page.locator('.nav[data-view="queue"]').click();
-  await waitTitle('下载额度已满，已自动暂停');
-  assert.equal(await page.locator('#pause-queue').innerText(), '暂停剩余传输');
-  assert.equal(await page.locator('#pause-queue').isEnabled(), true);
+  await waitTitle('额度已满，下载已暂停');
+  const more = page.locator('#queue-control-more');
+  await more.click();
+  await page.getByRole('menuitem', { name: '暂停剩余传输' }).waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await more.evaluate(button => button === document.activeElement), true);
   assert.match(await page.locator('#queue-control-description').innerText(), /继续保存/);
   assert.equal(await page.locator('#queue-attention progress').getAttribute('value'), '12');
   const batchButton = action('a', 'batch-pause');
@@ -230,10 +242,12 @@ try {
   assert.equal(fixture.queue.paused, true);
   await page.screenshot({ path: 'test-results/queue-controls-quota.png' });
   page.once('dialog', dialog => dialog.dismiss());
-  await page.locator('#resume-queue').click();
+  await more.click();
+  await page.getByRole('menuitem', { name: '继续全部下载' }).click();
   assert.equal(fixture.queue.paused, true, 'Dismissed quota confirmation must not resume');
   page.once('dialog', dialog => dialog.accept());
-  await page.locator('#resume-queue').click();
+  await more.click();
+  await page.getByRole('menuitem', { name: '继续全部下载' }).click();
   await page.waitForFunction(() => document.querySelector('#queue-control-title').textContent.startsWith('正在下载'));
   assert.equal(fixture.queue.autoPause, null);
   fixture.queue.autoPause = { kind: 'quota', message: '每日下载额度已满' };
@@ -254,19 +268,20 @@ try {
   await page.screenshot({ path: 'test-results/quota-recovery-settings.png', fullPage: true });
   await page.locator('.nav[data-view="queue"]').click();
   assert.match(await page.locator('#queue-control-description').innerText(), /下次检查/);
-  assert.equal(await page.locator('#pause-queue').isVisible(), true);
-  assert.equal(await page.locator('#pause-queue').innerText(), '保持暂停（不自动恢复）');
+  assert.equal(await page.locator('#pause-queue').isVisible(), false);
+  assert.equal(await page.locator('#resume-queue').isVisible(), false);
+  assert.match(await page.locator('#queue-control-description').innerText(), /自动继续/);
   await page.screenshot({ path: 'test-results/quota-recovery-queue.png' });
-  await page.locator('#pause-queue').click();
-  await waitTitle('已手动保持暂停');
-  assert.match(await page.locator('#queue-control-description').innerText(), /不会自动恢复/);
+  await more.click();
+  await page.getByRole('menuitem', { name: '本次不自动恢复' }).click();
+  await page.locator('#queue-control-description').filter({ hasText: /不会自动恢复/ }).waitFor();
   const beforeWait = JSON.stringify(jobs);
   await page.locator('.nav[data-view="settings"]').click();
   page.once('dialog', dialog => dialog.accept());
   await page.locator('#quota-wait-current').click();
   await page.waitForFunction(() => document.querySelector('#toast').textContent.includes('当前队列已等待额度恢复'));
   await page.locator('.nav[data-view="queue"]').click();
-  await waitTitle('下载额度已满，已自动暂停');
+  await waitTitle('额度已满，下载已暂停');
   assert.equal(JSON.stringify(jobs), beforeWait, 'Arming quota wait must not attempt or change any book');
   assert.equal(fixture.queue.paused, true); assert.equal(fixture.queue.autoPause.manual, undefined);
   fixture.queue.autoPause = null;
@@ -304,7 +319,7 @@ try {
   await system.uncheck();
   await page.waitForFunction(() => !document.querySelector('#completion-system-enabled').disabled);
   assert.equal(fixture.queue.completions.systemEnabled, false);
-  assert.deepEqual(await popover.locator('dd').allTextContents(), ['1', '1', '1', '1']);
+  assert.deepEqual(await popover.locator('dd').allTextContents(), ['2', '1', '1', '1']);
   await popover.getByRole('button', { name: '查看 1 个失败项' }).click();
   await page.waitForFunction(() => document.querySelector('#completion-unread').hidden);
   assert.equal(await popover.isVisible(), false);
@@ -312,7 +327,9 @@ try {
   const reviewed = list(source.id);
   assert.equal(await reviewed.locator('.batch-book-row').count(), 1);
   assert.match(await reviewed.locator('.batch-book-row').innerText(), /连接超时/);
-  assert.deepEqual(await page.locator('#queue-recent dd').allTextContents(), ['1', '1', '1', '1']);
+  assert.deepEqual(await page.locator('#queue-recent dd').allTextContents(), ['2', '1', '1', '1']);
+  assert.match(await reviewed.locator('summary').innerText(), /已处理 4 \/ 4 · 成功 2 · 已取消 1/);
+  assert.equal(await page.locator('#queue-progress progress').evaluate(node => node.value === node.max), true);
   await page.screenshot({ path: 'test-results/queue-completion-review.png' });
   await reviewed.getByRole('button', { name: '重试', exact: true }).click();
   await page.waitForFunction(() => document.querySelector('[data-batch-details="completed-booklist"]').textContent.includes('没有符合当前条件的任务'));
@@ -397,6 +414,25 @@ try {
   await receipt.waitFor();
   assert.equal(await receipt.evaluate(row => row === document.activeElement), true);
 
+  jobs.push(...['failed', 'cancelled', 'completed', 'failed'].map((status, index) =>
+    ({ id: 'history-' + index, status, book: book('history-' + index), sources: [] })));
+  update();
+  await page.reload();
+  await page.locator('.nav[data-view="queue"]').click();
+  await page.locator('#queue-status-filter').selectOption('failed');
+  await page.getByRole('button', { name: '清除本页失败记录 · 2' }).click();
+  await page.locator('#queue-list').getByText('没有符合当前条件的任务').waitFor();
+  assert.deepEqual(cleared, [['history-3', 'history-0']]);
+  assert.deepEqual(jobs.filter(job => job.id.startsWith('history-')).map(job => job.status), ['cancelled', 'completed']);
+  await page.locator('#queue-clear-more').click();
+  page.once('dialog', dialog => dialog.dismiss());
+  await page.getByRole('menuitem', { name: /清除全部已结束的单本记录/ }).click();
+  assert.equal(cleared.length, 1);
+  await page.locator('#queue-status-filter').selectOption('completed');
+  await page.getByRole('button', { name: '清除本页已完成记录 · 100' }).click();
+  await page.locator('#queue-list [data-queue-job="single-0"]').waitFor();
+  assert.equal(cleared[1].length, 100);
+  assert.ok(jobs.some(job => job.id === 'history-1'));
   assert.deepEqual(errors, []);
   console.log('PASS: queue controls, progress, quota, layout, completion notices, retry, cancellation guards, and precise download and CalibreNo history navigation. Isolated fixtures only.');
 } finally {

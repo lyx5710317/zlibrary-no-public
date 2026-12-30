@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { _electron as electron } from 'playwright-core';
+import { closeTestApp } from './close-test-app.mjs';
 
 const fromSource = process.argv[2] === '--source';
 const executablePath = !fromSource && process.argv[2] ? path.resolve(process.argv[2]) : undefined;
@@ -71,7 +72,7 @@ try {
     !/^(?:path|python.*|conda.*|.*_proxy|zlib_pdf_build_python)$/i.test(key)));
   const deadProxy = 'http://127.0.0.1:1';
   Object.assign(env, {
-    PATH: [path.join(process.env.SystemRoot, 'System32'), process.env.SystemRoot].join(path.delimiter),
+    PATH: process.platform === 'darwin' ? '/usr/bin:/bin' : [path.join(process.env.SystemRoot, 'System32'), process.env.SystemRoot].join(path.delimiter),
     HTTP_PROXY: deadProxy, HTTPS_PROXY: deadProxy, ALL_PROXY: deadProxy, NO_PROXY: '127.0.0.1,localhost',
   });
   async function launchOffline() {
@@ -133,31 +134,25 @@ try {
     return readConversionResult(response, target, expected);
   }
 
-  async function previewLocal(pages, expected = 'completed') {
-    const { selectionId } = await page.evaluate(() => window.desktopLibrary.chooseConversionFile());
-    const response = await page.request.post(api('conversions/start'), {
-      data: { selectionId, format: 'EPUB', requestId: randomUUID(), pages }, headers: { 'x-local-client': '1' },
-    });
-    await conversionDialog.locator('[data-conversion-tab="jobs"]').click();
-    return readConversionResult(response, 'EPUB', expected);
-  }
-
   async function submitConversion(target, expected, forceOcr = false) {
-    if (forceOcr) {
-      if (!await conversionDialog.getByLabel('所有页面使用 OCR').isVisible()) await conversionDialog.getByText('高级设置', { exact: true }).click();
-      await conversionDialog.getByLabel('所有页面使用 OCR').check();
+    if (await conversionDialog.locator('#convert-ocr').isVisible()) {
+      assert.ok(!await conversionDialog.locator('#convert-ocr').isChecked());
+      assert.ok(await conversionDialog.locator('#convert-ocr-settings').isHidden());
+      await conversionDialog.locator('#convert-ocr').check();
+      if (forceOcr) await conversionDialog.locator('#conversion-force-ocr').selectOption('all');
     }
     const result = await waitForConversion(conversionDialog.getByRole('button', { name: '开始转换' }), target, expected);
     if (!result.sourceLibraryId) {
       await conversionDialog.locator('[data-conversion-tab="convert"]').click();
       assert.equal(await page.isVisible('#conversion-form'), false);
     }
-    await conversionDialog.locator('#conversion-close').click();
+    await page.locator('.nav[data-view="library"]').click();
     return result;
   }
 
   async function convert(id, target, expected, forceOcr) {
     await page.locator(`[data-library-id="${id}"] [data-library-action="details"]`).click();
+    await page.locator('#library-book-dialog .library-more > summary').click();
     await page.locator('#library-book-dialog [data-library-action="convert"]').click();
     return submitConversion(target, expected, forceOcr);
   }
@@ -208,7 +203,7 @@ try {
 
   const beforeCancel = (await snapshot()).jobs;
   await chooseLocalFile(null);
-  await conversionDialog.getByRole('button', { name: '返回' }).click();
+  await page.locator('.nav[data-view="library"]').click();
   assert.deepEqual((await snapshot()).jobs, beforeCancel);
 
   await chooseLocalFile(externalTxt);
@@ -226,70 +221,64 @@ try {
   const localPdfText = await convert(localPdfEpub.resultLibraryId, 'TXT');
   assert.match(await readBook(localPdfText.resultLibraryId), /Offline book conversion/);
 
-  const externalPreviewPdf = path.join(externalDir, '书库外 选页测试.pdf');
-  await writeFile(externalPreviewPdf, mixedPdf);
-  const entriesBeforePreview = await libraryEntries();
-  await chooseLocalFile(externalPreviewPdf);
-  const preview = await previewLocal('2');
-  assert.equal(preview.preview, true);
-  assert.equal(preview.resultLibraryId, undefined);
-  assert.deepEqual(await libraryEntries(), entriesBeforePreview, 'A preview cannot register a library item.');
+  // A file-only conversion must not create a library record or overwrite a
+  // previous copy, even if the input already came from this folder.
+  const beforeFileOnly = await libraryEntries();
+  await chooseLocalFile(externalEpub);
+  const addLibrary = conversionDialog.locator('#convert-add-library');
+  const keepOriginal = conversionDialog.locator('#convert-keep-original');
+  assert.ok(await addLibrary.isChecked() && await keepOriginal.isChecked());
+  await addLibrary.uncheck();
+  assert.ok(await conversionDialog.locator('#conversion-start').isDisabled());
+  await application.evaluate(({ dialog }, folder) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] });
+    dialog.showMessageBox = async () => ({ response: 0 });
+  }, externalDir);
+  await conversionDialog.locator('#convert-choose-folder').click();
+  await keepOriginal.uncheck();
+  const jobCount = (await snapshot()).jobs.length;
+  await conversionDialog.locator('#conversion-start').click();
+  await conversionDialog.locator('#convert-keep-original:checked').waitFor();
+  assert.equal((await snapshot()).jobs.length, jobCount);
+  const fileOnly = await submitConversion('TXT');
+  assert.ok(fileOnly.fileOnly && !fileOnly.resultLibraryId);
+  assert.equal(await readFile(path.join(externalDir, fileOnly.outputName), 'utf8'), externalText);
+  assert.deepEqual(await readFile(externalEpub), epubBytes);
+  assert.deepEqual(await libraryEntries(), beforeFileOnly);
 
-  const previewUrl = api('conversions/previews/' + preview.id);
-  const previewResponse = await page.request.get(previewUrl);
-  assert.ok(previewResponse.ok());
-  const { pages, canConvertAll } = await previewResponse.json();
-  assert.equal(canConvertAll, true);
-  assert.equal(pages.length, 1);
-  const [selectedPage] = pages;
-  assert.equal(selectedPage.page, 2);
-  assert.equal(selectedPage.total, 2);
-  assert.equal(selectedPage.ocr, true);
-  assert.equal(selectedPage.warning, undefined);
-  assert.ok(Array.isArray(selectedPage.lowConfidence));
-  assert.match(selectedPage.text, /Offline book conversion/);
-  assert.doesNotMatch(selectedPage.text, /Text layer in the original PDF/);
-  const imageUrl = new URL(selectedPage.image, page.url());
-  assert.equal(imageUrl.origin, new URL(page.url()).origin);
-  assert.equal(imageUrl.href, previewUrl + '/2.jpg');
-  const imageResponse = await page.request.get(imageUrl.href);
-  assert.ok(imageResponse.ok());
-  assert.match(imageResponse.headers()['content-type'], /^image\/jpeg(?:;|$)/);
-  const jpeg = await imageResponse.body();
-  assert.ok(jpeg.length > 100);
-  assert.deepEqual([...jpeg.subarray(0, 3)], [0xff, 0xd8, 0xff]);
-
-  await conversionRow(preview.id).getByRole('button', { name: '查看试转' }).click();
+  const externalMixedPdf = path.join(externalDir, '书库外 混合测试.pdf');
+  await writeFile(externalMixedPdf, mixedPdf);
+  const entriesBeforeMixed = await libraryEntries();
+  await chooseLocalFile(externalMixedPdf);
+  await conversionDialog.locator('[data-convert-to="TXT"]').click();
+  assert.equal(await conversionDialog.locator('#convert-pages, #convert-sample, #conversion-preview-full').count(), 0);
+  const blocked = await waitForConversion(conversionDialog.locator('#conversion-start'), 'TXT', 'failed');
+  assert.equal(blocked.needsOcr, true);
+  assert.deepEqual(await libraryEntries(), entriesBeforeMixed);
   const previewPane = conversionDialog.locator('#conversion-preview');
+  const mixedResult = await waitForConversion(conversionRow(blocked.id).getByRole('button', { name: '开启 OCR 并转换' }), 'TXT');
+  assert.ok(mixedResult.resultLibraryId);
+  assert.ok(Number.isSafeInteger(mixedResult.pdfTimings.packageMs));
+  assert.match(await conversionRow(mixedResult.id).innerText(), /生成 TXT/);
+  await conversionRow(mixedResult.id).getByRole('button', { name: '查看逐页结果' }).click();
+  await previewPane.locator('#conversion-preview-page').selectOption('2');
   await previewPane.locator('#conversion-preview-text').filter({ hasText: 'Offline book conversion' }).waitFor();
-  assert.match(await previewPane.locator('#conversion-preview-text').innerText(), /Offline book conversion/);
   assert.match(await previewPane.locator('#conversion-preview-method').innerText(), /OCR/);
   await previewPane.locator('#conversion-preview-image').evaluate(image => image.decode());
-  const previewFull = await waitForConversion(previewPane.locator('#conversion-preview-full'), 'EPUB');
-  assert.notEqual(previewFull.id, preview.id);
-  assert.ok(previewFull.resultLibraryId);
+  await previewPane.locator('#conversion-preview-back').click();
   const entriesAfterFull = await libraryEntries();
-  assert.equal(entriesAfterFull.length, entriesBeforePreview.length + 1);
-  assert.ok(entriesAfterFull.some(entry => entry.id === previewFull.resultLibraryId));
-  await conversionDialog.getByRole('button', { name: '返回' }).click();
-  const previewFullText = await convert(previewFull.resultLibraryId, 'TXT');
-  const fullText = await readBook(previewFullText.resultLibraryId);
+  assert.equal(entriesAfterFull.length, entriesBeforeMixed.length + 1);
+  assert.ok(entriesAfterFull.some(entry => entry.id === mixedResult.resultLibraryId));
+  await page.locator('.nav[data-view="library"]').click();
+  const fullText = await readBook(mixedResult.resultLibraryId);
   assert.match(fullText, /Text layer in the original PDF/);
   assert.match(fullText, /Offline book conversion/);
-
-  const entriesBeforeRangeError = await libraryEntries();
-  await chooseLocalFile(externalPreviewPdf);
-  const invalid = await previewLocal('3', 'failed');
-  assert.match(invalid.error, /页码/);
-  assert.equal(invalid.resultLibraryId, undefined);
-  assert.equal((await page.request.get(api('conversions/previews/' + invalid.id))).status(), 404);
-  assert.deepEqual(await libraryEntries(), entriesBeforeRangeError);
-  await conversionDialog.getByRole('button', { name: '返回' }).click();
 
   const batchFile = path.join(externalDir, '多页重跑 测试.pdf');
   const batchSource = examplePdf(scan, { includeBatchPages: true });
   await writeFile(batchFile, batchSource);
   await chooseLocalFile(batchFile);
+  await conversionDialog.locator('#convert-ocr').check();
   const batchParent = await waitForConversion(conversionDialog.getByRole('button', { name: '开始转换' }), 'EPUB');
   const originalEpub = await downloadBook(batchParent.resultLibraryId);
   const checkpoint = number => path.join(dataDir, 'pdf-pages', batchParent.id, `page-${number}.json`);
@@ -349,6 +338,7 @@ try {
   assert.ok(corpus.some(row => row.text.includes(retainedText) && row.source.locators.some(location => location.page === 3)));
   assert.match(await readFile(path.join(batchOutput, 'book.md'), 'utf8'), /第 3 页[\s\S]*Previously reviewed text/);
 
+  await conversionDialog.locator('.settings-navigation [data-conversion-tab="export"]').click();
   await conversionDialog.locator('#conversion-open-corpus').click();
   const corpusForm = conversionDialog.locator('#conversion-corpus-form');
   await corpusForm.locator(`input[data-corpus-source][value="${txt.id}"]`).check();
@@ -394,22 +384,17 @@ try {
   assert.equal(await readFile(externalTxt, 'utf8'), externalText);
   assert.deepEqual(await readFile(externalEpub), epubBytes);
   assert.deepEqual(await readFile(externalPdf), externalScan);
-  assert.deepEqual(await readFile(externalPreviewPdf), mixedPdf);
+  assert.deepEqual(await readFile(externalMixedPdf), mixedPdf);
 
-  await application.close();
+  await closeTestApp(application, userData);
   application = undefined;
   page = await launchOffline();
-  const reopenedJob = (await snapshot()).jobs.find(job => job.id === preview.id);
+  const reopenedJob = (await snapshot()).jobs.find(job => job.id === mixedResult.id);
   assert.equal(reopenedJob.status, 'completed');
-  assert.equal(reopenedJob.canConvertAll, false);
-  const reopened = await page.request.get(api('conversions/previews/' + preview.id));
-  assert.ok(reopened.ok());
-  const reopenedPreview = await reopened.json();
-  assert.equal(reopenedPreview.canConvertAll, false);
-  assert.deepEqual(reopenedPreview.pages, pages);
-  const reopenedImage = await page.request.get(new URL(reopenedPreview.pages[0].image, page.url()).href);
-  assert.ok(reopenedImage.ok());
-  assert.deepEqual(await reopenedImage.body(), jpeg);
+  const reopenedFile = (await snapshot()).jobs.find(job => job.id === fileOnly.id);
+  assert.equal(reopenedFile.outputName, fileOnly.outputName);
+  assert.equal(reopenedFile.resultLibraryId, undefined);
+  assert.equal(reopenedJob.resultLibraryId, mixedResult.resultLibraryId);
   const reopenedBatch = (await snapshot()).jobs.find(job => job.id === batch.id);
   assert.deepEqual(reopenedBatch.succeededPages, [1, 2]);
   assert.deepEqual(reopenedBatch.failedPages, [3]);
@@ -430,6 +415,6 @@ try {
   assert.equal(opened, datasetOutput);
   console.log('PASS: offline conversions, PDF recognition and batch rerun, and multibook corpus filtering, deduplication, work-based split, original locators and restart recovery.');
 } finally {
-  await application?.close();
+  await closeTestApp(application, userData);
   await rm(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }

@@ -4,9 +4,6 @@ const statusLabels = new Map([
   ['queued', tr('等待转换')], ['running', tr('正在转换')], ['completed', tr('已加入书库')],
   ['failed', tr('转换失败')], ['cancelled', tr('已取消')], ['interrupted', tr('已中断')],
 ]);
-const previewLabels = new Map([
-  ['queued', tr('等待试转')], ['running', tr('正在试转')], ['completed', tr('试转完成')], ['failed', tr('试转失败')],
-]);
 const exportLabels = new Map([
   ['queued', tr('等待导出')], ['running', tr('正在导出')], ['completed', tr('已导出')], ['failed', tr('导出失败')],
 ]);
@@ -45,12 +42,12 @@ function batchResult(job) {
   return parts.join(' · ');
 }
 
-function pdfProgressLabel(progress, isPreview = false) {
+function pdfProgressLabel(progress) {
   if (progress.phase === 'package') return tr('生成 EPUB');
   if (progress.phase === 'notes') return tr('识别注释');
   if (progress.phase === 'ai') return tr('AI 重排');
-  if (progress.phase === 'ocr' && !isPreview) return tr('提取文字');
-  return isPreview ? tr('已试转') : tr('已处理');
+  if (progress.phase === 'ocr') return tr('提取文字');
+  return tr('已处理');
 }
 
 function unavailablePdfModelReason(model) {
@@ -65,6 +62,6 @@ function unavailablePdfModelReason(model) {
 }
 
 export {
-  active, statusLabels, previewLabels, exportLabels, rerunLabels, resumeLabels,
+  active, statusLabels, exportLabels, rerunLabels, resumeLabels,
   previewWarnings, aiFallbackReasons, batchLabel, batchProgress, batchResult, pdfProgressLabel, unavailablePdfModelReason,
 };

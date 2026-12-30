@@ -9,11 +9,30 @@
 <p role="status" id="notice">正在核验远端签名…</p>
 <section><header><h2>公开申请 <span id="total"></span></h2><div><a href="https://github.com/lyx5710317/zlibraryno-sites/issues" target="_blank" rel="noreferrer">GitHub Issues ↗</a> <button id="fetch">同步申请</button></div></header>
 <p>申请来自公众，仅供人工复核。请独立查证官方公告，勿在候选网站输入凭据。</p><div id="queue"></div></section>
-<section><header><h2>名单草稿 <span id="version"></span></h2><div><button id="probe">检测已发布站点</button> <button id="add">＋ 新增站点</button></div></header>
-<p>第一条启用的地址为推荐站点。审核依据选填，留空显示「维护者人工核验」。新增或变更记录须逐条勾选复核。</p>
-<div id="sites"></div>
-<footer><label>名单到期日（UTC） <input id="expiry" type="date"></label><button id="save">保存本地备注</button><button id="review" class="primary">检查发布内容</button></footer>
+<section><header><h2>名单草稿 <span id="version"></span></h2><div><button id="probe">检测已发布站点</button> <button id="add" disabled>＋ 新增站点</button></div></header>
+<p>检测只提供分类建议。主站需独立核实，镜像站需确认能独立提供服务。类型和推荐顺序变更后须重新复核。</p>
+<div class="columns"><div><h3>站点列表</h3><div id="directory"></div></div>
+<div><h3>编辑站点</h3><div id="sites"></div>
+  <div class="row note-actions"><button id="save" disabled>保存本地备注</button>
+    <p role="status" id="notes-status" class="wide">备注仅保存在本机。</p>
+  </div>
+</div></div>
+<footer><label>名单到期日（UTC） <input id="expiry" type="date" disabled></label><button id="review" class="primary" disabled>检查发布内容</button></footer>
+<p id="review-status" role="status"></p>
 </section>
 <section><header><h2>发布历史</h2><button id="history">读取历史</button></header><p>恢复只生成草稿。历史版本没有的站点会被标为撤销，需重新确认。</p><div id="log"></div></section>
-<dialog id="preview"><h2>确认发布到公开仓库</h2><p>名单和站点库首页将一同更新。以下内容将公开。核对所有地址、来源链接和到期时间后再发布。备注不会上传。</p><pre id="payload"></pre><footer><button id="cancel">返回修改</button><button id="publish" class="primary">签名并发布</button></footer></dialog>
+<dialog id="preview" aria-labelledby="preview-title" aria-describedby="preview-warning">
+  <h2 id="preview-title">确认发布到公开仓库</h2>
+  <p id="preview-warning">名单和站点库首页将一同更新。请核对所有地址、公开来源和到期时间。备注仅保存在本机。</p>
+  <div class="preview-body" tabindex="0" role="region" aria-label="公开名单变更">
+    <p id="expiry-change"></p>
+    <p id="change-count"></p>
+    <ul id="changes"></ul>
+    <details id="full-preview">
+      <summary>完整公开名单（JSON）</summary>
+      <pre id="payload"></pre>
+    </details>
+  </div>
+  <footer><button id="cancel" autofocus>返回修改</button><button id="publish" class="primary">签名并发布</button></footer>
+</dialog>
 </main><script type="module" src="/app.js"></script></html>

@@ -115,6 +115,8 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
         private set
     internal var mirror by mutableStateOf<MirrorSwitch?>(null)
         private set
+    internal var accountRedirect by mutableStateOf<SiteProbe?>(null)
+        private set
     internal var switching by mutableStateOf(false)
         private set
     var site by mutableStateOf(app.site)
@@ -132,7 +134,7 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
 
     fun checkSiteUpdates() {
         val now = System.currentTimeMillis()
-        if (registry != null && autoSites && (sitesChecked > now || now - sitesChecked >= 86_400_000L)) refresh()
+        if (registry != null && autoSites && (sitesChecked > now || now - sitesChecked >= 86_400_000L)) refresh(automatic = true)
     }
     var registryNotice by mutableStateOf("")
         private set
@@ -228,7 +230,8 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
             app.ready.await()
             registry = app.registry.current
             if (!app.prefs.contains("site")) {
-                registry?.sites?.keys?.firstOrNull { registry?.check(it) == SiteState.VERIFIED }?.let {
+                registry?.let { list -> list.sites.keys.filter { list.check(it) == SiteState.VERIFIED }
+                    .minByOrNull { when (list.priorities[it]) { "preferred" -> 0; "backup" -> 2; else -> 1 } } }?.let {
                     site = it
                     app.prefs.edit { putString("site", it) }
                 }
@@ -321,13 +324,17 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
         }
         checkedAt = now
         session = viewModelScope.launch {
+            accountRedirect = null
             account = "检查登录中…"
             val state = try {
                 reader.restore(target)
             } catch (e: CancellationException) { throw e }
             catch (e: MirrorProblem) {
-                if (force && isActive && !login && site == target) suggestMirror(e.offer)
-                "已拦截跨站跳转，请检查连接"
+                if (isActive && !login && site == target) {
+                    accountRedirect = e.redirect
+                    if (force) e.redirect.mirror?.let(::suggestMirror)
+                }
+                e.hint
             }
             catch (e: WebProblem) { e.hint }
             catch (_: Exception) { UNCONFIRMED }
@@ -338,6 +345,15 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun discardAccountRedirect() {
+        val previous = accountRedirect ?: return
+        accountRedirect = null
+        if (account == previous.status) {
+            account = UNCONFIRMED
+            checkedAt = 0
+        }
+    }
+
     fun openLogin() {
         if (switching) return
         if (registry?.check(site) != SiteState.VERIFIED) {
@@ -345,6 +361,7 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
             return message("请先选择已核验的站点")
         }
         session?.cancel()
+        discardAccountRedirect()
         if (account == "检查登录中…") account = UNCONFIRMED
         login = true
     }
@@ -627,7 +644,7 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
                 throw e
             } catch (e: Exception) {
                 problem = e as? Problem ?: Problem("读取结果失败，请重试")
-                if (!sample && e is MirrorProblem && isActive) suggestMirror(e.offer)
+                if (!sample && e is MirrorProblem && isActive) e.redirect.mirror?.let(::suggestMirror)
                 if (!sample) problem?.account?.let { session?.cancel(); account = it }
             } finally {
                 if (isActive) searching = false
@@ -661,6 +678,7 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
                 app.ready.await()
                 val existing = app.dao.get(book.id)
                 if (existing?.status in listOf(Status.WAITING, Status.RUNNING, Status.SAVED)) return@launch
+                book.siteDownloadProblem(site, app.registry.current)?.let { return@launch message(it) }
                 if (!confirmedRetry && existing?.needsRetryConfirmation() == true) {
                     retryBook = book
                     return@launch
@@ -683,7 +701,7 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
                 if (registered) app.dao.finishUnpublished(book.id, row.added, Status.FAILED, hint, failure.httpStatus)
                 if (failure.hold) app.hold("队列已暂停，请检查账号和网络后手动重试")
                 failure.account?.let { session?.cancel(); account = it }
-                if (failure is MirrorProblem && isActive) suggestMirror(failure.offer)
+                if (failure is MirrorProblem && isActive) failure.redirect.mirror?.let(::suggestMirror)
                 message(hint)
             } finally {
                 preparing = null
@@ -718,8 +736,19 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
     private fun transferBusy() = preparing != null || app.activeTransfer != null || app.pending.isNotEmpty()
 
     internal fun confirmMirror(offer: MirrorSwitch) {
-        if (mirror != offer || switching || checking) return
-        if (!offer.valid(app.registry.current) || site != offer.from) {
+        if (mirror == offer) switchSite(offer, manual = false)
+    }
+
+    internal fun confirmSelection(offer: MirrorSwitch) {
+        if (mirror == null) switchSite(offer, manual = true)
+    }
+
+    private fun switchSite(offer: MirrorSwitch, manual: Boolean) {
+        if (switching || checking || account == "正在清除会话…") return
+        fun valid() = site == offer.from && app.registry.current.let {
+            if (manual) offer.validSelection(it) else offer.valid(it)
+        }
+        if (!valid()) {
             mirror = null
             return message("站点或名单已变更，请重新检测")
         }
@@ -729,6 +758,7 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
         }
         // WebView shares a cookie jar, including parent-domain cookies. Clear it
         // before changing the allowed origin. Never replay the blocked request.
+        val resumeLogin = login
         switching = true
         login = false
         clearSession { cleared ->
@@ -736,17 +766,16 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
             mirror = null
             when {
                 !cleared -> message("未能清除网页登录状态，已取消切换")
-                offer.from != site || !offer.valid(app.registry.current) -> message("站点或名单已变更，请重新检测")
-                else -> saveSite(offer.target)
+                !valid() -> message("站点或名单已变更，请重新检测")
+                else -> {
+                    saveSite(offer.target)
+                    if (resumeLogin && site == offer.target) openLogin()
+                }
             }
         }
     }
 
-    fun saveSite(value: String) {
-        if (switching) return
-        val address = siteAddress(value) ?: return
-        if (registry?.check(address) != SiteState.VERIFIED) return
-        if (site == address) return
+    private fun saveSite(address: String) {
         if (transferBusy()) {
             message("请在当前下载结束后更改站点")
             return
@@ -758,14 +787,15 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
         network = "未检测"
         networkProbe = null
         mirror = null
-        account = "登录状态待确认"
+        accountRedirect = null
+        account = SIGN_IN
         site = address
         app.prefs.edit { putString("site", address) }
         message("已保存站点")
         restoreAccount()
     }
 
-    fun refresh(local: Uri? = null) {
+    fun refresh(local: Uri? = null, automatic: Boolean = false) {
         if (checking || switching) return
         checking = true
         viewModelScope.launch {
@@ -774,7 +804,7 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
             try {
                 withContext(Dispatchers.IO) {
                     app.ready.await()
-                    if (local == null) app.registry.refresh(app.client)
+                    if (local == null) app.registry.refresh(app.client, automatic)
                     else {
                         val file = app.contentResolver.openInputStream(local) ?: throw Problem("无法打开名单文件")
                         app.registry.install(registryBytes(file))
@@ -782,12 +812,14 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
                 }
                 registry = app.registry.current
                 if (registry?.version != previousVersion) {
+                    batch?.cancel()
                     siteResults.clear()
                     check?.cancel()
                     network = "未检测"
                     networkProbe = null
                     if (mirror != null) message("名单已更新，请重新检测")
                     mirror = null
+                    discardAccountRedirect()
                 }
                 sitesChecked = if (local == null) System.currentTimeMillis() else 0L
                 app.prefs.edit { putLong("sitesChecked", sitesChecked) }
@@ -807,8 +839,8 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
                 }
                 registryNotice = when {
                     local != null -> "已核验本地签名文件 · 名单更新于 ${registry?.updatedAt}"
-                    previousVersion == registry?.version -> "已在线核验 · 已是最新名单（${registry?.updatedAt}）"
-                    else -> "已在线更新名单（${registry?.updatedAt}）"
+                    previousVersion == registry?.version -> "已在线核验 · 返回的名单与本机一致（v${registry?.version}）"
+                    else -> "已在线更新至名单 v${registry?.version}"
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -842,10 +874,30 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private var batch: Job? = null
+    init {
+        viewModelScope.launch {
+            var previous = app.davNetwork.state.value
+            app.davNetwork.state.collect { link ->
+                if (previous != link) {
+                    previous = link
+                    check?.cancel()
+                    batch?.cancel()
+                    siteResults.clear()
+                    discardAccountRedirect()
+                    networkProbe = null
+                    network = "网络已变化，请重新检测"
+                    if (!switching) mirror = null
+                }
+            }
+        }
+    }
+
     fun testNetwork() {
         val target = site
         if (!app.permitted(target)) return
         check?.cancel()
+        discardAccountRedirect()
         network = "检测中…"
         networkProbe = null
         check = viewModelScope.launch {
@@ -867,7 +919,11 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
         if (testingSites) return
         testingSites = true
         siteResults.clear()
-        viewModelScope.launch {
+        discardAccountRedirect()
+        networkProbe = null
+        network = "未检测"
+        check?.cancel()
+        batch = viewModelScope.launch {
             try {
                 val choices = list.sites.keys.filter { list.check(it) == SiteState.VERIFIED }
                 for (group in choices.chunked(3)) {
@@ -889,6 +945,8 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
 
     private fun clearSession(done: (Boolean) -> Unit) {
         resetSearch()
+        retryBook = null
+        accountRedirect = null
         session?.cancel()
         checkedAt = 0
         account = "正在清除会话…"

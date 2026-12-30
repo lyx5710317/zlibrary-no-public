@@ -73,11 +73,26 @@ try {
   await pc.click('#toggle-tools');
   assert.ok(await pc.isHidden('#bridge'));
   await pc.click('#toggle-tools');
+  await phone.waitForSelector('#pair-form');
+  for (const [width, colorScheme] of [[320, 'dark'], [390, 'light']]) {
+    await phone.setViewportSize({ width, height: 568 });
+    await phone.emulateMedia({ colorScheme });
+    const bottom = await phone.locator('#permission').evaluate(el => el.getBoundingClientRect().bottom);
+    assert.ok(bottom <= 568, 'Pairing notice must be visible without scrolling at ' + width + ' px, got ' + bottom);
+    assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    assert.ok(await phone.isHidden('#sample'));
+    assert.ok(await phone.isHidden('#direct'));
+    assert.match(await phone.innerText('#permission'), /15 分钟.*账号和 Cookie 留在电脑/);
+    assert.match(await phone.innerText('#intro'), /勿将配对码发给他人/);
+  }
+  await phone.setViewportSize({ width: 390, height: 844 });
+  await phone.tap('#try summary');
   await phone.tap('#sample');
   await phone.waitForSelector('#read');
   await phone.waitForSelector('#received-delivery');
-  await phone.tap('#received-delivery [data-to="kindle"]');
-  assert.equal(await phone.getAttribute('#received-delivery .web-target', 'href'), 'https://www.amazon.com/sendtokindle');
+  await phone.waitForSelector('#received-delivery .share-help');
+  assert.equal(await phone.locator('#received-delivery [data-to]').count(), 0);
+  assert.equal(await phone.getAttribute('#received-delivery .share-help a:last-of-type', 'href'), 'https://www.amazon.com/sendtokindle');
   assert.match(await phone.innerText('#book-title'), /岛上的两盏灯/);
   assert.ok(await phone.isHidden('#pair-form'));
   if (engine === chromium) {
@@ -120,6 +135,7 @@ try {
     assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   }
   assert.deepEqual(await phone.evaluate(() => window.directAttempts), []);
+  await phone.tap('#web summary');
   await phone.tap('#direct');
   await phone.waitForSelector('#direct-state[data-tone=warn]');
   assert.equal(await phone.getAttribute('#desktop-state', 'data-tone'), 'yes');
@@ -129,6 +145,8 @@ try {
   await phone.evaluate(() => { window.fixture = '<form action="/logout"></form><script>document.body.textContent="unexpected"</script>'; });
   await phone.tap('#direct');
   await phone.waitForSelector('#direct-state[data-tone=yes]');
+  assert.match(await phone.innerText('#direct-state'), /站点首页可读[\s\S]*电脑登录状态和下载权限仍需单独检查/);
+  assert.match(await phone.innerText('#desktop-state'), /电脑检测到登录标记/);
   assert.deepEqual(await phone.evaluate(() => window.directAttempts), Array(3).fill(['cors', 'include', 'error']));
 
   await pc.click('#revoke');

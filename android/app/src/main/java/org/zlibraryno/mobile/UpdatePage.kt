@@ -5,7 +5,6 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -79,14 +78,7 @@ internal fun UpdatePage(model: LibraryModel) {
                 confirmButton = { TextButton({ ask = false; updates.download() }) { Text("下载") } },
                 dismissButton = { TextButton({ ask = false }) { Text("取消") } })
         }
-        Row(Modifier.fillMaxWidth().background(palette.surface, panelShape).padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("自动检查更新", fontWeight = FontWeight.SemiBold)
-                Muted("每天检查一次，手动下载")
-            }
-            Switch(updates.automatic, updates::setAuto)
-        }
+        SettingSwitch("自动检查更新", updates.automatic, updates::setAuto, summary = "每天检查一次，手动下载")
         val project = "https://github.com/$updateRepository"
         TextButton({ open(project) }) { Text("GitHub 项目主页 ↗") }
         TextButton({ open("$project/issues") }) { Text("问题反馈 ↗") }

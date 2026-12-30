@@ -27,7 +27,7 @@ test('recovered history without pending jobs can still be explicitly acknowledge
 
 test('quota UI distinguishes exhaustion from rate limits and explains existing transfers', () => {
   const queue = { paused: true, jobs: [queued(), { status: 'running' }], autoPause: { kind: 'quota', message: '额度已满' } };
-  assert.equal(queueControlState(queue).title, '下载额度已满，已自动暂停');
+  assert.equal(queueControlState(queue).title, '额度已满，下载已暂停');
   assert.match(queueControlState(queue).description, /继续保存/);
   assert.equal(batchStatus(batch, queue), '等待额度恢复');
   assert.equal(queuedJobMessage(queued(), batch, queue), '额度已满');
@@ -39,9 +39,13 @@ test('quota UI distinguishes exhaustion from rate limits and explains existing t
 test('quota recovery UI shows next check and a manual hold overrides automation', () => {
   const queue = { paused: true, jobs: [queued()], autoPause: { kind: 'quota', message: '额度已满' }, quotaRecovery: { enabled: true, message: '等待定时检查', nextCheckAt: '2026-10-15T04:00:00.000Z' } };
   assert.match(queueControlState(queue).description, /下次检查/);
-  assert.match(queueControlState(queue).description, /等待定时检查/);
+  assert.match(queueControlState(queue).description, /确认额度恢复后自动继续/);
+  queue.autoPause.message = '额度恢复后请手动继续。';
+  assert.equal(queuedJobMessage(queued(), batch, queue), '等待额度恢复');
+  queue.quotaRecovery.message = '网站无法访问或需要登录验证，保持暂停；请打开登录浏览器检查';
+  assert.match(queueControlState(queue).description, /请打开登录浏览器检查/);
   queue.autoPause.manual = true;
-  assert.equal(queueControlState(queue).title, '已手动保持暂停');
+  assert.equal(queueControlState(queue).title, '额度已满，下载已暂停');
   assert.match(queueControlState(queue).description, /不会自动恢复/);
 });
 
@@ -72,8 +76,10 @@ test('running, standalone, empty, failed and cancelled states remain meaningful'
   assert.equal(queueControlState({ paused: false, jobs: [] }).title, '暂无待下载任务');
   assert.equal(queueControlState({ paused: true, jobs: [] }).pending, 0);
   assert.match(queueControlState({ paused: true, error: '503', jobs: [] }).description, /先处理/);
-  assert.equal(batchStatus({ ...batch, queued: 0, failed: 1 }, queue), '完成，有失败');
+  assert.equal(batchStatus({ ...batch, queued: 0, failed: 1 }, queue), '已结束，有失败');
   assert.equal(batchStatus({ ...batch, state: 'cancelled' }, queue), '已取消');
-  assert.equal(batchStatus({ ...batch, queued: 0 }, queue), '下载完成');
+  assert.equal(batchStatus({ ...batch, queued: 0, completed: 1, total: 1 }, queue), '下载完成');
+  assert.equal(batchStatus({ ...batch, queued: 0, completed: 1, total: 2, cancelled: 1 }, queue), '部分已取消');
+  assert.equal(batchStatus({ ...batch, queued: 0, completed: 0, total: 2, cancelled: 2 }, queue), '已取消');
   assert.equal(queuedJobMessage({ status: 'failed', message: 'HTTP 522' }, batch, queue), 'HTTP 522');
 });

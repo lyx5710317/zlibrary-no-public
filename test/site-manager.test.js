@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { observation, publicAddress } from '../scripts/site-manager/detect.mjs';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -8,6 +9,46 @@ import { siteTrustFixture } from './fixtures/site-trust.js';
 
 const read = name => readFile(new URL('../src/'+name,import.meta.url),'utf8');
 const base = signedRegistry(await read('sites.json'),registryVerificationKey);
+
+test('suggestions never keep redirect credentials or infer a primary site',()=>{
+  const origin='https://one.example';
+  assert.equal(observation(origin,200).kind,'mirror');
+  const next=observation(origin,302,'https://two.example/user?private=secret');
+  assert.equal(next.kind,'redirect');
+  assert.equal(next.target,'https://two.example');
+  assert.ok(!next.network.includes('secret'));
+  for(const code of [301,403,503,517]) assert.equal(observation(origin,code,'/login').kind,'unknown');
+  for(const address of ['127.0.0.1','10.0.0.1','192.168.1.4','169.254.169.254','::1','100.64.0.1','224.0.0.1'])
+    assert.equal(publicAddress(address),false);
+  assert.ok(publicAddress('8.8.8.8'));
+});
+
+test('signed classification and preference require review',async()=>{
+  const first='https://one.example', other='https://two.example';
+  const fixture=siteTrustFixture(first);
+  const initial=signedRegistry(fixture.registry({entries:[[first,'verified'],[other,'verified']]}),fixture.publicKey);
+  const draft=structuredClone(initial.envelope.manifest);
+  draft.expiresAt='2027-06-01';
+  const row=draft.sites.at(-1);
+  const build=()=>prepare(initial,draft,'2027-01-01');
+  row.kind='invalid';
+  assert.throws(build,/类型/);
+  row.kind='mirror';
+  row.priority='preferred';
+  assert.throws(build,/复核/);
+  row.reviewed=true;
+  const pair=generateKeyPairSync('ed25519');
+  const text=seal(build(),pair.privateKey,pair.publicKey);
+  const trust=await createSiteTrust({bootstrap:text,publicKey:pair.publicKey,dataDir:'test/fixtures',now:()=>Date.parse('2027-01-02')});
+  const result=trust.inspect(row.origin);
+  assert.deepEqual(result.directory[row.origin],{kind:'mirror',priority:'preferred'});
+  assert.equal(result.alternatives[0],row.origin);
+  const next=signedRegistry(text,pair.publicKey);
+  const changed=structuredClone(next.envelope.manifest);
+  changed.sites.find(s=>s.origin===row.origin).priority='backup';
+  assert.throws(()=>prepare(next,changed,'2027-01-03'),/复核/);
+  assert.throws(()=>signedRegistry(text.replace('"mirror"','"primary"'),pair.publicKey),/签名/);
+});
 
 test('legacy list is frozen and its signature cannot install on migrated clients',async()=>{
   const awaitedLegacy = await read('site-registry.json');

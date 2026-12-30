@@ -1,12 +1,15 @@
 import { serviceText, tr } from './i18n.js';
 // Keep input revisions, selected editions and preview state local to the text importer.
 export function installTextBooklist({
-  current, commit, showQueue, refresh, api, task, setDisabled, notice, toast, filters, escapeHtml,
+  current, commit, showWorkflowResult, refresh, api, task, setDisabled, notice, toast, filters, escapeHtml,
   editionKey, isKnownEdition, checkKnownEditions, editionMetadata, localEditionBadge, statuses,
 }) {
   const $ = selector => document.querySelector(selector);
   const $$ = selector => document.querySelectorAll(selector);
   const choices = new Map();
+  const text = $('#booklist-text');
+  const importDialog = $('#booklist-import-dialog');
+  let importRevision = 0, appended = false, retained = new Map();
   let matchingId = null, preview = false, textStale = false, textRevision = 0, matchSignature = '';
 
   function syncControls() {
@@ -17,6 +20,10 @@ export function installTextBooklist({
 
   function invalidateMatches() {
     textRevision++;
+    appended = false;
+    retained.clear();
+    $('#text-ready').hidden = true;
+    $('#text-changed').textContent = tr('书单或筛选已更改，请重新匹配版本。');
     $('#text-changed').hidden = !(preview || matchingId || current());
     textStale = true;
     preview = false;
@@ -27,9 +34,44 @@ export function installTextBooklist({
     $('#match-results').replaceChildren();
     $('#download-matches').disabled = true;
   }
-  function replaceBooklistText(contents) {
-    $('#booklist-text').value = contents;
-    invalidateMatches();
+  async function importText(read) {
+    const request = ++importRevision;
+    const revision = textRevision;
+    const outdated = () => request !== importRevision || revision !== textRevision ||
+      $('#view-booklist').hidden || $('#text-import').hidden;
+    try {
+      const contents = await read();
+      if (typeof contents !== 'string' || outdated()) return;
+      if (!contents.trim()) throw new Error(tr('书单内容为空'));
+      await api('booklist/parse', { text: contents });
+      if (outdated()) return;
+      let action = 'replace';
+      if (text.value.trim() || choices.size || !$('#text-results').hidden) {
+        importDialog.returnValue = 'cancel';
+        importDialog.querySelector('[value="append"]').hidden = !text.value.trim();
+        importDialog.showModal();
+        await new Promise(resolve => importDialog.addEventListener('close', resolve, { once: true }));
+        action = importDialog.returnValue;
+        if (outdated() || !['append', 'replace'].includes(action)) return;
+      }
+      if (action === 'append') {
+        const data = await api('booklist/parse', { text: text.value, append: contents });
+        if (outdated()) return;
+        text.value = data.text;
+        textRevision++;
+        appended = true;
+        $('#text-ready').hidden = true;
+        $('#text-changed').textContent = tr('已追加书目。重新匹配后会保留相同版本的勾选。');
+        $('#text-changed').hidden = false;
+      } else {
+        text.value = contents;
+        invalidateMatches();
+        toast(tr('已读取书单，可预览或匹配版本。'));
+      }
+      text.focus({ preventScroll: true });
+    } catch (error) {
+      if (!outdated()) toast(serviceText(error.message), true);
+    }
   }
   $('#booklist-text').addEventListener('input', invalidateMatches);
   $('#list-filters').addEventListener('input', invalidateMatches);
@@ -37,29 +79,35 @@ export function installTextBooklist({
     const file = event.target.files[0]; if (!file) return;
     event.target.value = '';
     if (file.size > 1024 * 1024) return toast(tr('书单不能超过 1 MB'), true);
-    invalidateMatches();
-    const revision = textRevision;
-    try {
-      const contents = await file.text();
-      if (revision !== textRevision) return;
-      replaceBooklistText(contents);
-      toast(tr('已读取书单，点击预览或匹配候选版本'));
-    } catch (e) { toast(serviceText(e.message), true); }
+    await importText(() => file.text());
   };
-  $('#parse-list').onclick = () => task($('#parse-list'), async () => {
+  function beginReview() {
+    // Server-generated entry IDs change on every match. Only restore editions
+    // explicitly chosen for the same query before an append.
+    const saved = new Map(retained);
+    if (appended && current()?.id === matchingId) {
+      for (const entry of current().entries) {
+        const selected = choices.get(String(entry.id));
+        if (selected) saved.set(entry.query, new Set(selected.keys()));
+      }
+    }
     invalidateMatches();
+    retained = saved;
+  }
+  $('#parse-list').onclick = () => task($('#parse-list'), async () => {
+    beginReview();
     const revision = textRevision;
     const data = await api('booklist/parse', { text: $('#booklist-text').value });
     if (revision !== textRevision) return;
     $('#text-changed').hidden = true;
     preview = true;
-    notice('#match-message', tr`已识别 ${data.entries.length} 本（已去重）。点击「匹配候选版本」开始查找。`);
+    notice('#match-message', tr('已去重，点击「匹配版本」开始查找。'));
     $('#match-meta').textContent = tr`已导入 ${data.entries.length} 本，等待匹配`;
     $('#text-results').hidden = false;
     $('#match-results').innerHTML = data.entries.map((entry, i) => tr`<div class="match-row"><span class="row-number">${String(i + 1).padStart(2, '0')}</span><div class="row-body"><h3>${escapeHtml(entry.title || entry.isbn)}</h3><p>${escapeHtml([entry.author, entry.isbn].filter(Boolean).join(' · '))}</p></div><span class="status-pill">待匹配</span></div>`).join('');
   });
   $('#match-list').onclick = () => task($('#match-list'), async () => {
-    invalidateMatches();
+    beginReview();
     const revision = textRevision;
     const result = await api('booklist/match', { text: $('#booklist-text').value, filters: filters('#list-filters') });
     if (revision !== textRevision) return void refresh();
@@ -104,10 +152,9 @@ export function installTextBooklist({
       matchingRowSignatures.clear(); matchSignature = '';
       container.replaceChildren();
     }
-    updateMatchingSummary(job);
     notice('#match-message', job.error ? tr`${serviceText(job.error)}。可以确认已找到的版本。` : job.cancelled ? tr('已停止后续匹配，可以确认已找到的版本。') : '', !!job.error);
     const signature = JSON.stringify(job);
-    if (signature === matchSignature) return;
+    if (signature === matchSignature) return updateMatchingSummary(job);
     matchSignature = signature;
     job.entries.forEach((entry, index) => {
       const rowSignature = JSON.stringify([entry, entry.status === 'pending' && job.running]);
@@ -117,6 +164,12 @@ export function installTextBooklist({
         : entry.status === 'missing' ? tr('未匹配')
         : entry.status === 'pending' && !job.running ? tr('本轮未匹配')
         : statuses[entry.status];
+      const previousKeys = retained.get(entry.query);
+      if (previousKeys && entry.candidates.length) {
+        const restored = new Map(entry.candidates.map(book => [editionKey(book), book]).filter(([key]) => previousKeys.has(key)));
+        if (restored.size) choices.set(String(entry.id), restored);
+        retained.delete(entry.query);
+      }
       const selected = choices.get(String(entry.id));
       const options = entry.candidates.map((book, candidate) => `<label class="edition-option"><input type="checkbox" data-match-id="${escapeHtml(entry.id)}" data-match-index="${candidate}" ${selected?.has(editionKey(book)) ? 'checked' : ''}><span><strong>${escapeHtml(book.title)}</strong><small>${escapeHtml([book.author, editionMetadata(book)].filter(Boolean).join(' · '))}</small></span>${localEditionBadge(book)}</label>`).join('');
       const row = `<div class="match-row match-review-row"><div class="match-entry"><div class="row-body"><h3>${escapeHtml(entry.title || entry.isbn)}</h3><p>${escapeHtml(serviceText(entry.error) || [entry.author, entry.isbn].filter(Boolean).join(' · '))}</p></div><span class="status-pill status-${escapeHtml(entry.status)}">${escapeHtml(label)}</span></div>${options ? tr`<fieldset class="edition-options"><legend>选择 ${escapeHtml(entry.title || entry.isbn)} 的版本</legend>${options}</fieldset>` : ''}</div>`;
@@ -124,6 +177,8 @@ export function installTextBooklist({
       if (previous) previous.outerHTML = row;
       else container.insertAdjacentHTML('beforeend', row);
     });
+    if (!job.running) retained.clear();
+    updateMatchingSummary(job);
     void checkKnownEditions(job.entries.flatMap(entry => entry.candidates));
   }
   $('#match-results').onchange = event => {
@@ -133,7 +188,7 @@ export function installTextBooklist({
     const book = job.entries.find(entry => String(entry.id) === id)?.candidates[Number(event.target.dataset.matchIndex)];
     if (!book) return;
     const selected = choices.get(id) || new Map();
-    if (event.target.checked) selected.set(editionKey(book), book); else selected.delete(editionKey(book));
+    if (event.target.checked) selected.set(editionKey(book), { ...book }); else selected.delete(editionKey(book));
     if (selected.size) choices.set(id, selected); else choices.delete(id);
     updateMatchingSummary(job);
   };
@@ -142,18 +197,31 @@ export function installTextBooklist({
     const books = matchingBooks();
     if (textStale || preview || !job || job.id !== matchingId || job.running || !books.length) return;
     const revision = textRevision;
-    const { added, skipped, reused = 0 } = await api('booklist/match-download', { matchId: job.id, books: books.map(book => ({ url: book.url })) });
-    toast(tr`已加入 ${added} 本${reused ? tr` · 已复用 ${reused} 本本地书籍` : ''}${skipped > reused ? tr` · ${skipped - reused} 本已有任务或记录` : ''}`);
+    const submitted = new Map([...choices].map(([id, versions]) => [id, new Map(versions)]));
+    const result = await api('booklist/match-download', { matchId: job.id, books: books.map(book => ({ url: book.url })) });
     if (revision !== textRevision || current()?.id !== job.id) return;
-    choices.clear();
-    $('#match-results [data-match-id]').forEach(input => { input.checked = false; });
+    const failed = new Set(result.failedUrls);
+    for (const [id, versions] of submitted) {
+      const live = choices.get(id);
+      if (!live) continue;
+      for (const [key, book] of versions) {
+        if (live.get(key) === book && !failed.has(book.url)) live.delete(key);
+      }
+      if (!live.size) choices.delete(id);
+    }
+    const rows = new Map(job.entries.map(entry => [String(entry.id), entry]));
+    for (const input of $$('#match-results [data-match-id]:checked')) {
+      const { matchId, matchIndex } = input.dataset;
+      input.checked = !!choices.get(matchId)?.has(editionKey(rows.get(matchId).candidates[matchIndex]));
+    }
+    showWorkflowResult('text-ready', result);
     updateMatchingSummary(job);
     await refresh();
-    showQueue();
   });
 
   return {
-    syncControls, replaceBooklistText, renderMatching,
+    syncControls, importText, renderMatching,
+    hasDraft: () => !!(text.value.trim() || choices.size),
     updateKnown() {
       const job = current();
       if (!textStale && !preview && job && job.id === matchingId) updateMatchingSummary(job);

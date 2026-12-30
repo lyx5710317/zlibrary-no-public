@@ -14,11 +14,12 @@ import { atomicJson, browserMode, downloadConcurrency, downloadDirectoryPath, pa
 import { searchShelf } from './search-shelf.js';
 import { APP_ID, serviceProfile, startLocalServer, openBrowser } from './startup.js';
 import { browserPreference } from './browser-config.js';
-import { validateBooklistUrl } from './booklist.js';
+import { appendBooklist, validateBooklistUrl } from './booklist.js';
 import { randomUUID } from 'node:crypto';
 import { configureDownloadProxy } from './download-proxy.js';
 import { startRuntimeDiagnostics } from './runtime-diagnostics.js';
 import { QuotaRecovery, quotaRecoverySettings } from './quota-recovery.js';
+import { conversionTargets } from './conversion-routes.js';
 import { checkDirectoryWritable, checkEnvironment } from './environment-diagnostics.js';
 import { BooklistCompletions } from './booklist-completions.js';
 import { createKORecords } from './koreader.js';
@@ -357,7 +358,7 @@ export async function startLibrary({
     return queue.filePath(job);
   }
 
-  async function addBooks(books, source, options) {
+  async function addBooks(books, source, options = { includeFailures: true }) {
     siteTrust.requireVerified(settings.site);
     const existingFiles = await library.findExisting(books);
     return queue.add(books, { ...options, source, existingFiles });
@@ -504,7 +505,8 @@ export async function startLibrary({
         return failure ? json(res, failure.status, { code: failure.code }) : json(res, 200, result);
       }
       if (req.method === 'GET' && url.pathname === '/api/conversions') {
-        return json(res, 200, await conversions.snapshot({ focusJobId: url.searchParams.get('job') }));
+        const snapshot = await conversions.snapshot({ focusJobId: url.searchParams.get('job') });
+        return json(res, 200, { ...snapshot, targets: conversionTargets(snapshot) });
       }
       if (req.method === 'GET' && url.pathname === '/api/conversions/corpus-pdfs') return json(res, 200, await conversions.corpusPdfs());
       const pdfPath = /^\/api\/conversions\/pdf\/([a-f0-9-]{36})(?:\/(\d{1,4})(\.jpg)?)?$/i.exec(url.pathname);
@@ -519,20 +521,6 @@ export async function startLibrary({
         }
         const result = page ? await conversions.pdfPage(id, Number(page)) : await conversions.pdfWorkspace(id);
         return result ? json(res, 200, result) : json(res, 404, { error: '找不到该 PDF 工作区或页面。' });
-      }
-      const previewPath = /^\/api\/conversions\/previews\/([a-f0-9-]{36})(?:\/(\d{1,4})\.jpg)?$/i.exec(url.pathname);
-      if (req.method === 'GET' && previewPath) {
-        const [, id, page] = previewPath;
-        res.setHeader('Cache-Control', 'no-store');
-        if (page) {
-          const image = await conversions.previewImage(id, Number(page));
-          if (!image) return json(res, 404, { error: '找不到该页的原图。' });
-          res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': image.bytes });
-          await pipeline(createReadStream(image.file), res);
-          return;
-        }
-        const preview = await conversions.previewResult(id);
-        return preview ? json(res, 200, preview) : json(res, 404, { error: '找不到已完成的 PDF 试转。' });
       }
       if (req.method === 'GET' && url.pathname === '/api/events') {
         res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', 'Connection': 'keep-alive' });
@@ -694,6 +682,7 @@ export async function startLibrary({
             siteTrust.requireVerified(settings.site);
             return json(res, 200, await provider.inspectSession());
           case '/api/diagnostics': return json(res, 200, await checkEnvironment({
+            conversion: demo ? null : await conversions.availability(),
             settings, directory, demo, provider, siteVerified: siteTrust.inspect(settings.site).status === 'verified',
             busy: () => queue.busy || matching?.running || websiteBooklist?.running,
             failureStages: [
@@ -743,8 +732,10 @@ export async function startLibrary({
               const restoreSessionOnStart = input.restoreSessionOnStart ?? settings.restoreSessionOnStart;
               if (typeof restoreSessionOnStart !== 'boolean') throw new Error('请选择是否在启动时恢复登录会话');
               const downloadDirectory = await prepareDownloadDirectory(input.downloadDirectory ?? settings.downloadDirectory);
-              await stopStartupSessionCheck();
-              await provider.close();
+              if (site !== settings.site || browser !== settings.browser || mode !== settings.browserMode) {
+                await stopStartupSessionCheck();
+                await provider.close();
+              }
               validateSite();
               const autoUpdateSites = input.autoUpdateSites ?? settings.autoUpdateSites ?? false;
               if (typeof autoUpdateSites !== 'boolean') throw new Error('请选择是否自动更新站点名单');
@@ -774,7 +765,10 @@ export async function startLibrary({
             json(res, 200, { message: '正在安全退出，任务记录会保留。需要使用时请重新打开 ZlibraryNo。' });
             return;
           }
-          case '/api/booklist/parse': return json(res, 200, { entries: parseBooklist(input.text || '') });
+          case '/api/booklist/parse': {
+            if (typeof input.append === 'string') return json(res, 200, { text: appendBooklist(input.text, input.append) });
+            return json(res, 200, { entries: parseBooklist(input.text || '') });
+          }
           case '/api/booklist/completion/read': return json(res, 200, await completions.markRead(input.id));
           case '/api/booklist/completion/settings': return json(res, 200, await completions.setSystemEnabled(input.enabled));
           case '/api/library/known': {
@@ -966,6 +960,9 @@ export async function startLibrary({
     async markLibraryOpened(id) { await library.markOpened(id); libraryChanged(); },
     getCalibreNoHandoffDirectory: id => calibreNoHandoff.getDirectory(id),
     setCalibreNoHandoffDirectory: directory => calibreNoHandoff.setDirectory(directory),
+    startWithRecycle: conversions.startWithRecycle,
+    retryConversionSource: conversions.retrySource,
+    resolveSavedBook: conversions.resolveSavedBook,
     selectLocalConversionFile: file => conversions.selectLocalFile(file),
     selectExportDirectory: directory => conversions.selectExportDirectory(directory),
     resolveExportDirectory: id => conversions.openableExportDirectory(id),

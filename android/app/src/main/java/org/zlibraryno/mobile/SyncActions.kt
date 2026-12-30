@@ -73,8 +73,14 @@ internal fun SavedBookActions(model: LibraryModel, entry: Entry, dismiss: () -> 
         }
     }
     val padding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
+    val readable = localCopyReadable(entry)
+    if (readable == false) {
+        Text("本机文件暂时无法读取，请检查权限或重新关联。", color = palette.error)
+        if (relink != null) OutlinedButton(relink, enabled = !model.importing) { Text("重新关联文件") }
+    } else if (relink == null) Text(localCopyLabel(readable), color = palette.primary)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Button({ if (builtIn) readText() else external(false) }, Modifier.weight(1f), contentPadding = padding) {
+        Button({ if (builtIn) readText() else external(false) }, Modifier.weight(1f),
+            enabled = readable != false, contentPadding = padding) {
             Text(when {
                 entry.opened != null || point != null -> "继续阅读"
                 builtIn -> "纯文字阅读"
@@ -129,7 +135,7 @@ internal fun SavedBookActions(model: LibraryModel, entry: Entry, dismiss: () -> 
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton({ external(true) }) { Text("换阅读器") }
-            if (relink != null) TextButton(relink, enabled = !model.importing) { Text("重新关联文件") }
+            if (relink != null && readable != false) TextButton(relink, enabled = !model.importing) { Text("重新关联文件") }
             if (model.cloud.saved == null) TextButton({ dismiss(); model.settingsPage = SettingsSection.WEBDAV }) { Text("连接 WebDAV 书库") }
         }
         Muted("来源　" + entry.book.sourceLabel())
