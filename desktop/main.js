@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { startLibrary } from '../src/server.js';
 import { epubPdfRenderer } from './epub-pdf.js';
 import { createUpdater } from './updates.js';
+import { acknowledgeMacUpdate, installMacUpdate, macRestartArgs, macUpdateStart } from './mac-update.js';
 import { fetchDesktopModel } from './model-download.js';
 import { jupiterAsset } from '../src/jupiter-model.js';
 import { calibreNoHandoffPreferences } from '../src/calibreno-handoff.js';
@@ -23,6 +24,7 @@ const windowIconPath = process.platform === 'win32' ? appIconPath : path.join(de
 const displayName = 'ZlibraryNo';
 const installedWindowsAppId = 'com.squirrel.zlibrary_local_library.Z-Library';
 const windows = process.platform === 'win32';
+const macUpdate = macUpdateStart();
 const demo = process.argv.includes('--demo');
 const maxBooklistBytes = 1024 * 1024;
 const selectionChannel = 'desktop-library:choose-directory';
@@ -38,7 +40,7 @@ let service;
 let startingService;
 let quitting = false;
 let allowQuit = false;
-let updater, pendingReader;
+let updater, pendingReader, preparingUpdate;
 let confirmingClose = false;
 let importing = false;
 
@@ -219,6 +221,10 @@ function startService() {
 
 async function quit(reason, serviceAlreadyClosed = false) {
   if (quitting || importing) return;
+  if (preparingUpdate) {
+    await preparingUpdate.catch(() => {});
+    if (quitting || importing) return;
+  }
   quitting = true;
   try {
     await startingService?.catch(() => {});
@@ -276,7 +282,7 @@ function hideForBackground() {
 }
 
 async function requestWindowClose(reason = 'desktop-window-close') {
-  if (importing || quitting || confirmingClose) return;
+  if (importing || quitting || confirmingClose || preparingUpdate) return;
   if (!mainWindow || mainWindow.isDestroyed() ||
       (!pendingReader?.() && !service?.isWorking() && updater?.state().task !== 'download')) {
     await quit(reason);
@@ -355,36 +361,60 @@ function trustedRenderer(event) {
 async function confirmUpdate(item) {
   const { response } = await dialog.showMessageBox(mainWindow, {
     type: 'question', message: tr('安装 ZlibraryNo ') + item.version + '？',
-    detail: windows ? tr('校验成功后，应用将退出并打开安装程序。') : tr('打开磁盘映像后，退出应用并将新版拖入“应用程序”。'),
-    buttons: [windows ? tr('退出并安装') : tr('打开安装包'), tr('稍后')], defaultId: 1, cancelId: 1,
+    detail: tr('校验成功后，应用将退出并打开安装程序。'),
+    buttons: [tr('退出并安装'), tr('稍后')], defaultId: 1, cancelId: 1,
   });
   return response === 0 && !quitting;
 }
 
-async function launchUpdate(file) {
-  if (quitting || importing || pendingReader?.() || service?.isWorking()) return service?.opds?.isRunning()
+function updateBlocked() {
+  if (!service || quitting || confirmingClose || importing || pendingReader?.() || service.isWorking()) return service?.opds?.isRunning()
     ? tr('请先关闭 OPDS 共享，再安装更新') : tr('请等待当前任务结束，再安装更新');
-  if (windows && !windowsInstallRoot()) {
+}
+
+async function launchUpdate(file, item) {
+  const blocked = updateBlocked();
+  if (blocked) return blocked;
+  if (!windows) {
+    if (!app.isPackaged) return tr('请先将应用安装在可写入的本地目录');
+    preparingUpdate = installMacUpdate({
+      file, item, current: app.getVersion(), appPath: path.resolve(process.execPath, '../../..'),
+      helper: path.join(process.resourcesPath, 'zlibrary-update'), args: macRestartArgs(app),
+      blocked: updateBlocked,
+      shutdown() {
+        quitting = true;
+        return service.close('desktop-update');
+      },
+      failed() {
+        dialog.showErrorBox(tr('安装未启动'), tr('无法安全退出，已取消更新'));
+        app.relaunch({ args: macRestartArgs(app) });
+      },
+      finish() {
+        tray?.destroy();
+        allowQuit = true;
+        app.quit();
+      },
+    });
+    try { return await preparingUpdate; }
+    finally { preparingUpdate = undefined; }
+  }
+  if (!windowsInstallRoot()) {
     shell.showItemInFolder(file);
     return tr('当前为免安装版本，请退出应用后手动安装');
   }
-  if (windows) {
-    quitting = true;
-    try {
-      await service.close('desktop-update');
-      if (await shell.openPath(file)) throw Error(tr('未能启动安装器'));
-    } catch {
-      shell.showItemInFolder(file);
-      dialog.showErrorBox(tr('安装未启动'), tr('请在退出后手动打开已下载的安装包。'));
-    } finally {
-      tray?.destroy();
-      allowQuit = true;
-      app.quit();
-    }
-    return '';
+  quitting = true;
+  try {
+    await service.close('desktop-update');
+    if (await shell.openPath(file)) throw Error(tr('未能启动安装器'));
+  } catch {
+    shell.showItemInFolder(file);
+    dialog.showErrorBox(tr('安装未启动'), tr('请在退出后手动打开已下载的安装包。'));
+  } finally {
+    tray?.destroy();
+    allowQuit = true;
+    app.quit();
   }
-  if (await shell.openPath(file)) throw Error(tr('未能打开安装包'));
-  return tr('请退出应用并将新版拖入“应用程序”');
+  return '';
 }
 
 function registerUpdates() {
@@ -395,7 +425,8 @@ function registerUpdates() {
   const start = createUpdater({
     directory: path.join(app.getPath('userData'), 'app-updates'),
     current: app.getVersion(), platform: process.platform + '-' + process.arch,
-    request: fetchDesktopModel, confirm: confirmUpdate, install: launchUpdate,
+    request: fetchDesktopModel, confirm: windows ? confirmUpdate : undefined, install: launchUpdate,
+    deferCleanup: macUpdate?.mode === 'launch',
     notify(state) {
       if (!quitting && mainWindow && !mainWindow.isDestroyed() && isAppPage(parseUrl(mainWindow.webContents.getURL())))
         mainWindow.webContents.send('desktop-library:update-state', state);
@@ -412,12 +443,15 @@ function registerUpdates() {
   ipcMain.handle('desktop-library:update', async (event, action) => {
     const client = await start;
     if (!client || !trustedRenderer(event) || quitting) return null;
-    return client.run(action);
+    const state = await client.run(action);
+    // app.quit() is asynchronous. Keep the restart action locked until the
+    // old window closes, even if the IPC reply beats the close event.
+    return quitting ? null : state;
   });
+  return start;
 }
 
 function installDirectoryActions() {
-  registerUpdates();
   ipcMain.handle('desktop-library:opds', async (event, action, options) => {
     if (!trustedRenderer(event) || !service?.opds || quitting || importing) return null;
     const current = service;
@@ -713,7 +747,7 @@ async function openDownloads() {
 }
 
 async function importLegacyData() {
-  if (!mainWindow || importing || quitting || demo || !service || pendingReader?.()) return;
+  if (!mainWindow || importing || quitting || preparingUpdate || demo || !service || pendingReader?.()) return;
   importing = true;
   let result;
   try {
@@ -921,6 +955,7 @@ async function openWindow(appId) {
       recovering = false;
     }
   });
+  if (macUpdate?.mode === 'launch') await acknowledgeMacUpdate(window, macUpdate.version);
   restoreWindow();
 }
 
@@ -938,17 +973,27 @@ else if (!squirrelStartup) {
     void requestWindowClose('desktop-quit');
   });
   app.whenReady().then(async () => {
+    if (macUpdate?.mode === 'launch' && app.getVersion() !== macUpdate.version) {
+      app.exit(1);
+      return;
+    }
     if (windows) nativeTheme.on('updated', () => {
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setTitleBarOverlay(windowButtonOverlay());
     });
     if (!app.isPackaged) app.dock?.setIcon(appIconPath);
     app.setAboutPanelOptions({ applicationName: displayName, applicationVersion: app.getVersion(), iconPath: appIconPath });
+    const updates = registerUpdates();
     installDirectoryActions();
     await startService();
-    if (!quitting) await openWindow(appId);
+    if (quitting) return;
+    await openWindow(appId);
+    if (macUpdate?.mode === 'launch') await (await updates)?.cleanup().catch(() => {});
+    if (macUpdate?.mode === 'rollback') {
+      void dialog.showMessageBox(mainWindow, { type: 'warning', message: tr('更新失败，已重新打开原版本') });
+    }
   }).catch(error => {
     if (quitting) return;
-    dialog.showErrorBox(tr`无法启动 ${displayName}`, serviceText(error.message));
+    if (macUpdate?.mode !== 'launch') dialog.showErrorBox(tr`无法启动 ${displayName}`, serviceText(error.message));
     void quit('desktop-start-failed');
   });
 }

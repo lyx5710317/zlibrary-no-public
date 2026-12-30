@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { copyFile, mkdir, mkdtemp, open, readFile, readdir, readlink, rm, stat, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, mkdtemp, open, readFile, readdir, readlink, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -238,6 +238,11 @@ async function checkMac(options, expected) {
     const slices = (await nativeOutput('lipo', ['-archs', executable])).split(/\s+/);
     const expectedSlice = arch === 'x64' ? 'x86_64' : arch;
     if (slices.length !== 1 || slices[0] !== expectedSlice) throw new Error(`macOS app does not match architecture ${arch}`);
+    const helper = path.join(installed, 'Contents', 'Resources', 'zlibrary-update');
+    const helperInfo = await lstat(helper);
+    if (!helperInfo.isFile() || !(helperInfo.mode & 0o111)) throw Error('Missing macOS update executable');
+    await nativeOutput('lipo', ['-verify_arch', expectedSlice, helper]);
+    await nativeOutput('codesign', ['--verify', '--strict', helper]);
     const relativeArchive = path.join('Contents', 'Resources', 'app.asar');
     const archive = path.join(installed, relativeArchive);
     await checkBundle(archive, expected, 'darwin');

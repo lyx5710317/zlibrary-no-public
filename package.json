@@ -38,7 +38,7 @@
     "desktop:package": "electron-forge package",
     "desktop:make": "electron-forge make",
     "test:desktop": "node scripts/check-desktop.mjs",
-    "test:updates": "node --test test/app-update.test.js && node scripts/check-app-updates.mjs",
+    "test:updates": "node --test test/app-update.test.js test/mac-update-stage.test.js test/mac-update-handoff.test.js test/mac-update-native.test.js && node scripts/check-app-updates.mjs",
     "test:opds": "node --test test/opds.test.js && node scripts/check-opds.mjs",
     "test": "node scripts/test-unit.mjs",
     "test:ui": "node scripts/check-ui.mjs",

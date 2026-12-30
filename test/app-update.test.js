@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { link, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { compareVersions, readFeed, selectUpdate } from '../src/update-feed.js';
 import { createUpdater, downloadUpdate } from '../desktop/updates.js';
@@ -12,8 +12,8 @@ const parse = text => readFeed(text, publicKey.export({ type:'spki', format:'der
 const payloadBytes = Buffer.from('sample update');
 const item = { version:'1.1.22', date:'2026-12-28', tag:'v1.1.22', notes:'更新',
   size:payloadBytes.length, sha256:createHash('sha256').update(payloadBytes).digest('hex') };
-function signed(sequence, target = item) {
-  const payload = JSON.stringify({ format:1, sequence, targets:{'win32-x64': target} });
+function signed(sequence, target = item, platform = 'win32-x64') {
+  const payload = JSON.stringify({ format:1, sequence, targets:{[platform]: target} });
   return JSON.stringify({ payload, signature:sign(null, Buffer.from(payload), privateKey).toString('base64') });
 }
 async function cache(t) {
@@ -21,6 +21,141 @@ async function cache(t) {
   t.after(() => rm(directory, {recursive:true,force:true}));
   return directory;
 }
+
+async function macUpdate(t, options = {}) {
+  const directory = await cache(t);
+  const platform = 'darwin-arm64';
+  const file = path.join(directory, item.sha256 + '.dmg');
+  const config = { directory, platform, current:'1.1.21', parse, notify() {},
+    request: async url => new Response(url.hostname === 'raw.githubusercontent.com' ? signed(1, item, platform) : payloadBytes),
+    ...options };
+  const client = await createUpdater(config);
+  await client.run('check');
+  assert.equal((await client.run('download')).ready, true);
+  return { config, client, file };
+}
+
+test('Mac update can be deferred, prepared offline once, and cleaned only after healthy startup', async t => {
+  let started, finish;
+  const preparing = new Promise(resolve => { started = resolve; });
+  const prepared = new Promise(resolve => { finish = resolve; });
+  const { config, client, file } = await macUpdate(t);
+  const deferred = await client.run('ignore');
+  assert.equal(deferred.dot, false);
+  assert.equal(deferred.ready, true);
+  assert.match(deferred.message, /稍后/);
+  let attempts = 0, network = 0;
+  const restart = await createUpdater({ ...config, request: async () => { network++; throw Error('offline'); },
+    install: async (file, offer) => {
+      attempts++;
+      started({ file, offer });
+      await prepared;
+      return '';
+    } });
+  assert.equal(restart.state().dot, false);
+  assert.equal(restart.state().ready, true);
+  const installing = restart.run('install');
+  const expected = selectUpdate(parse(signed(1, item, config.platform)), config.platform, config.current);
+  assert.deepEqual(await preparing, { file, offer:expected });
+  for (const action of ['check', 'download', 'install', 'cancel']) {
+    assert.equal((await restart.run(action)).task, 'install');
+  }
+  finish();
+  assert.equal((await installing).message, '');
+  assert.equal(attempts, 1);
+  assert.equal(network, 0);
+  const pending = await createUpdater({ ...config, current:item.version, deferCleanup:true });
+  assert.equal(pending.state().item, null);
+  assert.deepEqual(await readFile(file), payloadBytes);
+  const rollback = await createUpdater(config);
+  assert.equal(rollback.state().ready, true);
+  await pending.cleanup();
+  await assert.rejects(readFile(file), { code:'ENOENT' });
+});
+
+test('Mac rejects invalid saved signatures and corrupt or replaced installers, then permits redownload', async t => {
+  let attempts = 0;
+  const { config, client, file } = await macUpdate(t, { install: async () => { attempts++; } });
+  const statePath = path.join(config.directory, 'state.json');
+  const stored = await readFile(statePath, 'utf8');
+  await writeFile(statePath, stored.replaceAll('1.1.22', '1.1.23'));
+  const forged = await createUpdater(config);
+  assert.equal((await forged.run('install')).item, undefined);
+  assert.equal(attempts, 0);
+  await writeFile(statePath, stored);
+  await writeFile(file, Buffer.alloc(item.size));
+  const corrupted = await createUpdater(config);
+  assert.equal(corrupted.state().ready, false);
+  assert.equal((await corrupted.run('download')).ready, true);
+  const other = path.join(config.directory, 'unrelated');
+  await writeFile(other, payloadBytes);
+  for (const replace of [null, link, ...(process.platform === 'win32' ? [] : [symlink])]) {
+    await rm(file);
+    if (replace) await replace(other, file);
+    const refused = await client.run('install');
+    assert.equal(refused.ready, false);
+    assert.equal(refused.bytes, 0);
+    assert.match(refused.message, /校验失败/);
+    assert.equal((await client.run('download')).ready, true);
+    assert.deepEqual(await readFile(other), payloadBytes);
+  }
+  assert.equal(attempts, 0);
+  await client.run('install');
+  assert.equal(attempts, 1);
+});
+
+test('Mac preparation failures retain a verified DMG except on integrity failure', async t => {
+  let error = Object.assign(Error('安装目录不可写'), { code:'MAC_UPDATE' });
+  const { client, file } = await macUpdate(t, { install: async () => { throw error; } });
+  const blocked = await client.run('install');
+  assert.equal(blocked.message, error.message);
+  assert.equal(blocked.ready, true);
+  error = Error('space');
+  const full = await client.run('install');
+  assert.match(full.message, /空间不足/);
+  assert.equal(full.ready, true);
+  error = Error('digest');
+  const damaged = await client.run('install');
+  assert.match(damaged.message, /校验失败/);
+  assert.equal(damaged.ready, false);
+  await assert.rejects(readFile(file), { code:'ENOENT' });
+});
+
+test('Mac stale cleanup preserves an in-flight download and never writes through linked partial files', async t => {
+  const directory = await cache(t);
+  const file = path.join(directory, item.sha256 + '.dmg');
+  const other = path.join(directory, 'unrelated');
+  const stale = path.join(directory, '0'.repeat(64) + '.dmg');
+  await writeFile(other, 'unrelated');
+  await writeFile(stale, 'stale');
+  await link(other, file + '.part');
+  let finish, started;
+  const beginning = new Promise(resolve => { started = resolve; });
+  const platform = 'darwin-arm64';
+  const client = await createUpdater({ directory, platform, current:'1.1.21', parse, deferCleanup:true,
+    notify: state => { if (state.bytes === 3) started(); },
+    request: async url => {
+      if (url.hostname === 'raw.githubusercontent.com') return new Response(signed(1, item, platform));
+      return new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(payloadBytes.subarray(0, 3));
+          finish = () => { controller.enqueue(payloadBytes.subarray(3)); controller.close(); };
+        },
+      }));
+    } });
+  const found = await client.run('check');
+  assert.equal(found.item?.version, item.version);
+  assert.equal(found.bytes, 0);
+  const transfer = client.run('download');
+  await beginning;
+  await client.cleanup();
+  await assert.rejects(readFile(stale), { code:'ENOENT' });
+  finish();
+  assert.equal((await transfer).ready, true);
+  assert.deepEqual(await readFile(file), payloadBytes);
+  assert.equal(await readFile(other, 'utf8'), 'unrelated');
+});
+
 test('signed app releases compare numeric platform versions and reject foreign keys, edits and unsafe links', async () => {
   const feed = readFeed(await readFile(new URL('../updates.json', import.meta.url),'utf8'));
   assert.ok(feed.targets.android.code > 0);
@@ -99,6 +234,13 @@ test('update resumes only exact byte ranges, restarts on 200, refuses tampering 
   })), /length/);
   await assert.rejects(readFile(file+'.part'), { code:'ENOENT' });
   await assert.rejects(run(async () => Response.redirect('https://example.org/a')),/host/);
+  const other = path.join(path.dirname(file), 'unrelated');
+  await writeFile(other, 'keep me');
+  await assert.rejects(run(async () => {
+    await link(other, file + '.part');
+    return new Response(payloadBytes);
+  }), /Invalid cache/);
+  assert.equal(await readFile(other, 'utf8'), 'keep me');
   await assert.rejects(readFile(file));
 });
 

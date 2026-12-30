@@ -1,6 +1,21 @@
 import { english as sharedEnglish } from './english.js';
 
 const english = { ...sharedEnglish, ...{
+  "重启并更新": "Restart and update",
+  "稍后更新": "Update later",
+  "已下载。点「重启并更新」后，应用会自动安装新版并重新打开。": "Download complete. Choose “Restart and update” to install the new version and reopen the app.",
+  "正在核对安装包并准备重启应用…": "Verifying the update and preparing to restart the app…",
+  "更新已保留，可稍后重启应用并更新。": "Update saved. You can restart and update the app later.",
+  "当前安装位置无法更新，请将应用放到可写的“应用程序”文件夹后重试。": "Cannot update the app here. Move it to a writable Applications folder and try again.",
+  "当前应用验证失败，请从发布页重新安装。": "Could not verify the current app. Reinstall it from the releases page.",
+  "新版应用与当前安装不匹配或签名无效，请检查发布页。": "The update does not match the installed app or its signature is invalid. Check the releases page.",
+  "无法读取更新镜像，请重试或查看发布页。": "Cannot read the update disk image. Retry or check the releases page.",
+  "无法卸载更新镜像，请关闭占用该镜像的程序后重试。": "Cannot eject the update disk image. Close any apps using it and try again.",
+  "无法复制新版应用，请检查磁盘空间和文件夹权限。": "Cannot copy the new app. Check disk space and folder permissions.",
+  "未能启动更新程序，请重试": "Cannot start the updater. Try again.",
+  "更新失败，已重新打开原版本": "Update failed. The previous version has reopened.",
+  "请先将应用安装在可写入的本地目录": "Install the app in a writable local folder first.",
+  "无法安全退出，已取消更新": "Cannot quit safely. The update was canceled.",
   "查看站点提示": "View site notice",
   "搜索本地书库": "Search my library",
   "原提示页已关闭或发生变化。未重新提交搜索。": "The original notice was closed or changed. The search was not sent again.",

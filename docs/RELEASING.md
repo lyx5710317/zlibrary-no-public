@@ -130,6 +130,8 @@ Apple Silicon 构建默认选用 `macos-15`。如果 GitHub 因机器不足取�
 
 macOS 验证构建对整个 `.app` 使用临时签名。验收从 DMG 复制应用后执行 `codesign --verify --deep --strict`，验证用 DMG 可以保持未签名。
 
+Mac 打包时通过 Xcode 命令行工具编译更新程序，随应用一起签名。用户端无需安装编译工具。运行 `npm run test:updates` 会在 Mac 上额外测试原位交换和启动失败回滚。发布前还应使用隔离资料目录与两个独立测试包演练升级，确认新版显示版本号后才清理备份，启动失败则重新打开旧版并保留安装包。
+
 「Windows install acceptance」在独立的 GitHub 托管主机上分别验收全新安装与覆盖升级。升级默认使用 1.1.0 源码基线，并核对旧数据、离线转换和卸载。传入桌面构建运行编号时，两项验收使用构建产物中的同一个 Windows 安装器。 [Windows 安装验收工作流](../.github/workflows/windows-install.yml)
 
 完成双平台构建及对应的 Windows 安装验收后，维护者可在「Stage desktop validation release」填入两项运行的编号。工作流核对两平台的版本、提交和 SHA-256，输出原安装包、校验文件和发布说明。维护者可先建立指向 `SOURCE-COMMIT.txt` 所列提交的发布草稿，再通过可选草稿标签上传经核对的附件。公开前核对草稿中三个附件的摘要。 [验证版准备工作流](../.github/workflows/desktop-release.yml)

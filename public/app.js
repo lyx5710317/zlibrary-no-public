@@ -2672,7 +2672,10 @@ async function readState() {
     renderSidebarStatus();
     renderQueue(data.queue); textBooklist.renderMatching(data.matching); renderWebsiteBooklist(data.websiteBooklist);
     void checkAccount();
+    // A Mac update waits until the initial state has rendered successfully.
+    if (desktop && data.version) document.documentElement.dataset.readyVersion = data.version;
   } catch (e) {
+    delete document.documentElement.dataset.readyVersion;
     if (serviceConnected !== false) {
       serviceConnected = false;
       invalidateSessionStatus();

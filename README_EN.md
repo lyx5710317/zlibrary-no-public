@@ -19,7 +19,7 @@ ZlibraryNo is an open-source ebook manager for Windows, macOS and Android. Bring
 | Platform | Download | Installation |
 | --- | --- | --- |
 | Windows x64 | [1.1.28 EXE](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.28/ZlibraryNo-1.1.28-windows-x64-setup.exe) | Close the app and any MCP clients. Keep your 1.1.27 folder when upgrading. For a fresh install, choose an empty, writable folder. The installer is unsigned. |
-| macOS on Apple Silicon | [1.1.28 DMG](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.28/ZlibraryNo-1.1.28-macos-arm64.dmg) | Drag the app into Applications. The app is ad hoc signed and has not been notarized by Apple. |
+| macOS on Apple Silicon | [1.1.28 DMG](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.28/ZlibraryNo-1.1.28-macos-arm64.dmg) | Drag the app into Applications for the first install. The app is ad hoc signed and has not been notarized by Apple. |
 | Android 10+ and compatible BOOX readers | [0.4.8 APK](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.28/ZlibraryNo-0.4.8-android-validation.apk) | If Android reports a signature mismatch, keep your existing installation and data. |
 
 Check the downloaded file against [SHA256SUMS.txt](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.28/SHA256SUMS.txt). Back up important books and reading records before upgrading.
@@ -66,6 +66,8 @@ Starting with desktop 1.1.28, Windows x64 and Apple Silicon Macs can convert bet
 Single-book PDF conversion extracts embedded text by default. Turn on **Text recognition (OCR)** for scans. Choose automatic detection or all pages, then select the processing method, layout and language. Check individual pages and rerun them in **Task history**. Modern MOBI files may not work on older Kindles. Encrypted books are unsupported. The optional local AI runtime remains Windows-only. [Conversion and export guide in Chinese](docs/CONVERSION_AI_MCP_DEVELOPMENT.md)
 
 ## Read on another device
+
+On Mac, open **Settings → Diagnostics → Check for updates**. Once a download finishes, choose **Restart and update** to upgrade in place or **Update later** to keep the package for another time. Older releases that show **Open installer** require one manual installation before this feature becomes available.
 
 On Android, the four bottom tabs are **搜索** (Search), **下载** (Downloads), **书库** (Library) and **设置** (Settings). In **书库 → 本机 → ＋ 导入**, choose **本地文件** for local files or **KOReader 目录** for books and reading records. Open **设置 → 关于 ZlibraryNo → 检查更新** to check for updates.
 

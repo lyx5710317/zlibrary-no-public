@@ -141,6 +141,18 @@ module.exports = {
     async prePackage(configuration, target) {
       if (platform && target !== platform) throw new Error('The signed target must match the build host.');
       configuration.packagerConfig.ignore = file => ignorePackagedFile(file, target);
+      if (target === 'darwin') {
+        // Compile in the staging bundle before signing. Upgrading an installed
+        // copy needs no developer tools, shell script or privileged service.
+        const hooks = configuration.packagerConfig.afterCopyExtraResources ??= [];
+        hooks.push(async ({ buildPath }) => {
+          const helper = path.join(buildPath, 'Z-Library.app', 'Contents', 'Resources', 'zlibrary-update');
+          await promisify(execFile)('/usr/bin/xcrun', [
+            'clang', '-arch', 'arm64', '-mmacosx-version-min=12.0', '-Os', '-Wall', '-Wextra', '-Werror',
+            path.resolve(__dirname, '..', 'scripts', 'mac-update.c'), '-o', helper,
+          ], { timeout: 120_000 });
+        });
+      }
       if (process.platform === 'darwin' && target === 'darwin' && !osxSign) {
         // Seal the validation bundle. Ad hoc signatures have no Developer ID team for hardened library validation.
         configuration.packagerConfig.osxSign = {
