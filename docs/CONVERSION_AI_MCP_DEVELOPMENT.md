@@ -64,7 +64,7 @@ Windows 桌面界面 ─┐
 | MOBI | EPUB、TXT、PDF、FB2、AZW3 | 旧版和混合 MOBI 样书回读，拒绝损坏或加密内容 |
 | AZW3 | EPUB、TXT、PDF、FB2、MOBI | KF8 正文、封面和目录 |
 
-涉及 EPUB 的 10 个方向直接转换，另外 20 个方向在本任务目录使用临时 `bridge.epub`。最终成品校验成功后才入库，失败或恢复时清理该任务的暂存文件。[离线验收脚本](../scripts/check-conversion-matrix.mjs) 用自制样本验证每个方向、正文回读、单次入库、另存防覆盖和重启后任务恢复。
+涉及 EPUB 的 10 个方向直接转换，另外 20 个方向在本任务目录使用临时 `bridge.epub`。成品按保存选项入库或写入指定目录，失败或恢复时清理该任务的暂存文件。[离线验收脚本](../scripts/check-conversion-matrix.mjs) 用自制样本验证每个方向、正文回读、单次入库、另存防覆盖和重启后任务恢复。
 
 FB2 当前入口接收普通 `.fb2`，压缩分发包属于后续输入范围。 [FB2 转换实现](../src/convert-fb2.js)
 
@@ -161,11 +161,16 @@ Windows x64 版在「AI 配置 → 本地语义模型」显示 `qwen35-08b-zlibr
 | `get_app_capabilities` | 无 | 权限、可发现工具、转换格式与本机处理方式 |
 | `search_library` | 书名或作者、格式、分页 | 书库 ID、版本、格式和文件可用状态 |
 | `get_library_book` | 书库 ID，可选的派生版本页码 | 书籍详情、原书和直接来源，以及同源派生版本。内容采用书库和任务 ID 定位 |
-
 | `submit_conversion` | 书库 ID 与目标格式，可选请求标识、排版与 OCR 选项 | 全书转换任务 ID 和初始状态，成品保留原书关联 |
 | `list_conversion_jobs` | 书名、状态或书库 ID，可分页 | 从书库发起的转换任务和结果引用 |
 | `get_conversion_job` | 任务 ID | 当前阶段、进度、警告与结果编号 |
 | `cancel_conversion` | 任务 ID | 取消请求的处理结果和当前状态 |
+| `get_pdf_workspace` | 书库 PDF 任务 ID | 总页数、已保存页及复核状态 |
+| `get_pdf_page_text` | 任务 ID、物理页码，可选起始行 | 授权范围内的页面文字、行号和修订标识 |
+| `rerun_pdf_pages` | 任务 ID、页码，按需指定识别选项 | 离线重跑任务 ID，单批最多 20 页 |
+| `apply_pdf_page_joins` | 任务 ID、页码、修订标识和合并位置 | 校验修订标识后更新页内分段 |
+| `rebuild_pdf_epub` | 任务 ID，可选请求标识 | 基于逐页结果生成独立 EPUB 的任务 ID |
+| `enhance_pdf_pages_with_api` | 任务 ID、页码、用户确认的 API 配置版本 | 指定页的文字整理任务，需要独立授权 |
 | `list_download_jobs` | 可选书名、作者、状态和页码 | 下载任务摘要及队列暂停状态 |
 | `get_download_job` | 下载任务 ID | 下载进度、结果和已完成文件关联的书库 ID |
 | `list_calibreno_handoffs` | 可选书库 ID 或下载任务 ID、页码 | 发送记录及已收到的入库回执 |
@@ -197,8 +202,6 @@ Windows x64 版在「AI 配置 → 本地语义模型」显示 `qwen35-08b-zlibr
 从源码的 `skills` 或 Windows 桌面包的 `resources/skills` 取出 `zlibraryno-offline-conversion` 目录，放到客户端的 Skills 目录。Codex 可以使用当前项目的 `.agents/skills/`，Kimi Code 可用 `--skills-dir` 指向包含该目录的文件夹。保持 ZlibraryNo 运行，在桌面启用 MCP 并配置客户端。提交需要转换权限，读取 PDF 页文字需要单独授权。 [Skill 文件](../skills/zlibraryno-offline-conversion/SKILL.md)
 
 例如请 Agent「用 ZlibraryNo 的离线转换 Skill 查找书库里的《海上日記》PDF，核对版本后转为 EPUB，告诉我结果编号」。
-
-
 
 
 
