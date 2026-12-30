@@ -61,7 +61,7 @@ jobs:
           cat > release/RELEASE-NOTES.md <<EOF
           Windows x64 和 macOS Apple Silicon 桌面验证版。安装包未签名，下载后可对照 SHA-256 文件校验。
 
-          Windows 安装版使用固定的 MCP 启动路径。从 1.1.13 之前的版本升级后，请在「AI 配置 → MCP 连接」重新复制一次配置，后续在同一目录升级可继续沿用。内置离线 OCR 和小模型运行时以 Windows x64 为准，模型权重可在应用内按需下载。
+          Windows 安装版使用固定的 MCP 启动路径。从 1.1.13 之前的版本升级后，请在「AI 配置 → MCP 连接」重新复制一次配置，后续在同一目录升级可继续沿用。Windows x64 和 Apple Silicon Mac 均内置离线 OCR 和电子书转换组件。可选本地 AI 模型运行时仅随 Windows x64 版提供，权重按需下载。
 
           - [双平台构建与冒烟验收](https://github.com/$GH_REPO/actions/runs/$DESKTOP_RUN_ID)
           - [Windows 全新安装、覆盖升级和离线回归](https://github.com/$GH_REPO/actions/runs/$INSTALL_RUN_ID)

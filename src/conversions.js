@@ -1547,6 +1547,7 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
 
         if (!exporting && !preview && job.format !== 'EPUB') {
           signal.throwIfAborted();
+          const encodeStart = performance.now();
           if (bridge) active.progress = { stage: 'encode', target: job.format };
           const final = { ...options, input: bridge || source.file, output: files.staged };
           if (job.format === 'PDF') await epubPdfRenderer(final);
@@ -1555,6 +1556,7 @@ export function createConversions({ dataDir, demo, library, onLibraryChange = ()
             azw3Warnings = result.hasWarnings;
           } else if (job.format === 'FB2') await convertEpubToFb2(final);
           else await convert(final);
+          if (pdfTimings) pdfTimings.packageMs += Math.round(performance.now() - encodeStart);
           if (bridge) await unlink(bridge);
         }
       } catch (error) {

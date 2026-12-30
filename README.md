@@ -2,7 +2,7 @@
 
 **简体中文** · [English](README_EN.md)
 
-ZlibraryNo 是开源电子书管理工具，提供 Windows、macOS 和 Android 验证版。可以批量导入本地书籍、整理书库、通过 WebDAV 同步到手机或 BOOX，也可以搜索第三方站点、导入书单并管理下载队列。Windows x64 版内置离线 PDF OCR、电子书格式转换和 Markdown、JSONL 导出工具。桌面版支持通过本机 MCP 按权限让 Agent 查询书库或处理转换任务。
+ZlibraryNo 是开源电子书管理工具，提供 Windows、macOS 和 Android 验证版。可以批量导入本地书籍、整理书库、通过 WebDAV 同步到手机或 BOOX，也可以搜索第三方站点、导入书单并管理下载队列。从桌面 1.1.28 起，Windows x64 和 Apple Silicon Mac 均内置离线 PDF OCR，支持六种电子书格式互转和 Markdown、JSONL 导出。桌面版支持通过本机 MCP 按权限让 Agent 查询书库或处理转换任务。
 
 > **项目来源与致谢**
 >
@@ -68,7 +68,7 @@ ZlibraryNo 是开源电子书管理工具，提供 Windows、macOS 和 Android �
 从[本次发布页](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.27)下载对应文件和同页的 `SHA256SUMS.txt`。Windows 用 `Get-FileHash 文件名 -Algorithm SHA256`，macOS 用 `shasum -a 256 文件名`。与清单中同名文件的摘要一致后再安装。
 
 - **Windows x64**　先退出应用和相关 MCP 客户端，再运行未签名的 EXE。从 1.1.26 升级可沿用原目录。首次安装请选择本机可写的空文件夹。从 1.1.25 或更早的旧安装器迁移时，保留原程序目录，另选新目录。确认书库与设置正常后再卸载旧的 **Z-Library**，保留 **ZlibraryNo**。使用 MCP 时请核对客户端启动命令。[安装位置和升级说明](docs/RELEASING.md)
-- **macOS Apple Silicon**　打开 `.dmg`，将应用拖到「应用程序」。应用使用临时签名，未公证。下载、书库、WebDAV 和 MCP 可用。随包 OCR、部分 Kindle 格式转换和本地语义模型以 Windows x64 版为准。
+- **macOS Apple Silicon**　打开 `.dmg`，将应用拖到「应用程序」。应用使用临时签名，未公证。下载、书库、WebDAV 和 MCP 可用。使用 1.1.28 或更新版本可直接离线识别 PDF 和转换 Kindle 格式。可选本地 AI 模型运行时仅随 Windows x64 提供。
 - **Android 10 及以上**　在手机或兼容的 BOOX 上打开版本代码 27 的验证包。若签名不一致，请保留原应用和数据。
 
 **以后如何更新**　桌面打开「设置 → 诊断 → 关于 ZlibraryNo → 检查更新」。Android 0.4.6 及以上版本打开「设置 → 关于 ZlibraryNo → 检查更新」，0.4.5 打开「设置 → 版本更新」。应用先核验更新清单签名，下载后校验安装包，再由你确认安装。可关闭自动检查，随时手动检查。[各平台操作说明](docs/APP_UPDATES.md)
@@ -243,14 +243,18 @@ MCP 通过本机 `stdio` 把 Agent 接到桌面应用。ZlibraryNo 和客户端�
 
 ### 离线转换与导出
 
-从左侧「转换」进入「格式转换」或「文档导出」，选择书库中的书或本地文件。也可在「我的书库」中对单本书选择「转换…」或「导出…」。提交后进入「任务记录」，可查看进度和 PDF 逐页结果。也可从书库的「转换任务」直接查看。切换页面时会保留尚未提交的单本设置。任务提交成功后，再次使用本地文件或导出目录时需要重新选择。多本书合并生成 JSONL 请用「语料导出」。Windows x64 桌面包可断网执行以下功能。 [格式细节与验收](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#普通电子书转换)
+**桌面 1.1.28** 的 Windows x64 和 Apple Silicon Mac 版支持 EPUB、PDF、TXT、MOBI、AZW3、FB2 两两转换。打开「转换」，拖入文件、从书库选择或打开本地文件，点选目标格式后开始转换。原件保留，书库只增加最终版本。最近任务可直接打开文件、查看位置或另存副本。[使用说明与限制](docs/RELEASE_1.1.28.md)
 
-| 输入 | 可以得到的结果 |
+- **扫描 PDF**　可先试转首页，也可在「高级设置」输入页码。对照原页和识别文字后再转全书，沿用试转前选定的目标格式。「任务记录」里可查看逐页结果并重跑。
+- **多本转换**　在「我的书库」里多选书籍后点「转换」，每批最多 20 本。所选文件支持的目标格式会自动列出。
+- **文档和语料**　在「转换 → 导出」选择「文档导出」或「语料导出」。每次提交后重新选择本地文件和导出目录。
+
+| 输出 | 内容与限制 |
 | --- | --- |
-| TXT、EPUB | TXT 与 EPUB 互转。可重排 EPUB 可切换为横排或右起竖排，也可导出 A4 PDF 或 Kindle AZW3 |
-| FB2、MOBI、AZW3 | 普通 FB2 及无 DRM 的 MOBI、AZW3 转 EPUB |
-| PDF | 用文字层或内置 OCR 转 EPUB。支持繁体和日文右起竖排原件的阅读顺序。全书逐页保存，可对照原页、单页或多页重跑，以及中断后补跑缺失页 |
-| EPUB、TXT、FB2、已处理的 PDF | 可一次导出 Markdown 和带原文定位的 JSONL。EPUB、TXT、FB2 的 Markdown 支持按章拆分，PDF JSONL 保留原页码 |
+| EPUB、PDF | EPUB 支持重排和横竖排调整。输出 PDF 按 A4 重新分页 |
+| AZW3、MOBI | 适用于兼容的 Kindle 阅读器。现代 MOBI 在早期设备上可能无法打开。无法处理受加密保护的书籍 |
+| TXT、FB2 | TXT 只保留文字。FB2 保留基础章节和支持的图片，复杂样式会简化 |
+| Markdown、JSONL | 支持 EPUB、TXT、普通 FB2 和逐页结果完整的 PDF。前三种格式可按章拆分 Markdown，PDF 导出保留原页码 |
 
 「批量语料导出」可对 2–20 本书做质量筛选、去重和按作品划分训练集与验证集。 [PDF 工作区](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#pdf-逐页处理与双格式导出) · [批量语料导出](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#多书批量语料导出)
 

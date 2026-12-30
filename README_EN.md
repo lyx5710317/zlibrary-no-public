@@ -61,7 +61,9 @@ Open **Convert → Export documents → Choose from library** and select *Pride 
 
 Set **Markdown files** to **Split by chapter**, click **Choose output folder…**, then **Start export**. When the task finishes, open **Task history → Open output folder**. Start with `index.md` to browse the chapters. If you selected JSONL, the records are in `corpus.jsonl`.
 
-For scanned PDFs, use **Convert files** and review individual pages in **Task history**. You can retry a page without processing the whole book again. Bundled offline OCR, some Kindle conversions and the local AI runtime are available on Windows x64. [Conversion and export guide in Chinese](docs/CONVERSION_AI_MCP_DEVELOPMENT.md)
+Starting with desktop 1.1.28, Windows x64 and Apple Silicon Macs can convert between EPUB, PDF, TXT, MOBI, AZW3 and FB2 offline. Drop a file into **Convert files** or pick one from your library. Select a target format and start the conversion. The original stays intact. You can open the result or save a separate copy from **Recent tasks**.
+
+For scanned PDFs, preview the first page or specify pages under **Advanced**. Check the extracted text before converting the full book. The app remembers your target format. You can retry individual pages in **Task history**. Modern MOBI files may not work on older Kindles. Encrypted books are unsupported. The optional local AI runtime remains Windows-only. [Conversion and export guide in Chinese](docs/CONVERSION_AI_MCP_DEVELOPMENT.md)
 
 ## Read on another device
 

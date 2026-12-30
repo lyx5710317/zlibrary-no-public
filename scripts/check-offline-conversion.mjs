@@ -272,6 +272,8 @@ try {
   const previewFull = await waitForConversion(previewPane.locator('#conversion-preview-full'), 'TXT');
   assert.notEqual(previewFull.id, preview.id);
   assert.ok(previewFull.resultLibraryId);
+  assert.ok(Number.isSafeInteger(previewFull.pdfTimings.packageMs));
+  assert.match(await conversionRow(previewFull.id).innerText(), /生成 TXT/);
   const entriesAfterFull = await libraryEntries();
   assert.equal(entriesAfterFull.length, entriesBeforePreview.length + 1);
   assert.ok(entriesAfterFull.some(entry => entry.id === previewFull.resultLibraryId));

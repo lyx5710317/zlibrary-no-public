@@ -1,12 +1,12 @@
 # 电子书转换 AI 辅助与 MCP 开发计划
 
-当前实现以 ZlibraryNo 1.1.13 Windows x64 本地验证版为准。Windows 桌面版具备 TXT／EPUB 互转、可重排 EPUB 横竖排转换，以及普通 FB2、无 DRM 的 MOBI 和 AZW3 转 EPUB。PDF 可直接转换全书，支持逐页保存、续跑、原页对照、单页及多页重跑，以及右起竖排 PDF 转横排 EPUB。TXT、EPUB、普通 FB2 和有完整页记录的 PDF 支持同时导出 Markdown 与正文 JSONL，也支持多书批量语料导出。TXT、EPUB 和 FB2 的 Markdown 可按章拆分，PDF 导出可选跨页合段并保留涉及的原页定位。左侧「AI配置」集中管理自定义 API、本地 MCP 和应用内小模型。桌面 PDF 任务可选本地规则、本地小模型或自定义 API，MCP 桥接共用书库和转换队列。 [本地验证与发布范围](RELEASING.md#当前验证版本)
+从桌面 1.1.28 起，Windows x64 和 Apple Silicon Mac 均支持 EPUB、PDF、TXT、MOBI、AZW3 和 FB2 互转，以及可重排 EPUB 横竖排调整。PDF 可直接转换全书，支持逐页保存、续跑、原页对照、单页及多页重跑，以及右起竖排 PDF 转横排 EPUB。TXT、EPUB、普通 FB2 和有完整页记录的 PDF 支持同时导出 Markdown 与正文 JSONL，也支持多书批量语料导出。TXT、EPUB 和 FB2 的 Markdown 可按章拆分，PDF 导出可选跨页合段并保留涉及的原页定位。左侧「AI配置」集中管理自定义 API、本地 MCP 和应用内小模型。桌面 PDF 任务可选本地规则、本地小模型或自定义 API，MCP 桥接共用书库和转换队列。 [本地验证与发布范围](RELEASING.md#当前验证版本)
 
 ## 1. 开发顺序与交付条件
 
 | 阶段 | 开发内容 | 验收进度 |
 | --- | --- | --- |
-| 已实现的转换基础 | 从书库或本地文件发起转换。随 Windows x64 版分发离线 OCR，支持 PDF 选页试转、原页对照和右起竖排转横排 EPUB | 已用测试包验证离线转换、试转后转换全书与重启后查看预览。全新 Windows 安装、真实古籍和日文样书仍需实机验收 |
+| 已实现的转换基础 | 从书库或本地文件发起转换。随两种桌面安装包分发离线 OCR，支持 PDF 选页试转、原页对照和右起竖排转横排 EPUB | 已用测试包验证离线转换、试转后转换全书与重启后查看预览。全新 Windows 安装、真实古籍和日文样书仍需实机验收 |
 | 第一阶段 · AI 配置与 PDF 分段 | 增加独立「AI配置」页，提供自定义 API Key 的保存、清除和连接测试。PDF 任务可选 AI 判断行间合并，随后复用原页对照 | 本地测试覆盖配置保存、示例连接、分段结果和失败回退。复杂古籍需继续抽样复核 |
 | 第二阶段 · 本地 MCP | 实现 stdio 桥接与五项工具。在「AI配置」页可手动启用、测试连接并复制通用 JSON、VS Code 或 Codex TOML 格式的配置 | 独立 MCP SDK 已连接实际 Windows 打包版，验证全部工具、同队列进度及撤销连接。VS Code 已验证只读查询，智谱 ZCode 已验证工具发现 |
 | 第三阶段 · 应用内小模型 | Windows x64 版按需下载 `qwen35-08b-zlibrary-pdf-reflow`，启用后可在横排扫描 PDF 转换全书时识别脚注和尾注 | 用 Q8 权重核对离线识别、启用状态、逐页恢复和 EPUB 输出 |
@@ -17,13 +17,13 @@
 | 知识库与语料导出 · 第三阶段 | EPUB、TXT、普通 FB2 支持 Markdown 按章拆分，可同时导出 JSONL | Windows 打包版已断网验证两个来源入口、跨章链接、脚注和图片。已核对 JSONL 定位、取消与重启恢复 |
 | PDF 多页重跑 | 输入页码范围或填入待复核页，一批最多 20 页。成功页逐页保存，失败页保留已有记录 | 已验证同批部分失败、取消、重启和 Markdown／JSONL 原页定位 |
 | 多书批量语料导出 | 书库 EPUB、TXT、FB2 或有完整页记录的 PDF 可合并导出 JSONL，支持质量筛选、去重与按作品分集 | 已通过混合来源、重复版本、作品分组、原文定位及重启恢复验证 |
-| 离线格式转换 · MOBI、AZW3 转 EPUB | Windows x64 可从书库或本地文件转换无 DRM 的 MOBI、AZW3，校验后作为新版本入库 | 旧版 MOBI、混合 MOBI 和独立 KF8 样本通过 EPUBCheck。目标阅读器实机验收待完成 |
+| 离线格式转换 · MOBI、AZW3 转 EPUB | Windows x64 和 Apple Silicon Mac 可从书库或本地文件转换无 DRM 的 MOBI、AZW3，校验后作为新版本入库 | 旧版 MOBI、混合 MOBI 和独立 KF8 样本通过 EPUBCheck。目标阅读器实机验收待完成 |
 | AI 默认来源 | 保存新建 PDF 任务的默认方式，显示实际来源和模型，支持单次覆盖 | 验证跨重启保留、不可用提示、模型版本绑定、页级回退及试转转全书 |
 | MCP 操作体验 | 按组列出工具及当前授权，提供国内外客户端配置表、桥接自检、外部调用状态和任务结果定位 | 默认发现九项工具，完整授权后可发现十六项 |
 | Agent 书籍详情和离线转换 Skill | 查书籍的原书、直接来源和派生版本。从活动列表定位转换任务。随桌面包分发首个 `SKILL.md` | Codex CLI 和 Kimi Code CLI 均用 Windows 打包版完成隔离样书的 PDF 试转、全书转 EPUB、成品定位及来源核对 |
 | Agent 下载与 CalibreNo 交接 | 查询下载与入库结果。授权后通过桌面书源找版本、按候选 ID 提交下载，再发送到已选交接目录 | Windows 打包版通过选版本、下载、发送、实际测试入库与重启回查。验收使用隔离书源和书库 |
 | EPUB 转 PDF | 桌面版从书库或本地文件把可重排 EPUB 转为 A4 横排 PDF，使用随包字体 | 核对繁体与日文文字层、插图、纸型、章节分页和重启后的结果 |
-| EPUB 转 AZW3 | Windows x64 可从书库或本地文件离线生成无 DRM 的 KF8 文件，也可经 MCP 对书库 EPUB 提交任务 | 检查正文、目录层级、包内封面、竖排注音和派生版本。Kindle 实机验收待完成 |
+| EPUB 转 AZW3 | Windows x64 和 Apple Silicon Mac 可从书库或本地文件离线生成无 DRM 的 KF8 文件，也可经 MCP 对书库 EPUB 提交任务 | 检查正文、目录层级、包内封面、竖排注音和派生版本。Kindle 实机验收待完成 |
 | 小模型准备好后 · PDF 校订 | 用训练完成的小模型处理代表性样页，根据结果设计建议、人工确认及校订版输出 | 对照现有本地规则，检查断行、错漏字与注释的处理，以及确认后的原页定位 |
 
 首版交付优先覆盖常用格式。远程 MCP、繁简转换和古籍图文版式复刻分别立项。正式分发前按现有发布流程核对运行依赖、许可证、Windows 路径和安装包中的实际行为。 [桌面开发文档](DESKTOP_DEVELOPMENT.md) · [发布指南](RELEASING.md)
@@ -39,7 +39,7 @@ Windows 桌面界面 ─┐
 左侧「AI配置」页 ─ 用户 API 配置 / MCP 接入与配置 / 应用内小模型管理
 ```
 
-电子书转换由应用内置引擎完成。Windows x64 构建随包分发 PDFium、OCR 工作进程及 OCR 模型，以及供注释识别模型使用的 CPU 推理运行时。书库的 PDF 转换默认逐页提取文字层，扫描页自动使用 OCR，也可令所有页面使用 OCR。输出可重排 EPUB，沿用转换队列和派生版本入库。 [转换任务](../src/conversions.js) · [电子书引擎](../src/convert-ebook.js) · [PDF 工作进程](../scripts/pdf-ocr-worker.py) · [转换界面](../public/conversion.js)
+电子书转换由应用内置引擎完成。两种桌面安装包均分发 PDFium、OCR 工作进程及 OCR 模型。Windows x64 另带供注释识别模型使用的 CPU 推理运行时。书库的 PDF 转换默认逐页提取文字层，扫描页自动使用 OCR，也可令所有页面使用 OCR。输出可重排 EPUB，沿用转换队列和派生版本入库。 [转换任务](../src/conversions.js) · [电子书引擎](../src/convert-ebook.js) · [PDF 工作进程](../scripts/pdf-ocr-worker.py) · [转换界面](../public/conversion.js)
 
 - 书库的「转换…」与「转换 → 格式转换」复用同一页面，支持从书库或本地文件选择来源。后台通过书库 ID 或本次选中的本地文件读取原件。PDF 转换页显示文件、输出格式、处理方式、排版、语言和「开始转换」。强制 OCR 位于默认折叠的高级设置内。提交后进入「任务记录」。 [书库操作](../public/library.js) · [书库索引与文件校验](../src/local-library.js)
 - 将转换组件纳入项目构建和 Windows 安装包。耗时转换可以由应用启动随包交付的后台进程，应用统一处理启动、进度、取消和异常退出。组件从应用资源目录加载，进程参数覆盖中文和带空格的书籍路径。
@@ -50,23 +50,26 @@ Windows 桌面界面 ─┐
 
 ### 普通电子书转换
 
-内置引擎处理文本编码、章节顺序、目录和 EPUB 打包。界面按源格式提供对应输出。后续组件选型以 Windows 可分发性、格式保真和维护成本为准。Calibre 可用于开发阶段的转换结果对照。
+自桌面 1.1.28 起，Windows x64 和 Apple Silicon Mac 共用 [转换路径](../src/conversion-routes.js)。六种格式可双向互转，单本、批量和 MCP 读取同一份能力列表。读取 Kindle 与生成 Kindle 文件分别检测。EPUB 同格式重排单独计数。
 
-| 源文件 | 现有及计划输出 | 验收重点 |
+| 源格式 | 可选目标 | 验收重点 |
 | --- | --- | --- |
-| TXT | EPUB、Markdown、JSONL | 检查编码、段落、换行和原始行号定位 |
-| EPUB | TXT、EPUB 横排、EPUB 右起竖排、桌面版 PDF、Windows x64 AZW3、Markdown、JSONL | 检查正文顺序、资源、目录、章节定位、阅读器翻页方向及 PDF 纸型 |
-| FB2 | EPUB、Markdown、JSONL | 普通 `.fb2` XML 文件，源文件上限 64 MB。读取标题、章节、封面及支持的 JPEG、PNG、GIF 内嵌图片 |
-| PDF | 可重排 EPUB、Markdown、JSONL | 按页区分文字提取和 OCR。逐页记录齐全后可导出并保留物理页码 |
-| MOBI、AZW3 | Windows x64 离线转 EPUB | 支持无 DRM 的旧版 MOBI、包含 KF8 的混合 MOBI 和独立 KF8（AZW3）。检查正文、元数据、封面和目录 |
+| EPUB | TXT、PDF、FB2、MOBI、AZW3 | 章节、图文顺序、目录和 PDF 纸型 |
+| TXT | EPUB、PDF、FB2、MOBI、AZW3 | 编码、换行、段落 |
+| PDF | EPUB、TXT、FB2、MOBI、AZW3 | 文字层、扫描页、选页试转到全书的目标格式 |
+| FB2 | EPUB、TXT、PDF、MOBI、AZW3 | 书名作者、段落、内嵌图片、XML 转义 |
+| MOBI | EPUB、TXT、PDF、FB2、AZW3 | 旧版和混合 MOBI 样书回读，拒绝损坏或加密内容 |
+| AZW3 | EPUB、TXT、PDF、FB2、MOBI | KF8 正文、封面和目录 |
+
+涉及 EPUB 的 10 个方向直接转换，另外 20 个方向在本任务目录使用临时 `bridge.epub`。最终成品校验成功后才入库，失败或恢复时清理该任务的暂存文件。[离线验收脚本](../scripts/check-conversion-matrix.mjs) 用自制样本验证每个方向、正文回读、单次入库、另存防覆盖和重启后任务恢复。
 
 FB2 当前入口接收普通 `.fb2`，压缩分发包属于后续输入范围。 [FB2 转换实现](../src/convert-fb2.js)
 
 桌面版将无 DRM、可重排的 EPUB 按书内阅读顺序排印成 PDF。每个正文文件另起一页，长章节在 A4 纵向纸上自动换页，正文横排、可搜索和复制。应用保留支持的包内插图，使用随包的繁体中文和日文字体。原书的自定义 CSS、内嵌字体和竖排样式由打印样式接管。固定版式与纯图片书会给出提示。用户可在书库选择「转换…」，或在「转换与导出」选择本地 EPUB。授权后的 Agent 可对书库 EPUB 提交相同任务。 [排印引擎](../desktop/epub-pdf.js) · [打包版验收](../scripts/check-epub-pdf.mjs)
 
-Windows x64 构建随包提供 libmobi 0.12。应用调用独立进程复原 Kindle 文件中的正文和资源，再重新封装为 EPUB 3。转换沿用本机队列、取消和派生版本入库流程。输入上限为 256 MB，加密内容和损坏文件会显示错误。 [转换实现](../src/convert-kindle.js) · [第三方组件与许可](../THIRD_PARTY_NOTICES.md)
+Windows x64 和 Apple Silicon Mac 构建随包提供 libmobi 0.12。应用调用独立进程复原 Kindle 文件中的正文和资源，再重新封装为 EPUB 3。转换沿用本机队列、取消和派生版本入库流程。输入上限为 256 MB，加密内容和损坏文件会显示错误。 [转换实现](../src/convert-kindle.js) · [第三方组件与许可](../THIRD_PARTY_NOTICES.md)
 
-Windows x64 使用随包的 Epub3-Kindle 0.5.2 将无 DRM 的 EPUB 离线编译为独立 KF8（AZW3）。可从书库或本地文件发起。原件最大 256 MB，包内资源解压后最大 512 MB。转换在独立临时目录运行，支持取消，检查 KF8 文件头和记录表后才将成品作为新版本入库。AZW3 用于通过 USB 导入支持 KF8 的 Kindle。按上游兼容范围，AZW3 可包含书内封面，实体 Kindle 书架缩略图仍受设备支持限制。 [官方引擎说明](https://github.com/cbz-tools/Epub3-Kindle/blob/v0.5.2/README.md#limitations) · [打包组件](../scripts/build-epub3-kindle-runtime.mjs)
+Windows x64 和 Apple Silicon Mac 使用随包的 Epub3-Kindle 0.5.2 将无 DRM 的 EPUB 离线编译为独立 KF8（AZW3）或现代 MOBI。可从书库或本地文件发起。原件最大 256 MB，包内资源解压后最大 512 MB。转换在独立临时目录运行，支持取消，检查输出文件头后才将成品作为新版本入库。AZW3 用于通过 USB 导入支持 KF8 的 Kindle。按上游兼容范围，AZW3 可包含书内封面，实体 Kindle 书架缩略图仍受设备支持限制。 [官方引擎说明](https://github.com/cbz-tools/Epub3-Kindle/blob/v0.5.2/README.md#limitations) · [打包组件](../scripts/build-epub3-kindle-runtime.mjs)
 
 Windows 打包版断网验证了 EPUB 2 和 EPUB 3。libmobi 回读检查书名、作者、中日文、书内封面、插图和两级目录，Calibre 独立读取的原始 KF8 目录也保留同一章节文件里的不同落点。另用《こころ》四页 EPUB 样本回读，四个目录项和 2,971 个非空白字符均保留。部分媒体、互动内容或样式经转换调整时，已通过结构校验的 AZW3 仍会入库，任务中显示提醒。目前仍需在 Kindle 实机查看结果。 [自动验收脚本](../scripts/check-epub-azw3.mjs)
 

@@ -600,7 +600,7 @@ function renderJob(view, job) {
   if (job.error) info.append(createNode('p', '', serviceText(job.error)));
   if (job.warning) info.append(createNode('p', '', serviceText(job.warning)));
   if (job.pdfTimings) {
-    const stages = [['extractMs', tr('提取与 OCR')], ['enhanceMs', tr('模型处理')], ['packageMs', tr('生成 EPUB')]];
+    const stages = [['extractMs', tr('提取与 OCR')], ['enhanceMs', tr('模型处理')], ['packageMs', tr('生成 EPUB').replace('EPUB', job.format)]];
     const timing = stages.filter(([key]) => Number.isFinite(job.pdfTimings[key]))
       .map(([key, name]) => tr`${name} ${(job.pdfTimings[key] / 1000).toFixed(1)} 秒`).join(' · ');
     if (timing) info.append(createNode('p', '', timing));
