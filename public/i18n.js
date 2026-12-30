@@ -13,7 +13,7 @@ const english = { ...sharedEnglish, ...{
   "选择目录…": "Choose folder…",
   "OCR 文字识别": "Text recognition (OCR)",
   "识别范围": "OCR pages",
-  "自动识别扫描页": "Detect scanned pages",
+  "自动识别扫描页": "Auto-detect",
   "所有页面": "All pages",
   "提取文字": "Extract text",
   "正在核对原件…": "Checking original…",

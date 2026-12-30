@@ -219,6 +219,31 @@ try {
   const localPdfText = await convert(localPdfEpub.resultLibraryId, 'TXT');
   assert.match(await readBook(localPdfText.resultLibraryId), /Offline book conversion/);
 
+  // A file-only conversion must not create a library record or overwrite a
+  // previous copy, even if the input already came from this folder.
+  const beforeFileOnly = await libraryEntries();
+  await chooseLocalFile(externalEpub);
+  const addLibrary = conversionDialog.locator('#convert-add-library');
+  const keepOriginal = conversionDialog.locator('#convert-keep-original');
+  assert.ok(await addLibrary.isChecked() && await keepOriginal.isChecked());
+  await addLibrary.uncheck();
+  assert.ok(await conversionDialog.locator('#conversion-start').isDisabled());
+  await application.evaluate(({ dialog }, folder) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] });
+    dialog.showMessageBox = async () => ({ response: 0 });
+  }, externalDir);
+  await conversionDialog.locator('#convert-choose-folder').click();
+  await keepOriginal.uncheck();
+  const jobCount = (await snapshot()).jobs.length;
+  await conversionDialog.locator('#conversion-start').click();
+  await conversionDialog.locator('#convert-keep-original:checked').waitFor();
+  assert.equal((await snapshot()).jobs.length, jobCount);
+  const fileOnly = await submitConversion('TXT');
+  assert.ok(fileOnly.fileOnly && !fileOnly.resultLibraryId);
+  assert.equal(await readFile(path.join(externalDir, fileOnly.outputName), 'utf8'), externalText);
+  assert.deepEqual(await readFile(externalEpub), epubBytes);
+  assert.deepEqual(await libraryEntries(), beforeFileOnly);
+
   const externalMixedPdf = path.join(externalDir, '书库外 混合测试.pdf');
   await writeFile(externalMixedPdf, mixedPdf);
   const entriesBeforeMixed = await libraryEntries();
@@ -364,6 +389,9 @@ try {
   page = await launchOffline();
   const reopenedJob = (await snapshot()).jobs.find(job => job.id === mixedResult.id);
   assert.equal(reopenedJob.status, 'completed');
+  const reopenedFile = (await snapshot()).jobs.find(job => job.id === fileOnly.id);
+  assert.equal(reopenedFile.outputName, fileOnly.outputName);
+  assert.equal(reopenedFile.resultLibraryId, undefined);
   assert.equal(reopenedJob.resultLibraryId, mixedResult.resultLibraryId);
   const reopenedBatch = (await snapshot()).jobs.find(job => job.id === batch.id);
   assert.deepEqual(reopenedBatch.succeededPages, [1, 2]);
