@@ -79,6 +79,8 @@ async function navigateToBookDetail(page, navigate) {
 export class LibraryProvider {
   sessionProbePage = null;
   sessionProbeFailed = false;
+  searchNotice = null;
+  searchAccess = null;
 
   constructor({ getSettings, dataDir, demo, headless = false, siteTrust }) {
     Object.assign(this, { getSettings, dataDir, demo, headless, siteTrust });
@@ -216,7 +218,12 @@ export class LibraryProvider {
       this.visible = !background && !this.headless;
       this.sessionMessage = background ? `${selected.name} 正在后台运行；搜索、书单读取和下载不会主动弹出窗口。` : '浏览器已打开；请在独立窗口中登录，搜索和下载将共用此会话。';
       const context = this.context;
-      context.on('close', () => { if (this.context === context) { this.context = null; this.siteNavigation = null; this.loginPage = null; this.recoveryPage = null; this.sessionProbePage = null; this.sessionMessage = '浏览器已关闭，已保存的会话可在下次打开时使用。'; } });
+      context.on('close', () => {
+        if (this.context !== context) return;
+        this.context = this.siteNavigation = this.loginPage = this.recoveryPage = this.sessionProbePage = null;
+        this.searchNotice = this.searchAccess = null;
+        this.sessionMessage = '浏览器已关闭，已保存的会话可在下次打开时使用。';
+      });
       if (this.closed || this.closing) return context;
       if (this.siteTrust) {
         try {
@@ -283,7 +290,8 @@ export class LibraryProvider {
       this.sessionProbeFailed = true;
       throw error;
     }
-    this.loginPage = page;
+    // A challenge tab is closed after a successful retry. Keep the account tab.
+    if (this.recoveryPage !== page || !this.loginPage || this.loginPage.isClosed()) this.loginPage = page;
     this.sessionProbeFailed = false;
     await this.showWindow(page);
     await page.bringToFront();
@@ -305,7 +313,8 @@ export class LibraryProvider {
     const offer = this.mirror;
     if (offer && (offer.from !== this.getSettings().site ||
         !this.siteTrust.mirror(offer.from, offer.target, offer.version))) this.mirror = undefined;
-    return { open: !!this.context, browser: this.browserName, message: this.sessionMessage, mirror: this.mirror };
+    return { open: !!this.context, browser: this.browserName, message: this.sessionMessage, mirror: this.mirror,
+      searchAccess: this.searchAccess };
   }
 
   async restoreSession(signal) {
@@ -369,7 +378,9 @@ export class LibraryProvider {
   sessionPage() {
     if (!this.context) return;
     const site = this.getSettings().site;
-    const pages = [this.recoveryPage, this.loginPage, this.sessionProbePage, ...this.context.pages()];
+    // A refused search says nothing about the account on the home page.
+    const pages = [this.recoveryPage, this.loginPage, this.sessionProbePage,
+      ...this.context.pages().filter(page => page !== this.searchNotice?.page)];
     return pages.find(candidate => candidate && !candidate.isClosed() && new URL(candidate.url()).origin === site);
   }
 
@@ -402,7 +413,7 @@ export class LibraryProvider {
     if (problem?.code === 'SITE_VERIFICATION_REQUIRED') return 'verification';
     if (problem?.code === 'SITE_ACCESS_DENIED') return 'denied';
     if (problem?.code === 'SITE_RATE_LIMITED') return 'rate-limited';
-    if (problem?.code === 'LOGIN_REQUIRED' || snapshot.loginForm || /\/(?:signin|auth)(?:\/|$)/i.test(current.pathname)) return 'login-required';
+    if (problem?.code === 'LOGIN_REQUIRED' || snapshot.loginForm) return 'login-required';
     if (httpStatus >= 400) return 'unreachable';
     return snapshot.signOut ? 'logged-in' : 'unconfirmed';
   }
@@ -461,6 +472,34 @@ export class LibraryProvider {
     return true;
   }
 
+  // Keep at most one notice separate from the tab used for a login or challenge.
+  // Only the opaque handle leaves this process, never the site's reference or URL.
+  holdSearchNotice(page, error) {
+    this.searchAccess = error.code === 'SITE_ACCESS_DENIED' ? 'denied' : 'rate-limited';
+    if (this.searchAccess === 'denied') {
+      error.message = '站点拒绝了本次搜索。请保留参考编号和发生时间，联系站点复核。无需反复登录。';
+    }
+    this.sessionMessage = error.message;
+    if (!page || page.isClosed() || new URL(page.url()).origin !== this.getSettings().site) return false;
+    const previous = this.searchNotice;
+    if (previous && previous.page !== page && !previous.page.isClosed() && previous.page.url() === previous.url) return false;
+    this.searchNotice = { id: randomUUID(), page, url: page.url(), status: this.searchAccess };
+    error.noticeId = this.searchNotice.id;
+    return true;
+  }
+
+  async showSearchNotice(id) {
+    const notice = this.searchNotice;
+    if (!notice || notice.id !== id || !this.context || this.closing) return false;
+    const { page, url, status } = notice;
+    const site = this.getSettings().site;
+    const current = () => this.searchNotice === notice && !page.isClosed() && page.url() === url && new URL(url).origin === site;
+    if (!current() || await this.accountPageStatus(page, site).catch(() => null) !== status || !current()) return false;
+    if (!this.headless && !await this.showWindow(page)) return false;
+    if (!current()) return false;
+    return page.bringToFront().then(() => true, () => false);
+  }
+
   async search(query, filters, pageNumber = 1, { pageUrl, signal } = {}) {
     const base = this.getSettings().site;
     const initial = new URL(buildSearchUrl(base, query, filters, pageNumber));
@@ -480,17 +519,22 @@ export class LibraryProvider {
       const context = await this.browser();
       signal?.throwIfAborted();
       let navigate = true;
-      if (!this.loginRequest && this.recoveryPage && !this.recoveryPage.isClosed() && this.recoveryPage.url() === target) {
-        page = this.recoveryPage; this.recoveryPage = null;
+      let loginRequired = false;
+      const pending = [this.recoveryPage, this.searchNotice?.page].find(tab => tab && !tab.isClosed() && tab.url() === target);
+      if (!this.loginRequest && pending) {
+        page = pending;
+        if (page === this.recoveryPage) this.recoveryPage = null;
+        if (page === this.searchNotice?.page) this.searchNotice = null;
         const status = await this.accountPageStatus(page, base).catch(() => 'unconfirmed');
         navigate = reconnectStates.has(status);
+        loginRequired = status === 'login-required';
       } else {
         page = await this.operationPage(context);
       }
       signal?.throwIfAborted();
       const response = navigate ? await openSearchPage(page, target, signal) : null;
       if (new URL(page.url()).origin !== initial.origin) throw new Error('搜索页面跳转到了其他站点，请检查站点地址。');
-      await this.checkPage(page, response?.status?.());
+      await this.checkPage(page, loginRequired ? 401 : response?.status?.());
       if (!sameSearchPath(new URL(page.url()), initial)) throw new Error('搜索页面发生跳转，请重新搜索。');
       if (response && !response.ok()) {
         const status = response.status();
@@ -506,6 +550,7 @@ export class LibraryProvider {
       if (!books.length && !result.noResults) await this.checkPage(page);
       if (!books.length && !result.noResults) throw new Error('未能识别搜索结果。请检查网页是否加载完成、登录或验证后重试。');
       this.mirror = undefined;
+      this.searchAccess = null;
       this.sessionMessage = '搜索成功，正在使用当前浏览器会话。';
       const pagination = adjacentSearchPages(result.pageLinks, landing, initial, pageNumber);
       const warning = books.length && result.incomplete ? '网页结果尚未完整载入，已显示可读取的书籍。' : '';
@@ -513,7 +558,9 @@ export class LibraryProvider {
     } catch (error) {
       signal?.throwIfAborted();
       if (this.siteNavigation?.wasBlocked(page)) throw new Error('搜索页面跳转到了其他站点，请检查站点地址。');
-      retained = await this.holdForUser(page, error);
+      retained = error.code === 'SITE_ACCESS_DENIED' || error.code === 'SITE_RATE_LIMITED'
+        ? this.holdSearchNotice(page, error)
+        : await this.holdForUser(page, error);
       throw error;
     } finally {
       signal?.removeEventListener('abort', abort);

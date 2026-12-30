@@ -229,6 +229,7 @@ try {
   assert.equal(await page.locator('[data-layout="list"]').getAttribute('aria-pressed'), 'true');
   if (!live) {
     let accountStatus = 'not-open';
+    let searchAccess = null;
     let browserOpen = false;
     let serviceOnline = true;
     let demo = false;
@@ -242,7 +243,7 @@ try {
       const state = await response.json();
       return route.fulfill({
         response,
-        json: { ...state, demo, appearance: { theme }, browserSession: { ...state.browserSession, open: browserOpen },
+        json: { ...state, demo, appearance: { theme }, browserSession: { ...state.browserSession, open: browserOpen, searchAccess },
           siteTrust: { ...state.siteTrust, status: demo ? 'demo' : 'verified' } },
       });
     });
@@ -320,6 +321,19 @@ try {
     await expectStatus('正常运行', 'ok');
     const [normalRed, normalGreen] = await dotColor();
     assert.ok(normalGreen > normalRed, 'Confirmed running dot must be green');
+
+    for (const [access, label] of [['denied', '搜索被拒绝'], ['rate-limited', '搜索频率受限']]) {
+      searchAccess = access;
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await expectStatus(label, 'attention');
+      assert.match(await page.locator('#settings-account-status').textContent(), /已登录/);
+      assert.match(await page.locator('#browser-session').textContent(), /已登录/);
+      assert.equal(await page.locator('#login').isVisible(), false);
+      assert.equal(loginRequests, 1);
+    }
+    searchAccess = null;
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expectStatus('正常运行', 'ok');
 
     accountStatus = 'unreachable';
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));

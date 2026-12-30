@@ -9,6 +9,7 @@ const provider = new LibraryProvider({ getSettings: () => ({ site: 'https://fixt
 try {
   const context = await provider.browser();
   const requests = [];
+  const fixtureReference = 'DW-TEST-A123-B456-C789';
   await context.route('**/*', route => route.abort());
   await context.route('https://fixture.example/**', async route => {
     const url = new URL(route.request().url()); requests.push(url);
@@ -17,6 +18,12 @@ try {
       const query = decodeURIComponent(url.pathname.slice(3));
       if (query === 'challenge') return route.fulfill({ contentType: 'text/html', body: '<title>Just a moment | DiamWall</title><body>Verify you are human</body>' });
       if (query === 'denied') return route.fulfill({ contentType: 'text/html', body: '<title>Access Denied | DiamWall</title><body>Denied</body>' });
+      if (query === 'denied-zh') return route.fulfill({ contentType: 'text/html; charset=utf-8', body: `
+        <title>正在打开 fixture.example | DiamWall</title>
+        <body>即将前往 fixture.example 无法授权此次访问。如需访问，请联系该网站并提供此参考编号。
+        参考编号 <span>${fixtureReference}</span></body>` });
+      if (query === 'login-form') return route.fulfill({ status: 401, contentType: 'text/html',
+        body: '<form action="/login"><input type="password"></form>' });
       if (query === 'server-unavailable') return route.fulfill({ status: 503, contentType: 'text/html', body: '<body>Temporarily unavailable</body>' });
       if (query === 'empty') return route.fulfill({ contentType: 'text/html', body: '<body>No books found</body>' });
       if (query === '优绩主义的危机') return route.fulfill({ contentType: 'text/html', body: `<a>书籍 (0)</a><div id="searchResultBox"><div class="notFound">按照您的查询，没有找到任何信息。</div><div class="book-item resItemBoxBooks" hidden><z-bookcard href="/book/empty-detail/hash" title="优绩主义的危机" extension="epub"></z-bookcard></div></div>` });
@@ -159,6 +166,26 @@ try {
   assert.equal(requests.length, deniedCount + 1);
   assert.equal((await provider.login()).status, 'logged-in');
   assert.deepEqual(requests.slice(deniedCount + 1).map(url => url.href), ['https://fixture.example/']);
+  const home = provider.loginPage;
+  // The user dismisses the previous notice and tries a different query while signed in.
+  await context.pages().find(page => new URL(page.url()).pathname === '/s/denied').close();
+  let noticeId;
+  await assert.rejects(provider.search('denied-zh', {}), error => {
+    assert.equal(error.code, 'SITE_ACCESS_DENIED');
+    noticeId = error.noticeId;
+    assert.ok(noticeId);
+    assert.doesNotMatch(JSON.stringify([error.message, error, provider.sessionStatus()]), /DW-TEST|fixture\.example|denied-zh/);
+    return true;
+  });
+  const noticeCount = requests.length;
+  assert.equal(provider.sessionStatus().searchAccess, 'denied');
+  assert.equal(await provider.diagnoseSession(), 'logged-in');
+  assert.equal(await provider.showSearchNotice(noticeId), true);
+  const notice = context.pages().find(page => new URL(page.url()).pathname === '/s/denied-zh');
+  assert.equal(await notice.locator('span').innerText(), fixtureReference);
+  assert.equal((await provider.login()).status, 'logged-in');
+  assert.equal(provider.loginPage, home);
+  assert.equal(requests.length, noticeCount, 'Showing the notice and returning to the homepage must not replay either request');
   await assert.rejects(() => provider.search('challenge', {}), { code: 'SITE_VERIFICATION_REQUIRED' });
   const retained = provider.recoveryPage;
   assert.ok(retained && !retained.isClosed(), 'Blocked search page must remain open for the user');
@@ -170,6 +197,17 @@ try {
   const recovered = await provider.search('challenge', {});
   assert.equal(recovered.books[0].title, 'Verified Book');
   assert.equal(requests.length, requestCount, 'Retry should read the manually recovered page without reloading');
+  assert.equal(provider.sessionStatus().searchAccess, null);
+  assert.equal(await provider.diagnoseSession(), 'logged-in');
+  await assert.rejects(provider.search('login-form', {}), { code: 'LOGIN_REQUIRED' });
+  const loginForm = provider.recoveryPage;
+  const formCount = requests.length;
+  await assert.rejects(provider.search('login-form', {}), { code: 'LOGIN_REQUIRED' });
+  assert.equal(provider.recoveryPage, loginForm);
+  assert.equal(await loginForm.locator('input[type="password"]').isVisible(), true);
+  assert.equal(requests.length, formCount, 'Retry must preserve the in-place login form without reloading');
+  await loginForm.close();
+  assert.equal(await provider.diagnoseSession(), 'logged-in');
   assert.equal((await context.cookies()).find(c => c.name === 'fixture_session').value, 'logged-in');
   assert.deepEqual((await provider.search('empty', {})).books, []);
   console.log('PASS: Chrome extraction, metadata, deduplication, filter URL, pagination, download event + saveAs, preserved blocked page, login/search shared session, retry after manual recovery without reload, empty search. Fixtures only; live website remains unverified.');

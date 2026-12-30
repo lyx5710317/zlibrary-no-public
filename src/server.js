@@ -44,7 +44,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const bookLayouts = new Set(['cover', 'grid', 'list']);
 const appearanceThemes = new Set(['light', 'dark', 'system']);
 const settingsDependentActions = new Set([
-  '/api/search', '/api/search/book-details', '/api/login', '/api/browser/check', '/api/diagnostics',
+  '/api/search', '/api/search/book-details', '/api/login', '/api/browser/check', '/api/browser/search-notice', '/api/diagnostics',
   '/api/quota/check', '/api/quota-recovery', '/api/quota-recovery/wait',
   '/api/queue/add', '/api/queue/action', '/api/booklist/import', '/api/booklist/download',
   '/api/booklist/match', '/api/booklist/match-download',
@@ -649,7 +649,9 @@ export async function startLibrary({
               if (!controller.signal.aborted) return json(res, 200, result);
             } catch (error) {
               if (controller.signal.aborted) return;
-              if (error.needsUser) return json(res, 400, { error: userFacingError(error), code: error.code, needsUser: true });
+              if (error.needsUser) return json(res, 400, {
+                error: userFacingError(error), code: error.code, needsUser: true, noticeId: error.noticeId,
+              });
               throw error;
             } finally {
               res.off('close', abort);
@@ -683,6 +685,9 @@ export async function startLibrary({
           case '/api/login':
             siteTrust.requireVerified(settings.site);
             return json(res, 200, await provider.login());
+          case '/api/browser/search-notice':
+            siteTrust.requireVerified(settings.site);
+            return json(res, 200, { shown: await provider.showSearchNotice(input.noticeId) });
           case '/api/browser/check':
             siteTrust.requireVerified(settings.site);
             return json(res, 200, await provider.inspectSession());

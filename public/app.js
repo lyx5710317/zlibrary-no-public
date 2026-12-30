@@ -16,7 +16,7 @@ function makeSearchTab() {
     appliedFilters: null,
     revision: 0, requestController: null, lastAttempt: null, searching: false,
     search: null, books: [], selected: new Map(), page: 1, hasNext: false, pageUrls: new Map(),
-    editionGroups: new Map(), comparedEdition: null, warning: '', error: '', needsUser: false, ready: null,
+    editionGroups: new Map(), comparedEdition: null, warning: '', error: '', recovery: null, ready: null,
     addingSelection: false,
   };
 }
@@ -62,7 +62,9 @@ async function api(route, input, signal) {
   const deadline = signal ?? AbortSignal.timeout(input === undefined || route === 'library/known' ? 12_000 : 120_000);
   const response = await fetch(`/api/${route}`, { ...options, signal: deadline });
   const data = await response.json();
-  if (!response.ok) throw Object.assign(new Error(serviceText(data.error) || tr('请求失败')), { needsUser: data.needsUser === true });
+  if (!response.ok) throw Object.assign(new Error(serviceText(data.error) || tr('请求失败')), {
+    needsUser: data.needsUser === true, code: data.code, noticeId: data.noticeId,
+  });
   return data;
 }
 async function task(button, fn) {
@@ -927,7 +929,10 @@ function renderSearchStatus(tab) {
   $('#prev-page').disabled = searching || page <= 1;
   $('#next-page').disabled = searching || !hasNext;
   $('#search-recovery').hidden = searching || !(error || warning);
-  $('#search-open-login').hidden = !tab.needsUser;
+  $('#search-open-login').hidden = !tab.recovery?.login;
+  $('#search-show-notice').hidden = !tab.recovery?.noticeId;
+  $('#search-local').hidden = !tab.recovery?.restricted;
+  $('#retry-search').hidden = !!tab.recovery?.restricted;
   const progress = state.app?.demo ? tr('正在查找示例书籍…') : tr('正在查找书籍…');
   notice('#search-message', searching ? progress : error || warning, !!error);
   if (ready) showWorkflowResult('search-ready', ready);
@@ -1027,7 +1032,7 @@ function resetSearchResults(tab) {
   tab.appliedFilters = null;
   tab.warning = '';
   tab.error = '';
-  tab.needsUser = false;
+  tab.recovery = null;
   tab.ready = null;
   tab.addingSelection = false;
 }
@@ -1063,7 +1068,7 @@ async function search(page = 1, fresh = false, previousRequest) {
   tab.lastAttempt = { request, page, fresh };
   tab.comparedEdition = null;
   tab.error = '';
-  tab.needsUser = false;
+  tab.recovery = null;
   if (fresh) {
     renderSearchTabs();
     renderBooks();
@@ -1095,13 +1100,15 @@ async function search(page = 1, fresh = false, previousRequest) {
   } catch (error) {
     if (tab.revision === revision) {
       tab.error = serviceText(error.message);
-      tab.needsUser = error.needsUser === true;
+      const restricted = error.code === 'SITE_ACCESS_DENIED' || error.code === 'SITE_RATE_LIMITED';
+      tab.recovery = restricted ? { restricted, noticeId: error.noticeId } : { login: error.needsUser === true };
     }
   } finally {
     if (tab.revision === revision) {
       tab.searching = false;
       syncMirrorButtons();
       tab.requestController = null;
+      if (tab.recovery?.restricted || (booksUpdated && state.app?.browserSession?.searchAccess)) checkOnReturn();
       if (tab === activeSearchTab()) {
         if (booksUpdated) {
           renderBooks();
@@ -1119,6 +1126,29 @@ $('#retry-search').onclick = () => {
   if (attempt) void search(attempt.page, attempt.fresh && !tab.search, attempt.request);
 };
 $('#search-open-login').onclick = () => void openLoginBrowser();
+$('#search-show-notice').onclick = () => {
+  const tab = activeSearchTab();
+  const recovery = tab.recovery;
+  if (!recovery?.noticeId) return;
+  void task($('#search-show-notice'), async () => {
+    const { shown } = await api('browser/search-notice', { noticeId: recovery.noticeId });
+    if (!shown && tab.recovery === recovery) {
+      recovery.noticeId = null;
+      if (tab === activeSearchTab()) {
+        renderSearchStatus(tab);
+        toast(tr('原提示页已关闭或发生变化。未重新提交搜索。'), true);
+      }
+    }
+  });
+};
+$('#search-local').onclick = () => {
+  const tab = activeSearchTab();
+  if (!tab.recovery?.restricted || !tab.lastAttempt) return;
+  view('library');
+  $('#local-library-query').value = tab.lastAttempt.request.query;
+  $('#local-library-search').requestSubmit();
+  $('#local-library-query').focus();
+};
 $('#prev-page').onclick = () => search(activeSearchTab().page - 1);
 $('#next-page').onclick = () => search(activeSearchTab().page + 1);
 
@@ -1173,6 +1203,8 @@ const sessionLabels = {
   saved: { label: tr('上次已登录'), tone: 'neutral', detail: tr('浏览器已关闭。点「检查登录状态」重新核验。') },
   unreachable: { label: tr('连接检查失败'), tone: 'attention', detail: tr('登录页暂时无法打开。请检查网络，或到「诊断」检查站点连接。'), reconnect: true },
   'logged-in': { label: tr('正常运行'), tone: 'ok', detail: tr('本地服务已连接，账号已确认登录。') },
+  'search-denied': { label: tr('搜索被拒绝'), tone: 'attention', detail: tr('账号页显示已登录，但站点拒绝了上次搜索。请保留参考编号和发生时间，联系站点复核。') },
+  'search-limited': { label: tr('搜索频率受限'), tone: 'attention', detail: tr('账号页显示已登录，但站点限制了搜索频率。请稍后再试。') },
   'login-required': { label: tr('请登录账号'), tone: 'login', detail: tr('点击打开专用浏览器并登录账号。'), action: 'login' },
   verification: { label: tr('请完成验证'), tone: 'attention', detail: tr('点击打开专用浏览器，按网站提示完成验证。'), action: 'login' },
   denied: { label: tr('站点拒绝访问'), tone: 'attention', detail: tr('请用普通浏览器打开同一站点首页对照。若能打开，稍后点「重新连接」。若仍被拒，请保留页面参考编号并联系站点。'), reconnect: true },
@@ -1190,10 +1222,17 @@ let sessionRevision = 0;
 let lastSessionCheck = 0;
 let sessionCheck;
 
+function sessionLabel(key) {
+  const access = key === 'logged-in' && state.app?.browserSession?.searchAccess;
+  if (access === 'denied') return sessionLabels['search-denied'];
+  if (access === 'rate-limited') return sessionLabels['search-limited'];
+  return sessionLabels[key];
+}
+
 function renderSidebarStatus() {
   const siteUnverified = state.app?.siteTrust && !['verified', 'demo'].includes(state.app.siteTrust.status);
   const key = serviceConnected === false ? 'disconnected' : state.app?.demo ? 'demo' : siteUnverified ? 'site-unverified' : sessionStatus;
-  const { label, tone, detail, action, reconnect } = sessionLabels[key];
+  const { label, tone, detail, action, reconnect } = sessionLabel(key);
   if (sidebarStatusText.textContent !== label) sidebarStatusText.textContent = label;
   sidebarStatus.dataset.tone = tone;
   if (action) sidebarStatus.dataset.action = action;
@@ -1253,7 +1292,7 @@ function checkAccount({ force = false, manual = false } = {}) {
         state.app.siteTrust?.status === 'verified';
       sessionStatus = account === 'busy' ? previous : justClosed ? 'saved' : account;
       renderSidebarStatus();
-      return sessionLabels[justClosed ? 'saved' : account];
+      return sessionLabel(justClosed ? 'saved' : account);
     })
     .catch(() => {
       if (revision !== sessionRevision) return;

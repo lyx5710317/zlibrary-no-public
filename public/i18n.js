@@ -1,6 +1,14 @@
 import { english as sharedEnglish } from './english.js';
 
 const english = { ...sharedEnglish, ...{
+  "查看站点提示": "View site notice",
+  "搜索本地书库": "Search my library",
+  "原提示页已关闭或发生变化。未重新提交搜索。": "The original notice was closed or changed. The search was not sent again.",
+  "搜索被拒绝": "Search denied",
+  "搜索频率受限": "Search rate limited",
+  "账号页显示已登录，但站点拒绝了上次搜索。请保留参考编号和发生时间，联系站点复核。": "The account page shows you are signed in. The site denied your last search. Save the reference number and time for the site’s support team.",
+  "账号页显示已登录，但站点限制了搜索频率。请稍后再试。": "The account page shows you are signed in. The site is limiting searches. Try again later.",
+  "站点拒绝了本次搜索。请保留参考编号和发生时间，联系站点复核。无需反复登录。": "The site denied this search. Save the reference number and time for the site’s support team. You do not need to keep signing in.",
   "下载目录必须是完整的绝对路径，例如 /Users/reader/Books": "Enter an absolute download path such as /Users/reader/Books.",
   "无法验证下载服务器的证书，请检查系统时间、代理设置和系统证书库。": "Could not verify the download server certificate. Check the system clock, proxy settings and trusted certificates.",
   "当前 PDF 识别组件不支持脚注行定位，请更新桌面应用。": "Update the desktop app to support PDF footnote positioning.",

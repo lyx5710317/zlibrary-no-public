@@ -64,6 +64,39 @@ test('search details read the current site without changing the download queue',
   } finally { await service.close(); }
 });
 
+test('a search refusal can only reveal its own notice, without a login, new search or page details', async t => {
+  const site = 'https://library.example';
+  let reveals = 0;
+  const page = {
+    url: () => site + '/s/private', isClosed: () => false,
+    locator: () => ({ evaluate: async () => ({ url: page.url(), title: 'Access Denied', text: 'DW-TEST-A123-B123-C123' }) }),
+    bringToFront: async () => { reveals++; },
+  };
+  const search = t.mock.method(LibraryProvider.prototype, 'search', async function () {
+    this.context = { pages: () => [page], close: async () => {} };
+    this.headless = true;
+    const error = Object.assign(new Error(), { code: 'SITE_ACCESS_DENIED', needsUser: true });
+    this.holdSearchNotice(page, error);
+    throw error;
+  });
+  const login = t.mock.method(LibraryProvider.prototype, 'login', async () => assert.fail('Unexpected login'));
+  const service = await startLibrary({ ...await fixture(t), demo: false, siteTrustOptions: siteTrustFixture(site) });
+  try {
+    const response = await postResponse(service, 'search', { query: 'private' });
+    assert.equal(response.status, 400);
+    const data = await response.json();
+    assert.equal(data.code, 'SITE_ACCESS_DENIED');
+    assert.ok(data.noticeId);
+    assert.doesNotMatch(JSON.stringify(data), /private|library\.example|DW-TEST/);
+    assert.equal((await fetch(service.origin + '/api/browser/search-notice', { method: 'POST' })).status, 403);
+    assert.deepEqual(await post(service, 'browser/search-notice', { noticeId: 'stale' }), { shown: false });
+    assert.deepEqual(await post(service, 'browser/search-notice', { noticeId: data.noticeId }), { shown: true });
+    assert.equal(reveals, 1);
+    assert.equal(login.mock.callCount(), 0);
+    assert.equal(search.mock.callCount(), 1);
+  } finally { await service.close(); }
+});
+
 test('account status checks only an open dedicated session and returns no page details', async t => {
   const site = defaultSite;
   let provider;

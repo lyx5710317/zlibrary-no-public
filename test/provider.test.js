@@ -188,6 +188,69 @@ test('a repeated search requests a new document after denial but preserves manua
   assert.equal(library.recoveryPage, page);
 });
 
+test('search denial leaves the signed-in page and a later verification available independently', async () => {
+  const library = provider();
+  const site = library.getSettings().site;
+  const visits = [];
+  function tab(title, status, signedIn = false) {
+    let url = site, closed = false;
+    return Object.assign(new EventEmitter(), {
+      url: () => url, isClosed: () => closed, close: async () => { closed = true; },
+      title: async () => title, bringToFront: async () => {},
+      locator: () => ({ innerText: async () => '', evaluate: async () => ({ title, url, httpStatus: status, signOut: signedIn }) }),
+      async goto(target) { visits.push(target); url = target; return { status: () => status }; },
+    });
+  }
+  library.headless = true;
+  const home = library.loginPage = tab('Library', 200, true);
+  const blocked = tab('正在打开 library.example | DiamWall', 403);
+  const challenge = tab('Just a moment', 403);
+  library.context = { pages: () => [blocked, home, challenge] };
+  const next = [blocked, challenge];
+  library.operationPage = async () => next.shift();
+  let id;
+  await assert.rejects(library.search('Fixture', {}), error => {
+    id = error.noticeId;
+    return error.code === 'SITE_ACCESS_DENIED';
+  });
+  assert.equal(await library.diagnoseSession(), 'logged-in');
+  assert.equal(library.sessionStatus().searchAccess, 'denied');
+  assert.equal((await library.login()).status, 'logged-in');
+  assert.equal(library.loginPage, home);
+  assert.ok(id);
+  assert.equal(await library.showSearchNotice('stale'), false);
+  assert.equal(await library.showSearchNotice(id), true);
+  assert.equal(visits.length, 1);
+  await assert.rejects(library.search('verify', {}), { code: 'SITE_VERIFICATION_REQUIRED' });
+  assert.equal(library.recoveryPage, challenge);
+  assert.equal(challenge.isClosed(), false);
+  assert.equal((await library.login()).status, 'verification');
+  assert.equal(library.loginPage, home);
+  assert.equal(visits.length, 2);
+  assert.equal(blocked.isClosed(), false);
+  blocked.url = () => 'https://other.example/';
+  assert.equal(await library.showSearchNotice(id), false);
+});
+
+test('retrying an in-place 401 does not discard the unfinished login form', async () => {
+  const library = provider();
+  let visits = 0, closed = false;
+  const url = 'https://library.example/s/Fixture?page=1';
+  const page = Object.assign(new EventEmitter(), {
+    url: () => url, isClosed: () => closed, close: async () => { closed = true; },
+    title: async () => 'Welcome',
+    locator: () => ({ innerText: async () => '', evaluate: async () => ({ url, httpStatus: 401, loginForm: true }) }),
+    async goto() { visits++; return { status: () => 401 }; },
+    async evaluate() { assert.fail('Do not parse a login form as a result page'); },
+  });
+  library.browser = async () => ({});
+  library.operationPage = async () => page;
+  for (let i = 0; i < 2; i++) await assert.rejects(library.search('Fixture', {}), { code: 'LOGIN_REQUIRED' });
+  assert.equal(visits, 1);
+  assert.equal(closed, false);
+  assert.equal(library.recoveryPage, page);
+});
+
 test('booklist rejects a redirect to another host even when the pathname agrees', async () => {
   const library = provider();
   let closed = false;

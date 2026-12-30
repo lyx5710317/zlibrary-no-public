@@ -45,6 +45,12 @@ try {
     const request = route.request().postDataJSON();
     requests.push(request);
     const { query, page: number } = request;
+    if (query === 'Denied search' || query === 'Limited search') {
+      const denied = query === 'Denied search';
+      return route.fulfill({ status: 400, json: { needsUser: true,
+        code: denied ? 'SITE_ACCESS_DENIED' : 'SITE_RATE_LIMITED', error: denied ? '搜索被拒绝' : '搜索频率受限',
+        noticeId: denied ? 'fixture-notice' : undefined } });
+    }
     const reply = (books, pagination = {}) => route.fulfill({ json: { books, page: number, hasNext: false, ...pagination } });
     if (query === 'Austen reading' && number === 1) {
       await allowFirstSearch.promise;
@@ -280,6 +286,37 @@ try {
   assert.equal(await tabs.count(), 1);
   assert.equal(await query.inputValue(), '');
   assert.equal(await card.count(), 0);
+  let notices = 0, logins = 0;
+  await page.route('**/api/login', route => { logins++; return route.fulfill({ json: {} }); });
+  await page.route('**/api/browser/search-notice', route => {
+    assert.deepEqual(route.request().postDataJSON(), { noticeId: 'fixture-notice' });
+    return route.fulfill({ json: { shown: ++notices === 1 } });
+  });
+  await submit('Denied search');
+  const showNotice = page.locator('#search-show-notice');
+  await showNotice.waitFor();
+  assert.equal(await page.locator('#search-open-login').isVisible(), false);
+  assert.equal(await page.locator('#retry-search').isVisible(), false);
+  const beforeNotice = requests.length;
+  await showNotice.click();
+  await showNotice.click();
+  await showNotice.waitFor({ state: 'hidden' });
+  assert.equal(notices, 2);
+  const local = page.waitForRequest(request => {
+    const url = new URL(request.url());
+    return url.pathname === '/api/library' && url.searchParams.get('query') === 'Denied search';
+  }, { timeout: 5000 });
+  await page.locator('#search-local').click();
+  await local;
+  assert.equal(await page.locator('#local-library-query').inputValue(), 'Denied search');
+  await page.locator('.nav[data-view="search"]').click();
+  assert.equal(requests.length, beforeNotice);
+  assert.equal(logins, 0);
+  await submit('Limited search');
+  await page.locator('#search-message').filter({ hasText: '搜索频率受限' }).waitFor();
+  assert.equal(await page.locator('#retry-search').isVisible(), false);
+  assert.equal(await page.locator('#search-open-login').isVisible(), false);
+  assert.equal(await showNotice.isVisible(), false);
   await submit('追忆似水年华');
   await page.locator('#search-open-login').waitFor();
   assert.equal(await page.locator('#search-empty').isVisible(), false);
