@@ -291,11 +291,15 @@ async function loadLibrary(target = requestedPage, feedback = '') {
     page = requestedPage = data.page;
     pageCount = data.pages;
     title.textContent = tr`${data.total} 本`;
-    items = data.items;
     updateLanguages(data.languages);
-    renderBooks();
-    const openBook = bookDialog.open && items.find(item => item.id === bookDetails.dataset.libraryId);
-    if (openBook) renderDetails(openBook);
+    // Replacing an unchanged shelf detaches the trigger of an open context menu
+    // and resets keyboard focus. Empty results still depend on the current filters.
+    if (!data.items.length || JSON.stringify(items) !== JSON.stringify(data.items)) {
+      items = data.items;
+      renderBooks();
+      const openBook = bookDialog.open && items.find(item => item.id === bookDetails.dataset.libraryId);
+      if (openBook) renderDetails(openBook);
+    }
     pagination.hidden = pageCount <= 1;
     pageLabel.textContent = tr`第 ${page} / ${pageCount} 页`;
     notice([feedback, serviceText(data.warning)].filter(Boolean).join(' '));

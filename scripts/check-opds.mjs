@@ -19,6 +19,8 @@ let application, page;
 const errors = [];
 async function launch() {
   const args = ['--user-data-dir=' + root, '--disable-background-networking'];
+  // Keep test credentials out of the user's login keychain across ad hoc builds.
+  if (process.platform === 'darwin') args.push('--use-mock-keychain');
   if (!executablePath) args.unshift(process.cwd());
   application = await electron.launch({ executablePath, args });
   page = await application.firstWindow();

@@ -90,6 +90,24 @@ test('backfills, deduplicates one physical path and keeps the saved index after 
   ]), []);
 });
 
+test('matching queue paths cannot authorize trashing reused or linked originals', async t => {
+  const { dataDir, jobs, options } = await fixture(t);
+  for (const flags of [{ reused: true }, { linkedFile: true }, { reused: true, linkedFile: true }]) {
+    const id = String(jobs.length);
+    const file = path.join(dataDir, id + '.pdf');
+    await writeFile(file, pdf);
+    jobs.push({ ...completed(file, id), ...flags });
+  }
+  const library = await createLocalLibrary(options);
+  const { items } = await library.list();
+  assert.equal(items.length, jobs.length);
+  for (const { id, canTrash } of items) {
+    assert.equal(canTrash, false);
+    assert.equal(await library.resolveTrashable(id), null);
+    assert.equal(await library.trash(id, await library.resolve(id), () => assert.fail()), false);
+  }
+});
+
 test('recovers legacy download times from completed transfers and keeps estimated addition times distinct', async t => {
   const { dataDir, jobs, options } = await fixture(t);
   const completedAt = '2026-11-14T11:00:00.000Z';

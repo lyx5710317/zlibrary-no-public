@@ -120,6 +120,19 @@ function chapterText(data, signal) {
   return parts.join('\n\n');
 }
 
+function textItem(items, id) {
+  const seen = new Set();
+  do {
+    if (seen.has(id)) throw new Error('EPUB 章节的备用文件存在循环引用。');
+    seen.add(id);
+    const item = items.get(id);
+    if (!item) throw new Error('EPUB 的阅读顺序引用了缺失文件。');
+    if (['application/xhtml+xml', 'text/html'].includes(item.getAttribute('media-type'))) return item;
+    id = item.getAttribute('fallback');
+  } while (id);
+  return null;
+}
+
 async function readEpub(input, signal) {
   const archive = await yauzl.openPromise(input, { autoClose: false, strictFileNames: true });
   try {
@@ -143,10 +156,9 @@ async function readEpub(input, signal) {
     const chapters = [];
     let bytes = 0;
     for (const reference of spine?.getElementsByTagNameNS('*', 'itemref') || []) {
-      const item = items.get(reference.getAttribute('idref'));
-      if (!item) throw new Error('EPUB 的阅读顺序引用了缺失文件。');
-      if (/\bnav\b/.test(item.getAttribute('properties'))) continue;
-      if (!['application/xhtml+xml', 'text/html'].includes(item.getAttribute('media-type'))) continue;
+      const item = textItem(items, reference.getAttribute('idref'));
+      if (!item) continue;
+      // Only omit the navigation element. Its document can also contain a preface or other prose.
       const file = await read(entryPath(opf, item.getAttribute('href')), Math.min(chapterLimit, textLimit - bytes));
       bytes += file.length;
       const text = chapterText(file, signal);

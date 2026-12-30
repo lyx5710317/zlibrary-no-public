@@ -1,9 +1,9 @@
 import path from 'node:path';
-import { open } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
+import { hashFile, publishStagedFile } from './library-file.js';
 import { filenamePrefix, safeFilename } from './utils.js';
 
-// Leave room for " (10000)" and the ".<uuid>.part" required during transfer.
+// Keep the historical byte limit so existing shortened filenames still match.
 const downloadFilenameBytes = 255 - 8 - 42;
 
 function downloadExtension(filename) {
@@ -70,17 +70,20 @@ export function legacyBookFilename(book, suggested = '', { demo = false } = {}) 
   return `${titlePart}${authorPart}${suffix}`;
 }
 
-export async function reserveFilename(directory, filename) {
+// Stage in the destination directory and claim a name only after the bytes are complete.
+// A placeholder at the final path can be replaced by Finder while a transfer is in flight.
+export async function publishDownload(staged, filename, size, signal) {
+  const directory = path.dirname(staged);
+  const digest = await hashFile(staged, size, signal);
   filename = limitDownloadFilename(filename);
   const extension = downloadExtension(filename);
   const stem = filename.slice(0, filename.length - extension.length);
   for (let n = 1; n <= 10000; n++) {
     const name = n === 1 ? filename : `${stem} (${n})${extension}`;
     try {
-      // Reserve atomically so existing files are never overwritten by a new download.
-      const handle = await open(path.join(directory, name), 'wx');
-      await handle.close();
-      return name;
+      signal.throwIfAborted();
+      const rollback = await publishStagedFile(staged, path.join(directory, name), digest, size);
+      return { filename: name, rollback };
     } catch (error) { if (error.code !== 'EEXIST') throw error; }
   }
   throw new Error('同名文件过多，请整理下载目录后重试');

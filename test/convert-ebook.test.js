@@ -78,6 +78,42 @@ test('EPUB text uses the package spine, resolves local paths and preserves base 
   assert.equal(await readFile(output, 'utf8'), '日本語 & 中文\n下一行\n\n    indented\n\n\n\ttabbed\n\nReturn to prose.\n\nSecond chapter.\n');
 });
 
+test('EPUB text retains prose alongside navigation and follows chapter fallbacks without silently dropping chapters', async t => {
+  const dir = await workdir(t);
+  const input = path.join(dir, '原书.epub');
+  const output = path.join(dir, '正文.txt');
+  async function prepare(fallback) {
+    const zip = new yazl.ZipFile();
+    const documents = {
+      mimetype: 'application/epub+zip',
+      'META-INF/container.xml': '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      'book.opf': '<package><manifest>'
+        + '<item id="cover" href="cover.svg" media-type="image/svg+xml"/>'
+        + '<item id="nav" href="toc.xhtml" media-type="application/xhtml+xml" properties="nav"/>'
+        + '<item id="foreign" href="chapter.xml" media-type="application/xml" fallback="' + fallback + '"/>'
+        + '<item id="body" href="chapter.xhtml" media-type="application/xhtml+xml"/>'
+        + '<item id="end" href="end.xhtml" media-type="application/xhtml+xml"/>'
+        + '</manifest><spine><itemref idref="cover"/><itemref idref="nav"/><itemref idref="foreign"/><itemref idref="end"/></spine></package>',
+      'cover.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>',
+      'toc.xhtml': '<html><body><nav>目录</nav><p>序言</p></body></html>',
+      'chapter.xml': '<chapter>正文</chapter>',
+      'chapter.xhtml': '<html><body><p>正文</p></body></html>',
+      'end.xhtml': '<html><body><p>后记</p></body></html>',
+    };
+    const bytes = buffer(zip.outputStream);
+    for (const [name, data] of Object.entries(documents)) zip.addBuffer(Buffer.from(data), name);
+    zip.end();
+    await writeFile(input, await bytes);
+  }
+  await prepare('foreign');
+  await assert.rejects(convertEbook({ input, output }), /循环引用/u);
+  await prepare('missing');
+  await assert.rejects(convertEbook({ input, output }), /缺失文件/u);
+  await prepare('body');
+  await convertEbook({ input, output });
+  assert.equal(await readFile(output, 'utf8'), '序言\n\n正文\n\n后记\n');
+});
+
 test('PDF note markup preserves OCR lines in order and links only unambiguous same-page footnotes', async t => {
   const epub = path.join(await workdir(t), '注释.epub');
   const lines = ['甲<&① 与乙⑤。', '这里有②和③。', '又有②和③。', '① 第一条 <注>', '续行 & 校记', '② 脚注无唯一引用',

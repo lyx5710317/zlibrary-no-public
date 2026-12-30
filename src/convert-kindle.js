@@ -122,11 +122,15 @@ export async function convertEpubToAzw3({ input, output, workerPath, signal, for
     signal?.throwIfAborted();
     return outcome;
   } catch (error) {
-    if (format === 'MOBI' && error.message !== kindleWriterUnavailable) error.message = error.message.replaceAll('AZW3', 'MOBI');
     if (created) await unlink(output).catch(() => {});
     signal?.throwIfAborted();
     if (error.code === 'EEXIST') throw new Error('输出文件已存在，请选择新的位置。', { cause: error });
-    if (/^(?:EPUB\s+)?[\p{Script=Han}]/u.test(error.message)) throw error;
+    if (/^(?:EPUB\s+)?[\p{Script=Han}]/u.test(error.message)) {
+      if (format === 'MOBI' && error.message !== kindleWriterUnavailable && error.message.includes('AZW3')) {
+        throw new Error(error.message.replaceAll('AZW3', 'MOBI'), { cause: error });
+      }
+      throw error;
+    }
     throw new Error(noAzw3.replace('AZW3', format), { cause: error });
   } finally {
     if (work) await rm(work, { force: true, recursive: true, maxRetries: 4, retryDelay: 100 }).catch(() => {});

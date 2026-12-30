@@ -203,9 +203,9 @@ export function createCorpusPicker({ dialog, getView, renderView, request, submi
   format.addEventListener('change', applySearch);
   search.addEventListener('click', applySearch);
   query.addEventListener('keydown', event => {
-    if (event.key !== 'Enter') return;
+    if (event.key !== 'Enter' || event.isComposing) return;
     event.preventDefault();
-    if (!event.isComposing) applySearch();
+    applySearch();
   });
   for (const [button, step] of [[previous, -1], [next, 1]]) button.addEventListener('click', () => {
     const view = getView();

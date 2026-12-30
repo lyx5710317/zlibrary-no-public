@@ -57,7 +57,10 @@ export async function downloadWithBrowserStream({ context, page, url, destinatio
           if (isPage) throw new Error('网站返回了网页而非电子书，请检查登录状态或下载额度');
           const body = await session.send('Fetch.takeResponseBodyAsStream', { requestId: event.requestId });
           stream = body.stream;
-          resolve({ stream, totalBytes: Number(header(event.responseHeaders, 'content-length')) || 0, encoded: Boolean(header(event.responseHeaders, 'content-encoding')) });
+          const encoding = header(event.responseHeaders, 'content-encoding').trim().toLowerCase();
+          const length = Number(header(event.responseHeaders, 'content-length'));
+          const totalBytes = (!encoding || encoding === 'identity') && Number.isSafeInteger(length) && length > 0 ? length : 0;
+          resolve({ stream, totalBytes });
         })().catch(reject);
       };
       session.on('Fetch.requestPaused', onPaused);
@@ -100,7 +103,7 @@ export async function downloadWithBrowserStream({ context, page, url, destinatio
       if (chunk.eof) break;
     }
     if (!receivedBytes) throw new Error('下载的文件为空');
-    if (!resource.encoded && resource.totalBytes && receivedBytes !== resource.totalBytes) throw new Error('Chrome 文件传输中断：接收字节数与文件大小不符，请稍后重试');
+    if (resource.totalBytes && receivedBytes !== resource.totalBytes) throw new Error('Chrome 文件传输中断：接收字节数与文件大小不符，请稍后重试');
     if (signal.aborted) throw new Error('已取消');
     watch.progress({ state: 'completed', receivedBytes });
     stage = 'saving';

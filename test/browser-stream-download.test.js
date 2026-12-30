@@ -84,3 +84,13 @@ test('response stream bounds the wait for headers and stops pending navigation',
   assert.equal(mock.session.listenerCount('Fetch.requestPaused'), 0);
   assert.deepEqual(await readdir(directory), []);
 }));
+
+test('identity encoding still checks the length before saving a Chrome download', () => temporary(async directory => {
+  const mock = fixture({ length: 30 });
+  mock.session.prependListener('Fetch.requestPaused', event => {
+    event.responseHeaders.push({ name: 'Content-Encoding', value: 'identity' });
+  });
+  await assert.rejects(downloadWithBrowserStream({ ...mock, url: 'https://cdn.example/file',
+    destination: path.join(directory, 'book.pdf') }), /接收字节数与文件大小不符/);
+  assert.deepEqual(await readdir(directory), []);
+}));

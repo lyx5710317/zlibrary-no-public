@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { writeFileSync } from 'node:fs';
 import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -38,6 +39,20 @@ try {
   assert.equal(peak, 2); assert.ok(clicks.get(3) < done.get(1), 'Long body must not block another book initiation');
   for (let i = 0; i < results.length; i++) { assert.deepEqual(await readFile(path.join(directory, results[i].filename)), payloads[i]); assert.ok(progress.get(i + 1) >= 2); }
   console.log(JSON.stringify({ phase, result: 'PASS', maxSimultaneousFiles: peak, files: results.length, seconds: (Date.now() - started) / 1000, bytesPerFile: payloads[0].length }));
+  phase = 'collision';
+  const original = path.join(directory, 'collision 1.pdf');
+  let replaced = false;
+  const saved = await provider.download(book(1, phase), directory, new AbortController().signal, update => {
+    if (!replaced && update.receivedBytes > 0 && update.state === 'inProgress') {
+      writeFileSync(original, 'user copy');
+      replaced = true;
+    }
+  });
+  assert.ok(replaced);
+  assert.equal((await readFile(original, 'utf8')).slice(0, 20), 'user copy');
+  assert.equal(saved.filename, 'collision 1 (2).pdf');
+  assert.deepEqual(await readFile(path.join(directory, saved.filename)), payloads[0]);
+  console.log('PASS: a new file at the intended destination during transfer is preserved');
   phase = 'failure';
   const failures = await Promise.allSettled([1, 2].map(id => provider.download(book(id, phase), directory, new AbortController().signal, () => {})));
   assert.equal(failures[0].status, 'fulfilled'); assert.equal(failures[1].status, 'rejected'); assert.equal(failures[1].reason.httpStatus, 522);

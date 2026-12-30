@@ -637,3 +637,22 @@ test('graceful shutdown preserves an interrupted download for resume', async t =
   assert.equal(queue.jobs[0].status, 'queued');
   assert.equal(JSON.parse(await readFile(queue.file, 'utf8'))[0].status, 'queued');
 });
+
+test('late cancellation cannot remove a file replaced by the user while the browser was closing', async t => {
+  const published = Promise.withResolvers(), release = Promise.withResolvers();
+  const filename = 'late.pdf';
+  const queue = await setup(t, async (_book, dir) => {
+    await writeFile(path.join(dir, filename), 'download');
+    published.resolve();
+    await release.promise;
+    return { filename, bytes: 8 };
+  });
+  await queue.add([book()]);
+  await published.promise;
+  const file = path.join(queue.directory, filename);
+  try {
+    await writeFile(file, 'external');
+    await queue.action('cancel', queue.jobs[0].id);
+  } finally { release.resolve(); await waitForIdle(queue); }
+  assert.equal(await readFile(file, 'utf8'), 'external');
+});

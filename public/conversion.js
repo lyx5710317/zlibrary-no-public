@@ -672,10 +672,11 @@ function renderJob(view, job) {
         show.type = 'button';
         show.onclick = async () => {
           try {
-            if (!saved) return await window.desktopLibrary.revealLibraryFile(job.resultLibraryId);
-            if (await window.desktopLibrary.openConvertedFile(job.id, true)) return;
+            const revealed = saved ? await window.desktopLibrary.openConvertedFile(job.id, true)
+              : await window.desktopLibrary.revealLibraryFile(job.resultLibraryId);
+            if (revealed) return;
           } catch { /* Display the same message for moved and unreadable files. */ }
-          notice(actionNotice, tr('无法找到转换文件。'), true);
+          if (current === view) notice(actionNotice, tr('无法找到转换文件。'), true);
         };
         controls.append(show);
       }
@@ -1137,6 +1138,8 @@ export function openConversion(book = null, mode = 'convert', focusJobId, batchE
     corpusPicker.close(current);
   }
   clearTimeout(current?.timer);
+  // Task buttons capture their view. Reuse rows only within that view.
+  jobsList.replaceChildren();
   current = { jobs: [], requests: new Map(), available: null, focusJobId, batchErrors };
   batchReport.querySelector('strong').textContent = tr('未提交') + ' · ' + batchErrors.length;
   batchReport.querySelector('ul').replaceChildren(...batchErrors.map(message => createNode('li', '', message)));

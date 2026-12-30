@@ -28,7 +28,7 @@ async function landingFixture(t, inspect) {
   const dataDir = await tempDirectory(t);
   const executable = path.join(dataDir, 'test-browser.exe');
   const previous = process.env.BROWSER_PATH;
-  await writeFile(executable, '');
+  await writeFile(executable, '', { mode: 0o700 });
   await mkdir(path.join(dataDir, 'browser-profile-custom'));
   process.env.BROWSER_PATH = executable;
   t.after(() => {
@@ -145,7 +145,7 @@ test('a cancelled landing check never retains a page or retries a navigation', a
 test('startup session verification reuses an existing dedicated profile in the background', async t => {
   const dataDir = await tempDirectory(t);
   const executable = path.join(dataDir, 'test-browser.exe');
-  await writeFile(executable, '');
+  await writeFile(executable, '', { mode: 0o700 });
   const previous = process.env.BROWSER_PATH;
   process.env.BROWSER_PATH = executable;
   t.after(() => {

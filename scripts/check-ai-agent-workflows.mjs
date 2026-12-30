@@ -14,7 +14,7 @@ import { defaultMcpPermissions } from '../src/mcp-tool-access.js';
 
 const fromSource = process.argv[2] === '--source';
 const executable = !fromSource && process.argv[2] ? path.resolve(process.argv[2]) : undefined;
-assert.ok(fromSource || executable, 'Supply --source or the packaged Windows executable and optionally a MOBI sample.');
+assert.ok(fromSource || executable, 'Supply --source or the packaged desktop executable and optionally a MOBI sample.');
 const mobi = process.argv[3] && path.resolve(process.argv[3]);
 const temp = await realpath(tmpdir());
 const fixture = await mkdtemp(path.join(temp, 'zlib-ai-agent-测试 '));
@@ -91,8 +91,11 @@ async function request(route, data) {
 async function launch() {
   app = await electron.launch({
     executablePath: executable,
-    env: { ...process.env, PATH: path.join(process.env.SystemRoot, 'System32'), NO_PROXY: '127.0.0.1,localhost' },
-    args: [...(fromSource ? [path.resolve(import.meta.dirname, '..')] : []), `--user-data-dir=${profile}`, '--disable-background-networking', '--proxy-server=http://127.0.0.1:1'],
+    env: { ...process.env, PATH: process.platform === 'win32' ? path.join(process.env.SystemRoot, 'System32') : '/usr/bin:/bin',
+      NO_PROXY: '127.0.0.1,localhost' },
+    args: [...(fromSource ? [path.resolve(import.meta.dirname, '..')] : []), `--user-data-dir=${profile}`,
+      ...(process.platform === 'darwin' ? ['--use-mock-keychain'] : []),
+      '--disable-background-networking', '--proxy-server=http://127.0.0.1:1'],
   });
   page = await app.firstWindow();
   await app.evaluate(({ dialog }, file) => {

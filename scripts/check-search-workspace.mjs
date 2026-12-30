@@ -196,7 +196,9 @@ try {
   assert.equal(await compare.isVisible(), true);
   assert.equal(await page.locator('#selected-count').textContent(), '2');
   assert.equal(await titleButton(card.first()).evaluate(element => document.activeElement === element), true);
-  assert.equal(await page.evaluate(() => scrollY), scrollPosition);
+  // Chromium hides the dialog and restores focus before dispatching the close
+  // event that restores the scroll offset after the queue notice appeared.
+  await page.waitForFunction(position => window.scrollY === position, scrollPosition);
 
   await page.locator('[data-layout="cover"]').click();
   await card.first().locator('.book-cover-link').click();

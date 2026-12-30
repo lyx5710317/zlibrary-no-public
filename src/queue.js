@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, realpath, rename, stat, unlink } from 'node:fs/promises';
+import { mkdir, realpath, rename, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { atomicJson, downloadConcurrency, safeFilename } from './utils.js';
 import { summarizeJobs, summarizeBatches } from './booklist.js';
@@ -444,9 +444,14 @@ export class DownloadQueue {
             await this.save();
           }
         }
-        if (job.status === 'cancelled') {
-          if (!result.reused) await unlink(path.join(jobDirectory, result.filename)).catch(() => {});
-        } else { Object.assign(job, result); job.status = 'completed'; job.message = result.reused ? '文件已存在，已跳过下载' : '已保存'; job.progress = { receivedBytes: result.bytes, totalBytes: result.bytes, percent: 100 }; job.finishedAt = new Date().toISOString(); }
+        // Only the provider can verify ownership of a late result. Never delete by filename.
+        if (job.status !== 'cancelled') {
+          Object.assign(job, result);
+          job.status = 'completed';
+          job.message = result.reused ? '文件已存在，已跳过下载' : '已保存';
+          job.progress = { receivedBytes: result.bytes, totalBytes: result.bytes, percent: 100 };
+          job.finishedAt = new Date().toISOString();
+        }
       } catch (e) {
         if (isDownloadLimit(e) && !controller.signal.aborted && job.status !== 'cancelled') {
           this.pauseForDownloadLimit(job, e);

@@ -6,10 +6,31 @@ import { SyncError } from './webdav-client.js';
 
 export const maxBytes = 2 * 1024 ** 3;
 
+// A case-insensitive volume may already have "webdav". Resolve only this
+// ordinary child of the selected folder, never a redirected staging area.
+async function checkedFolder(requested) {
+  const actual = await realpath(requested);
+  if (!(await lstat(requested)).isDirectory() || path.dirname(actual) !== path.dirname(requested)
+      || path.basename(actual).toLowerCase() !== 'webdav') {
+    throw new SyncError('本地 WebDAV 目录无效，请检查下载位置。');
+  }
+  return actual;
+}
+
+export async function localWebdavFolder(directory) {
+  await mkdir(directory, { recursive: true });
+  const requested = path.join(await realpath(directory), 'WebDAV');
+  await mkdir(requested, { recursive: true, mode: 0o700 });
+  return checkedFolder(requested);
+}
+
 async function ownedPath(part, name) {
-  if (!part || typeof part.folder !== 'string' || !path.isAbsolute(part.folder) || path.basename(part.folder) !== 'WebDAV'
+  if (!part || typeof part.folder !== 'string' || !path.isAbsolute(part.folder) || path.basename(part.folder).toLowerCase() !== 'webdav'
     || !/^[0-9a-f-]{36}$/.test(part.id) || path.basename(name) !== name) return;
-  const dir = path.join(part.folder, '.zlibraryno-' + part.id);
+  const requested = path.join(path.dirname(part.folder), 'WebDAV');
+  const folder = await checkedFolder(requested).catch(() => null);
+  if (!folder || (part.folder !== folder && part.folder !== requested)) return;
+  const dir = path.join(folder, '.zlibraryno-' + part.id);
   const file = path.join(dir, name);
   if (await realpath(dir).catch(() => '') !== dir) return;
   const info = await lstat(file, { bigint: true }).catch(() => null);

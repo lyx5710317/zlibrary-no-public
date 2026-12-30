@@ -42,7 +42,29 @@ try {
     await allowAdd.promise;
     await route.fulfill({ json: { added: 1, skipped: 0 } });
   });
+  // A library change can arrive while the first search badge check is still reading.
+  const lookupStarted = Promise.withResolvers();
+  const finishLookup = Promise.withResolvers();
+  let lookups = 0;
+  await page.route('**/api/library/known', async route => {
+    const { books } = route.request().postDataJSON();
+    const index = lookups++;
+    if (index === 0) {
+      lookupStarted.resolve();
+      await finishLookup.promise;
+    }
+    await route.fulfill({ json: { books: index === 1 ? [books[0]] : [] } });
+  });
   await search('a');
+  await lookupStarted.promise;
+  const notifyLibrary = () => page.evaluate(() => window.fixtureEvents.dispatchEvent(new Event('library')));
+  await notifyLibrary();
+  finishLookup.resolve();
+  const badge = page.locator('.book-card').first().locator('.local-edition');
+  await badge.waitFor({ timeout: 5000 });
+  await notifyLibrary();
+  await badge.waitFor({ state: 'hidden', timeout: 5000 });
+
   const selected = page.locator('.book-card .cover-check');
   await selected.first().check();
   await page.locator('#download-selected').click();

@@ -5,13 +5,13 @@ import { chromium } from 'playwright-core';
 import { mkdir, writeFile, stat, unlink } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { redirectOrigin } from './site-trust.js';
 import { buildSearchUrl, validateBookUrl } from './utils.js';
 import { demoBooks } from './demo.js';
 import { resolveBrowser, pageAccessProblem } from './browser-config.js';
 import { findDownloadButton } from './download-link.js';
-import { bookFilename, reserveFilename } from './download-name.js';
+import { bookFilename, publishDownload } from './download-name.js';
 import { validateBooklistUrl } from './booklist.js';
 import { booklistPageState, booklistResponseInfo, readBooklistResponse, booklistResponseDiagnostic, booklistDomDiagnostic, booklistApiCursor, fetchBooklistApiPage, booklistApiRecords } from './booklist-pagination.js';
 import { watchDownload } from './download-watch.js';
@@ -718,6 +718,28 @@ export class LibraryProvider {
   }
 
   async download(book, directory, signal, onProgress) {
+    const staged = path.join(directory, '.' + randomUUID() + '.part');
+    let published;
+    try {
+      const result = await this.transferBook(book, directory, signal, onProgress, staged);
+      if (result.reused) return result;
+      const { bytes } = result;
+      published = await publishDownload(staged, result.filename, bytes, signal);
+      signal.throwIfAborted();
+      onProgress(this.demo ? '演示文件已保存' : {
+        state: 'completed', message: '文件已保存', receivedBytes: bytes, totalBytes: bytes, percent: 100,
+      });
+      signal.throwIfAborted();
+      return { filename: published.filename, bytes };
+    } catch (error) {
+      await published?.rollback();
+      throw atDownloadStage(error, 'saving');
+    } finally {
+      await unlink(staged).catch(() => {});
+    }
+  }
+
+  async transferBook(book, directory, signal, onProgress, staged) {
     try {
       if (this.siteTrust && !this.demo) validateBookUrl(book.url, this.siteTrust.requireVerified(this.getSettings().site));
       await mkdir(directory, { recursive: true });
@@ -730,18 +752,15 @@ export class LibraryProvider {
         }
       }
       if (this.demo) {
-        const filename = await reserveFilename(directory, bookFilename(book, '', { demo: true }));
-        try {
-          await writeFile(path.join(directory, filename), `演示下载占位文件（不是电子书）\n${book.title}\n${book.author}\n此文件仅用于验证下载队列和保存流程。\n`);
-        } catch (error) { await unlink(path.join(directory, filename)).catch(() => {}); throw error; }
-        onProgress('演示文件已保存');
-        return { filename, bytes: (await stat(path.join(directory, filename))).size };
+        const text = `演示下载占位文件（不是电子书）\n${book.title}\n${book.author}\n此文件仅用于验证下载队列和保存流程。\n`;
+        await writeFile(staged, text, { flag: 'wx' });
+        return { filename: bookFilename(book, '', { demo: true }), bytes: Buffer.byteLength(text) };
       }
     } catch (error) { throw atDownloadStage(error, 'saving'); }
     const context = await this.browser().catch(error => { throw atDownloadStage(error, 'starting'); });
     this.active++;
     let stage = 'starting';
-    let page, download, savedPath, saveTask, watch, retained = false, directRoute, chromeFallback = false;
+    let page, download, saveTask, watch, retained = false, directRoute, chromeFallback = false;
     const cancel = () => { download?.cancel().catch(() => {}); void closePage(page); };
     signal.addEventListener('abort', cancel, { once: true });
     try {
@@ -813,9 +832,6 @@ export class LibraryProvider {
       watch.startTransfer();
       const suggested = download?.suggestedFilename() || '';
       if (/\.(html?|aspx?|php)$/i.test(suggested)) throw new Error('网站返回了网页而非电子书，请检查登录或下载额度');
-      stage = 'saving';
-      const filename = await reserveFilename(directory, bookFilename(book, suggested));
-      savedPath = path.join(directory, filename);
       await page.unroute('**/*', directRoute).catch(() => {}); directRoute = null;
       stage = 'transferring';
       let info;
@@ -825,7 +841,7 @@ export class LibraryProvider {
         await watch.dispose(); watch = null;
         let directFailure;
         try {
-          saveTask = this.transferHttp({ url: outcome.direct.url, destination: savedPath, headers: requestHeaders, signal, onProgress });
+          saveTask = this.transferHttp({ url: outcome.direct.url, destination: staged, headers: requestHeaders, signal, onProgress });
           info = await saveTask;
         } catch (error) {
           if (!isDownloadNetworkError(error) || signal.aborted) throw error;
@@ -843,7 +859,7 @@ export class LibraryProvider {
               context,
               page,
               url: outcome.direct.url,
-              destination: savedPath,
+              destination: staged,
               signal,
               onProgress,
               timeouts: this.downloadTimeouts,
@@ -853,22 +869,19 @@ export class LibraryProvider {
         }
       } else {
         onProgress({ state: 'inProgress', message: 'Chrome 正在传输文件，等待浏览器报告完成…', transferStarted: true, receivedBytes: 0, totalBytes: 0, percent: null });
-        saveTask = download.saveAs(savedPath);
+        saveTask = download.saveAs(staged);
         await watch.race(saveTask);
         const failure = await watch.race(download.failure());
         if (failure) throw new Error(failure);
         stage = 'saving';
-        info = await stat(savedPath);
+        info = await stat(staged);
       }
       if (!info.size) throw new Error('下载的文件为空');
-      const completed = { state: 'completed', message: '文件已保存', receivedBytes: info.size, totalBytes: info.size, percent: 100 };
-      onProgress(completed);
-      return { filename, bytes: info.size };
+      return { filename: bookFilename(book, suggested), bytes: info.size };
     } catch (error) {
       const failure = atDownloadStage(watch?.error || error, stage);
       await download?.cancel().catch(() => {});
       await saveTask?.catch(() => {});
-      if (savedPath) await unlink(savedPath).catch(() => {});
       if (signal.aborted) throw new Error('已取消');
       if (/Target page, context or browser has been closed/.test(failure.message)) {
         const phase = chromeFallback ? 'Chrome 兜底传输' : '下载页面处理';

@@ -98,6 +98,22 @@ const squirrelMetadata = [
   '} finally { $zip.Dispose() }',
 ].join('\n');
 
+// A short PDF smoke test loads only the subsets needed by its sample text.
+export function checkPrintFonts(read) {
+  for (const family of ['noto-serif-tc', 'noto-serif-jp']) {
+    const base = 'node_modules/@fontsource-variable/' + family + '/';
+    const css = read(base + 'index.css').toString('utf8');
+    const subsets = [...css.matchAll(/url\(\.\/files\/([a-z0-9-]+\.woff2)\)/g)];
+    if (!subsets.length) throw new Error('Missing PDF font declarations for ' + family);
+    for (const [, name] of subsets) {
+      const bytes = read(base + 'files/' + name);
+      if (bytes.length < 48 || bytes.toString('ascii', 0, 4) !== 'wOF2' || bytes.readUInt32BE(8) !== bytes.length) {
+        throw new Error('Invalid or truncated PDF font ' + name);
+      }
+    }
+  }
+}
+
 async function checkBundle(archive, expected, platform) {
   const { extractFile, listPackage } = await import('@electron/asar');
   const manifest = JSON.parse(extractFile(archive, 'package.json'));
@@ -105,6 +121,7 @@ async function checkBundle(archive, expected, platform) {
     throw new Error(`Packaged application manifest does not match ${expected.name} ${expected.version}`);
   }
   const entries = listPackage(archive).map(entry => entry.replaceAll('\\', '/'));
+  checkPrintFonts(file => extractFile(archive, file));
   if (entries.some(entry => /(^|\/)model-feed(\/|$)|\.gguf$/i.test(entry))) {
     throw new Error('Application archive contains model weights');
   }

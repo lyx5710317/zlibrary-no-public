@@ -87,6 +87,12 @@ function pathKey(file) {
   return path.posix.normalize(file);
 }
 
+// The original file may no longer exist, so realpath cannot resolve alternate
+// spellings. Be conservative when allocating new names on macOS volumes.
+function importKey(file) {
+  return process.platform === 'darwin' ? pathKey(file).normalize('NFC').toLowerCase() : pathKey(file);
+}
+
 function savedForeignPath(job, filename) {
   const root = job.downloadRoot;
   const folder = job.folder || '';
@@ -501,10 +507,10 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
     if (demo || readOnly || entry.mode === 'link') return false;
     if (entry.source === 'local') return entry.mode === 'copy' && !!entry.digest && pathKey(entry.file) === pathKey(file);
     if (originOf(entry) !== 'download') return false;
-    // Old re-linked downloads may lack a link marker. Require a matching saved path.
+    // A skipped download can point to a pre-existing original, including after an index rebuild.
     return entry.jobs.some(id => {
       const job = downloads.get(id);
-      if (!job) return false;
+      if (!job || job.reused || job.linkedFile) return false;
       try { return pathKey(filePath(job)) === pathKey(file); } catch { return false; }
     });
   }
@@ -586,6 +592,15 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
       await save([...entries, derived]);
       return derived.id;
     });
+  }
+
+  function reservedForOtherBook(file, digest) {
+    // Publishing at a missing entry's path would silently attach the new
+    // contents to the old metadata. Only restore an exact, verified match.
+    lookup.importPaths ??= new Map(entries.filter(item => !item.removedAt && nativePath(item.file))
+      .map(item => [importKey(item.file), item]));
+    const entry = lookup.importPaths.get(importKey(file));
+    return !!entry && (entry.file !== file || entry.digest !== digest);
   }
 
   async function webdavCandidates(filename, digest) {
@@ -756,5 +771,6 @@ export async function createLocalLibrary({ dataDir, demo = false, getJobs, fileP
   return { sync, list, opdsCatalog, bookDetails, known, findExisting, resolve, resolveTrashable, trash, cover, idForJob, relink, conversionSource, conversionWorkKey,
     recordedFilename: id => lookup.byId.get(id)?.filename,
     addDerived, derivedIdForJob, webdavCandidates, addWebdav, sharedMetadata, mergeWebdav, register, markOpened, remove, syncCandidates,
+    reservedForOtherBook,
     indexedFiles: () => entries.filter(entry => !entry.removedAt && nativePath(entry.file)).map(entry => entry.file) };
 }

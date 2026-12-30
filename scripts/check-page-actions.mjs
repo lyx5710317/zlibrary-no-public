@@ -28,11 +28,17 @@ try {
         return window.menuText === undefined ? 'New draft' : window.menuText;
       },
       chooseExportDirectory: async () => null,
+      revealLibraryFile: async () => false,
       chooseConversionFile: async () => { window.pickers.push('convert'); return null; },
     };
   });
   const click = selector => page.locator(selector).first().click();
   const nav = view => click('.nav[data-view="' + view + '"]');
+  const compose = (selector, key) => page.locator(selector).evaluate((input, key) => {
+    input.focus();
+    const event = new KeyboardEvent('keydown', { key, isComposing: true, cancelable: true, bubbles: true });
+    return input.dispatchEvent(event) && document.activeElement === input;
+  }, key);
   const text = page.locator('#booklist-text');
   const chooseMatch = async () => {
     await click('#match-list');
@@ -135,6 +141,25 @@ try {
   }
   assert.deepEqual(await page.evaluate(() => window.pickers), ['convert', 'booklist']);
   assert.equal(await text.inputValue(), 'New draft');
+  // Right-click a cached book just before the returning shelf finishes refreshing.
+  const finishShelf = Promise.withResolvers();
+  await page.route('**/api/library?*', async route => {
+    await finishShelf.promise;
+    await route.fallback();
+  }, { times: 1 });
+  await nav('library');
+  await page.locator('#local-library-results[aria-busy=true]').waitFor();
+  await page.locator('#local-library-results [data-library-id]').first().click({ button: 'right' });
+  const details = page.getByRole('menuitem', { name: '查看详情' });
+  await details.waitFor();
+  finishShelf.resolve();
+  await page.locator('#local-library-results:not([aria-busy])').waitFor();
+  assert.ok(await details.isVisible(), 'Unchanged shelf refresh must not dismiss the menu');
+  // Chromium can deliver the scroll event from positioning the book after the right-click.
+  await page.evaluate(() => document.dispatchEvent(new Event('scroll')));
+  assert.ok(await details.isVisible(), 'A delayed scroll notification must not dismiss the menu');
+  await details.click();
+  await page.locator('#library-book-dialog[open]').waitFor();
   await nav('booklist');
   await text.fill('Walden');
   await chooseMatch();
@@ -219,6 +244,7 @@ try {
   await click('.settings-navigation [data-conversion-tab="export"]');
   await click('#conversion-open-corpus');
   const corpusBook = page.locator('#conversion-corpus-sources input').first();
+  assert.ok(await compose('#conversion-corpus-query', 'Enter'), 'IME should handle candidate confirmation');
   await corpusBook.check();
   await checkLanguage(true);
   await nav('conversion');
@@ -239,6 +265,9 @@ try {
   await nav('booklist');
   await restored.uncheck();
   await checkLanguage(false);
+  await click('[data-settings="site-settings-title"]');
+  assert.ok(await compose('#site-url', 'ArrowDown'), 'IME should handle candidate navigation');
+  assert.ok(await page.locator('#site-menu').isHidden());
   await click('[data-settings="download-settings-title"]');
   const directory = page.locator('#download-directory-input');
   const savedDirectory = await directory.inputValue();
@@ -308,8 +337,27 @@ try {
   await click('[data-batch-action="batch-delete"]');
   await page.locator('#toast').filter({ hasText: '已移除' }).waitFor();
   assert.deepEqual(commands, [{ action: 'batch-cancel-delete', ids: ['sample'] }]);
+
+  // Returning from another page must bind recent tasks to the new conversion view.
+  const completed = { id: 'completed', sourceTitle: 'Completed', sourceFormat: 'EPUB',
+    format: 'TXT', status: 'completed', resultLibraryId: 'moved' };
+  const failed = { id: 'failed', sourceTitle: 'Retry me', sourceFormat: 'EPUB',
+    format: 'TXT', status: 'failed', sourceLibraryId: 'retry-book' };
+  await page.route('**/api/conversions*', route => route.fulfill({ json: {
+    jobs: [completed, failed], available: true, exportAvailable: true, targets: { EPUB: ['TXT'] },
+  } }));
+  await nav('conversion');
+  await click('[data-conversion-tab="jobs"]');
+  await page.locator('[data-conversion-job="failed"]').waitFor();
+  await nav('library');
+  await nav('conversion');
+  await page.getByRole('button', { name: '重新转换', exact: true }).click();
+  assert.equal(await page.locator('#conversion-book').textContent(), failed.sourceTitle);
+  await click('[data-conversion-tab="jobs"]');
+  await page.getByRole('button', { name: '查看位置', exact: true }).click();
+  await page.locator('#conversion-notice').filter({ hasText: '无法找到转换文件' }).waitFor({ timeout: 3000 });
   assert.deepEqual(errors, []);
-  console.log('PASS: stale booklists, logo, menus, AI draft and active batch removal');
+  console.log('PASS: stale booklists, logo, menus, AI draft, active batch removal, IME and conversion task actions');
 } finally {
   await browser?.close();
   await service?.close();

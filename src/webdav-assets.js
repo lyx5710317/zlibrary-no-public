@@ -4,7 +4,7 @@ import { copyFile, link, lstat, mkdir, readFile, realpath } from 'node:fs/promis
 import path from 'node:path';
 import { checkRemoteSpace, SyncError } from './webdav-client.js';
 import { fileStamp, localHash, remoteHash, sendLocal } from './webdav-files.js';
-import { discardPartial, downloadStage } from './webdav-stage.js';
+import { discardPartial, downloadStage, localWebdavFolder } from './webdav-stage.js';
 
 // All paths are derived locally from known kinds and verified digests. A manifest
 // cannot supply a URL, filename, local book ID or a destination on either device.
@@ -202,8 +202,7 @@ async function pull(options, folder) {
   }
   const count = Object.keys(found).length;
   if (!count) return 0;
-  await mkdir(directory, { recursive: true });
-  const root = await subfolder(await realpath(directory), 'WebDAV');
+  const root = await localWebdavFolder(directory);
   const base = await subfolder(root, '附属文件');
   const title = [...book.name].slice(0, 42).join('');
   const destination = await subfolder(base, title + ' - ' + book.digest.slice(0, 16));

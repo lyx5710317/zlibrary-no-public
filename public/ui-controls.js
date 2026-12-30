@@ -73,7 +73,14 @@ export function openMenu(trigger, entries, point) {
   document.addEventListener('pointerdown', event => {
     if (!menu.contains(event.target) && !trigger.contains(event.target)) close(false);
   }, options);
-  document.addEventListener('scroll', event => { if (!menu.contains(event.target)) close(false); }, { ...options, capture: true });
+  const pageX = window.scrollX, pageY = window.scrollY;
+  document.addEventListener('scroll', event => {
+    if (menu.contains(event.target)) return;
+    // Chromium may deliver an earlier scroll after the context menu has opened.
+    // Dismiss only when the page or the anchor actually moved since placement.
+    const anchor = trigger.getBoundingClientRect();
+    if (pageX !== window.scrollX || pageY !== window.scrollY || anchor.left !== box.left || anchor.top !== box.top) close(false);
+  }, { ...options, capture: true });
   window.addEventListener('resize', () => close(false), options);
   observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'] });
   dismissMenu = close;

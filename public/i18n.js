@@ -1,6 +1,10 @@
 import { english as sharedEnglish } from './english.js';
 
 const english = { ...sharedEnglish, ...{
+  "下载目录必须是完整的绝对路径，例如 /Users/reader/Books": "Enter an absolute download path such as /Users/reader/Books.",
+  "无法验证下载服务器的证书，请检查系统时间、代理设置和系统证书库。": "Could not verify the download server certificate. Check the system clock, proxy settings and trusted certificates.",
+  "当前 PDF 识别组件不支持脚注行定位，请更新桌面应用。": "Update the desktop app to support PDF footnote positioning.",
+  "EPUB 章节的备用文件存在循环引用。": "An EPUB chapter contains a circular fallback reference.",
   "转换为": "Convert to",
   "导出": "Export",
   "转换书库中的 PDF": "Convert a PDF from the library",

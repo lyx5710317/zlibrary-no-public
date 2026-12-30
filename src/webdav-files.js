@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, realpath } from 'node:fs/promises';
-import { publishStagedFile } from './library-file.js';
+import { open } from 'node:fs/promises';
+import { numberedFilename, publishStagedFile } from './library-file.js';
 import path from 'node:path';
 import { fileFormat, inspectLibraryImport } from './local-library.js';
 import { checkRemoteSpace, SyncError, remotePath } from './webdav-client.js';
-import { discardPartial, downloadStage, maxBytes } from './webdav-stage.js';
+import { discardPartial, downloadStage, localWebdavFolder, maxBytes } from './webdav-stage.js';
 
 export function bookName(relative) {
   const name = remotePath(relative).at(-1);
@@ -22,17 +22,6 @@ export function fileStamp(file) {
 
 function checkSize(bytes) {
   if (bytes !== null && (bytes <= 0 || bytes > maxBytes)) throw new SyncError('请选择非空且不超过 2 GiB 的电子书。');
-}
-
-function numbered(name, index) {
-  if (!index) return name;
-  const ext = path.extname(name);
-  const suffix = ' (' + (index + 1) + ')' + ext;
-  let stem = name.slice(0, -ext.length);
-  while (Buffer.byteLength(stem + suffix) > 255) {
-    stem = stem.slice(0, /[\uDC00-\uDFFF]$/.test(stem) ? -2 : -1);
-  }
-  return stem + suffix;
 }
 
 async function verify(handle, file) {
@@ -92,7 +81,7 @@ export async function uploadBook({ library, client, job, signal, progress, index
   for (const record of index.values()) {
     if (record.libraryId !== job.libraryId || record.digest !== digest || record.relative === job.name) continue;
     const suffix = / \((\d{1,3})\)\.[^.]+$/.exec(record.relative);
-    if (!suffix || +suffix[1] < 2 || +suffix[1] > 100 || numbered(job.name, +suffix[1] - 1) !== record.relative) continue;
+    if (!suffix || +suffix[1] < 2 || +suffix[1] > 100 || numberedFilename(job.name, +suffix[1] - 1) !== record.relative) continue;
     const { relative } = record;
     const remote = await client.inspect(relative, { optional: true });
     const known = index.lookup(relative, remote?.self);
@@ -103,7 +92,7 @@ export async function uploadBook({ library, client, job, signal, progress, index
     checked = relative;
   }
   for (let i = 0; i < 100; i++) {
-    const relative = numbered(file.filename, i);
+    const relative = numberedFilename(file.filename, i);
     if (relative === checked) continue;
     let remote = await client.inspect(relative, { optional: true });
     if (remote && job.automatic) throw new SyncError('远端已有同名文件，请查看差异。');
@@ -160,10 +149,11 @@ export async function sendLocal(client, relative, file, digest, signal, progress
   } finally { await handle.close(); }
 }
 
-async function publish(staged, folder, name, { digest, bytes }, signal) {
+async function publish(staged, folder, name, { digest, bytes }, signal, library) {
   for (let i = 0; i < 100; i++) {
     signal.throwIfAborted();
-    const target = path.join(folder, numbered(name, i));
+    const target = path.join(folder, numberedFilename(name, i));
+    if (library.reservedForOtherBook(target, digest)) continue;
     try {
       const rollback = await publishStagedFile(staged, target, digest, bytes);
       return { target, rollback };
@@ -197,10 +187,7 @@ export async function importBook(options) {
     }
   }
 
-  await mkdir(directory, { recursive: true });
-  const folder = path.join(await realpath(directory), 'WebDAV');
-  await mkdir(folder, { recursive: true });
-  if (!(await lstat(folder)).isDirectory()) throw new SyncError('本地 WebDAV 目录无效，请检查下载位置。');
+  const folder = await localWebdavFolder(directory);
   const { staged, ...result } = await downloadStage(options, folder, self).catch(error => {
     if (error.status !== 416 && !error.invalidRange) throw error;
     return downloadStage(options, folder, self);
@@ -220,7 +207,7 @@ export async function importBook(options) {
     }
     signal.throwIfAborted();
     progress(0, null, 'registering');
-    const { target, rollback } = await publish(staged, folder, job.name, result, signal);
+    const { target, rollback } = await publish(staged, folder, job.name, result, signal, library);
     try {
       const libraryId = await library.addWebdav(target, result.digest);
       return { ...result, libraryId, savedAs: path.basename(target) };

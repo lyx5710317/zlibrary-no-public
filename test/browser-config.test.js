@@ -16,7 +16,7 @@ test('explicit Chrome selection never silently falls back to Edge', async () => 
 });
 test('user-local installs and explicit executable paths are supported', async () => {
   const sampleProfile = ['C:', 'Users', 'test', 'AppData', 'Local'].join('/');
-  assert.ok(browserCandidates('chrome', { LOCALAPPDATA: sampleProfile }).some(c => c.executablePath.includes('Users')));
+  assert.ok(browserCandidates('chrome', { LOCALAPPDATA: sampleProfile }, 'win32').some(c => c.executablePath.includes('Users')));
   const selected = await resolveBrowser('chrome', { env: { BROWSER_PATH: 'D:/custom/chrome.exe' }, exists: async () => {} });
   assert.equal(selected.executablePath, 'D:/custom/chrome.exe');
   assert.throws(() => browserPreference('unknown'));
@@ -49,4 +49,22 @@ test('recognizes localized access denials without treating normal books or chall
   assert.equal(pageAccessProblem('Books', '图书 即将前往世界尽头', 'https://library.example'), null);
   assert.equal(pageAccessProblem('Books', '技术书籍 DiamWall ' + reference, 'https://library.example'), null);
   assert.equal(pageAccessProblem('Forbidden Planet | Library', 'Books', 'https://library.example'), null);
+});
+
+test('macOS finds per-user Chrome and Edge without considering unrelated relative Windows paths', async () => {
+  const env = { HOME: '/Users/Fixture Account' };
+  for (const [preference, name, profile] of [
+    ['chrome', 'Google Chrome', 'browser-profile-chrome'],
+    ['edge', 'Microsoft Edge', 'browser-profile'],
+  ]) {
+    const userInstall = env.HOME + '/Applications/' + name + '.app/Contents/MacOS/' + name;
+    const checked = [];
+    const browser = await resolveBrowser(preference, { platform: 'darwin', env, exists: async file => {
+      checked.push(file);
+      if (file !== userInstall) throw new Error('not installed');
+    } });
+    assert.equal(browser.executablePath, userInstall);
+    assert.equal(browser.profile, profile);
+    assert.deepEqual(checked, [userInstall.slice(env.HOME.length), userInstall]);
+  }
 });

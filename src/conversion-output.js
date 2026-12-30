@@ -16,6 +16,9 @@ async function digest(file) {
 export async function publishBook(staged, filename, destination) {
   const root = destination.directory;
   await verifyExportRoot({ root });
+  // Reject unusable results before publishing. A file in the chosen folder
+  // may already have been replaced by the user by the time validation fails.
+  if (!await inspectLocalConversionSource(staged)) throw new Error('保存文件校验失败。');
   const { name, ext } = path.parse(filename);
   const expected = await digest(staged);
   for (let n = 1; n <= 100; n++) {

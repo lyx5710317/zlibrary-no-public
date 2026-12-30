@@ -3,7 +3,19 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { readPeArchitecture, selectInstaller, windowsSignatureStatus } from '../scripts/check-desktop-artifacts.mjs';
+import { checkPrintFonts, readPeArchitecture, selectInstaller, windowsSignatureStatus } from '../scripts/check-desktop-artifacts.mjs';
+
+test('desktop packages must include every PDF font subset, even those outside the smoke sample', () => {
+  const font = Buffer.alloc(64);
+  font.write('wOF2');
+  font.writeUInt32BE(font.length, 8);
+  const css = Buffer.from('url(./files/one.woff2) url(./files/two.woff2)');
+  const read = file => file.endsWith('.css') ? css : font;
+  checkPrintFonts(read);
+  assert.throws(() => checkPrintFonts(file => file.endsWith('jp/files/two.woff2') ? font.subarray(0, 56) : read(file)),
+    /truncated PDF font two/);
+  assert.throws(() => checkPrintFonts(() => Buffer.alloc(0)), /Missing PDF font/);
+});
 
 test('PE verifier distinguishes setup bootstrap architecture from the Electron payload', async t => {
   const directory = await mkdtemp(path.join(tmpdir(), 'zlib-pe-'));

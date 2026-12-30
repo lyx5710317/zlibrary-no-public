@@ -18,7 +18,7 @@ export function declaredBytes(value) {
 async function hasExpectedSignature(file, extension) {
   const handle = await open(file, 'r');
   try {
-    if (extension === '.mobi') {
+    if (extension === '.mobi' || extension === '.azw3') {
       const buffer = Buffer.alloc(8);
       if ((await handle.read(buffer, 0, 8, 60)).bytesRead !== 8) return false;
       return buffer.toString('ascii') === 'BOOKMOBI';
@@ -49,10 +49,13 @@ export async function findExistingDownload(directory, book) {
   const pattern = new RegExp(`^${stem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?: \\(\\d+\\))?${extension.replace('.', '\\.')}$`, 'i');
   const legacyFilename = legacyBookFilename(book);
   const entries = await readdir(directory, { withFileTypes: true });
-  const candidates = entries.filter(entry => entry.isFile() && (
-    pattern.test(entry.name) || matchesFilenameFamily(entry.name, legacyFilename, extension)
-    || (priorFilename !== filename && matchesFilenameFamily(entry.name, priorFilename, extension))
-  )).sort((a, b) => {
+  const candidates = entries.filter(entry => {
+    if (!entry.isFile()) return false;
+    // Finder may return decomposed accents. Keep the original directory entry for I/O.
+    const name = entry.name.normalize('NFC');
+    return pattern.test(name) || matchesFilenameFamily(name, legacyFilename, extension)
+      || (priorFilename !== filename && matchesFilenameFamily(name, priorFilename, extension));
+  }).sort((a, b) => {
     if (a.name === filename) return -1;
     if (b.name === filename) return 1;
     if (a.name === priorFilename) return -1;

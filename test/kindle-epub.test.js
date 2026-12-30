@@ -5,9 +5,36 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import test from 'node:test';
+import { setTimeout as wait } from 'node:timers/promises';
 import yauzl from 'yauzl';
 import yazl from 'yazl';
+import { writeEpub } from '../src/convert-ebook.js';
+import { convertEpubToAzw3 } from '../src/convert-kindle.js';
 import { writeKindleEpub } from '../src/kindle-epub.js';
+
+test('MOBI cancellation preserves the abort reason after the native writer starts', { skip: process.platform === 'win32' }, async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'zlib-kindle-cancel-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const input = path.join(directory, 'book.epub');
+  const output = path.join(directory, 'book.mobi');
+  const workerPath = path.join(directory, 'writer');
+  await writeEpub(input, [{ text: '正文' }]);
+  await writeFile(workerPath, '#!/bin/sh\necho ready > "$0.ready"\nexec sleep 10\n', { mode: 0o755 });
+  const controller = new AbortController();
+  const result = convertEpubToAzw3({ input, output, workerPath, format: 'MOBI', signal: controller.signal }).catch(error => error);
+  try {
+    const until = Date.now() + 5000;
+    while (await readFile(workerPath + '.ready', 'utf8').catch(() => '') !== 'ready\n') {
+      assert.ok(Date.now() < until, 'the writer did not start');
+      await wait(20);
+    }
+  } finally {
+    controller.abort();
+    await result;
+  }
+  assert.equal(await result, controller.signal.reason);
+  await assert.rejects(readFile(output), { code: 'ENOENT' });
+});
 
 test('legacy MOBI page breaks remain siblings and retain the text of a long book', async t => {
   const directory = await mkdtemp(path.join(tmpdir(), 'zlib-kindle-pagebreak-'));

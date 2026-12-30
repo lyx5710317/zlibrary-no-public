@@ -29,7 +29,9 @@ export function isDownloadNetworkError(error) {
 
 function networkError(error) {
   const cause = causes(error).find(item => networkCodes.has(item?.code));
-  if (['DEPTH_ZERO_SELF_SIGNED_CERT', 'SELF_SIGNED_CERT_IN_CHAIN', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE'].includes(cause?.code)) return '下载服务器的证书需要使用 Windows 系统证书库验证。请重新运行 start.bat 后重试；如果仍失败，请检查本机代理或安全软件的 HTTPS 证书。';
+  if (['DEPTH_ZERO_SELF_SIGNED_CERT', 'SELF_SIGNED_CERT_IN_CHAIN', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE'].includes(cause?.code)) {
+    return '无法验证下载服务器的证书，请检查系统时间、代理设置和系统证书库。';
+  }
   if (cause?.code === 'ENOTFOUND') return `无法解析下载服务器域名${cause.hostname ? ` ${cause.hostname}` : ''}，请检查 DNS、代理或网络连接。`;
   if (cause?.code === 'UND_ERR_CONNECT_TIMEOUT') return '直连下载服务器超时，将尝试改用 Chrome 的网络连接下载。';
   if (['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'UND_ERR_SOCKET'].includes(cause?.code)) return `连接下载服务器失败（${cause.code}），将尝试改用 Chrome 的网络连接下载。`;

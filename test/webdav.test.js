@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readFile, readdir, writeFile, mkdir, rename } from 'node:fs/promises';
+import { readFile, readdir, writeFile, mkdir, rename, symlink } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { webdavFixture } from './fixtures/webdav.js';
@@ -13,6 +13,18 @@ async function setup(t) {
   const local = await fixture.start('first');
   return { ...fixture, ...local };
 }
+
+test('WebDAV refuses to stage imports in a linked folder', async t => {
+  const { api, config, files, defaultDirectory } = await setup(t);
+  const redirected = path.join(defaultDirectory, 'other');
+  await mkdir(redirected);
+  await symlink(redirected, path.join(defaultDirectory, 'WebDAV'), process.platform === 'win32' ? 'junction' : 'dir');
+  files.set('book.txt', Buffer.from('demo text'));
+  await api('webdav/settings', config);
+  await api('webdav/import', { paths: ['book.txt'] });
+  assert.equal((await done(api))[0].status, 'failed');
+  assert.deepEqual(await readdir(redirected), []);
+});
 
 test('failed WebDAV registration only rolls back an unchanged file created by that import', async t => {
   const { defaultDirectory: directory } = await setup(t);
@@ -30,6 +42,7 @@ test('failed WebDAV registration only rolls back an unchanged file created by th
         get: async (path, info, read) => read([body], body.length, 0),
       },
       library: {
+        reservedForOtherBook: () => false,
         webdavCandidates: () => [],
         async addWebdav(file) {
           if (change === 'replaced') await rename(file, file + '.previous');
@@ -213,6 +226,25 @@ test('two libraries transfer Chinese filenames, compare contents and preserve co
   assert.equal(gets(), before);
   assert.equal((await other.api('library')).total, 2);
   assert.ok((await other.api()).lastSync);
+});
+
+test('importing a changed remote book preserves a missing local edition and its metadata', async t => {
+  const { api, config, files, defaultDirectory } = await setup(t);
+  const name = 'book.txt';
+  const target = path.join(defaultDirectory, 'WebDAV', name);
+  await api('webdav/settings', config);
+  async function importText(text) {
+    files.set(name, Buffer.from(text));
+    await api('webdav/import', { paths: [name] });
+    assert.equal((await done(api))[0].status, 'completed');
+  }
+  await importText('书名：甲\n旧内容');
+  await rename(target, target + '.moved');
+  await importText('书名：乙\n新内容');
+  const { items } = await api('library');
+  assert.equal(items.length, 2);
+  assert.equal(items.find(row => row.title === '甲').availability, 'missing');
+  assert.equal(items.find(row => row.title === '乙').filename, 'book (2).txt');
 });
 
 test('batch upload queues readable selections once and identifies any missing files', async t => {

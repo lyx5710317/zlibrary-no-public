@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
-import { readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
@@ -55,6 +55,22 @@ async function attachmentFolder(device) {
   assert.equal(names.length, 1);
   return path.join(base, names[0]);
 }
+
+test('WebDAV reuses a differently cased Mac folder and releases both book and attachment stages', async t => {
+  const { api, add, device } = await setup(t);
+  const name = '随笔.txt';
+  await api('webdav/policy', { metadata: true });
+  const upload = await done(api, 'upload', { libraryId: await add(name) });
+  assert.equal(upload.status, 'completed', upload.message);
+  const other = await device('second', { metadata: true });
+  const alternate = path.join(other.defaultDirectory, 'webdav');
+  await mkdir(alternate, { recursive: true });
+  const receipt = await done(other.api, 'import', { paths: [name] });
+  const contents = await readdir(path.join(other.defaultDirectory, 'WebDAV'));
+  assert.ok(!contents.some(item => item.startsWith('.zlibraryno-')));
+  assert.equal(receipt.status, 'completed', receipt.message);
+  assert.ok(await readFile(path.join(await attachmentFolder(other), 'metadata.json')));
+});
 
 test('ordinary mode creates no extra directories, quota can block a new upload without blocking deduplication', async t => {
   const { api, requests, faults, add, files, config } = await setup(t);

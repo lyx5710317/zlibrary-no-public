@@ -177,7 +177,7 @@ async function readPdf({ executable, input, signal = new AbortController().signa
     const code = await completed;
     signal.throwIfAborted();
     if (workerError) throw workerError;
-    if ((noteLines || includeNoteGeometry) && code === 2 && !total) throw new PdfWorkerError('当前 PDF 识别组件不支持脚注行定位，请更新 Windows 应用。');
+    if ((noteLines || includeNoteGeometry) && code === 2 && !total) throw new PdfWorkerError('当前 PDF 识别组件不支持脚注行定位，请更新桌面应用。');
     if (code !== 0 || !total || allPages.length !== (pages?.length ?? total) || frameBytes) {
       throw new PdfWorkerError('内置 PDF 组件未能完成所有页面，请检查文件或应用安装。');
     }

@@ -67,6 +67,42 @@ test('copy mode never grants trash access to a pre-existing original in the dest
   assert.equal(await readFile(original, 'utf8'), 'user text');
 });
 
+test('a missing copy keeps its library identity when another book has the same filename', async t => {
+  const { file, folder, library, importer, options } = await fixture(t);
+  await file('book.txt', '书名：甲\n旧内容');
+  await importer.start([folder], 'copy');
+  const [first] = (await library.list()).items;
+  const original = (await library.resolve(first.id)).file;
+  await rename(original, original + '.moved');
+  await file('book.txt', '书名：乙\n新内容');
+  assert.equal((await importer.start([folder], 'copy')).added, 1);
+  const restarted = await createLocalLibrary(options);
+  assert.equal(await restarted.resolve(first.id), null);
+  const [second] = (await restarted.list({ availability: 'available' })).items;
+  assert.equal(second.filename, 'book (2).txt');
+  assert.equal(second.title, '乙');
+  assert.ok(await restarted.resolveTrashable(second.id));
+  assert.equal(await readFile(original + '.moved', 'utf8'), '书名：甲\n旧内容');
+
+  // Restoring the exact missing content should keep its book ID.
+  await file('book.txt', '书名：甲\n旧内容');
+  await importer.start([folder], 'copy');
+  assert.equal((await library.list()).total, 2);
+  assert.equal((await library.resolve(first.id)).file, original);
+});
+
+test('copy mode can number a conflicting filename at the filesystem length limit', async t => {
+  const { file, folder, importer, books } = await fixture(t);
+  const name = 'a'.repeat(251) + '.txt';
+  await file(name, 'first');
+  assert.equal((await importer.start([folder], 'copy')).added, 1);
+  await file(name, 'second');
+  assert.equal((await importer.start([folder], 'copy')).added, 1);
+  const copies = path.join(books, '本地导入');
+  assert.equal(await readFile(path.join(copies, name), 'utf8'), 'first');
+  assert.equal(await readFile(path.join(copies, 'a'.repeat(247) + ' (2).txt'), 'utf8'), 'second');
+});
+
 test('trash rechecks contents and only forgets files successfully moved by the OS', async t => {
   const { file, folder, library, importer } = await fixture(t);
   await file('one.txt', 'old text');

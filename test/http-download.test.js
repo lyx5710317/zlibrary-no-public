@@ -100,7 +100,7 @@ test('downloadHttp explains system certificate failures instead of returning gen
     await assert.rejects(() => downloadHttp({
       url: 'https://download.example/book.epub', destination,
       fetchImpl: async () => { throw new TypeError('fetch failed', { cause: certificateError }); },
-    }), /Windows 系统证书库/);
+    }), /下载服务器.*证书/);
     await assert.rejects(access(destination));
   } finally { await rm(dir, { recursive: true, force: true }); }
 });

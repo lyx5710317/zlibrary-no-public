@@ -75,7 +75,7 @@
   },
   "overrides": {
     "node-gyp": {
-      "tar": "8.0.2"
+      "tar": "8.2.3"
     }
   },
   "devDependencies": {

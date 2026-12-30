@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { writeFileSync } from 'node:fs';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { declaredBytes, findExistingDownload } from '../src/existing-download.js';
-import { bookFilename, booklistFolder, reserveFilename } from '../src/download-name.js';
+import { bookFilename, booklistFolder, publishDownload } from '../src/download-name.js';
 import { LibraryProvider } from '../src/provider.js';
 
 const book = { title: 'Fixture Book', author: 'Test Author', year: '2020', format: 'EPUB', size: '1 MB' };
@@ -58,15 +59,19 @@ test('multibyte paths leave room for numbered temporary files and retain histori
     await writeFile(path.join(directory, originalFilename), payload);
     assert.equal((await findExistingDownload(directory, metadata)).filename, originalFilename);
 
-    const filename = await reserveFilename(directory, originalFilename);
-    const numbered = await reserveFilename(directory, originalFilename);
+    const stage = async name => {
+      const temp = path.join(directory, randomUUID() + '.part');
+      await writeFile(temp, payload);
+      return (await publishDownload(temp, name, payload.length, new AbortController().signal)).filename;
+    };
+    const filename = await stage(originalFilename);
+    const numbered = await stage(originalFilename);
     assert.notEqual(filename, originalFilename);
     assert.match(numbered, / \(2\)\.pdf$/);
     assert.ok(Buffer.byteLength(`${numbered}.${randomUUID()}.part`) <= 255);
     assert.doesNotMatch(filename, /\uFFFD/u);
-    const differentTitle = await reserveFilename(directory, bookFilename({ ...metadata, title: metadata.title + '二' }));
+    const differentTitle = await stage(bookFilename({ ...metadata, title: metadata.title + '二' }));
     assert.doesNotMatch(differentTitle, / \(\d+\)\.pdf$/);
-    await writeFile(path.join(directory, filename), payload);
     assert.equal((await findExistingDownload(directory, metadata)).filename, filename);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
@@ -97,4 +102,44 @@ test('provider skips the website and browser when a verified file already exists
     assert.equal(provider.context, null);
     assert.equal(updates.at(-1).message, '文件已存在，已跳过下载');
   } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test('reuses decomposed Finder filenames, preserving the actual spelling and numbered suffix', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'zlib-finder-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const metadata = { title: 'Café de Flore', author: 'André', format: 'PDF' };
+  const filename = 'Café de Flore(André) (2).pdf'.normalize('NFD');
+  await writeFile(path.join(directory, filename), '%PDF-book');
+  const result = await findExistingDownload(directory, metadata);
+  assert.equal(result?.filename, filename);
+});
+
+test('an invalid AZW3 payload cannot be marked as an existing book', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'zlib-kindle-existing-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const metadata = { title: 'Existing', format: 'AZW3' };
+  const filename = bookFilename(metadata);
+  const file = path.join(directory, filename);
+  await writeFile(file, '<html>Not an ebook</html>');
+  assert.equal(await findExistingDownload(directory, metadata), null);
+  const payload = Buffer.alloc(120);
+  payload.write('BOOKMOBI', 60);
+  await writeFile(file, payload);
+  assert.equal((await findExistingDownload(directory, metadata)).filename, filename);
+});
+
+test('cancelling on publication rolls back only unchanged downloads and leaves no staging files', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'zlib-cancel-save-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const provider = new LibraryProvider({ demo: true, dataDir: directory });
+  const filename = bookFilename(book, '', { demo: true });
+  for (const replace of [false, true]) {
+    const controller = new AbortController();
+    await assert.rejects(provider.download(book, directory, controller.signal, () => {
+      if (replace) writeFileSync(path.join(directory, filename), 'user file');
+      controller.abort();
+    }), { name: 'AbortError' });
+    assert.deepEqual(await readdir(directory), replace ? [filename] : []);
+  }
+  assert.equal(await readFile(path.join(directory, filename), 'utf8'), 'user file');
 });

@@ -49,7 +49,7 @@ test('filenames cannot escape the download directory or use reserved Windows nam
 test('download directory must be an absolute local path', () => {
   const absolute = path.resolve('downloads', 'custom');
   assert.equal(downloadDirectoryPath(`  ${absolute}  `), path.normalize(absolute));
-  assert.throws(() => downloadDirectoryPath('downloads/custom'), /绝对路径/);
+  assert.throws(() => downloadDirectoryPath('downloads/custom'), process.platform === 'win32' ? /绝对路径/ : /绝对路径.*\/Users\//);
   assert.throws(() => downloadDirectoryPath(''), /绝对路径/);
 });
 test('download concurrency is limited to a conservative range', () => {

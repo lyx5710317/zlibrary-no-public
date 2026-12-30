@@ -144,7 +144,12 @@ export async function startLibrary({
   }
   // Validate saved paths when the user changes them or starts a download. An offline drive
   // must not prevent opening the library, changing settings, or converting local books.
-  let directory = hasSavedSettings ? settings.downloadDirectory : await prepareDownloadDirectory(settings.downloadDirectory);
+  let directory = downloadDirectoryPath(settings.downloadDirectory);
+  if (!hasSavedSettings) {
+    // macOS can deny Downloads access on first launch. Keep settings and diagnostics reachable.
+    try { await prepareDownloadDirectory(directory); }
+    catch { /* Recheck on save or first write, without redirecting books to another folder. */ }
+  }
   const downloadNetwork = demo ? { active: false, source: 'demo', message: '演示模式无需外部下载网络。' } : await configureDownloadProxy();
   const siteTrust = await createSiteTrust({ ...siteTrustOptions, dataDir, demo });
   if (!hasSavedSettings && !demo) settings.site = siteTrust.inspect(settings.site).alternatives[0] || settings.site;

@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { access } from 'node:fs/promises';
+import { constants } from 'node:fs';
 import { accessScreen } from './site-access.js';
 
 export function browserPreference(value = 'chrome') {
@@ -7,27 +8,35 @@ export function browserPreference(value = 'chrome') {
   return value;
 }
 
-export function browserCandidates(preference = 'chrome', env = process.env) {
+export function browserCandidates(preference = 'chrome', env = process.env, platform = process.platform) {
   browserPreference(preference);
-  const chrome = [
+  const macPaths = name => {
+    const bundle = name + '.app/Contents/MacOS/' + name;
+    const paths = ['/Applications/' + bundle];
+    if (env.HOME && path.posix.isAbsolute(env.HOME)) paths.push(path.posix.join(env.HOME, 'Applications', bundle));
+    return paths;
+  };
+  const locations = (windows, mac, linux) => platform === 'win32' ? windows.filter(Boolean)
+    : platform === 'darwin' ? macPaths(mac) : linux;
+  const chrome = locations([
     'C:/Program Files/Google/Chrome/Application/chrome.exe',
     'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
     env.LOCALAPPDATA && path.join(env.LOCALAPPDATA, 'Google/Chrome/Application/chrome.exe'),
-    '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
-  ].filter(Boolean).map(executablePath => ({ executablePath, name: 'Chrome', profile: 'browser-profile-chrome' }));
-  const edge = [
+  ], 'Google Chrome', ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable'])
+    .map(executablePath => ({ executablePath, name: 'Chrome', profile: 'browser-profile-chrome' }));
+  const edge = locations([
     'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
     'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
     env.LOCALAPPDATA && path.join(env.LOCALAPPDATA, 'Microsoft/Edge/Application/msedge.exe'),
-    '/usr/bin/microsoft-edge', '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'
-  ].filter(Boolean).map(executablePath => ({ executablePath, name: 'Edge', profile: 'browser-profile' }));
+  ], 'Microsoft Edge', ['/usr/bin/microsoft-edge'])
+    .map(executablePath => ({ executablePath, name: 'Edge', profile: 'browser-profile' }));
   if (env.BROWSER_PATH) return [{ executablePath: env.BROWSER_PATH, name: '自定义浏览器', profile: 'browser-profile-custom' }];
   return preference === 'chrome' ? chrome : preference === 'edge' ? edge : [...chrome, ...edge];
 }
 
-export async function resolveBrowser(preference, { env = process.env, exists = access } = {}) {
-  for (const candidate of browserCandidates(preference, env)) {
-    try { await exists(candidate.executablePath); return candidate; } catch {}
+export async function resolveBrowser(preference, { env = process.env, platform = process.platform, exists = access } = {}) {
+  for (const candidate of browserCandidates(preference, env, platform)) {
+    try { await exists(candidate.executablePath, platform === 'win32' ? constants.F_OK : constants.X_OK); return candidate; } catch {}
   }
   throw new Error(env.BROWSER_PATH ? 'BROWSER_PATH 指定的浏览器不存在，请检查路径' : `未找到${preference === 'edge' ? ' Edge' : preference === 'chrome' ? ' Chrome' : ' Chrome 或 Edge'}，请安装浏览器或在站点设置中更改浏览器选择`);
 }

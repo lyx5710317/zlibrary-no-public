@@ -1,8 +1,21 @@
+import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { constants, createWriteStream } from 'node:fs';
 import { copyFile, link, lstat, open, unlink } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
 import { Transform } from 'node:stream';
+
+export function numberedFilename(name, index) {
+  if (!index) return name;
+  const ext = path.extname(name);
+  const suffix = ' (' + (index + 1) + ')' + ext;
+  if (Buffer.byteLength(suffix) > 255) throw new Error('文件扩展名过长。');
+  let stem = name.slice(0, name.length - ext.length);
+  while (Buffer.byteLength(stem + suffix) > 255) {
+    stem = stem.slice(0, /[\uDC00-\uDFFF]$/.test(stem) ? -2 : -1);
+  }
+  return stem + suffix;
+}
 
 // A published path may be edited or replaced before indexing finishes. Never
 // roll it back on path alone, including on volumes that cannot hard-link.

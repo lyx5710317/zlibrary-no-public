@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rename, rm, symlink } from 'node:fs/promises';
+import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { setTimeout } from 'node:timers/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -312,4 +312,17 @@ test('a finished booklist survives restart and exact local versions are counted 
   } finally {
     await service.close();
   }
+});
+
+test('first launch with an unavailable Downloads folder still permits selecting a working folder', async t => {
+  const options = await fixture(t);
+  await writeFile(options.defaultDirectory, 'unrelated');
+  const service = await startLibrary(options);
+  try {
+    const checks = (await post(service, 'diagnostics')).checks;
+    assert.equal(checks.find(entry => entry.id === 'directory').status, 'issue');
+    const alternate = options.defaultDirectory + '-other';
+    assert.equal((await post(service, 'settings', { downloadDirectory: alternate })).settings.downloadDirectory, alternate);
+    assert.equal(service.directory, alternate);
+  } finally { await service.close(); }
 });

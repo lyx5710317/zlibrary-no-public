@@ -360,7 +360,7 @@ $('#reset-filters').onclick = clearSearchFilters;
 const knownLibraryBooks = new Map();
 const pendingKnownBooks = new Map();
 let checkingKnownBooks = false;
-let knownCheckRetryAt = 0;
+let knownCheckRetryAt = 0, knownRevision = 0, knownRefreshTimer;
 const editionKey = book => JSON.stringify([book.url, book.format || '']);
 const isKnownEdition = book => Boolean(book && knownLibraryBooks.get(editionKey(book))?.known);
 
@@ -382,7 +382,9 @@ async function checkKnownEditions(books) {
   try {
     while (pendingKnownBooks.size) {
       const batch = [...pendingKnownBooks].slice(0, 200);
+      const revision = knownRevision;
       const result = await api('library/known', { books: batch.map(([, book]) => book) });
+      if (revision !== knownRevision) continue;
       const known = new Set((result.books || []).map(editionKey));
       for (const [key] of batch) {
         knownLibraryBooks.set(key, { known: known.has(key), expires: Date.now() + 30000 });
@@ -847,7 +849,12 @@ function renderLater() {
     const row = document.createElement('div'), info = document.createElement('div'), meta = document.createElement('small');
     row.className = 'later-row';
     info.textContent = book.title;
-    meta.textContent = [book.author, book.format, book.year, book.size, isKnownEdition(book) && tr('本地已有')].filter(Boolean).join(' · ');
+    meta.textContent = [book.author, book.format, book.year, book.size].filter(Boolean).join(' · ');
+    const badge = document.createElement('span');
+    badge.dataset.knownEdition = editionKey(book);
+    badge.hidden = !isKnownEdition(book);
+    badge.textContent = (meta.textContent ? ' · ' : '') + tr('本地已有');
+    meta.append(badge);
     info.append(meta);
     const open = document.createElement('button'), remove = document.createElement('button');
     open.className = remove.className = 'text-button';
@@ -868,7 +875,6 @@ $('#show-later').onclick = async () => {
   renderLater();
   if (!$('#later-dialog').open) $('#later-dialog').showModal();
   await checkKnownEditions(savedSearch.later);
-  if ($('#later-dialog').open) renderLater();
 };
 $('#close-later').onclick = () => $('#later-dialog').close();
 savedWrites = api('search/shelf').then(data => {
@@ -2299,6 +2305,7 @@ $('#site-custom').onclick = () => {
   siteInput.select();
 };
 sitePicker.addEventListener('keydown', event => {
+  if (event.isComposing) return;
   if (event.key === 'Escape' && !siteMenu.hidden) {
     event.preventDefault();
     event.stopPropagation();
@@ -2666,7 +2673,21 @@ events.onerror = () => {
 events.addEventListener('queue', event => { if (!state.app) return; queueRevision++; state.app.queue = JSON.parse(event.data); renderQueue(state.app.queue); renderWebsiteBooklist(state.app.websiteBooklist); });
 events.addEventListener('queue-progress', event => { if (state.app) { queueRevision++; renderProgress(JSON.parse(event.data)); } });
 events.addEventListener('completions', event => updateCompletionNotices(JSON.parse(event.data)));
-events.addEventListener('library', () => window.dispatchEvent(new Event('library:update')));
+events.addEventListener('library', () => {
+  window.dispatchEvent(new Event('library:update'));
+  // Invalidate both positive and negative results, including lookups still in flight.
+  knownRevision++;
+  pendingKnownBooks.clear();
+  for (const entry of knownLibraryBooks.values()) entry.expires = 0;
+  clearTimeout(knownRefreshTimer);
+  knownRefreshTimer = setTimeout(() => {
+    const books = $$('[data-known-edition]').map(badge => {
+      const [url, format] = JSON.parse(badge.dataset.knownEdition);
+      return { url, format };
+    });
+    void checkKnownEditions(books);
+  }, 200);
+});
 events.addEventListener('webdav', event => {
   const job = JSON.parse(event.data);
   window.dispatchEvent(new CustomEvent('webdav:update', { detail: job }));

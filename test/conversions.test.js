@@ -588,6 +588,20 @@ test('saving to a selected folder is exclusive, verified, independent of the lib
   assert.equal(await again.resolveSavedBook(job.id), null);
 });
 
+test('a failed file-only conversion never publishes an unreadable book beside existing files', async t => {
+  const { open, dataDir, libraryId } = await fixture(t, ({ output }) => writeFile(output, ''));
+  const service = open({ allowExports: true });
+  const folder = path.join(dataDir, '等待保存');
+  await mkdir(folder);
+  const original = path.join(folder, '测试书籍 - 转换.txt');
+  await writeFile(original, '既有文件');
+  const { selectionId: destinationId } = await service.selectExportDirectory(folder);
+  const { job } = await service.start({ requestId: randomUUID(), libraryId, format: 'TXT', addToLibrary: false, destinationId });
+  await waitFor(service, job.id, 'failed');
+  assert.deepEqual(await readdir(folder), [path.basename(original)]);
+  assert.equal(await readFile(original, 'utf8'), '既有文件');
+});
+
 test('a plain conversion request cannot authorize recycling', async t => {
   const { open, libraryId, source, published, original } = await fixture(t, ({ output }) => writeFile(output, '转换结果'));
   const service = open();

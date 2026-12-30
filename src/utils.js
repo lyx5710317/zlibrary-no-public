@@ -31,7 +31,8 @@ export function safeFilename(value) {
 
 export function downloadDirectoryPath(value) {
   const directory = String(value || '').trim();
-  if (!directory || directory.includes('\0') || !path.isAbsolute(directory)) throw new Error('下载目录必须是完整的绝对路径，例如 D:\\Books');
+  if (!directory || directory.includes('\0') || !path.isAbsolute(directory)) throw new Error(process.platform === 'win32'
+    ? '下载目录必须是完整的绝对路径，例如 D:\\Books' : '下载目录必须是完整的绝对路径，例如 /Users/reader/Books');
   return path.normalize(directory);
 }
 

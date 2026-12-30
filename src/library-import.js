@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { lstat, mkdir, mkdtemp, opendir, realpath, rmdir, unlink } from 'node:fs/promises';
 import { sidecar } from './koreader.js';
-import { hashFile, publishStagedFile } from './library-file.js';
+import { hashFile, numberedFilename, publishStagedFile } from './library-file.js';
 import { fileFormat, inspectLibraryImport } from './local-library.js';
 import { libraryMetadata } from './library-metadata.js';
 
@@ -34,11 +34,11 @@ async function scan(roots, signal, skipped, progress, skipRecords) {
   return [...files];
 }
 
-export async function publish(temp, folder, filename, digest, size, signal, { protectSidecar = false } = {}) {
-  const { name, ext } = path.parse(filename);
-  for (let i = 1; i <= 1000; i++) {
+export async function publish(temp, folder, filename, digest, size, signal, { protectSidecar = false, reservedForOtherBook } = {}) {
+  for (let i = 0; i < 1000; i++) {
     signal.throwIfAborted();
-    const file = path.join(folder, i === 1 ? filename : name + ' (' + i + ')' + ext);
+    const file = path.join(folder, numberedFilename(filename, i));
+    if (reservedForOtherBook?.(file, digest)) continue;
     if (protectSidecar) {
       // A previous book may be gone while its KOReader progress still exists.
       const exists = async target => lstat(target).catch(error => {
@@ -159,7 +159,8 @@ async function importFiles({ roots, mode, library, directory, signal, progress, 
         let book = source;
         if (temp) {
           if (checkFirst && await hashFile(source.file, source.bytes, signal, temp) !== digest) throw new Error();
-          const published = await publish(temp, folder, filename, digest, source.bytes, signal);
+          const published = await publish(temp, folder, filename, digest, source.bytes, signal,
+            { reservedForOtherBook: library.reservedForOtherBook });
           rollback = published.rollback;
           book = await inspectLibraryImport(published.file);
           if (!book) throw new Error();

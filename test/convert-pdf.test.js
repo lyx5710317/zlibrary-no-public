@@ -146,7 +146,7 @@ test('PDF note extraction rejects malformed boxes and reports unsupported worker
   await writeFile(input, "console.log(JSON.stringify({page:2,total:3,text:'',ocr:true,lines:['note'],boxes:[[0.1,0.2,2,0.4]]}));");
   await assert.rejects(extractPdfNotePage(options), /无法读取的页面结果/u);
   await writeFile(input, 'process.exitCode = 2;');
-  await assert.rejects(extractPdfNotePage(options), /不支持脚注行定位/u);
+  await assert.rejects(extractPdfNotePage(options), /不支持脚注行定位，请更新桌面应用/u);
 });
 
 test('PDF rejects an oversized multibyte worker frame before persisting its page', async t => {
