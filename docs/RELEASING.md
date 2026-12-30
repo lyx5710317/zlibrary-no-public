@@ -11,12 +11,17 @@
 
 ## 当前预发布版本
 
-[桌面 1.1.27 和 Android 0.4.7](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.27) 的 EXE、DMG 和 APK 共用 [SHA256SUMS.txt](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.27/SHA256SUMS.txt)。公开前已逐项核对草稿附件的大小和 SHA-256。安装包大小、构建记录和升级结果统一维护在[本版发布说明](RELEASE_1.1.27.md#验收记录)。
+[桌面 1.1.28 和 Android 0.4.8](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.28) 的 EXE、DMG 和 APK 共用 [SHA256SUMS.txt](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.28/SHA256SUMS.txt)。安装包大小、构建记录和升级结果见[本版发布说明](RELEASE_1.1.28.md#验收记录)。
+
+- Windows x64 验证全新安装和从已发布的 1.1.27 原位升级。Apple Silicon Mac 使用 DMG 验证安装和离线转换。
+- Android 包名为 `org.zlibraryno.mobile`，版本名 `0.4.8`，版本代码 `28`，最低 API 29。签名证书与 0.4.7 一致。
+
+### 历史版本记录
+
+[桌面 1.1.27 和 Android 0.4.7](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.27) 的 EXE、DMG 和 APK 共用 [SHA256SUMS.txt](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.27/SHA256SUMS.txt)。公开前已逐项核对草稿附件的大小和 SHA-256。安装包大小、构建记录和升级结果统一维护在[1.1.27 发布说明](RELEASE_1.1.27.md#验收记录)。
 
 - Windows x64 沿用 1.1.26 的登记安装路径升级，书库、队列和 MCP 启动检查通过。macOS Apple Silicon 的 DMG、程序架构和隔离启动检查通过。
 - Android 的包名为 `org.zlibraryno.mobile`，版本名 `0.4.7`，版本代码 `27`，最低 API 29。验证证书与 [0.4.6 验证包](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.26/ZlibraryNo-0.4.6-android-validation.apk) 一致。索尼 XQ-BC72 和 BOOX Leaf 原位升级通过。此前的[兼容性测试](ANDROID_0.4.7_QA.md)使用版本代码 26 的开发包。
-
-### 上一版记录
 
 [桌面 1.1.26 和 Android 0.4.6](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.26) 共用一份 [SHA-256 清单](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.26/SHA256SUMS.txt)。[本版主要更新](RELEASE_1.1.26.md)
 

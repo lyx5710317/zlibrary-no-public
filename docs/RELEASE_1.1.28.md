@@ -32,6 +32,12 @@
 - 取消保留原件须在系统对话框中确认文件路径。程序会在成品写入并核验后检查原件，尝试将符合条件的原件移入回收站。关联原件、文件变化、失败或中断时保留原件。每次改选文件都会重置为保留原件。
 - MCP 客户端请刷新工具列表。使用 `submit_conversion` 传入书库 ID 和目标格式。已移除 `preview_conversion`、试转 ID 和读取试转文字权限。已有其他权限照常保留。
 
+## 移动端阅读和传书
+
+- Android 将下载任务与传书记录分开，可按进行中、待处理、已完成筛选任务。管理菜单可以隐藏或恢复已完成记录。
+- Android 支持展开长书名，内置阅读器新增「宽屏时自动双页」开关，按可用宽度和字号决定是否并排显示两页。
+- 网页传书把试收样书和站点访问诊断收进可展开区域。样书可以单独试收，无需站点账号。
+
 ## 其他改进
 
 - 「格式转换」「导出」「任务记录」改为顶部导航，支持中英文和明暗主题。文档导出与批量语料导出归到「导出」。去掉多余的返回按钮，开始转换按钮改为紧凑尺寸。
@@ -43,3 +49,20 @@
 Windows 安装器可自选安装目录，从 1.1.27 升级时可沿用现有位置。Mac 包仅适用于 Apple Silicon。可选的本地 AI 运行时仍限 Windows x64。Windows 安装包未做证书签名，Mac 使用临时签名，未公证。Android 为沿用原签名的验证版。
 
 [转换技术说明](CONVERSION_AI_MCP_DEVELOPMENT.md#普通电子书转换) · [上一版](RELEASE_1.1.27.md)
+
+## 验收记录
+
+- [跨平台自动检查](https://github.com/lyx5710317/zlibrary-no-public/actions/runs/52720240637) 的 5 组任务均通过，覆盖 Windows、Linux 和 macOS。Node 单测 532 项、发布测试 7 项均通过。另在本机用隔离测试数据验证下载、书库、WebDAV、书单、站点切换和桌面设置。
+- [Windows 和 Mac 安装包构建](https://github.com/lyx5710317/zlibrary-no-public/actions/runs/52721822016) 验证启动、离线转换、EPUB 打印、MOBI 与 AZW3 读写及 30 个格式转换方向。样本覆盖基本路径，复杂排版、受保护文件和老式 Kindle 的兼容性仍有限制。
+- [Windows 安装验收](https://github.com/lyx5710317/zlibrary-no-public/actions/runs/52724230566) 使用本次构建的安装包完成全新安装及从已发布的 1.1.27 版本原位升级。[发布文件复核](https://github.com/lyx5710317/zlibrary-no-public/actions/runs/52724727897) 核对安装包与构建提交。
+- Android 177 项单测通过，Lint 无错误，有 6 条警告。已核对包名、版本代码、签名和 APK 对齐。在 Android 12L（API 32）隔离模拟器上从 0.4.7 原位升级，核对版本与首次安装时间。断网检查换站提示、取消、确认和重启后保存的新站。本轮未在实体手机或 BOOX 上复测。
+
+### 安装包
+
+| 下载 | 字节数 | SHA-256 |
+| --- | ---: | --- |
+| [ZlibraryNo-1.1.28-windows-x64-setup.exe](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.28/ZlibraryNo-1.1.28-windows-x64-setup.exe) | 273,445,760 | `19eb6d6010d4c4cf0f9904dec7b25a83f321f16d5a13adf814a570976482dd75` |
+| [ZlibraryNo-1.1.28-macos-arm64.dmg](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.28/ZlibraryNo-1.1.28-macos-arm64.dmg) | 251,393,972 | `181832f642279932a742277f1201b94e95254c8d51ff8ec680fcd600b563d4b6` |
+| [ZlibraryNo-0.4.8-android-validation.apk](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.28/ZlibraryNo-0.4.8-android-validation.apk) | 5,680,795 | `2ac10d77361ec0c225141c8b20ab548813c743bfa43ec0d9d9cbef4a3ab710be` |
+
+[三端校验文件](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.28/SHA256SUMS.txt) · [预发布页](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.28)
