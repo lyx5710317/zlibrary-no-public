@@ -61,7 +61,7 @@ const megabytes = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
 const mcpTime = new Intl.DateTimeFormat(locale, { dateStyle: 'short', timeStyle: 'medium' });
 const mcpToolLabels = new Map([
   ['get_app_capabilities', tr('查看可用功能')], ['search_library', tr('查询书库')], ['get_library_book', tr('查看书籍详情')],
-  ['preview_conversion', tr('提交试转')], ['submit_conversion', tr('提交转换')], ['cancel_conversion', tr('请求取消转换')],
+  ['submit_conversion', tr('提交转换')], ['cancel_conversion', tr('请求取消转换')],
   ['get_conversion_job', tr('查询转换任务')], ['list_conversion_jobs', tr('查找转换任务')],
   ['get_pdf_workspace', tr('查看 PDF 工作区')], ['get_pdf_page_text', tr('读取 PDF 页文字')],
   ['rerun_pdf_pages', tr('重新识别 PDF 页')], ['apply_pdf_page_joins', tr('应用 PDF 合段')],
@@ -215,12 +215,11 @@ function renderConfiguration() {
 }
 
 function renderSamples() {
-  const { libraryRead, taskRead, previewText, conversionWrite, downloadRead, handoffRead, sourceSearch, downloadWrite, handoffWrite } = mcp?.permissions || {};
+  const { libraryRead, taskRead, conversionWrite, downloadRead, handoffRead, sourceSearch, downloadWrite, handoffWrite } = mcp?.permissions || {};
   const prompts = {
     capabilities: tr('请调用 ZlibraryNo 的 get_app_capabilities 工具，告诉我当前可以使用哪些书库和转换操作。'),
     search: libraryRead && tr('请在我的 ZlibraryNo 书库查找《论语》，列出匹配的书名、作者和格式。'),
-    workflow: libraryRead && taskRead && conversionWrite && (tr('请在我的 ZlibraryNo 书库查找《论语》的 PDF。找到后按本地规则试转第 2 到 4 页，')
-      + (previewText ? tr('读出试转摘要，') : tr('告诉我任务状态和桌面上的查看位置，')) + tr('等我确认后再转全书。')),
+    workflow: libraryRead && taskRead && conversionWrite && tr('请在书库查找《论语》的 PDF，确认版本后转为 EPUB，告诉我任务状态和文件位置。'),
     history: taskRead && tr('请找出 ZlibraryNo 最近的转换任务，告诉我书名、当前进度和桌面队列中的任务编号。任务完成后告诉我输出结果在哪里。'),
     'delivery-status': (downloadRead || handoffRead) && [tr('请在 ZlibraryNo 查询'), downloadRead ? tr('最近的下载任务') : '',
       downloadRead && handoffRead ? tr('和') : '', handoffRead ? tr('CalibreNo 发送及入库回执') : '', tr('，告诉我当前状态。')].join(''),
@@ -234,7 +233,6 @@ function renderSamples() {
 
 function permissionsValue() {
   const values = Object.fromEntries(permissionInputs.map(input => [input.name, input.checked]));
-  if (!values.taskRead) values.previewText = false;
   if (!values.taskRead) values.pdfText = false;
   return values;
 }
@@ -245,7 +243,7 @@ function renderPermissions() {
   if (!permissionsEdited) for (const input of permissionInputs) input.checked = mcp.permissions[input.name] === true;
   const taskRead = permissionsValue().taskRead;
   for (const input of permissionInputs) {
-    const needsTaskRead = ['previewText', 'pdfText'].includes(input.name) && !taskRead;
+    const needsTaskRead = input.name === 'pdfText' && !taskRead;
     if (needsTaskRead) input.checked = false;
     input.disabled = testingMcp || needsTaskRead;
   }

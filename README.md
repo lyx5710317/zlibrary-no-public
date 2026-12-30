@@ -129,7 +129,7 @@ MCP 通过本机 `stdio` 把 Agent 接到桌面应用。ZlibraryNo 和客户端�
 
 > 请把这份 ZlibraryNo MCP 配置合并到我当前客户端的用户配置，保留其他 MCP 服务和设置。先检查格式、文件路径和本机桥接结果。连接后只调用 `get_app_capabilities` 和 `search_library`，报告服务是否在线、有什么工具可用。需要新增权限时，先告诉我该在哪个选项里授权。
 
-默认授权支持查询书库、转换任务、下载状态和 CalibreNo 回执。要实际转换、联网查找版本、排队下载或发送到 CalibreNo，请分别启用需要的操作权限并保存。读取试转文字需要单独授权。应用关闭或 MCP 停用后，客户端连接会失效。Windows 1.1.16 将 MCP 启动路径移到用户配置目录。从更早版本升级后，请先启动 ZlibraryNo，重新复制一次 MCP 配置，再让客户端连接。以后在同一用户配置下升级可继续使用该路径。
+默认授权支持查询书库、转换任务、下载状态和 CalibreNo 回执。要实际转换、联网查找版本、排队下载或发送到 CalibreNo，请分别启用需要的操作权限并保存。读取 PDF 逐页文字需要单独授权。应用关闭或 MCP 停用后，客户端连接会失效。Windows 1.1.16 将 MCP 启动路径移到用户配置目录。从更早版本升级后，请先启动 ZlibraryNo，重新复制一次 MCP 配置，再让客户端连接。以后在同一用户配置下升级可继续使用该路径。
 
 ![MCP 本地连接、工具权限与工具表](docs/images/readme-mcp.png)
 
@@ -137,7 +137,7 @@ MCP 通过本机 `stdio` 把 Agent 接到桌面应用。ZlibraryNo 和客户端�
 
 从源码的 `skills/` 或应用包的 `resources/skills/` 复制所需的**整个目录**。Codex 可将目录放到项目的 `.agents/skills/`。Kimi Code CLI 可用 `--skills-dir` 指向包含 Skill 目录的父目录。已连接 MCP 后，在新会话按名称调用或直接描述任务。 [Skill 安装与实测](docs/CONVERSION_AI_MCP_DEVELOPMENT.md#离线转换-skill)
 
-- **离线转换**。例如「在本地书库找这本 PDF，试转第 1 页给我看，经确认后转全书并告诉我 EPUB 在哪里」。 [zlibraryno-offline-conversion](skills/zlibraryno-offline-conversion/SKILL.md)
+- **离线转换**。例如「在本地书库找这本 PDF，确认版本后转成 EPUB 并告诉我保存位置」。 [zlibraryno-offline-conversion](skills/zlibraryno-offline-conversion/SKILL.md)
 - **PDF 疑难页增强**。通过 MCP 查看疑难页、离线重跑、辅助合段并生成新版 EPUB。Agent 可使用自身模型，也可在另行授权后使用应用中保存的 API。 [zlibraryno-pdf-enhancement](skills/zlibraryno-pdf-enhancement/SKILL.md)
 - **下载与交接**。例如「找这本书的中文 EPUB，先列候选。我选择后，再下载并送到 CalibreNo，最后查入库回执」。首次发送前，在桌面选好 CalibreNo 的待整理目录。 [zlibraryno-calibreno-handoff](skills/zlibraryno-calibreno-handoff/SKILL.md)
 
@@ -243,9 +243,10 @@ MCP 通过本机 `stdio` 把 Agent 接到桌面应用。ZlibraryNo 和客户端�
 
 ### 离线转换与导出
 
-**桌面 1.1.28** 的 Windows x64 和 Apple Silicon Mac 版支持 EPUB、PDF、TXT、MOBI、AZW3、FB2 两两转换。打开「转换」，拖入文件、从书库选择或打开本地文件，点选目标格式后开始转换。原件保留，书库只增加最终版本。最近任务可直接打开文件、查看位置或另存副本。[使用说明与限制](docs/RELEASE_1.1.28.md)
+**桌面 1.1.28** 的 Windows x64 和 Apple Silicon Mac 版支持 EPUB、PDF、TXT、MOBI、AZW3、FB2 两两转换。打开「转换」，拖入文件、从书库选择或打开本地文件，点选目标格式后开始转换。默认保留原件并将成品加入书库。取消「加入书库」后可选择保存目录。最近任务可直接打开文件、查看位置或另存副本。[使用说明与限制](docs/RELEASE_1.1.28.md)
 
-- **扫描 PDF**　可先试转首页，也可在「高级设置」输入页码。对照原页和识别文字后再转全书，沿用试转前选定的目标格式。「任务记录」里可查看逐页结果并重跑。
+- **PDF 识别**　单本转换默认仅提取文字。扫描件请打开「OCR 文字识别」，可自动识别扫描页或识别所有页面。处理方式、排版和语言在开启后显示。转换完成后可在「任务记录」中逐页核对和重跑。
+- **原件保护**　取消「保留原件」需要在系统弹窗确认。仅在转换成功、成品校验通过且原件未改变时尝试移入回收站。关联原件等受保护文件仍保留。
 - **多本转换**　在「我的书库」里多选书籍后点「转换」，每批最多 20 本。所选文件支持的目标格式会自动列出。
 - **文档和语料**　在「转换 → 导出」选择「文档导出」或「语料导出」。每次提交后重新选择本地文件和导出目录。
 

@@ -220,7 +220,7 @@ try {
   await page.locator('#mcp-save-permissions').click();
   await page.locator('#mcp-status').filter({ hasText: '已保存 Agent 权限' }).waitFor();
   assert.equal(mcpSnapshot.permissions.conversionWrite, true);
-  assert.equal(mcpSnapshot.permissions.previewText, false);
+  assert.equal(mcpSnapshot.permissions.previewText, undefined);
   await toolCount.filter({ hasText: /15\s*\/\s*22/ }).waitFor();
   await toolRow('submit_conversion').getByText('已授权', { exact: true }).waitFor();
   await sampleType.selectOption('workflow');

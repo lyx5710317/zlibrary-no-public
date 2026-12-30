@@ -10,7 +10,7 @@ const maxResultBytes = 512 * 1024;
 function select({ jobId, page } = {}) {
   const numeric = typeof page === 'string' && /^[1-9][0-9]{0,4}$/u.test(page) ? Number(page) : page;
   if (typeof jobId !== 'string' || !jobPattern.test(jobId) || !Number.isInteger(numeric) || numeric < 1 || numeric > maxPdfPages) {
-    throw new Error('请选择一个有效的 PDF 试转页。');
+    throw new Error('请选择一个有效的 PDF 页面。');
   }
   return { jobId, page: numeric, key: `${jobId}/${numeric}` };
 }

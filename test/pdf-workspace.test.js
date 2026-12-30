@@ -226,7 +226,7 @@ test('direct model PDF conversion preserves the original text, records page fall
   assert.deepEqual(preference.sources.model, { available: true, enabled: true, model: noteProfile.model,
     location: 'local', state: 'installed', version: noteProfile.version });
   await assert.rejects(service.start({ ...input, layout: 'vertical-rtl' }), /横排 PDF 的全书转换/);
-  await assert.rejects(service.start({ ...input, pages: '1' }), /横排 PDF 的全书转换/);
+  await assert.rejects(service.start({ ...input, pages: '1' }), /转换参数无效/);
   const { job } = await service.start(input);
   assert.equal(job.aiProvider, 'model');
   assert.equal(job.aiVersion, noteProfile.version);
@@ -328,10 +328,8 @@ test('legacy GGUF previews and checkpoints remain readable without running their
   assert.equal(oldPreview.aiProvider, 'local');
   assert.equal(oldPreview.aiLocation, 'local');
   assert.equal(oldPreview.aiModel, historic.ai.model);
-  assert.equal(oldPreview.canConvertAll, false);
-  assert.deepEqual(await service.previewResult(preview.id), { pages: [saved], canConvertAll: false });
-  assert.equal(await service.sourceForJupiterPreview(preview.id, 1), sourceInfo.file);
-  await assert.rejects(service.start({ previewJobId: preview.id, requestId: randomUUID(), format: 'EPUB' }), /旧版自备 GGUF/u);
+  await assert.rejects(service.sourceForJupiterPreview(preview.id, 1), /横排 PDF/);
+  await assert.rejects(service.start({ previewJobId: preview.id, requestId: randomUUID(), format: 'EPUB' }), /转换参数无效/u);
   await assert.rejects(service.start({ libraryId: sourceLibraryId, requestId: randomUUID(), format: 'EPUB', ai: 'local' }), /旧版自备 GGUF/u);
 
   const recovered = await service.job(running.id);
@@ -712,8 +710,7 @@ test('a PDF batch recognizes a normalized range, preserves failed pages and refr
   assert.deepEqual(await service.pdfPage(full.id, 2), original);
   assert.equal((await service.pdfPage(full.id, 6)).text, 'Recognized page 6');
   assert.deepEqual((await service.pdfWorkspace(full.id)).reviewPages, [4, 5]);
-  assert.ok(!await service.previewResult(batch.id));
-  await assert.rejects(service.start({ previewJobId: batch.id, requestId: randomUUID(), format: 'EPUB' }), /找不到已完成的 PDF 试转/u);
+  await assert.rejects(service.start({ previewJobId: batch.id, requestId: randomUUID(), format: 'EPUB' }), /转换参数无效/u);
 
   const { job: failed } = await service.rerunPdfBatch({ ...request, requestId: randomUUID(), pages: '2,4' });
   const terminal = await waitFor(service, failed.id, 'failed');

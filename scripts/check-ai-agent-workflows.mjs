@@ -134,9 +134,10 @@ async function openPdf() {
     const files = Menu.getApplicationMenu().items.find(item => item.label === '文件').submenu;
     files.items.find(item => item.label === '转换本地电子书…').click(undefined, BrowserWindow.getAllWindows()[0]);
   });
+  await page.locator('#convert-ocr').check();
   await page.locator('#conversion-ai-provider').waitFor();
   assert.equal(await page.locator('#conversion-preview-pages, #conversion-start-preview').count(), 0);
-  assert.equal(await page.getByText('高级设置', { exact: true }).evaluate(summary => summary.parentElement.open), false);
+  assert.equal(await page.locator('#convert-sample, #conversion-pdf-advanced').count(), 0);
 }
 
 async function startBridge(configuration) {
@@ -241,15 +242,7 @@ try {
   const direct = await startFromUi('conversion-start');
   assert.equal(direct.aiModel, modelName);
   assert.deepEqual(direct.aiSummary, { checked: 1, fallback: 0 });
-  const preview = await waitJob((await request('/api/conversions/start', {
-    libraryId: pdfId, format: 'EPUB', requestId: randomUUID(), pages: '1', ai: true,
-  })).job.id);
-  assert.equal(preview.aiModel, modelName);
-  assert.deepEqual(preview.aiSummary, { checked: 1, fallback: 0 });
-  await request('/api/ai/preference', { source: 'rules' });
-  await page.locator(`[data-conversion-job="${preview.id}"]`).getByRole('button', { name: '查看试转' }).click();
-  assert.equal((await startFromUi('conversion-preview-full')).aiModel, modelName);
-  assert.equal(called.length, 4);
+  assert.equal(called.length, 2);
   await page.locator('#conversion-dialog').getByRole('button', { name: '返回', exact: true }).click();
   await request('/api/ai/preference', { source: 'api' });
   validProviderResponse = false;
@@ -276,7 +269,7 @@ try {
   const readTools = await client.names();
   const exposed = status => status.toolCatalog.groups.flatMap(group => group.tools)
     .filter(tool => tool.status === 'available').map(tool => tool.name).sort();
-  assert.equal(ready.toolCatalog.totalCount, 22);
+  assert.equal(ready.toolCatalog.totalCount, 21);
   assert.equal(ready.toolCatalog.availableCount, 10);
   assert.deepEqual(exposed(ready), [...readTools].sort());
   assert.ok(readTools.includes('list_conversion_jobs'));
@@ -308,20 +301,10 @@ try {
   const writeTools = await client.names();
   const afterWrite = await request('/api/mcp');
   assert.ok(writeTools.includes('submit_conversion'));
-  assert.equal(afterWrite.toolCatalog.availableCount, 15);
+  assert.equal(afterWrite.toolCatalog.availableCount, 14);
   assert.deepEqual(exposed(afterWrite), [...writeTools].sort());
-  const trial = success(await client.tool('preview_conversion', { libraryId: pdfId, pages: '1' })).job;
-  assert.equal((await waitJob(trial.id)).aiModel, undefined);
-  assert.ok((await client.tool('get_conversion_job', { id: trial.id, previewText: true })).isError);
-  await page.locator('#mcp-permissions input[name="previewText"]').check();
-  await page.locator('#mcp-save-permissions').click();
-  await until(async () => {
-    const status = await request('/api/mcp');
-    return status.ready && status.permissions.previewText;
-  }, 'MCP preview-text permission was not registered');
-  const recovered = success(await client.tool('get_conversion_job', { id: trial.id, previewText: true }));
-  assert.match(recovered.preview[0].text, /First line continues/);
-  const full = success(await client.tool('submit_conversion', { previewJobId: trial.id })).job;
+  assert.ok((await client.tool('preview_conversion', { libraryId: pdfId, pages: '1' })).isError);
+  const full = success(await client.tool('submit_conversion', { libraryId: pdfId, format: 'EPUB' })).job;
   const finished = await waitJob(full.id);
   assert.equal(success(await client.tool('get_conversion_job', { id: full.id })).job.result.libraryId, finished.resultLibraryId);
   const derived = success(await client.tool('get_library_book', { libraryId: finished.resultLibraryId }));
@@ -360,7 +343,7 @@ try {
   await page.waitForFunction(() => document.querySelector('#ai-preference-source')?.value === 'api');
   assert.equal((await request('/api/ai/preference')).source, 'api');
   const current = await request('/api/mcp');
-  assert.equal(current.permissions.previewText, true);
+  assert.equal(current.permissions.previewText, undefined);
   assert.equal(current.lastAgentCall, undefined);
   assert.equal(current.agentActivity?.length ?? 0, 0);
   const reconnected = await startBridge(current.configuration.mcpServers.zlibrary);

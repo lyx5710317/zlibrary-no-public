@@ -615,6 +615,36 @@ function installDirectoryActions() {
     if (!canSelectConversionFile(event) || typeof file !== 'string' || !path.isAbsolute(file)) return null;
     return service.selectLocalConversionFile(file);
   });
+  ipcMain.handle('desktop-library:retry-conversion', (event, id) =>
+    canSelectConversionFile(event) && libraryRequest(event, id) ? service.retryConversionSource(id) : null);
+  ipcMain.handle('desktop-library:open-conversion', async (event, id, reveal) => {
+    if (!canSelectConversionFile(event) || !libraryRequest(event, id)) return false;
+    const current = service;
+    const file = await current.resolveSavedBook(id);
+    if (!file || !canSelectConversionFile(event) || current !== service) return false;
+    if (reveal) { shell.showItemInFolder(file); return true; }
+    return !(await shell.openPath(file));
+  });
+  ipcMain.handle('desktop-library:convert-recycle', async (event, input) => {
+    const current = service;
+    const valid = () => current === service && canSelectConversionFile(event);
+    if (!valid()) return null;
+    return current.startWithRecycle(input, async file => {
+      if (!valid()) return false;
+      const answer = await dialog.showMessageBox(mainWindow, {
+        type: 'warning', message: tr('转换成功后将原件移入回收站？'),
+        detail: file, buttons: [tr('取消'), tr('转换并移入回收站')], defaultId: 0, cancelId: 0,
+      });
+      return valid() && answer.response === 1;
+    }, async (file, id, expected) => {
+      const move = async target => {
+        if (!valid() || target !== file) return false;
+        await shell.trashItem(file);
+        return true;
+      };
+      return id ? current.trashLibraryBook(id, expected, move) : move(file);
+    });
+  });
   ipcMain.handle('desktop-library:save-conversion-copy', async (event, id) => {
     if (!libraryRequest(event, id)) return false;
     const current = service;

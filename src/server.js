@@ -522,20 +522,6 @@ export async function startLibrary({
         const result = page ? await conversions.pdfPage(id, Number(page)) : await conversions.pdfWorkspace(id);
         return result ? json(res, 200, result) : json(res, 404, { error: '找不到该 PDF 工作区或页面。' });
       }
-      const previewPath = /^\/api\/conversions\/previews\/([a-f0-9-]{36})(?:\/(\d{1,4})\.jpg)?$/i.exec(url.pathname);
-      if (req.method === 'GET' && previewPath) {
-        const [, id, page] = previewPath;
-        res.setHeader('Cache-Control', 'no-store');
-        if (page) {
-          const image = await conversions.previewImage(id, Number(page));
-          if (!image) return json(res, 404, { error: '找不到该页的原图。' });
-          res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': image.bytes });
-          await pipeline(createReadStream(image.file), res);
-          return;
-        }
-        const preview = await conversions.previewResult(id);
-        return preview ? json(res, 200, preview) : json(res, 404, { error: '找不到已完成的 PDF 试转。' });
-      }
       if (req.method === 'GET' && url.pathname === '/api/events') {
         res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', 'Connection': 'keep-alive' });
         res.write(`event: queue\ndata: ${JSON.stringify(queueSnapshot())}\n\n`);
@@ -969,6 +955,9 @@ export async function startLibrary({
     async markLibraryOpened(id) { await library.markOpened(id); libraryChanged(); },
     getCalibreNoHandoffDirectory: id => calibreNoHandoff.getDirectory(id),
     setCalibreNoHandoffDirectory: directory => calibreNoHandoff.setDirectory(directory),
+    startWithRecycle: conversions.startWithRecycle,
+    retryConversionSource: conversions.retrySource,
+    resolveSavedBook: conversions.resolveSavedBook,
     selectLocalConversionFile: file => conversions.selectLocalFile(file),
     selectExportDirectory: directory => conversions.selectExportDirectory(directory),
     resolveExportDirectory: id => conversions.openableExportDirectory(id),

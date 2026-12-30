@@ -114,7 +114,7 @@ function buildFormatter(data, key, fetchImpl, requestTimeoutMs = timeoutMs) {
       const body = JSON.stringify({
         model, messages: messages.map(({ role, content }) => ({ role, content })), stream: false, [budget]: maxTokens,
       });
-      if (Buffer.byteLength(body) > maxResponseBytes) throw new Error('提交给 AI 的文本过长，请减少试转页或拆分文件。');
+      if (Buffer.byteLength(body) > maxResponseBytes) throw new Error('提交给 AI 的文本过长，请拆分文件。');
       const timeout = AbortSignal.timeout(requestTimeoutMs);
       const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
       let response;
@@ -284,7 +284,7 @@ export function createAiSettings({ dataDir, demo, credentials, fetchImpl = fetch
     await writes;
     const data = await read();
     if (!data.baseUrl || !data.model) throw new Error('请先在「AI配置」中配置 API 地址和模型。');
-    if (expectedId !== undefined && expectedId !== data.id) throw new Error('AI 配置已变化，请使用新配置重新试转。');
+    if (expectedId !== undefined && expectedId !== data.id) throw new Error('AI 配置已变化，请使用新配置重新转换。');
     return buildFormatter(data, await storedKey(data), fetchImpl);
   }
 
