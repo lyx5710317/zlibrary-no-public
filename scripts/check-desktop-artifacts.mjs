@@ -121,7 +121,8 @@ async function checkBundle(archive, expected, platform) {
     throw new Error(`Packaged application manifest does not match ${expected.name} ${expected.version}`);
   }
   const entries = listPackage(archive).map(entry => entry.replaceAll('\\', '/'));
-  checkPrintFonts(file => extractFile(archive, file));
+  // @electron/asar splits directory names using the host separator.
+  checkPrintFonts(file => extractFile(archive, path.normalize(file)));
   if (entries.some(entry => /(^|\/)model-feed(\/|$)|\.gguf$/i.test(entry))) {
     throw new Error('Application archive contains model weights');
   }
@@ -241,7 +242,8 @@ async function checkMac(options, expected) {
     const helper = path.join(installed, 'Contents', 'Resources', 'zlibrary-update');
     const helperInfo = await lstat(helper);
     if (!helperInfo.isFile() || !(helperInfo.mode & 0o111)) throw Error('Missing macOS update executable');
-    await nativeOutput('lipo', ['-verify_arch', expectedSlice, helper]);
+    const helperSlices = (await nativeOutput('lipo', ['-archs', helper])).split(/\s+/);
+    if (!helperSlices.includes(expectedSlice)) throw Error(`macOS update helper does not support ${arch}`);
     await nativeOutput('codesign', ['--verify', '--strict', helper]);
     const relativeArchive = path.join('Contents', 'Resources', 'app.asar');
     const archive = path.join(installed, relativeArchive);
