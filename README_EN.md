@@ -12,19 +12,19 @@ ZlibraryNo is an open-source ebook manager for Windows, macOS and Android. Bring
 
 ## Get the app
 
-**[Desktop 1.1.28 and Android 0.4.8](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.28)** · Pre-release · [Previous release](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.27)
+**[Desktop 1.1.29 and Android 0.4.9](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.29)** · Pre-release · [Previous release](https://github.com/lyx5710317/zlibrary-no-public/releases/tag/v1.1.28)
 
 [Switch the desktop interface to English](#switch-to-english) after installation. Android uses Chinese, with the main controls translated below.
 
 | Platform | Download | Installation |
 | --- | --- | --- |
-| Windows x64 | [1.1.28 EXE](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.28/ZlibraryNo-1.1.28-windows-x64-setup.exe) | Close the app and any MCP clients. Keep your 1.1.27 folder when upgrading. For a fresh install, choose an empty, writable folder. The installer is unsigned. |
-| macOS on Apple Silicon | [1.1.28 DMG](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.28/ZlibraryNo-1.1.28-macos-arm64.dmg) | Drag the app into Applications for the first install. The app is ad hoc signed and has not been notarized by Apple. |
-| Android 10+ and compatible BOOX readers | [0.4.8 APK](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.28/ZlibraryNo-0.4.8-android-validation.apk) | If Android reports a signature mismatch, keep your existing installation and data. |
+| Windows x64 | [1.1.29 EXE](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.29/ZlibraryNo-1.1.29-windows-x64-setup.exe) | Close the app and any MCP clients. Keep your 1.1.28 folder when upgrading. For a fresh install, choose an empty, writable folder. The installer is unsigned. |
+| macOS on Apple Silicon | [1.1.29 DMG](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.29/ZlibraryNo-1.1.29-macos-arm64.dmg) | Drag the app into Applications for the first install. The app is ad hoc signed and has not been notarized by Apple. |
+| Android 10+ and compatible BOOX readers | [0.4.9 APK](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.29/ZlibraryNo-0.4.9-android-validation.apk) | If Android reports a signature mismatch, keep your existing installation and data. |
 
-Check the downloaded file against [SHA256SUMS.txt](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.28/SHA256SUMS.txt). Back up important books and reading records before upgrading.
+Check the downloaded file against [SHA256SUMS.txt](https://github.com/lyx5710317/zlibrary-no-public/releases/download/v1.1.29/SHA256SUMS.txt). Back up important books and reading records before upgrading.
 
-**What’s new**  Windows and Apple Silicon Macs can convert between six ebook formats offline. Enable OCR for scanned PDFs and choose where to save the result. Desktop downloads preserve your new selections while requests are in progress. Android adds download filters and an optional two-page layout on wide screens. It clears old sessions when switching sites and checks the source before retrying downloads. [Release notes](docs/RELEASE_1.1.28.md)
+**What’s new**  Skip intermediate releases on desktop and Android. Pause individual desktop downloads and resume them after restart when the server supports it. Mac users can restart to update after installing 1.1.29. If an older app opens the disk image, replace the app manually this time. [Release notes](docs/RELEASE_1.1.29.md)
 
 **Upgrading on Windows from 1.1.25 or earlier**
 
