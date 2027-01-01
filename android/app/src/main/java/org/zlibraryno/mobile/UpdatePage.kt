@@ -43,7 +43,7 @@ internal fun UpdatePage(model: LibraryModel) {
         if (item != null) {
             Column(Modifier.fillMaxWidth().background(palette.surface, panelShape).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("新版本 " + item.version, fontWeight = FontWeight.Bold)
+                Text("可直接升级至 " + item.version, fontWeight = FontWeight.Bold)
                 Muted(item.date + "　·　" + megabytes(item.size))
                 Text(item.notes)
                 if (downloading) {

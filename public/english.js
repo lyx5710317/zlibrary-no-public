@@ -1736,6 +1736,8 @@ export const english = {
   "请选择 KOReader 程序。": "Select KOReader.",
   "请检查 KOReader 是否已安装。": "Check that KOReader is installed.",
   "已是最新版本": "Up to date",
+  "发现更新版本，请确认后下载": "A newer version is available. Review it before downloading.",
+  "可直接升级至 ": "Update directly to ",
   "已关闭本版本提醒": "Version skipped",
   "已暂停，可继续下载": "Paused. Ready to resume.",
   "安装包校验失败，请重新下载": "Verification failed. Download again.",

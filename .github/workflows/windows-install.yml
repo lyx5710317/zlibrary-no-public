@@ -7,7 +7,7 @@ on:
       baseline_commit:
         description: Full SHA of an earlier desktop release on this branch
         type: string
-        default: 4cd4dfc3a7369ad2a2f9b41968e778e633d5d208
+        default: 769b2fca72f600f54790ec484aee060496901b6f
         required: true
       desktop_run_id:
         description: Optional successful Desktop validation builds run to test the same Windows installer bytes
@@ -57,8 +57,8 @@ jobs:
           cache-dependency-path: package-lock.json
       - name: Install candidate test dependencies
         run: npm ci
-      - name: Verify the published 1.1.27 installer for an in-place upgrade
-        if: matrix.scenario == 'upgrade' && inputs.baseline_commit == '4cd4dfc3a7369ad2a2f9b41968e778e633d5d208'
+      - name: Verify the published 1.1.28 installer for an in-place upgrade
+        if: matrix.scenario == 'upgrade' && inputs.baseline_commit == '769b2fca72f600f54790ec484aee060496901b6f'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
@@ -66,13 +66,13 @@ jobs:
           $dir = 'installer-baseline/out/make/inno.windows/x64'
           New-Item -ItemType Directory -Path $dir -Force | Out-Null
           $file = "$dir/Z-Library-Setup.exe"
-          gh release download v1.1.27 --repo $env:GITHUB_REPOSITORY --pattern ZlibraryNo-1.1.27-windows-x64-setup.exe --output $file
+          gh release download v1.1.28 --repo $env:GITHUB_REPOSITORY --pattern ZlibraryNo-1.1.28-windows-x64-setup.exe --output $file
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne 'ce2c4cc88a73c858f66ca61082c02a2ef5f64da31312219683375768ac12f469') {
+          if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne '19eb6d6010d4c4cf0f9904dec7b25a83f321f16d5a13adf814a570976482dd75') {
             throw 'The published Windows baseline does not match the release checksum.'
           }
       - name: Build an alternate baseline setup
-        if: matrix.scenario == 'upgrade' && inputs.baseline_commit != '4cd4dfc3a7369ad2a2f9b41968e778e633d5d208'
+        if: matrix.scenario == 'upgrade' && inputs.baseline_commit != '769b2fca72f600f54790ec484aee060496901b6f'
         working-directory: installer-baseline
         run: |
           npm ci

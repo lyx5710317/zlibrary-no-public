@@ -44,6 +44,11 @@ internal fun verifyUpdateFeed(text: String, publicKey: String): AndroidUpdate {
     return target
 }
 
+internal fun AndroidUpdate.newerThan(installedCode: Int) = takeIf { code > installedCode }
+
+internal fun AndroidUpdate.samePackage(other: AndroidUpdate?) =
+    other != null && code == other.code && version == other.version && hash == other.hash
+
 internal fun cachedUpdateBytes(size: Long, complete: Long, partial: Long): Pair<Boolean, Long> =
     if (complete == size) true to size else false to (partial.takeIf { it in 1..size } ?: 0L)
 

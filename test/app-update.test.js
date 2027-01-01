@@ -4,7 +4,7 @@ import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { link, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
-import { compareVersions, readFeed, selectUpdate } from '../src/update-feed.js';
+import { compareVersions, feedUrl, readFeed, selectUpdate } from '../src/update-feed.js';
 import { createUpdater, downloadUpdate } from '../desktop/updates.js';
 
 const { publicKey, privateKey } = generateKeyPairSync('ed25519');
@@ -44,8 +44,9 @@ test('Mac update can be deferred, prepared offline once, and cleaned only after 
   assert.equal(deferred.dot, false);
   assert.equal(deferred.ready, true);
   assert.match(deferred.message, /稍后/);
-  let attempts = 0, network = 0;
-  const restart = await createUpdater({ ...config, request: async () => { network++; throw Error('offline'); },
+  let attempts = 0;
+  const network = [];
+  const restart = await createUpdater({ ...config, request: async url => { network.push(url.href); throw Error('offline'); },
     install: async (file, offer) => {
       attempts++;
       started({ file, offer });
@@ -63,7 +64,7 @@ test('Mac update can be deferred, prepared offline once, and cleaned only after 
   finish();
   assert.equal((await installing).message, '');
   assert.equal(attempts, 1);
-  assert.equal(network, 0);
+  assert.deepEqual(network,[feedUrl]); // Revalidate the offer, never fetch the cached DMG again.
   const pending = await createUpdater({ ...config, current:item.version, deferCleanup:true });
   assert.equal(pending.state().item, null);
   assert.deepEqual(await readFile(file), payloadBytes);
@@ -165,6 +166,72 @@ test('signed app releases compare numeric platform versions and reject foreign k
   assert.throws(() => parse(signed(1).replaceAll('1.1.22','1.1.24')));
   assert.throws(() => parse(signed(1,{...item,mirror:'https://example.com/'})));
   assert.throws(() => selectUpdate(parse(signed(1)),'darwin-arm64','1.1.21'));
+});
+for (const platform of ['win32-x64', 'darwin-arm64']) {
+  test(platform + ' skips cached intermediate releases on resume and install', async t => {
+    const directory = await cache(t);
+    const current = '1.1.21';
+    const latestBytes = Buffer.from('latest package');
+    const latest = { ...item, version:'1.1.28', tag:'v1.1.28', size:latestBytes.length,
+      sha256:createHash('sha256').update(latestBytes).digest('hex') };
+    const installed = [], downloads = [];
+    const config = { directory, platform, current, parse, notify() {},
+      request: async url => {
+        if (url.hostname === 'raw.githubusercontent.com') return new Response(signed(7,latest,platform));
+        downloads.push(url.pathname);
+        return new Response(latestBytes);
+      },
+      confirm: async () => true,
+      install: async (_, target) => { installed.push(target.version); } };
+    for (const ready of [false,true]) {
+      await writeFile(path.join(directory,'state.json'),JSON.stringify({signed:signed(1,item,platform),
+        lastAttempt:Date.now(),last:Date.now(),ignored:item.version}));
+      const file = path.join(directory,item.sha256 + (platform === 'win32-x64' ? '.exe' : '.dmg'));
+      await writeFile(ready ? file : file+'.part',ready ? payloadBytes : payloadBytes.subarray(0,3));
+      const client = await createUpdater(config);
+      assert.equal(client.state().ready,ready);
+      const changed = await client.run(ready ? 'install' : 'download');
+      assert.equal(changed.item.version,latest.version);
+      assert.equal((await createUpdater(config)).state().item.version,latest.version);
+      assert.equal(changed.dot,true);
+      assert.equal(changed.bytes,0);
+      assert.match(changed.message,/确认后下载/);
+      assert.deepEqual(downloads,[]);
+      assert.deepEqual(installed,[]);
+    }
+    const client = await createUpdater(config);
+    assert.equal((await client.run('download')).ready,true);
+    await client.run('install');
+    assert.deepEqual(installed,['1.1.28']);
+    assert.equal(downloads.length,1);
+    assert.match(downloads[0],/\/download\/v1\.1\.28\/ZlibraryNo-1\.1\.28-/);
+  });
+}
+
+test('failed preflight blocks obsolete downloads and invalid manifests cannot authorize an install', async t => {
+  const directory = await cache(t);
+  let feed = signed(1), installs = 0, downloads = 0;
+  const config = {directory, current:'1.1.21',platform:'win32-x64',parse,notify(){},
+    request: async url => {
+      if (url.hostname !== 'raw.githubusercontent.com') { downloads++; return new Response(payloadBytes); }
+      if (!feed) throw Error('offline');
+      return new Response(feed);
+    }, install:async()=>{installs++;} };
+  const client = await createUpdater(config);
+  await client.run('check');
+  feed = null;
+  const cached = await createUpdater(config);
+  assert.match((await cached.run('download')).message,/验证/);
+  assert.equal(downloads,0);
+  feed = signed(1);
+  await cached.run('download');
+  const ready = await createUpdater(config);
+  feed = 'invalid';
+  assert.match((await ready.run('install')).message,/验证/);
+  assert.equal(installs,0);
+  feed = null;
+  await ready.run('install');
+  assert.equal(installs,1);
 });
 test('checks never download, ignore persists, old manifests fail, install rechecks bytes', async t => {
   const directory = await cache(t);

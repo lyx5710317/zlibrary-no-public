@@ -135,6 +135,8 @@ export async function createUpdater({ directory, platform, current, request, con
   let ignored = stored?.ignored;
   let last = 0, lastAttempt = 0, sequence = 0, signed, item, ready = false, bytes = 0;
   let task = '', message = '', controller;
+  // A restored offer may be several releases behind, even inside the daily polling interval.
+  let checkedHere = 0;
   const file = () => path.join(directory, item.sha256 + path.extname(item.file));
   const state = () => ({
     auto, last, item, ready, bytes, task, message, dot: !!item && ignored !== item.version,
@@ -189,17 +191,38 @@ export async function createUpdater({ directory, platform, current, request, con
     if (action === 'enable' || action === 'disable') auto = action === 'enable';
     try {
       notify(state());
-      if (action === 'check' || silent) {
+      const checking = action === 'check' || silent;
+      let useOffer = item && (action === 'download' && !ready || action === 'install' && ready);
+      const age = Date.now() - checkedHere;
+      if (checking || (useOffer && (!checkedHere || age < 0 || age >= 15 * 60000))) {
+        const previous = item;
+        checkedHere = 0;
         lastAttempt = Date.now();
         const timeout = AbortSignal.any([signal, AbortSignal.timeout(12000)]);
-        await refresh(await fetchManifest(request, timeout));
-        last = Date.now();
-        if (!silent) ignored = undefined;
-        message = item ? '' : tr('已是最新版本');
-      } else if (item && action === 'ignore') {
+        let text;
+        try {
+          text = await fetchManifest(request, timeout);
+          await refresh(text);
+          checkedHere = last = Date.now();
+          // Save the new signed offer before any possible handoff to the replacement process.
+          if (action === 'install') await persist();
+          if (action === 'check') ignored = undefined;
+          if (!item) message = tr('已是最新版本');
+          else if (!checking && (previous.version !== item.version || previous.sha256 !== item.sha256)) {
+            message = tr('发现更新版本，请确认后下载');
+            useOffer = false;
+          }
+        } catch (err) {
+          if (signal.aborted) throw err;
+          if (!silent) message = tr('未能获取或验证更新，请重试或查看发布页');
+          // An offline installation still requires confirmation and a matching signed digest.
+          useOffer = action === 'install' && text === undefined;
+        }
+      }
+      if (item && action === 'ignore') {
         ignored = item.version;
         message = ready && platform === 'darwin-arm64' ? tr('更新已保留，可稍后重启应用并更新。') : tr('已关闭本版本提醒');
-      } else if (item && action === 'download' && !ready) {
+      } else if (item && useOffer && action === 'download' && !ready) {
         let tick = 0;
         await downloadUpdate({ request, item, file: file(), signal: AbortSignal.any([signal, AbortSignal.timeout(3600000)]),
           progress: count => {
@@ -207,7 +230,7 @@ export async function createUpdater({ directory, platform, current, request, con
             if (Date.now() - tick >= 250) { tick = Date.now(); notify(state()); }
           } });
         ready = true;
-      } else if (item && ready && action === 'install' && (!confirm || await confirm(item))) {
+      } else if (item && useOffer && ready && action === 'install' && (!confirm || await confirm(item))) {
         // Recheck the signed offer and cached bytes even when restarting offline.
         const offer = selectUpdate(parse(signed), platform, current);
         if (offer?.file !== item.file || offer.sha256 !== item.sha256 || !await verifyFile(file(), offer, signal))

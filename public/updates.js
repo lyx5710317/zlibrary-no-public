@@ -24,7 +24,7 @@ function render(state) {
   el('info').hidden = !el('info').textContent;
   el('details').hidden = !item;
   if (!item) return;
-  el('version').textContent = tr('新版本 ') + item.version + '　·　' + item.date + '　·　' + mb(item.size);
+  el('version').textContent = tr('可直接升级至 ') + item.version + '　·　' + item.date + '　·　' + mb(item.size);
   el('notes').textContent = item.notes;
   el('progress').hidden = !loading;
   el('progress').value = bytes / item.size;

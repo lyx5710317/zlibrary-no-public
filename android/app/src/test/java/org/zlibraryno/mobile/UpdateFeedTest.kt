@@ -17,6 +17,12 @@ class UpdateFeedTest {
         val key = File(root, "src/update-key.txt").readText()
         val update = verifyUpdateFeed(text, key)
         assertTrue(update.code > 0)
+        assertEquals(update, update.newerThan(update.code - 5))
+        assertNull(update.newerThan(update.code))
+        assertNull(update.newerThan(update.code + 1))
+        assertFalse(update.samePackage(update.copy(code = update.code - 3)))
+        assertFalse(update.samePackage(update.copy(hash = "a".repeat(64))))
+        assertTrue(update.samePackage(update.copy(sequence = update.sequence + 1)))
         assertTrue(update.url.endsWith("android-validation.apk"))
         assertThrows(IllegalArgumentException::class.java) {
             verifyUpdateFeed(text.replace("android", "tampered"), key)

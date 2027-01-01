@@ -64,6 +64,11 @@ jobs:
           --platform "${{ matrix.platform }}" --arch "${{ matrix.arch }}"
           --app "${{ matrix.app }}" --installer "${{ matrix.installer }}"
           --output "out/release-evidence/${{ matrix.target }}" --smoke
+      - name: Verify Mac system downloads and packaged restart recovery with local fixtures
+        if: matrix.platform == 'darwin'
+        run: |
+          npm run test:download:mac
+          node scripts/check-mac-download-recovery.mjs "${{ matrix.binary }}"
       - name: Exercise all 30 ebook conversions offline
         if: matrix.platform == 'win32' # macOS runs them inside the DMG check on the installed copy.
         run: node scripts/check-conversion-matrix.mjs "${{ matrix.binary }}"

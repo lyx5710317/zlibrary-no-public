@@ -53,6 +53,7 @@ internal class AppUpdates(private val app: LibraryApp) {
     private val directory = File(app.cacheDir, "updates")
     private val key by lazy { app.assets.open("update-key.txt").bufferedReader().use { it.readText() } }
     private var latest: AndroidUpdate? = null
+    private var checkedHere: Long? = null
     var item by mutableStateOf<AndroidUpdate?>(null)
         private set
     var automatic by mutableStateOf(prefs.getBoolean("automatic", true))
@@ -92,7 +93,7 @@ internal class AppUpdates(private val app: LibraryApp) {
 
     private suspend fun restore(update: AndroidUpdate?) {
         latest = update
-        val fresh = update?.takeIf { it.code > BuildConfig.VERSION_CODE }
+        val fresh = update?.newerThan(BuildConfig.VERSION_CODE)
         val (complete, count) = withContext(Dispatchers.IO) {
             directory.listFiles()?.filter { it.name != fresh?.hash + ".apk" && it.name != fresh?.hash + ".part" }
                 ?.forEach { it.delete() }
@@ -139,6 +140,11 @@ internal class AppUpdates(private val app: LibraryApp) {
     }
 
     fun check(silent: Boolean = false) = start("check", if (silent) "" else "未能获取或验证更新，请重试或查看发布页") {
+        refreshOffer(silent)
+    }
+
+    private suspend fun refreshOffer(silent: Boolean) {
+        checkedHere = null
         prefs.edit { putLong("attempt", System.currentTimeMillis()) }
         val (text, update) = withContext(Dispatchers.IO) {
             val data = requestUpdate(updateFeedUrl, 0) {
@@ -152,6 +158,7 @@ internal class AppUpdates(private val app: LibraryApp) {
         val previous = latest
         require(previous == null || update.sequence > previous.sequence || previous == update)
         restore(update)
+        checkedHere = android.os.SystemClock.elapsedRealtime()
         last = System.currentTimeMillis()
         if (!silent) ignored = 0
         message = if (item == null) "已是最新版本" else ""
@@ -162,11 +169,31 @@ internal class AppUpdates(private val app: LibraryApp) {
         }
     }
 
+    private suspend fun currentOffer(installing: Boolean): AndroidUpdate? {
+        val previous = item ?: return null
+        checkedHere?.let { if (android.os.SystemClock.elapsedRealtime() - it < 900_000L) return previous }
+        try {
+            refreshOffer(true)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // A downloaded APK is still checked against the signed digest and installed certificate.
+            if (installing && e is java.io.IOException) return previous
+            throw Problem("未能获取或验证更新，请重试或查看发布页")
+        }
+        if (!previous.samePackage(item)) {
+            if (item != null) message = "发现更新版本，请确认后下载"
+            return null
+        }
+        return item
+    }
+
     fun pause() { if (task == "download") job?.cancel() }
     fun metered() = app.getSystemService(ConnectivityManager::class.java).isActiveNetworkMetered
 
     fun download() = start("download", "下载中断，请重试或使用备用入口") {
-        val update = item ?: return@start
+        val update = currentOffer(installing = false) ?: return@start
+        if (ready) return@start
         withContext(Dispatchers.IO) {
             directory.mkdirs()
             val part = part(update)
@@ -231,7 +258,8 @@ internal class AppUpdates(private val app: LibraryApp) {
     }
 
     fun install(context: Context, busy: () -> Boolean) = start("install", "无法启动系统安装，请查看发布页") {
-        val update = item ?: return@start
+        val update = currentOffer(installing = true) ?: return@start
+        if (!ready) throw Problem("请重新下载安装包")
         if (busy()) throw Problem("请等待当前任务结束，再安装更新")
         val file = apk(update)
         try { withContext(Dispatchers.IO) { verifyApk(update, file) } }
